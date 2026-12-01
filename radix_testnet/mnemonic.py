@@ -340,8 +340,16 @@ def new_phrase(strength: int = 128) -> str:
 #: for every guess.
 SEED_ITERATIONS = 600_000
 
+#: The derivation version. It is **inside the salt**, so changing it changes every wallet's seed.
+#: Named rather than left as a literal default so that the consequence is one grep away.
+DERIVATION_VERSION = "v1"
 
-def wallet_seed(phrase: str, version: str = "v1") -> bytes:
+#: BIP-39's own KDF parameters, kept for interoperability only. See `bip39_seed`.
+BIP39_ITERATIONS = 2048
+BIP39_SALT_PREFIX = "mnemonic"
+
+
+def wallet_seed(phrase: str, version: str = DERIVATION_VERSION) -> bytes:
     """Derive the wallet seed from a phrase and a derivation version.
 
     The version tag is not decoration. The same phrase under a different `q`, ring
@@ -359,6 +367,39 @@ def wallet_seed(phrase: str, version: str = "v1") -> bytes:
     )
 
 
-def same_wallet(phrase_a: str, phrase_b: str, version: str = "v1") -> bool:
+def same_wallet(phrase_a: str, phrase_b: str, version: str = DERIVATION_VERSION) -> bool:
     """Constant-time comparison, so a wrong guess cannot be timed."""
     return hmac.compare_digest(wallet_seed(phrase_a, version), wallet_seed(phrase_b, version))
+
+
+def bip39_seed(phrase: str, passphrase: str = "") -> bytes:
+    """The **standard** BIP-39 seed: PBKDF2-HMAC-SHA512, 2048 iterations, 64 bytes.
+
+    This is NOT how this wallet derives its keys, and it must not become so without saying
+    loudly that every existing wallet is invalid. `wallet_seed` deliberately deviates:
+
+        BIP-39   PBKDF2-HMAC-SHA512, salt "mnemonic"+passphrase, 2048 iterations, 64 bytes
+        here     PBKDF2-HMAC-SHA256, salt "radix/wallet/"+version,  600,000 iterations, 32 bytes
+
+    The deviation buys a version tag in the salt (so a parameter change can become `v2` without
+    orphaning `v1` phrases) and a work factor 293 times that of BIP-39, which is the difference
+    between a phrase file being brute-forced at hash speed and it not being. It costs BIP-39
+    interoperability, which is why this function exists: it lets a user recover the same phrase in
+    any other BIP-39 tool, and it lets the conformance tests check the *encoding* against the
+    official vectors independently of our KDF decision.
+
+    NFKD normalisation is applied here because BIP-39 mandates it; `wallet_seed` uses the simpler
+    lower/trim/single-space rule, which is equivalent for the English word list and is a genuine
+    deviation for non-ASCII passphrases.
+    """
+    import unicodedata
+
+    normalised_phrase = unicodedata.normalize("NFKD", normalise(phrase))
+    normalised_pass = unicodedata.normalize("NFKD", passphrase)
+    return hashlib.pbkdf2_hmac(
+        "sha512",
+        normalised_phrase.encode("utf-8"),
+        (BIP39_SALT_PREFIX + normalised_pass).encode("utf-8"),
+        BIP39_ITERATIONS,
+        dklen=64,
+    )
