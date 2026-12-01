@@ -16,7 +16,6 @@ addressing (B2, not built).
 
 from __future__ import annotations
 
-import base64
 import hashlib
 
 from radix_core.candidate_b.lattice import csprng
@@ -27,10 +26,13 @@ from radix_core.candidate_b.lattice import ring, ring_signature as RS
 from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
 from radix_core.candidate_b.lattice.spend import Output
 
+from . import address as A
 from . import mnemonic as M
 from . import tagged as T
 
-ADDRESS_PREFIX = "rtx"
+#: The testnet prefix, without the separator. `A.address_of` writes the full versioned
+#: format; this constant remains for display helpers such as `Account.short`.
+ADDRESS_PREFIX = A.NETWORK_PREFIXES[A.DEFAULT_NETWORK]
 ACCOUNTS = 4
 
 
@@ -54,39 +56,62 @@ def _rng_for(seed: bytes, index: int):
 
 
 def _encode_body(blob: bytes) -> str:
-    """base64url, not hex.
+    """Encode a key blob as canonical unpadded base64url.
 
-    A lattice public key is 4 x 512 = 2048 bytes. Hex doubles that to 4096
-    characters, which cannot fit in a QR code (byte mode tops out at 2953 bytes);
-    base64url gives 2731 characters, which can. The address is the same key either
-    way.
+    Delegates to `address.encode_body` so there is one encoder (C-9). The choice of
+    base64url rather than hex still stands for the reason it was made: a lattice public
+    key is 4 x 512 = 2048 bytes, and hex would be 4096 characters, which cannot fit in a
+    QR code (byte mode tops out at 2953 bytes) while base64url is 2731.
     """
-    return base64.urlsafe_b64encode(blob).decode("ascii").rstrip("=")
+    try:
+        return A.encode_body(blob)
+    except A.AddressError as error:
+        raise WalletError(str(error)) from None
 
 
 def _decode_body(body: str) -> bytes:
-    padding = "=" * (-len(body) % 4)
+    """Decode a canonical unpadded base64url key blob, or raise `WalletError`.
+
+    Delegates to `address.decode_body`, which is strict: an inserted character that the
+    stdlib would silently discard, or a non-canonical final character, is an error rather
+    than a different key.
+    """
     try:
-        return base64.urlsafe_b64decode(body + padding)
-    except (ValueError, base64.binascii.Error):
-        raise WalletError("the address body is not valid base64url") from None
+        return A.decode_body(body)
+    except A.AddressError as error:
+        raise WalletError(str(error)) from None
 
 
-def address_of(public: tuple, p: SmileParameters = SMILE) -> str:
-    return ADDRESS_PREFIX + "1" + _encode_body(b"".join(ring.encode(poly, p) for poly in public))
+def address_of(
+    public: tuple, p: SmileParameters = SMILE, *, network: str = A.DEFAULT_NETWORK
+) -> str:
+    """The versioned, checksummed address for a public key (C-9).
+
+    Delegates to `address.address_of`: network prefix, version byte, canonical base64url
+    payload and a 72-bit checksum. `network` names the network to encode for; it defaults
+    to this testnet.
+    """
+    try:
+        return A.address_of(public, p, network=network)
+    except A.AddressError as error:
+        raise WalletError(str(error)) from None
 
 
-def parse_address(address: str, p: SmileParameters = SMILE) -> tuple:
-    if not address.startswith(ADDRESS_PREFIX + "1"):
-        raise WalletError("not a testnet address")
-    blob = _decode_body(address[len(ADDRESS_PREFIX) + 1 :])
-    poly_bytes = p.ring_degree * 4
-    if len(blob) != p.matrix_rows * poly_bytes:
-        raise WalletError("an address must hold k polynomials")
-    return tuple(
-        ring.decode(blob[index * poly_bytes : (index + 1) * poly_bytes], p)
-        for index in range(p.matrix_rows)
-    )
+def parse_address(
+    address: str, p: SmileParameters = SMILE, *, network: str = A.DEFAULT_NETWORK
+) -> tuple:
+    """Validate an address and return its public key, or raise `WalletError`.
+
+    Delegates to `address.parse_address`, which refuses an unknown network prefix, a
+    *known* prefix from another network (naming both networks), any length other than
+    the one the format defines, an unsupported version byte, and any address whose
+    checksum does not match -- so a single mistyped character is caught here instead of
+    decoding to a different key.
+    """
+    try:
+        return A.parse_address(address, p, network=network)
+    except A.AddressError as error:
+        raise WalletError(str(error)) from None
 
 
 def tag_of(secret: tuple, parameters: RS.Parameters, p: SmileParameters | None = None) -> bytes:
