@@ -515,6 +515,8 @@ class Node:
             "blocks": len(self.chain.blocks),
             "mempool": len(self.chain.mempool),
             "outputs": len(self.chain.outputs),
+            # P0-7: exact ledger accounting, and whether it balances.
+            "supply": self.chain.total_supply(),
             "pool": len(self.chain.pool),
             "wallet": {
                 "fingerprint": self.faucet.fingerprint,

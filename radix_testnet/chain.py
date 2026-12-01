@@ -344,6 +344,21 @@ class Chain:
         return DECOYS
 
     minted: int = 0
+    #: Sum of `input_values` over every accepted spend. The chain cannot tell WHICH note was
+    #: spent -- that is what the ring hides -- so spent notes are never removed from `outputs`
+    #: and conservation has to be stated over notes ever created minus the declared inputs.
+    spent_atoms: int = 0
+    #: Value placed into outputs, ever. A COUNTER, not a sum over `outputs`, because two outputs
+    #: with the same key and value share an `output_id` and the later one overwrites the earlier.
+    #: That collision is a real defect in note identity (recorded in PLAN.md under W-2), but it
+    #: must not make the conservation accounting lie, so the accounting counts what was created
+    #: rather than what survived in a dictionary.
+    created_atoms: int = 0
+    #: Fees that were destroyed rather than paid. A block with transactions but no coinbase
+    #: recipient -- which `mine` produces when no miner key is set -- collects fees and has
+    #: nowhere to put them, so they are burned. Recorded rather than ignored: without it the
+    #: conservation identity is off by exactly the fees of every such block.
+    burned_atoms: int = 0
 
     def genesis(self, allocations: list[tuple[tuple[Poly, ...], int]]) -> None:
         """The first block: no transactions, one block hash to anchor against.
@@ -388,6 +403,7 @@ class Chain:
         )
         self.blocks.append(block)
         self.allocations[block.block_hash()] = sum(value for _key, value in allocations)
+        self.created_atoms += sum(value for _key, value in allocations)
         self.genesis_allocations = list(allocations)
 
     # ---------------------------------------------------------------- queries
@@ -524,6 +540,9 @@ class Chain:
         saved_immature = dict(self.immature)
         saved_treasury = dict(self.treasury)
         saved_minted = self.minted
+        saved_spent = self.spent_atoms
+        saved_created = self.created_atoms
+        saved_burned = self.burned_atoms
         saved_blocks = len(self.blocks)
         try:
             self._apply(block, verify_transactions=False)
@@ -536,6 +555,9 @@ class Chain:
             self.immature = saved_immature
             self.treasury = saved_treasury
             self.minted = saved_minted
+            self.spent_atoms = saved_spent
+            self.created_atoms = saved_created
+            self.burned_atoms = saved_burned
         return Block(
             height=block.height,
             previous=block.previous,
@@ -607,6 +629,54 @@ class Chain:
         self.mempool.clear()
         return block
 
+    def total_supply(self) -> dict:
+        """Exact ledger accounting, for the RPC and the conservation invariant.
+
+        `notes_ever` is every note the chain has created; notes are never deleted because the
+        chain cannot identify which one a ring signature spent. `spent_atoms` is the sum of the
+        inputs those spends *declared*. Conservation therefore reads:
+
+            notes_ever + treasury - spent_atoms == genesis + minted
+
+        which is an identity of the accounting, not of the value: a spend that lies about its
+        input value keeps the identity true, because it moves the same lie on both sides. That
+        is the P0-1 gap, and `test_testnet_conservation.py` says so.
+        """
+        notes_ever = self.created_atoms
+        treasury = sum(self.treasury.values())
+        genesis = sum(value for _key, value in self.getattr_genesis_allocations())
+        return {
+            "notes_ever": notes_ever,
+            "treasury": treasury,
+            "spent": self.spent_atoms,
+            "burned": self.burned_atoms,
+            "minted": self.minted,
+            "genesis": genesis,
+            "circulating": notes_ever + treasury - self.spent_atoms,
+            "consistent": (
+                notes_ever + treasury + self.burned_atoms - self.spent_atoms
+                == genesis + self.minted
+            ),
+        }
+
+    def getattr_genesis_allocations(self):
+        return self.genesis_allocations
+
+    def assert_conservation(self) -> None:
+        """Raise if the ledger's accounting does not balance.
+
+        Called per block. This catches minting bugs, a reward that is created twice, and the
+        spent-note leak -- but NOT a spend that fabricates its input value, because such a spend
+        is internally balanced. See `total_supply`.
+        """
+        report = self.total_supply()
+        if not report["consistent"]:
+            raise ChainError(
+                "conservation violated: notes_ever "
+                f"{report['notes_ever']} + treasury {report['treasury']} - spent "
+                f"{report['spent']} != genesis {report['genesis']} + minted {report['minted']}"
+            )
+
     def state_root(self) -> bytes:
         """A Merkle root over the unspent notes and the spent tags.
 
@@ -675,6 +745,9 @@ class Chain:
         saved_immature = dict(self.immature)
         saved_treasury = dict(self.treasury)
         saved_minted = self.minted
+        saved_spent = self.spent_atoms
+        saved_created = self.created_atoms
+        saved_burned = self.burned_atoms
         saved_blocks = len(self.blocks)
         try:
             self._apply(block, verify_transactions=verify_transactions)
@@ -691,6 +764,9 @@ class Chain:
             self.immature = saved_immature
             self.treasury = saved_treasury
             self.minted = saved_minted
+            self.spent_atoms = saved_spent
+            self.created_atoms = saved_created
+            self.burned_atoms = saved_burned
             raise
 
     def allocations_wire(self) -> list:
@@ -778,11 +854,17 @@ class Chain:
                     raise ChainError("double spend: this tag has already been used")
             for note in spend.outputs:
                 self.outputs[output_id(note)] = note
+                self.created_atoms += note.value
                 self.pool = [*self.pool, note.key]
             for tag in spend.tag_bytes():
                 self.spent_tags.add(tag)
                 self.pending_tags.discard(tag)
             total_fees += int(getattr(spend, "fee", 0))
+            self.spent_atoms += sum(int(value) for value in spend.input_values)
+
+        # Genesis carries no recipient and mints nothing, so it cannot burn anything.
+        if block.height > 0 and not block.coinbase and total_fees:
+            self.burned_atoms += total_fees
 
         # Coinbase last, now that the fees are summed. Genesis carries no recipient, so
         # it pays nobody.
@@ -799,12 +881,15 @@ class Chain:
                 note = Output(key=self._decode_key(block.coinbase), value=miner_atoms)
                 identifier = output_id(note)
                 self.outputs[identifier] = note
+                self.created_atoms += note.value
                 # A reward is not spendable until COINBASE_MATURITY blocks later, so a
                 # chain that reorgs the block out cannot be spent into the new chain.
                 self.immature[identifier] = block.height
 
         self.blocks.append(block)
         self._mature_coinbase()
+        # The ledger must balance after every block. Cheap at this scale; S-1 makes it O(1).
+        self.assert_conservation()
 
     def _decode_key(self, blob: bytes) -> tuple:
         chunk = SMILE.ring_degree * 4

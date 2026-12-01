@@ -120,6 +120,12 @@ def chain_to_dict(chain: Chain) -> dict:
         # every restart, which is the same as not having one. Immature and treasury are
         # balance-relevant state and were dropped for the same reason.
         "minted": chain.minted,
+        "spent_atoms": chain.spent_atoms,
+        "created_atoms": chain.created_atoms,
+        "burned_atoms": chain.burned_atoms,
+        # The genesis allocation is consensus state, not a convenience: without it a reloaded
+        # node cannot compute its supply, and `total_supply` reports a genesis of zero.
+        "genesis_allocations": chain.allocations_wire(),
         "immature": {
             (key.hex() if isinstance(key, bytes) else str(key)): int(value)
             for key, value in chain.immature.items()
@@ -162,6 +168,11 @@ def chain_from_dict(payload: dict, parameters, verify) -> Chain:
         if key not in chain.pool:
             chain.pool.append(key)
     chain.minted = int(payload.get("minted", 0))
+    chain.spent_atoms = int(payload.get("spent_atoms", 0))
+    chain.created_atoms = int(payload.get("created_atoms", 0))
+    chain.burned_atoms = int(payload.get("burned_atoms", 0))
+    if payload.get("genesis_allocations"):
+        chain.genesis_allocations = Chain.allocations_from_wire(payload["genesis_allocations"])
     chain.immature = {
         (bytes.fromhex(key) if len(key) % 2 == 0 else key): int(value)
         for key, value in payload.get("immature", {}).items()
