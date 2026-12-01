@@ -44,6 +44,10 @@ def _mine_empty(node, timestamp=None):
         nonce=0,
         timestamp=when,
         target=chain.next_target(),
+        # A block with no transactions and no coinbase recipient leaves the ledger unchanged, so
+        # the state root it must declare is the current one. An empty root is refused (defect H):
+        # it used to skip the commitment check entirely.
+        state_root=chain.state_root(),
     )
     while not block.meets_power():
         block = dataclasses.replace(block, nonce=block.nonce + 1)

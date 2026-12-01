@@ -15,6 +15,7 @@ import dataclasses
 import pytest
 
 from radix_testnet import params as P
+from radix_testnet import chain as C
 from radix_testnet.chain import (
     BOOTSTRAP_BLOCKS,
     BOOTSTRAP_STEP,
@@ -80,7 +81,10 @@ def mined_block(chain, timestamp, target=None):
 def test_the_genesis_target_is_the_published_constant():
     chain = chain_with_genesis()
     assert chain.tip.target == GENESIS_TARGET
-    assert chain.tip.work() == (1 << 64) // GENESIS_TARGET
+    # `Block.work()` delegates to `block_work`, which is on the 2**256 scale fork choice sums.
+    # It used to compute ceil(2**64 / target) -- a different scale, so an implementation using
+    # it and one using cumulative_work() disagreed about which chain was heavier.
+    assert chain.tip.work() == C.block_work(GENESIS_TARGET)
 
 
 def test_the_first_adjustment_measures_a_positive_interval():

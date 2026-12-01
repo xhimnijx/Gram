@@ -45,7 +45,9 @@ def next_block(chain, timestamp):
         timestamp=timestamp,
         target=chain.next_target(),
         coinbase=tip.coinbase,
-        state_root=b"",
+        # The block carries no transactions, so the ledger is unchanged and the root is the
+        # current one. Empty is refused now (defect H).
+        state_root=chain.state_root(),
     )
 
 

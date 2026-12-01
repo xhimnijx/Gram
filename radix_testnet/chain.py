@@ -23,6 +23,7 @@ from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
 from radix_core.candidate_b.lattice.spend import Output
 
 from . import merkle
+from . import units as U
 from . import tagged as T
 
 GENESIS_PREVIOUS = b"\x00" * 32
@@ -174,8 +175,14 @@ class Block:
             raise ChainError(f"malformed block: {error}") from None
 
     def work(self) -> int:
-        """Expected number of hashes this block is worth. Difficulty, in one number."""
-        return ((1 << 64) + self.target - 1) // self.target if self.target else 0
+        """Expected number of hashes this block is worth. Difficulty, in one number.
+
+        Delegates to `block_work`, which is what fork choice actually sums. This method used to
+        compute `ceil(2**64 / target)` -- a different scale entirely -- so an implementation that
+        took difficulty from `Block.work()` and one that used `cumulative_work()` disagreed about
+        which chain was heavier.
+        """
+        return block_work(self.target)
 
     def meets_power(self) -> bool:
         """The first 8 bytes of the hash must be below the target.
@@ -196,7 +203,9 @@ class Block:
 #: a factor of 7.5 below `q/2`, so the argument is comfortable rather than marginal. A documented
 #: cap that the chain does not enforce is not a proof, which is why `check_supply` exists and is
 #: called on every block.
-SUPPLY_CAP_ATOMS = 570_100_000        # the schedule total, rounded up to a round number
+#: Re-exported from `units`, which is the one place supply arithmetic lives. A second copy is
+#: a second thing to forget to change.
+SUPPLY_CAP_ATOMS = U.SUPPLY_CAP_ATOMS
 
 def check_supply(minted_atoms: int) -> None:
     """Refuse a chain whose cumulative emission has passed the cap.
@@ -242,6 +251,15 @@ def block_work(target: int) -> int:
 #: chain immortal. After this height, block rewards are fees only.
 TAIL_END_BLOCKS = 1_000_104
 
+
+#: How deep a block must be buried before this node treats it as final.
+#:
+#: Weak subjectivity, not absolute finality: most-work fork choice has no finality of its own, so a
+#: sufficiently long competing branch always wins. This is a *policy* -- a node refuses a chain that
+#: disagrees with its own history below this depth, and the operator is expected to have obtained
+#: its chain from somewhere trustworthy within the window. It is the weakest useful form of finality
+#: and the plan asks for exactly that (L-7).
+FINALITY_DEPTH = 100
 
 #: Consensus limits. These are refusal thresholds, not tuning knobs: a block that breaks one is
 #: invalid, and the error says which one. `MAX_PROOF_BYTES` is set above the measured proof sizes
@@ -769,6 +787,14 @@ class Chain:
                 f"{report['spent']} != genesis {report['genesis']} + minted {report['minted']}"
             )
 
+    def finalized_height(self) -> int:
+        """The highest block this node treats as final: `height - FINALITY_DEPTH`, floored.
+
+        Genesis is always final. `sync_from` refuses a chain that conflicts at or below this, which
+        is what makes a deep reorg an explicit refusal rather than a silent rewrite of history.
+        """
+        return max(0, self.height - FINALITY_DEPTH)
+
     def state_root(self) -> bytes:
         """A Merkle root over the unspent notes and the spent tags.
 
@@ -845,7 +871,12 @@ class Chain:
         try:
             self._apply(block, verify_transactions=verify_transactions)
             computed = self.state_root()
-            if block.state_root and block.state_root != computed:
+            # An empty root MUST NOT bypass the commitment. It used to: `if block.state_root
+            # and ...` skipped the check whenever the root was empty, so a peer could omit the
+            # commitment entirely and still have the block accepted.
+            if block.height > 0 and not block.state_root:
+                raise ChainError("the block carries no state root")
+            if block.state_root != computed:
                 raise ChainError(
                     "the block's state root does not match the ledger it produces"
                 )

@@ -295,6 +295,26 @@ class Node:
                 break
         return added
 
+    def check_finality(self, blocks, p2p_module=None) -> None:
+        """Refuse a chain that disagrees with our own history below the finality depth (L-7).
+
+        Most-work fork choice has no finality of its own, so without this a sufficiently long
+        branch always wins -- including one that rewrites history this node already treated as
+        settled. Extracted from `sync_from` so it can be tested without valid proof of work:
+        fabricating a hundred valid blocks costs minutes, and this rule is about height.
+        """
+        from . import p2p as p2p_module_default
+
+        p2p = p2p_module or p2p_module_default
+        settled = self.chain.finalized_height()
+        if not settled or len(blocks) <= settled:
+            return
+        if blocks[settled].block_hash() != self.chain.blocks[settled].block_hash():
+            raise p2p.PeerError(
+                f"that chain conflicts with ours at height {settled}, which is below the "
+                f"finality depth of {C.FINALITY_DEPTH} blocks; refusing to reorg past it"
+            )
+
     def sync_from(self, peer_text: str) -> dict:
         """Adopt a peer's chain if it has strictly more work than ours."""
         from . import chain as C
@@ -345,6 +365,8 @@ class Node:
                            from_checkpoint=True)
             return {"adopted": True, "height": self.chain.height,
                     "remote_work": remote_work, "from_checkpoint": True}
+        self.check_finality(blocks, p2p)
+
         try:
             # verify_transactions=True: this chain came from a stranger, so every
             # proof in it is checked rather than trusted.
@@ -517,6 +539,18 @@ class Node:
             "outputs": len(self.chain.outputs),
             # P0-7: exact ledger accounting, and whether it balances.
             "supply": self.chain.total_supply(),
+            # L-7: weak subjectivity, stated as a policy rather than implied.
+            "finality": {
+                "depth": C.FINALITY_DEPTH,
+                "finalized_height": self.chain.finalized_height(),
+                "finalized_hash": self.chain.blocks[
+                    self.chain.finalized_height()
+                ].block_hash().hex(),
+                "policy": (
+                    "weak subjectivity: a chain conflicting at or below the finalized height is "
+                    "refused. There is no proof-of-work finality; this is a node policy"
+                ),
+            },
             "pool": len(self.chain.pool),
             "wallet": {
                 "fingerprint": self.faucet.fingerprint,
