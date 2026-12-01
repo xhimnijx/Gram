@@ -371,10 +371,15 @@ class Node:
         # hand us a chain whose block zero pays a different set of keys.
         allocations = P.genesis_allocations(self.parameters)
 
-        # If we have a checkpoint and the peer's chain agrees with it at that height,
-        # replay only the blocks after it. The agreement check is what makes this safe:
-        # a snapshot is a statement about a particular chain, and applying it to a
-        # different one would adopt a state that never existed.
+        # Finality is about OUR history, so it must be decided before ANY adoption path. It used
+        # to run only after the checkpoint path, so a checkpoint-holding node skipped it entirely
+        # (AUDIT-2 H-2; the same ordering weakness as M-1).
+        self.check_finality(blocks, p2p)
+
+        # If we have a checkpoint and the peer's chain agrees with it at that height, replay only
+        # the blocks after it -- validated, and on top of our own history. The agreement check is
+        # what makes this safe: a snapshot is a statement about a particular chain, and applying it
+        # to a different one would adopt a state that never existed.
         rebuilt = self._replay_from_checkpoint(blocks)
         if rebuilt is not None:
             self.chain = rebuilt
@@ -383,7 +388,6 @@ class Node:
                            from_checkpoint=True)
             return {"adopted": True, "height": self.chain.height,
                     "remote_work": remote_work, "from_checkpoint": True}
-        self.check_finality(blocks, p2p)
 
         try:
             # verify_transactions=True: this chain came from a stranger, so every
@@ -401,7 +405,17 @@ class Node:
         return {"adopted": True, "height": self.chain.height, "remote_work": remote_work}
 
     def _replay_from_checkpoint(self, blocks: list):
-        """Replay from a checkpoint when the peer's chain agrees with it, else None."""
+        """Replay from a checkpoint when the peer's chain agrees with it, else None.
+
+        The checkpoint is this node's own snapshot, so it must agree with this node's own history
+        at that height as well as with the peer's chain: a snapshot from another chain (or an
+        edited one) must never be applied to this one.
+
+        The suffix is validated block by block through `Chain.append` inside `replay_from`, with
+        this node's blocks supplied as the history its difficulty and timestamp rules need. A
+        fabricated suffix -- or a chain this node cannot validate -- returns None, and the caller
+        falls back to a full replay from genesis, which validates everything.
+        """
         state = self._checkpoint
         if not state:
             return None
@@ -410,12 +424,21 @@ class Node:
         height = int(state["height"])
         if height >= len(blocks):
             return None
+        if height > self.chain.height:
+            return None
+        ours = self.chain.blocks[height]
+        if ours is None or ours.block_hash().hex() != state["block_hash"]:
+            return None
         if blocks[height].block_hash().hex() != state["block_hash"]:
             return None
         try:
             return CP.replay_from(
-                state, blocks[height + 1 :], parameters=self.parameters,
-                depth=self.chain.depth, verify=self.chain.verify,
+                state,
+                blocks[height + 1 :],
+                history=list(self.chain.blocks[: height + 1]),
+                parameters=self.parameters,
+                depth=self.chain.depth,
+                verify=self.chain.verify,
                 verify_transactions=True,
             )
         except Exception as error:  # noqa: BLE001 - fall back to a full replay

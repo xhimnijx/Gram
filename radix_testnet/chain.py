@@ -604,21 +604,46 @@ class Chain:
 
     # ---------------------------------------------------------------- mempool
     def submit(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> bytes:
-        """Validate and admit a transaction. Returns its id."""
-        self._check_spend(spend, indices)
+        """Validate and admit a transaction. Returns its id.
+
+        This is the only place where this node's own queue is consensus-relevant: holding a
+        pending tag means a second spend of the same note is refused *here*. A block is a
+        different question, and `_check_spend` answers it against the ledger alone -- conflating
+        the two made a node refuse the peer block that confirmed its own relayed transaction
+        (AUDIT-2 C-1).
+        """
+        self._check_admission(spend, indices)
         payload = spend_to_wire(spend, indices)
         identifier = transaction_id(payload)
         payload = dict(payload, fee=int(getattr(spend, "fee", 0)))
         admit(self.mempool, identifier, payload, int(getattr(spend, "fee", 0)),
               len(canonical_payload(payload)))
-        self.pending_tags.update(spend.tag_bytes())
+        # `pending_tags` is derived from the mempool, never appended to as a second bookkeeping
+        # structure: an evicted transaction used to leave its tag behind, and that single leaked
+        # tag refused every later block carrying the transaction and blocked re-admission for the
+        # life of the process (AUDIT-2 C-1).
+        self._sync_pending_tags()
         return identifier
 
+    def _check_admission(self, spend: T.TaggedSpend,
+                         indices: tuple[tuple[int, ...], ...]) -> None:
+        """Mempool admission: the ledger rules, plus no conflict with what is already pending."""
+        for tag in spend.tag_bytes():
+            if tag in self.pending_tags:
+                raise ChainError("double spend: this tag is already pending in the mempool")
+        self._check_spend(spend, indices)
+
     def _check_spend(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> None:
+        """The ledger's rules for one spend, independent of this node's mempool.
+
+        Used by admission (through `_check_admission`) and by block validation (`_apply`). Block
+        validation must not consult `pending_tags`: a block from a peer is judged against
+        `spent_tags` and its parent, never against our local queue (AUDIT-2 C-1).
+        """
         # Tags first: a double spend is the more specific complaint, and a stale
         # anchor would otherwise mask it on a spend that was already mined.
         for tag in spend.tag_bytes():
-            if tag in self.spent_tags or tag in self.pending_tags:
+            if tag in self.spent_tags:
                 raise ChainError("double spend: this tag has already been used")
         if spend.anchor != self.anchor:
             raise ChainError("the spend is anchored to a different block")
@@ -630,10 +655,81 @@ class Chain:
         if not bool(self.verify(self.parameters, spend)):
             raise ChainError("the ring signature does not verify")
 
+    @staticmethod
+    def _tag_bytes(tag) -> bytes:
+        """A wire tag (a list of polynomials) as the bytes used in the tag sets."""
+        return b"".join(ring.encode(tuple(poly), SMILE) for poly in tag)
+
+    def _sync_pending_tags(self) -> None:
+        """Rebuild `pending_tags` as the union of the mempool transactions' tags.
+
+        The set is *derived* state: every pending transaction contributes its tags and nothing
+        else does. Maintaining it by hand alongside the mempool is what let an eviction leak a
+        tag forever (AUDIT-2 C-1); recomputing it is O(MEMPOOL_MAX).
+        """
+        pending: set[bytes] = set()
+        for payload in self.mempool.values():
+            for tag in payload.get("tags", ()) or ():
+                pending.add(self._tag_bytes(tag))
+        self.pending_tags = pending
+
+    def _mempool_entry_is_mineable(self, payload: dict) -> bool:
+        """Whether a queued payload may still go into the next block.
+
+        Two things can invalidate a queued transaction: the tip moves, which makes its signed
+        anchor stale and the block it would produce unacceptable to every peer (AUDIT-2 C-2), or
+        the ledger gains one of its tags, which makes it a double spend. A payload this node
+        cannot read is also not mineable.
+        """
+        try:
+            if bytes.fromhex(payload["anchor"]) != self.anchor:
+                return False
+            tags = payload.get("tags", ()) or ()
+            return not any(self._tag_bytes(tag) in self.spent_tags for tag in tags)
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def _reconcile_mempool(self) -> list[bytes]:
+        """Drop mempool entries the current ledger invalidates; return their ids.
+
+        Called whenever the tip advances or this node builds a block. An entry is dropped when
+        the ledger has spent one of its tags (a block confirmed it, or a conflicting spend won) or
+        when its anchor is no longer the tip.
+
+        A stale entry cannot be repaired here: the anchor is inside the signed message, so
+        re-anchoring means re-signing, which only the wallet can do. Dropping it is the honest
+        choice -- keeping it is what made this node mine a block every peer refuses (AUDIT-2 C-2).
+        The wallet must re-create the transaction against the current tip.
+        """
+        dropped = []
+        for identifier, payload in list(self.mempool.items()):
+            if not self._mempool_entry_is_mineable(payload):
+                del self.mempool[identifier]
+                dropped.append(identifier)
+        self._sync_pending_tags()
+        return dropped
+
     # ---------------------------------------------------------------- mining
+    def _recent_blocks(self, count: int) -> list[Block]:
+        """The last `count` blocks, or a refusal if this chain has no history there.
+
+        A chain restored from a state-only checkpoint has `None` in place of the blocks below its
+        tip. Every rule that needs history (difficulty, median timestamp, cumulative work) must
+        refuse explicitly rather than fail with an `AttributeError` on `None`, and no caller should
+        be able to mistake such a chain for one that can validate a successor (AUDIT-2 H-2).
+        """
+        window = self.blocks[-count:]
+        if any(block is None for block in window):
+            raise ChainError(
+                "this chain has no block history below its tip (it was restored from a state-only "
+                "checkpoint), so it cannot compute a difficulty target, a median timestamp or its "
+                "cumulative work; replay the chain from genesis instead"
+            )
+        return window
+
     def median_time_past(self) -> int:
         """Median of the last 11 timestamps; the floor for a new block's time."""
-        recent = [block.timestamp for block in self.blocks[-MEDIAN_WINDOW:]]
+        recent = [block.timestamp for block in self._recent_blocks(MEDIAN_WINDOW)]
         ordered = sorted(recent)
         return ordered[len(ordered) // 2]
 
@@ -661,6 +757,7 @@ class Chain:
             return GENESIS_TARGET
 
         window = min(LWMA_WINDOW, len(self.blocks) - 1)
+        history = self._recent_blocks(window + 1)
         weighted = 0
         weights = 0
         for position in range(1, window + 1):
@@ -668,8 +765,8 @@ class Chain:
             # `position - 1`. Getting this off by one reverses every interval, which
             # clamps them all to 1 second and tightens the target by the maximum factor
             # on every block -- the chain becomes unmineable within about twenty.
-            previous = self.blocks[-(window + 1) + position - 1]
-            current = self.blocks[-(window + 1) + position]
+            previous = history[position - 1]
+            current = history[position]
             # A zero or negative solve time is a timestamp lie, not a fast block.
             solve = max(1, current.timestamp - previous.timestamp)
             weighted += position * solve
@@ -701,6 +798,10 @@ class Chain:
         The cost is one extra apply per mined block, which at testnet scale is the price of
         committing the header to the ledger. A real implementation would maintain the root
         incrementally (S-1) and this would be free.
+
+        The snapshot does not include `pending_tags` because `_apply` no longer touches them: it
+        reports which tags the *ledger* has spent, and the mempool is reconciled by the caller
+        that owns the transition. (A rollback that silently forgot them was AUDIT-2 L-3.)
         """
         saved_outputs = dict(self.outputs)
         saved_pool = list(self.pool)
@@ -758,8 +859,21 @@ class Chain:
         not manufacture them, but a real chain must permit them -- a miner with
         nothing to include still has to produce a block, or the chain stalls.
         `allow_empty` is that path, used by the consensus tests.
+
+        The queue is revalidated against the current tip before a block is built. A transaction was
+        anchor-checked when it was submitted; if the tip has moved since (a peer block landed), the
+        block it produces is refused by `Chain.rebuild` and by every peer -- a permanent split out
+        of a stale queue entry (AUDIT-2 C-2). Stale entries are dropped and reported by refusing to
+        mine an empty block: the anchor is signed, so only the wallet can re-create the spend.
         """
+        dropped = self._reconcile_mempool()
         if not self.mempool and not allow_empty:
+            if dropped:
+                raise ChainError(
+                    "nothing to mine: every pending transaction was dropped as stale -- anchored "
+                    "to a block that is no longer our tip, or already spent by the ledger; the "
+                    "wallet must re-create the transaction against the current tip"
+                )
             raise ChainError("nothing to mine")
         target = self.next_target()
         when = int(time.time()) if timestamp is None else timestamp
@@ -805,9 +919,13 @@ class Chain:
             )
             if block.nonce > 1 << 32:
                 raise ChainError("no nonce found")
-        # Mining: the transactions were verified at submission, so this is not a trust boundary.
+        # Mining: the transactions were verified at submission and revalidated against the current
+        # tip just above, so this is not a trust boundary.
         self._apply(block, verify_transactions=False)
-        self.mempool.clear()
+        # Reconcile rather than blindly clear: the same bookkeeping path drops the entries the
+        # block confirmed (their tags are now in `spent_tags`) and releases their pending tags
+        # (AUDIT-2 C-1).
+        self._reconcile_mempool()
         return block
 
     def total_supply(self) -> dict:
@@ -964,6 +1082,10 @@ class Chain:
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
             raise
+        # The block is part of our chain now, so the queue must be re-checked against the ledger it
+        # produced: entries it confirmed are spent (their tags are on-chain) and entries anchored
+        # to the old tip can never be mined into a valid successor (AUDIT-2 C-1, C-2).
+        self._reconcile_mempool()
 
     def allocations_wire(self) -> list:
         """The genesis allocation, as hex, so a replica can rebuild from it."""
@@ -1001,7 +1123,7 @@ class Chain:
         "most cumulative work" rule compares, and it makes a chain of hard blocks beat a
         longer chain of easy ones.
         """
-        return sum(block_work(block.target) for block in self.blocks)
+        return sum(block_work(block.target) for block in self._recent_blocks(len(self.blocks)))
 
     @classmethod
     def rebuild(
@@ -1054,7 +1176,12 @@ class Chain:
                 self.pool = [*self.pool, note.key]
             for tag in spend.tag_bytes():
                 self.spent_tags.add(tag)
-                self.pending_tags.discard(tag)
+            # `pending_tags` is deliberately NOT touched here. Applying a block answers a question
+            # about the ledger; whether the transaction was in *our* queue is a separate question,
+            # and the caller that owns the transition reconciles the queue once (`_reconcile_mempool`
+            # in `append`/`mine`). Mutating it here is what both made block validation depend on this
+            # node's mempool (AUDIT-2 C-1) and leaked the tag when a speculative apply was rolled
+            # back (AUDIT-2 L-3).
             total_fees += int(getattr(spend, "fee", 0))
             self.spent_atoms += sum(int(value) for value in spend.input_values)
 
