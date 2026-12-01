@@ -329,7 +329,12 @@ class Node:
             raise p2p.PeerError(
                 "that peer is on a different chain: its genesis does not match ours"
             )
-        remote_work = int(hello.get("work", 0))
+        # The peer's ADVERTISED work is only a hint used to skip an obviously short chain. The
+        # decision below uses the work of the chain it actually delivers -- this value used to BE
+        # the decision, so a peer that claimed 10^100 work made a 120-block node adopt a 2-block
+        # fork and rewrite history the node had already treated as settled.
+        advertised_work = int(hello.get("work", 0))
+        remote_work = advertised_work
         local_work = self.chain.cumulative_work()
         if remote_work < local_work:
             return {"adopted": False, "local_work": local_work, "remote_work": remote_work}
@@ -349,6 +354,19 @@ class Node:
 
         payload = peer.call({"type": "getchain"})
         blocks = [C.Block.from_wire(item) for item in payload["blocks"]]
+
+        # Recompute the work from the DELIVERED blocks. A peer's advertised figure is a claim; this
+        # is the measurement, and only this may decide an adoption.
+        delivered_work = sum(C.block_work(block.target) for block in blocks)
+        if delivered_work < local_work:
+            return {
+                "adopted": False,
+                "local_work": local_work,
+                "remote_work": delivered_work,
+                "advertised_work": advertised_work,
+                "reason": "the delivered chain does not carry more work than ours",
+            }
+
         # Derived, not received. A peer no longer supplies the allocation, so it cannot
         # hand us a chain whose block zero pays a different set of keys.
         allocations = P.genesis_allocations(self.parameters)
