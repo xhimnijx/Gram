@@ -90,6 +90,22 @@ class CipherRng:
         """A float in [0, 1), with 53 bits of precision as `random.Random.random` has."""
         return self.getrandbits(53) / float(1 << 53)
 
+    def shuffle(self, items):
+        """Fisher-Yates, in place, using this stream.
+
+        Present because `Chain.ring_for` shuffles the decoy list, and it was calling
+        `random.Random.shuffle` on a `CipherRng` -- which does not have one, so building a spend
+        raised AttributeError and the wallet could not spend at all. The auditor found it by trying
+        to move funds; the suite did not, because no fast test built a ring from the node's own RNG.
+
+        A crypto stream that is used to randomise ring positions must provide this rather than have
+        callers reach for `random`.
+        """
+        for index in range(len(items) - 1, 0, -1):
+            swap = self.randrange(index + 1)
+            items[index], items[swap] = items[swap], items[index]
+        return items
+
     def sample_bytes(self, count: int) -> bytes:
         return self._bytes(count)
 

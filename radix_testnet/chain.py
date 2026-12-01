@@ -595,7 +595,12 @@ class Chain:
             raise ChainError("the key is not in the ring pool") from None
         others = [index for index in range(len(self.pool)) if index != mine]
         rng.shuffle(others)
-        return tuple([mine, *others[: DECOYS - 1]])
+        # Shuffle the SPENDER in too. The first version returned `[mine, *decoys]`, so the real key
+        # sat at position 0 of every ring ever built -- which defeats the point of having decoys,
+        # whatever the proof itself hides. Found by asserting the property rather than assuming it.
+        ring = [mine, *others[: DECOYS - 1]]
+        rng.shuffle(ring)
+        return tuple(ring)
 
     # ---------------------------------------------------------------- mempool
     def submit(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> bytes:
