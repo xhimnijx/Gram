@@ -1,0 +1,417 @@
+"""Generate the executable consensus vectors in `docs/vectors/consensus-v1.json`.
+
+Every value here is produced by the **current implementation**, not typed in by hand. The test in
+`tests/test_consensus_vectors.py` re-derives each one from the inputs stored beside it, so a change
+to the code that changes consensus behaviour fails the test rather than silently invalidating the
+specification.
+
+The vectors are deliberately *self-describing*: each carries the inputs needed to recompute its
+output, so a second implementation can be checked against the JSON without reading this file.
+
+    python experiments/consensus_vectors.py            # rewrite the JSON
+    python experiments/consensus_vectors.py --check    # fail if the JSON is stale
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import random
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from radix_core.candidate_b.lattice import spend as SP  # noqa: E402
+from radix_core.candidate_b.lattice.params import SMILE  # noqa: E402
+from radix_core.candidate_b.lattice.spend import Output  # noqa: E402
+from radix_testnet import chain as C  # noqa: E402
+from radix_testnet import merkle  # noqa: E402
+from radix_testnet import params as P  # noqa: E402
+from radix_testnet import units  # noqa: E402
+
+OUTPUT = ROOT / "docs" / "vectors" / "consensus-v1.json"
+VERSION = 1
+
+
+# --------------------------------------------------------------------- helpers
+
+
+def hexed(value: bytes) -> str:
+    return value.hex()
+
+
+def note_polys(count: int, fill: int) -> list:
+    """A deterministic key: `count` polynomials of one constant coefficient."""
+    return [[fill] * SMILE.ring_degree for _ in range(count)]
+
+
+def make_note(value: int, fill: int) -> Output:
+    return Output(key=tuple(tuple(poly) for poly in note_polys(SMILE.matrix_rows, fill)), value=value)
+
+
+def refusal(callable_, *args, **kwargs) -> str:
+    """Run something expected to fail and return its message."""
+    try:
+        callable_(*args, **kwargs)
+    except Exception as error:  # noqa: BLE001 - the message is the vector
+        return f"{type(error).__name__}: {error}"
+    return "NO ERROR RAISED"
+
+
+def fresh_chain() -> C.Chain:
+    parameters = P.parameters()
+    chain = C.Chain(parameters=parameters, depth=P.DEPTH, verify=lambda *a, **k: True)
+    chain.genesis(P.genesis_allocations(parameters))
+    return chain
+
+
+# ------------------------------------------------------------------- sections
+
+
+def constants() -> dict:
+    return {
+        "genesis_target": C.GENESIS_TARGET,
+        "min_target": C.MIN_TARGET,
+        "max_target": C.MAX_TARGET,
+        "target_interval": C.TARGET_INTERVAL,
+        "bootstrap_blocks": C.BOOTSTRAP_BLOCKS,
+        "bootstrap_step": C.BOOTSTRAP_STEP,
+        "lwma_window": C.LWMA_WINDOW,
+        "median_window": C.MEDIAN_WINDOW,
+        "future_drift": C.FUTURE_DRIFT,
+        "work_unit": C.WORK_UNIT,
+        "max_block_bytes": C.MAX_BLOCK_BYTES,
+        "max_transactions": C.MAX_TRANSACTIONS,
+        "max_proof_bytes": C.MAX_PROOF_BYTES,
+        "coinbase_maturity": C.COINBASE_MATURITY,
+        "min_fee_atoms": C.MIN_FEE_ATOMS,
+        "mempool_max": C.MEMPOOL_MAX,
+        "decoys": C.DECOYS,
+        "initial_reward_atoms": C.INITIAL_REWARD_ATOMS,
+        "tail_reward_atoms": C.TAIL_REWARD_ATOMS,
+        "decay_blocks": C.DECAY_BLOCKS,
+        "tail_end_blocks": C.TAIL_END_BLOCKS,
+        "treasury_bps": C.TREASURY_BPS,
+        "supply_cap_atoms": C.SUPPLY_CAP_ATOMS,
+        "atoms_per_unit": units.ATOMS_PER_UNIT,
+        "decimals": units.DECIMALS,
+        "genesis_time": C.GENESIS_TIME,
+        "genesis_previous": hexed(C.GENESIS_PREVIOUS),
+        "network_magic": hexed(SP.NETWORK_MAGIC),
+        "spend_tag": hexed(SP.SPEND_TAG),
+        "hash_function": "sha256",
+        "merkle_hash_function": "sha3-256",
+    }
+
+
+def header_vectors() -> list:
+    """Header bytes, block hash, and the proof-of-work comparison."""
+    vectors = []
+    fields = dict(
+        height=1,
+        previous=b"\x11" * 32,
+        anchor=b"\x22" * 32,
+        nonce=7,
+        timestamp=1_700_000_120,
+        target=C.GENESIS_TARGET,
+        coinbase=b"\x33" * (SMILE.ring_degree * 4),
+        state_root=b"\x44" * 32,
+    )
+    payloads = [
+        {"v": 1, "fee": 3, "tag": "alpha"},
+        {"v": 1, "fee": 7, "tag": "beta"},
+    ]
+    for name, transactions in (("empty", ()), ("two", tuple(payloads))):
+        block = C.Block(transactions=transactions, **fields)
+        vectors.append(
+            {
+                "name": name,
+                "fields": {
+                    "height": fields["height"],
+                    "previous": hexed(fields["previous"]),
+                    "anchor": hexed(fields["anchor"]),
+                    "nonce": fields["nonce"],
+                    "timestamp": fields["timestamp"],
+                    "target": fields["target"],
+                    "coinbase": hexed(fields["coinbase"]),
+                    "state_root": hexed(fields["state_root"]),
+                    "transactions": [dict(p) for p in transactions],
+                },
+                "transaction_root": hexed(block.transaction_root()),
+                "header": hexed(block.header()),
+                "block_hash": hexed(block.block_hash()),
+                "pow_first_8_bytes_big_endian": int.from_bytes(block.block_hash()[:8], "big"),
+                "meets_power": block.meets_power(),
+            }
+        )
+    return vectors
+
+
+def transaction_vectors() -> list:
+    vectors = []
+    payloads = [
+        {"v": 1, "anchor": "00" * 32, "input_values": [1000], "fee": 10},
+        {"v": 1, "fee": 10, "input_values": [1000], "anchor": "00" * 32},   # same, different order
+        {"v": 1, "inputs": [], "fee": 0, "tags": [], "outputs": []},
+    ]
+    for payload in payloads:
+        vectors.append(
+            {
+                "payload": payload,
+                "canonical": C.canonical_payload(payload).decode("utf-8"),
+                "id": hexed(C.transaction_id(payload)),
+            }
+        )
+    return vectors
+
+
+def message_vectors() -> list:
+    vectors = []
+    cases = [
+        ("one_input_one_output", b"\x00" * 32, (1000,), (make_note(1000, 1),), 0),
+        ("two_inputs", b"\x01" * 32, (500, 400), (make_note(890, 2),), 10),
+    ]
+    for name, anchor, input_values, outputs, fee in cases:
+        message = SP._message(anchor, input_values, outputs, fee, SMILE)
+        vectors.append(
+            {
+                "name": name,
+                "anchor": hexed(anchor),
+                "input_values": list(input_values),
+                "outputs": [{"key": [list(p) for p in note.key], "value": note.value} for note in outputs],
+                "fee": fee,
+                "message": hexed(message),
+            }
+        )
+    return vectors
+
+
+def emission_vectors() -> list:
+    heights = [0, 1, 2, 10, 1000, C.DECAY_BLOCKS - 1, C.DECAY_BLOCKS, C.DECAY_BLOCKS + 1,
+               C.TAIL_END_BLOCKS - 1, C.TAIL_END_BLOCKS, C.TAIL_END_BLOCKS + 1]
+    return [{"height": h, "atoms": C.emission(h)} for h in heights]
+
+
+def reward_vectors() -> list:
+    out = []
+    for height, fees in ((1, 0), (1, 100), (C.DECAY_BLOCKS, 0), (C.DECAY_BLOCKS, 55),
+                         (C.TAIL_END_BLOCKS, 0), (500_000, 12345)):
+        miner, treasury = C.block_reward(height, fees)
+        out.append({"height": height, "fees": fees, "miner": miner, "treasury": treasury})
+    return out
+
+
+def median_vectors() -> list:
+    out = []
+    for name, timestamps in (
+        ("ascending", list(range(1_700_000_000, 1_700_000_000 + 15 * C.TARGET_INTERVAL,
+                                 C.TARGET_INTERVAL))),
+        ("shuffled", [1_700_000_500, 1_700_000_300, 1_700_000_900, 1_700_000_100,
+                      1_700_000_700, 1_700_000_200, 1_700_000_800, 1_700_000_400,
+                      1_700_000_600, 1_700_000_050, 1_700_000_950]),
+        ("single", [1_700_000_000]),
+    ):
+        chain = fresh_chain()
+        tip = chain.tip
+        chain.blocks = [tip] + [
+            C.Block(
+                height=index + 1,
+                previous=tip.block_hash(),
+                anchor=tip.anchor,
+                transactions=(),
+                nonce=0,
+                timestamp=stamp,
+                target=tip.target,
+            )
+            for index, stamp in enumerate(timestamps)
+        ]
+        out.append({"name": name, "timestamps": timestamps, "median": chain.median_time_past()})
+    return out
+
+
+def difficulty_vectors() -> list:
+    """Three chains, recording the target each block was mined against."""
+    out = []
+    for name, count, spacing in (("steady", 3, C.TARGET_INTERVAL),
+                                 ("fast", 3, C.TARGET_INTERVAL // 4),
+                                 ("slow", 3, C.TARGET_INTERVAL * 4)):
+        chain = fresh_chain()
+        chain.miner_key = tuple(tuple([5] * SMILE.ring_degree) for _ in range(SMILE.matrix_rows))
+        stamp = C.GENESIS_TIME
+        targets = []
+        for _ in range(count):
+            stamp += spacing
+            block = chain.mine(timestamp=stamp, allow_empty=True)
+            targets.append(block.target)
+        out.append(
+            {
+                "name": name,
+                "spacing": spacing,
+                "targets": targets,
+                "next_target": chain.next_target(),
+                "cumulative_work": str(chain.cumulative_work()),
+            }
+        )
+    return out
+
+
+def work_vectors() -> list:
+    targets = [C.GENESIS_TARGET, C.MIN_TARGET, C.MAX_TARGET, C.GENESIS_TARGET // 2,
+               C.GENESIS_TARGET * 2, 1, 0]
+    return [{"target": t, "work": str(C.block_work(t))} for t in targets]
+
+
+def genesis_vectors() -> list:
+    chain = fresh_chain()
+    return {
+        "allocation": [
+            {"key": [list(p) for p in key], "value": value}
+            for key, value in chain.genesis_allocations
+        ],
+        "genesis_anchor": hexed(chain.blocks[0].anchor),
+        "genesis_hash": hexed(chain.blocks[0].block_hash()),
+        "genesis_header": hexed(chain.blocks[0].header()),
+        "genesis_state_root": hexed(chain.state_root()),
+    }
+
+
+def merkle_vectors() -> list:
+    out = []
+    for name, payloads in (
+        ("empty", []),
+        ("one", [b"a"]),
+        ("three", [b"a", b"b", b"c"]),
+        ("three_reordered", [b"c", b"a", b"b"]),
+        ("four", [b"a", b"b", b"c", b"d"]),
+    ):
+        out.append(
+            {
+                "name": name,
+                "payloads": [p.hex() for p in payloads],
+                "root": hexed(merkle.root_of_payloads(payloads)),
+            }
+        )
+    return out
+
+
+def state_root_vectors() -> list:
+    chain = fresh_chain()
+    return [
+        {
+            "name": "genesis",
+            "blocks": 0,
+            "state_root": hexed(chain.state_root()),
+        }
+    ]
+
+
+def refusal_vectors() -> list:
+    """The refusal messages, in the order `append` checks them.
+
+    Which error fires first is observable behaviour, so these pin the order as well as the text.
+    Each entry carries its block in wire form, so a second implementation can reconstruct the
+    exact block and check that it produces the same message.
+    """
+    chain = fresh_chain()
+    tip = chain.tip
+    base = dict(
+        height=1,
+        previous=tip.block_hash(),
+        anchor=chain.anchor,
+        transactions=(),
+        nonce=0,
+        timestamp=tip.timestamp + C.TARGET_INTERVAL,
+        target=C.GENESIS_TARGET,
+        coinbase=tip.coinbase,
+        state_root=b"",
+    )
+    too_many = tuple({"v": 1, "n": index} for index in range(C.MAX_TRANSACTIONS + 1))
+
+    cases = [
+        ("too_many_transactions", {**base, "transactions": too_many}, C.check_limits),
+        ("duplicate_transactions", {**base, "transactions": ({"v": 1}, {"v": 1})}, C.check_limits),
+        ("genesis_with_coinbase", {**base, "height": 0, "coinbase": b"\x00" * 16}, C.check_limits),
+        ("misaligned_coinbase", {**base, "coinbase": b"\x00" * 7}, C.check_limits),
+        ("wrong_height", {**base, "height": 5}, chain.append),
+        ("wrong_previous", {**base, "previous": b"\xff" * 32}, chain.append),
+        ("wrong_target", {**base, "target": C.GENESIS_TARGET * 2}, chain.append),
+    ]
+
+    out = []
+    for name, fields, checker in cases:
+        block = C.Block(**fields)
+        out.append(
+            {
+                "name": name,
+                "block": block.to_wire(),
+                "message": refusal(checker, block),
+            }
+        )
+    return out
+
+
+def build() -> dict:
+    return {
+        "version": VERSION,
+        "generated_by": "experiments/consensus_vectors.py",
+        "note": (
+            "Executable consensus vectors. Every output is produced by the implementation and "
+            "re-derived by tests/test_consensus_vectors.py from the inputs stored here. Where "
+            "this file and docs/CONSENSUS-SPEC.md disagree, the implementation is correct."
+        ),
+        "constants": constants(),
+        "genesis": genesis_vectors(),
+        "header": header_vectors(),
+        "transactions": transaction_vectors(),
+        "signed_messages": message_vectors(),
+        "merkle": merkle_vectors(),
+        "state_root": state_root_vectors(),
+        "emission": emission_vectors(),
+        "rewards": reward_vectors(),
+        "median": median_vectors(),
+        "difficulty": difficulty_vectors(),
+        "work": work_vectors(),
+        "refusals": refusal_vectors(),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true",
+                        help="exit non-zero if the committed JSON differs from a fresh run")
+    args = parser.parse_args()
+
+    document = build()
+    text = json.dumps(document, indent=2, sort_keys=True) + "\n"
+
+    if args.check:
+        if not OUTPUT.exists():
+            print(f"{OUTPUT} does not exist; run without --check first")
+            return 1
+        existing = OUTPUT.read_text(encoding="utf-8")
+        if existing != text:
+            print(f"STALE: {OUTPUT} does not match the implementation")
+            return 1
+        print(f"OK: {OUTPUT} is current ({count_vectors(document)} vectors)")
+        return 0
+
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT.write_bytes(text.encode("utf-8"))
+    print(f"wrote {OUTPUT} ({count_vectors(document)} vectors)")
+    return 0
+
+
+def count_vectors(document: dict) -> int:
+    total = 0
+    for key, value in document.items():
+        if isinstance(value, list):
+            total += len(value)
+        elif isinstance(value, dict):
+            total += len(value)
+    return total
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

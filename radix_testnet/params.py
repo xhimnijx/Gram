@@ -7,9 +7,12 @@ the same ring parameters every time they start, or nothing is reproducible.
 
 from __future__ import annotations
 
+import hashlib
 import random
 
+from radix_core.candidate_b.lattice import ring
 from radix_core.candidate_b.lattice import ring_signature as RS
+from radix_core.candidate_b.lattice.params import SMILE
 
 PARAMETER_SEED = b"radix-testnet-params-v1"
 FAUCET_SEED = b"radix-testnet-faucet-v1"
@@ -41,29 +44,148 @@ def faucet_seed(seed: bytes = FAUCET_SEED) -> bytes:
     return seed
 
 
-#: The famous BIP-39 test vector, and that is the point: it is unmistakably public.
-#: Anyone reading this file can derive the keys and spend the genesis coins. That is a
-#: faucet, not a launch. A mainnet needs an allocation specified and audited before
-#: genesis; a published phrase is a testnet convenience and must not be carried forward.
-GENESIS_MNEMONIC = (
-    "abandon abandon abandon abandon abandon abandon abandon abandon "
-    "abandon abandon abandon about"
-)
+#: The genesis format version. Part of the committed allocation, so a change to the
+#: allocation, the seed or the derivation cannot be silent -- it changes the commitment and
+#: therefore block zero. A new genesis is a new version, never an edit.
+GENESIS_VERSION = "v1"
+
+#: The seed the genesis allocation is derived from.
+#:
+#: This used to be the BIP-39 test vector ("abandon ... about"). That was a mistake worth
+#: naming: the phrase is in every BIP-39 tutorial, so the genesis key was the single most
+#: guessable key in existence, and anyone who typed it into a wallet derived the funds. A
+#: raw seed is not a mnemonic, so no published phrase derives it -- but see the warning
+#: below, because that is not the same as being unspendable.
+#:
+#: An operator can replace it without touching code by setting `RADIX_GENESIS_SEED` to a
+#: secret they hold. The default exists so that tests and a testnet are reproducible; a
+#: launch must set it, and must not use this constant.
+GENESIS_SEED = b"radix-testnet-genesis-v1"
+
+
+def genesis_seed() -> bytes:
+    """The seed in use: the operator's if they set one, otherwise the default.
+
+    The environment variable is the whole difference between "a testnet anyone can spend"
+    and "a genesis the operator controls", so it is read here rather than at a call site
+    where it could be forgotten.
+    """
+    import os
+
+    override = os.environ.get("RADIX_GENESIS_SEED", "")
+    return override.encode("utf-8") if override else GENESIS_SEED
+
+
+def genesis_phrase() -> str:
+    """The genesis recovery phrase, **derived** rather than published.
+
+    The node stores a phrase beside its chain and refuses to start without one, so the genesis
+    wallet must have a phrase. This derives one from `genesis_seed()` instead of shipping the
+    BIP-39 test vector: the difference is that no published mnemonic opens genesis, and the phrase
+    is not printed in any tutorial anyone can type from memory.
+
+    It is still derivable from this repository, which is the honest limitation recorded in
+    `docs/GENESIS.md`: determinism and unspendability cannot both come from a constant in the tree.
+    """
+    from . import mnemonic as M
+
+    entropy = hashlib.sha3_256(
+        b"radix/genesis/phrase/" + GENESIS_VERSION.encode("ascii") + b"\x00" + genesis_seed()
+    ).digest()[: M.entropy_for_word_count(12)]
+    return M.to_mnemonic(entropy)
 
 
 def genesis_wallet(parameters=None):
-    """The wallet whose first account receives the genesis allocation."""
+    """The wallet whose first account receives the genesis allocation.
+
+    Derived from `genesis_seed()` through a derived phrase, versioned by `GENESIS_VERSION` so a
+    derivation change moves the allocation rather than reusing it. It carries a real phrase
+    because the node persists one and will not start without it.
+    """
     from .wallet import Wallet
 
-    return Wallet.from_mnemonic(GENESIS_MNEMONIC, parameters or globals()["parameters"]())
+    return Wallet.from_mnemonic(
+        genesis_phrase(), parameters or globals()["parameters"](), GENESIS_VERSION
+    )
 
 
 def genesis_allocations(parameters=None):
     """The genesis allocation, derived rather than transmitted.
 
-    Every node computes this identically from the constant seed, so two nodes that have
+    Every node computes this identically from the seed and version, so two nodes that have
     never spoken still agree on block zero. The sync no longer carries an allocation
     list, which was the testnet shortcut recorded in `p2p.py`.
     """
     wallet = genesis_wallet(parameters)
     return [(wallet.accounts[0].public, GENESIS_VALUE * GENESIS_NOTES)]
+
+
+def _canonical_allocation(allocations) -> bytes:
+    """One serialisation of an allocation, so a commitment depends on the set not the order."""
+    from radix_core.candidate_b.lattice import ring
+
+    entries = []
+    for key, value in allocations:
+        encoded = b"".join(ring.encode(poly, SMILE) for poly in key)
+        entries.append(encoded + int(value).to_bytes(8, "little"))
+    return b"".join(sorted(entries))
+
+
+def genesis_commitment(allocations=None, parameters=None, version: str | None = None) -> str:
+    """The commitment every node and every third party must agree on.
+
+    `sha256(domain || version || canonical allocation)`. It covers the version as well as
+    the allocation, so bumping `GENESIS_VERSION` changes the commitment even if the
+    allocation happens to repeat -- a genesis change can never be silent.
+    """
+    version = GENESIS_VERSION if version is None else version
+    if allocations is None:
+        allocations = genesis_allocations(parameters)
+    material = (
+        b"radix/genesis/v1"
+        + version.encode("ascii")
+        + b"\x00"
+        + _canonical_allocation(allocations)
+    )
+    return hashlib.sha256(material).hexdigest()
+
+
+def genesis_record(parameters=None) -> dict:
+    """Everything a third party needs to reproduce and check block zero.
+
+    Deliberately does not include the seed: a record is meant to be publishable, and the
+    seed is the thing that must not be.
+    """
+    parameters = parameters or globals()["parameters"]()
+    allocations = genesis_allocations(parameters)
+    from .chain import Chain
+
+    chain = Chain(parameters=parameters, depth=DEPTH, verify=lambda *a, **k: True)
+    chain.genesis(allocations)
+    return {
+        "version": GENESIS_VERSION,
+        "allocation": [
+            [b"".join(ring.encode(poly) for poly in key).hex(), int(value)]
+            for key, value in allocations
+        ],
+        "commitment": genesis_commitment(allocations, parameters),
+        "genesis_block_hash": chain.blocks[0].block_hash().hex(),
+        "value": GENESIS_VALUE * GENESIS_NOTES,
+    }
+
+
+def verify_genesis_record(record: dict, parameters=None) -> bool:
+    """Reproduce the record from the version and seed alone, and compare.
+
+    Returns False rather than raising: a record that does not match is a verdict, not an
+    exception, and a caller checking a stranger's genesis should get a bool.
+    """
+    try:
+        parameters = parameters or globals()["parameters"]()
+        expected = genesis_record(parameters)
+    except Exception:  # noqa: BLE001 - a malformed record is simply not verified
+        return False
+    for field in ("version", "commitment", "genesis_block_hash", "value"):
+        if record.get(field) != expected[field]:
+            return False
+    return [list(entry) for entry in record.get("allocation", [])] == expected["allocation"]
