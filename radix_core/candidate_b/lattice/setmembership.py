@@ -339,33 +339,73 @@ def keygen(
 #: Coefficients of `z` above this are rejected by the verifier, so they fit in 16 bits.
 BOUND_MULTIPLIER = 12
 
+#: Hard ceiling on any proof a decoder will materialise, in bytes. A proof at the
+#: declared parameters is 21,760 bytes; the cap is deliberately far above it so a
+#: larger ring shape is still decodable, while a count read from the wire can never
+#: turn into an allocation larger than this. Enforced *before* any loop runs.
+MAX_PROOF_BYTES = 1 << 20
+
+
+def max_bounded_polys(parameters: SmileParameters | None = None) -> int:
+    """How many 2-byte-per-coefficient polynomials fit under `MAX_PROOF_BYTES`."""
+    p = _p(parameters)
+    return MAX_PROOF_BYTES // (2 * p.ring_degree)
+
 
 def response_bound_infinity(width: int) -> int:
     """The infinity-norm bound on `z`: the paper's `12 * sigma`."""
     return int(BOUND_MULTIPLIER * mask_std(width))
 
 
-def encode_bounded(vector: tuple[Poly, ...]) -> bytes:
+def encode_bounded(
+    vector: tuple[Poly, ...], parameters: SmileParameters | None = None
+) -> bytes:
     """Two bytes per coefficient, centred. `q - a` is negative `a`."""
-    half = SMILE.modulus // 2
+    p = _p(parameters)
+    half = p.modulus // 2
     out = bytearray()
     for poly in vector:
         for value in poly:
-            centred = value - SMILE.modulus if value > half else value
+            centred = value - p.modulus if value > half else value
             out += int(centred).to_bytes(2, "little", signed=True)
     return bytes(out)
 
 
-def decode_bounded(data: bytes, count: int) -> tuple[Poly, ...]:
-    """Inverse of `encode_bounded`, reducing back into [0, q)."""
+def decode_bounded(
+    data: bytes, count: int, parameters: SmileParameters | None = None
+) -> tuple[Poly, ...]:
+    """Inverse of `encode_bounded`, reducing back into [0, q).
+
+    Every bound is checked **before** anything is allocated: `count` is a
+    wire-derived length, so trusting it would let a few bytes of header claim a
+    multi-gigabyte response. `data` must be exactly the declared length; a truncated
+    or over-long buffer is refused explicitly rather than being zero-padded (the
+    previous implementation read past the end of a short buffer and silently
+    produced zeros for the missing coefficients, i.e. it *accepted* truncation).
+    """
+    p = _p(parameters)
+    if type(data) is not bytes:
+        raise SetMembershipError("encoded response must be bytes")
+    if type(count) is not int or count < 0:
+        raise SetMembershipError("response count must be a non-negative integer")
+    maximum = max_bounded_polys(p)
+    if count > maximum:
+        raise SetMembershipError(
+            f"response claims {count} polynomials, above the {maximum} maximum"
+        )
+    expected = count * 2 * p.ring_degree
+    if len(data) != expected:
+        raise SetMembershipError(
+            f"encoded response is {len(data)} bytes, expected {expected}"
+        )
     polys = []
     cursor = 0
     for _ in range(count):
         poly = []
-        for _ in range(SMILE.ring_degree):
+        for _ in range(p.ring_degree):
             value = int.from_bytes(data[cursor : cursor + 2], "little", signed=True)
             cursor += 2
-            poly.append(value % SMILE.modulus)
+            poly.append(value % p.modulus)
         polys.append(tuple(poly))
     return tuple(polys)
 
@@ -650,6 +690,20 @@ def _prove_once(
         if len(carry_poly) != sm.ring_degree:
             raise SetMembershipError("a carry message must have ring_degree coefficients")
         commitment.append(ring.add(ring.dot(row, randomness, sm), carry_poly, sm))
+
+    # F1 (audit finding): the range and carry commitments MUST be in the transcript before the
+    # challenge is drawn. They used to be appended after `_head`, so `tx` was a snapshot that did
+    # not cover them -- which meant a prover could choose them AFTER seeing `c_prime`, and a tampered
+    # commitment still verified. Reproduced by replacing commitment[17] post-challenge: every
+    # challenge stayed the same and the proof was accepted.
+    tx.absorb(b"t-range", b"".join(
+        ring.encode(commitment[len(commitment) - len(keys.carry_rows) - len(keys.range_rows) + i], sm)
+        for i in range(len(keys.range_rows))
+    ))
+    tx.absorb(b"t-carry", b"".join(
+        ring.encode(commitment[len(commitment) - len(keys.carry_rows) + i], sm)
+        for i in range(len(keys.carry_rows))
+    ))
 
     c_prime = _draw_ternary(tx, b"c-prime", sm)
     if not _is_unit(c_prime, sm):
@@ -937,6 +991,19 @@ def verify(
         tx = _head(
         message, w, proof.commitment[:head_length], sm, ring_digest(statement, sm)
     )
+        # F1: the verifier must absorb the range and carry commitments exactly as the prover does,
+        # BEFORE checking c'. Without this the challenge does not cover them and a prover can pick
+        # them after the fact.
+        range_count_v = len(keys.range_rows)
+        carry_count_v = len(keys.carry_rows)
+        range_at = head_length
+        tx.absorb(b"t-range", b"".join(
+            ring.encode(proof.commitment[range_at + i], sm) for i in range(range_count_v)
+        ))
+        tx.absorb(b"t-carry", b"".join(
+            ring.encode(proof.commitment[range_at + range_count_v + i], sm)
+            for i in range(carry_count_v)
+        ))
         if _draw_ternary(tx, b"c-prime", sm) != proof.challenge_prime:
             return False
         tx.absorb(b"z-prime", b"".join(ring.encode(poly, sm) for poly in proof.response_prime))
