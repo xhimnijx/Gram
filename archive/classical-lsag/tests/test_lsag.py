@@ -1,10 +1,14 @@
-"""Tests for the Candidate-B group and linkable ring signature."""
+"""Archived tests for the classical Candidate-B group and linkable ring signature.
+
+This is the retired classical track: **not post-quantum**. Kept so the prototype
+era stays reproducible; see ../README.md.
+"""
 
 import secrets
 
 import pytest
 
-from radix_core.candidate_b import group, lsag
+from classical_lsag import group, lsag
 
 
 def _is_probable_prime(n: int, rounds: int = 32) -> bool:

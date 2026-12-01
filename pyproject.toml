@@ -17,7 +17,13 @@ dependencies = [
 test = ["pytest>=8", "pytest-xdist>=3.5"]
 
 [tool.setuptools.packages.find]
+# Only the shipped package is built. `archive/` (Candidate A, Candidate C and the
+# archived classical LSAG track at `archive/classical-lsag/`) is reference material
+# and must never enter a wheel, an sdist or the release binary. It already sits
+# outside the only included tree; the exclude list keeps it out even if the include
+# pattern is ever loosened. See PLAN.md C-16 and `archive/classical-lsag/README.md`.
 include = ["radix_core*"]
+exclude = ["archive*"]
 
 [tool.pytest.ini_options]
 # Run in parallel. The suite is 938 tests and takes ~22 minutes serially on 12 cores; with

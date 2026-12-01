@@ -1,20 +1,22 @@
-"""Candidate-B prototype: a Monero-style spend with a linkable ring signature.
+"""ARCHIVED demo: classical Candidate-B prototype spend (**NOT post-quantum**).
 
-Run from the repository root:
+Run from the repository root, with the project installed:
 
-    python -m examples.candidate_b_demo
+    python archive/classical-lsag/demo.py
 
-This is a *research prototype*. Amounts are public, the ring signature is
-classical (not post-quantum), and recipient discovery is addressed to a published
-one-time key. See CANDIDATE-B.md for the gap list. Nothing here carries value.
+This demonstrates the retired classical LSAG track: public amounts, equal-value
+rings, and a discrete-log ring signature that Shor's algorithm breaks. It is
+reference material only -- see `archive/classical-lsag/README.md`. The live
+post-quantum track is `radix_core/candidate_b/lattice/`. Nothing here carries
+value.
 """
 
 from __future__ import annotations
 
 import time
 
-from radix_core.candidate_b import lsag, protocol
-from radix_core.candidate_b.protocol import (
+from classical_lsag import lsag, protocol
+from classical_lsag.protocol import (
     LedgerState,
     NoteRecord,
     ProtocolError,

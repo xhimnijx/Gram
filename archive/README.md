@@ -1,6 +1,6 @@
 # Archive
 
-Material from the two tracks that are **not** the active design. Nothing here is
+Material from the tracks that are **not** the active design. Nothing here is
 deleted, because the measurements it contains are what justified the current
 direction, and a project that hides its dead ends cannot be trusted about its live
 ones.
@@ -43,6 +43,22 @@ PCS.
 It was archived as the designated fallback. `ROADMAP.md` states the three
 conditions that would re-open it.
 
+## `classical-lsag/`
+
+The classical (discrete-log) half of Candidate B: an LSAG ring signature over a
+256-bit Schnorr group, plus the CryptoNote-era protocol prototype that ran on it
+(notes, anchored rings, linkable tags, spends, atomic blocks). **It is not
+post-quantum** -- Shor's algorithm breaks the group -- and it was removed from the
+launch tree under PLAN.md C-16.
+
+It is archived rather than deleted because it is the reference model the lattice
+backend replaced: the same note/ring/tag/spend shapes, the launch gate's
+`CANDIDATE_B_PROTOTYPE_SECURITY` refusal, and the only recorded measurements of
+the classical prototype. It is not installed, not importable as a `radix_core`
+module, and not in the release build; `classical-lsag/README.md` states that, and
+`tests/test_classical_track_is_archived.py` proves it. Its own 30 tests still run
+in CI, against the archived package.
+
 ## Reading order, if you are new
 
 1. `../PLAIN-ENGLISH.md` — what the project actually has.
@@ -50,6 +66,8 @@ conditions that would re-open it.
 3. `candidate-a/MEASUREMENTS.md` and `candidate-a/LEAN-RELATION.md` — why the first
    design was abandoned.
 4. `candidate-c/AKITA-ASSESSMENT.md` — why the fallback exists.
+5. `classical-lsag/` — the classical ring-signature prototype the post-quantum
+   track replaced. Reference only; it carries no quantum resistance.
 
 ## A note on the references inside these documents
 

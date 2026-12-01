@@ -1,9 +1,14 @@
-"""Tests for the Candidate-B protocol prototype (notes, rings, spends, ledger)."""
+"""Archived tests for the classical Candidate-B protocol prototype.
+
+Covers the retired classical LSAG backend's notes, rings, spends and ledger:
+**not post-quantum**. Kept so the prototype era stays reproducible; see
+../README.md.
+"""
 
 import pytest
 
-from radix_core.candidate_b import lsag, protocol
-from radix_core.candidate_b.protocol import (
+from classical_lsag import lsag, protocol
+from classical_lsag.protocol import (
     LedgerState,
     NoteRecord,
     ProtocolError,
