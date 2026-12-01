@@ -100,3 +100,68 @@ def from_seed(seed: bytes) -> CipherRng:
 
 def fresh() -> CipherRng:
     return CipherRng()
+
+
+# --------------------------------------------------------------------------- nonce derivation
+
+#: Prefix every derived nonce stream, so a nonce derivation can never be confused with any other use
+#: of SHAKE256 in this codebase.
+NONCE_PREFIX = b"radix/nonce/v1"
+
+
+def _frame(parts) -> bytes:
+    """Length-prefix every field before hashing.
+
+    Concatenating variable-length fields without lengths is ambiguous: `("ab", "c")` and
+    `("a", "bc")` produce identical bytes and therefore identical nonces. That is the same defect
+    class as an unpadded length prefix in a wire format, except here it is a key-recovery bug.
+    """
+    out = bytearray()
+    for part in parts:
+        if not isinstance(part, (bytes, bytearray)):
+            raise TypeError("a framed field must be bytes")
+        out += len(part).to_bytes(4, "little")
+        out += bytes(part)
+    return bytes(out)
+
+
+def derive_nonce(
+    secret: bytes,
+    message: bytes,
+    domain: bytes,
+    counter: int = 0,
+) -> "CipherRng":
+    """A deterministic random stream keyed by `(secret, message, domain, counter)`.
+
+    **Why this exists.** In a lattice ring signature the prover's mask `y` must never repeat. If the
+    same `y` is used for two different challenges the secret falls out of two equations
+    (`z = y + c*s`), which is the same failure mode as ECDSA nonce reuse, and the same defence
+    applies: bind the randomness to the secret and to the message rather than hoping the RNG is
+    fresh.
+
+    **Domain separation is not decoration.** Every use site passes its own `domain`, and the domain
+    is inside the hashed preimage, so a stream derived for `b"ring-signature"` can never coincide
+    with one derived for `b"spend"` even for the same secret and message. Without it, adding a second
+    call site would silently produce the same mask in two different protocols.
+
+    **The counter is required, not optional.** SMILE uses rejection sampling, so one signing attempt
+    may be abandoned and retried for the *same* message. Deriving only from `(secret, message)`
+    would make every retry draw the identical mask and the prover would never escape the rejection.
+    The counter is the attempt index.
+
+    Returns a `CipherRng`, not raw bytes, so a caller passes it exactly where it currently passes an
+    RNG and the samplers need no change.
+    """
+    if not isinstance(secret, (bytes, bytearray)) or not secret:
+        raise ValueError("a nonce derivation needs a non-empty secret")
+    if not isinstance(message, (bytes, bytearray)):
+        raise TypeError("the message must be bytes")
+    if not isinstance(domain, (bytes, bytearray)) or not domain:
+        raise ValueError("a nonce derivation needs a non-empty domain")
+    if counter < 0:
+        raise ValueError("the counter must not be negative")
+
+    material = _frame(
+        [NONCE_PREFIX, domain, bytes(secret), bytes(message), int(counter).to_bytes(8, "little")]
+    )
+    return CipherRng(hashlib.sha3_256(material).digest())

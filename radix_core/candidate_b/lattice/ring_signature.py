@@ -23,6 +23,7 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
+from . import csprng
 from . import ring, setmembership as S
 from .params import SMILE, SmileParameters
 from .ring import Poly
@@ -113,6 +114,18 @@ def keygen(
     return S.keygen(rng, parameters.matrix, params)
 
 
+def _nonce_stream(secret: tuple[Poly, ...], message: bytes, domain: bytes,
+                  params: SmileParameters | None = None):
+    """The prover's randomness, derived from the secret and the message.
+
+    `secret` is encoded canonically so the derivation depends on every coefficient; `domain`
+    separates this use from any other derivation in the codebase.
+    """
+    sm = SMILE if params is None else params
+    material = b"".join(ring.encode(poly, sm) for poly in secret)
+    return csprng.derive_nonce(material, message, domain)
+
+
 def sign(
     parameters: Parameters,
     secret: tuple[Poly, ...],
@@ -122,7 +135,14 @@ def sign(
     rng: random.Random,
     params: SmileParameters | None = None,
 ) -> S.Proof:
-    """RS.Sign: prove knowledge of a preimage of one key in `ring_keys`."""
+    """RS.Sign: prove knowledge of a preimage of one key in `ring_keys`.
+
+    **`rng` no longer supplies the prover's mask.** The mask is derived from
+    `(secret, message, b"radix/domain/ring-signature")` so a nonce can never be reused across two
+    messages, which is the C-6 requirement. The parameter is kept because every existing caller
+    passes one and removing it would be an API break with no benefit; it is unused, and that is
+    deliberate rather than an oversight.
+    """
     if parameters.tag_rows:
         raise RingSignatureError("these parameters carry tag rows; use sign_tagged")
     if len(ring_keys) != parameters.ring_size:
@@ -132,7 +152,15 @@ def sign(
     except ValueError:
         raise RingSignatureError("the public key is not in the ring") from None
     statement = S.Statement(matrix=parameters.matrix, keys=ring_keys, depth=parameters.depth)
-    return S.prove(parameters.keys, statement, secret, index, message, rng, params)
+    return S.prove(
+        parameters.keys,
+        statement,
+        secret,
+        index,
+        message,
+        _nonce_stream(secret, message, b"radix/domain/ring-signature", params),
+        params,
+    )
 
 
 def verify(
@@ -198,6 +226,10 @@ def sign_tagged(
 ) -> tuple[S.Proof, tuple[Poly, ...]]:
     """Sign over the extended ring {(pk_j, T)}, where every member shares T.
 
+    The mask is derived from `(secret, message, b"radix/domain/tagged-signature")`; `rng` is unused
+    for the same reason as in `sign`. The tagged domain is distinct from the untagged one, so the two
+    protocols can never derive the same mask from the same secret.
+
     One witness, one proof. The tag rows are part of the proved relation, so a
     forger cannot choose T independently of the secret it opened.
     """
@@ -216,7 +248,15 @@ def sign_tagged(
         keys=tuple(key + tag for key in ring_keys),
         depth=parameters.depth,
     )
-    proof = S.prove(parameters.keys, statement, secret, index, message, rng, sm)
+    proof = S.prove(
+        parameters.keys,
+        statement,
+        secret,
+        index,
+        message,
+        _nonce_stream(secret, message, b"radix/domain/tagged-signature", sm),
+        sm,
+    )
     return proof, tag
 
 
