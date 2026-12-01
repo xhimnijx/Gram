@@ -28,7 +28,113 @@ STATE_FILE = "chain.json"
 ADDRESS_BOOK_FILE = "addressbook.json"
 SETTINGS_FILE = "settings.json"
 CONFIG_FILE = "config.json"
-STATE_VERSION = 1
+
+#: The schema version this build writes.
+#:
+#: Bumped to 2 when the ledger-accounting fields were added. A version number is only useful if
+#: something acts on it, which is what `MIGRATIONS` below is for: before this, `chain_from_dict`
+#: refused anything that was not exactly `STATE_VERSION`, so the first field added after launch
+#: would have made every existing database unloadable and the only remedy would have been
+#: deleting it.
+STATE_VERSION = 2
+
+
+class StateVersionError(ValueError):
+    """The on-disk state cannot be loaded by this build.
+
+    A `ValueError` subclass so existing handlers keep working, but a distinct type because
+    "this database is newer than the node" and "this file is malformed" are different problems
+    with different remedies, and a caller may want to tell them apart.
+    """
+
+
+def _migrate_v1_to_v2(payload: dict) -> dict:
+    """Fill in the fields v1 predates, with the defaults the loader has always used.
+
+    v1 databases were written before the ledger accounting, the state root and the coinbase key
+    existed. Those fields are now part of consensus, so a v1 database is a database whose supply
+    is unknown -- not a database that failed to load.
+
+    The defaults here are the same ones `chain_from_dict` applies with `.get()`, deliberately:
+    the migration is the place that *says* what a missing field means, and the loader stays
+    tolerant of individual missing keys for the case where a file is hand-edited or truncated by
+    a crash. Two layers, one documented default per field.
+    """
+    migrated = dict(payload)
+    migrated.setdefault("minted", 0)
+    migrated.setdefault("spent_atoms", 0)
+    migrated.setdefault("created_atoms", 0)
+    migrated.setdefault("burned_atoms", 0)
+    migrated.setdefault("genesis_allocations", None)
+    migrated.setdefault("immature", {})
+    migrated.setdefault("treasury", {})
+    migrated.setdefault("outputs", [])
+    migrated.setdefault("spent_tags", [])
+    migrated.setdefault("extra_pool", [])
+    migrated.setdefault("mempool", [])
+    blocks = []
+    for entry in migrated.get("blocks", []):
+        block = dict(entry)
+        # Target and coinbase are header fields, so a v1 block that lacks them has a DIFFERENT
+        # hash from the block v2 would write. The default makes it loadable; it does not make it
+        # valid, and a chain of such blocks will fail a state-root check on the next append.
+        block.setdefault("target", 0)
+        block.setdefault("coinbase", "")
+        block.setdefault("state_root", "")
+        blocks.append(block)
+    migrated["blocks"] = blocks
+    migrated["version"] = 2
+    return migrated
+
+
+#: Ordered migration steps: `(from_version, to_version, function)`.
+#:
+#: A dictionary would let a gap pass silently; a list applied in order means v1 reaches v3 only by
+#: running v1->v2 and then v2->v3, which is the property that keeps long-lived databases
+#: migratable without every step knowing about every other step.
+MIGRATIONS: tuple[tuple[int, int, object], ...] = ((1, 2, _migrate_v1_to_v2),)
+
+
+def migrate(payload: dict) -> dict:
+    """Bring a decoded state dict up to `STATE_VERSION`, or refuse with a reason.
+
+    Idempotent: every step is written with `setdefault`, so running the chain twice produces the
+    same dict as running it once. That matters because a crash between migrating and writing back
+    leaves the file at its old version, and the next load migrates it again.
+    """
+    if not isinstance(payload, dict):
+        raise StateVersionError("chain state is not a JSON object")
+
+    # A file with no version predates versioning itself; treat it as the oldest schema.
+    try:
+        version = int(payload.get("version", 1))
+    except (TypeError, ValueError):
+        raise StateVersionError(
+            f"chain state has a non-numeric version {payload.get('version')!r}"
+        ) from None
+
+    if version > STATE_VERSION:
+        raise StateVersionError(
+            f"chain state is version {version} but this build understands at most "
+            f"{STATE_VERSION}; this database was written by a newer node -- upgrade this one "
+            "rather than deleting the file"
+        )
+
+    migrated = payload
+    while version < STATE_VERSION:
+        step = next((entry for entry in MIGRATIONS if entry[0] == version), None)
+        if step is None:
+            raise StateVersionError(
+                f"no migration from chain state version {version} to {STATE_VERSION}"
+            )
+        from_version, to_version, function = step
+        if to_version <= from_version:  # pragma: no cover - guards a typo in the registry
+            raise StateVersionError(
+                f"migration {from_version}->{to_version} does not move forward"
+            )
+        migrated = function(migrated)
+        version = to_version
+    return migrated
 
 
 def default_data_dir() -> Path:
@@ -143,7 +249,10 @@ def chain_to_dict(chain: Chain) -> dict:
 
 def chain_from_dict(payload: dict, parameters, verify) -> Chain:
     if payload.get("version") != STATE_VERSION:
-        raise ValueError("unsupported chain state version")
+        raise StateVersionError(
+            f"chain state is version {payload.get('version')!r}, not {STATE_VERSION}; "
+            "it must be migrated before it can be loaded"
+        )
     chain = Chain(parameters=parameters, depth=int(payload.get("depth", 2)), verify=verify)
     for entry in payload["blocks"]:
         chain.blocks.append(
@@ -192,8 +301,30 @@ def save_chain(chain: Chain, data_dir: Path) -> None:
 
 
 def load_chain(data_dir: Path, parameters, verify) -> Chain | None:
-    payload = read_json(data_dir / STATE_FILE)
-    return None if payload is None else chain_from_dict(payload, parameters, verify)
+    """Load the chain, migrating an older database forward and writing the result back.
+
+    The write-back is atomic (`atomic_write` -> temp file -> `os.replace`), so an interrupted
+    migration leaves the ORIGINAL database intact rather than a truncated one. If the write-back
+    fails for any reason the load still succeeds, because the migration is idempotent and will be
+    retried on the next start.
+    """
+    path = data_dir / STATE_FILE
+    payload = read_json(path)
+    if payload is None:
+        return None
+
+    original_version = payload.get("version") if isinstance(payload, dict) else None
+    migrated = migrate(payload)
+
+    if migrated.get("version") != original_version:
+        try:
+            write_json(path, migrated)
+        except OSError:
+            # Read-only data directory, full disk, or a locked file: the in-memory chain is fine,
+            # and the next load migrates again. Losing the write-back is not losing the chain.
+            pass
+
+    return chain_from_dict(migrated, parameters, verify)
 
 
 # ------------------------------------------------------------- small stores
