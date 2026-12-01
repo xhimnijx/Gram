@@ -125,8 +125,14 @@ class AggregationProof:
         cls, data: bytes, input_count: int, parameters: SmileParameters | None = None
     ) -> AggregationProof:
         p = SMILE if parameters is None else parameters
-        if type(data) is not bytes or type(input_count) is not int or input_count < 1:
-            raise AggregationError("malformed aggregation proof")
+        if type(data) is not bytes:
+            raise AggregationError("aggregation proof must be bytes")
+        if type(input_count) is not int:
+            raise AggregationError("input count must be an integer")
+        # `input_count` sizes the decode: bound it by the aggregation key's height so
+        # the wire can never ask for more polynomials than a valid proof can hold.
+        if not 1 <= input_count <= p.matrix_rows:
+            raise AggregationError("input count must be in 1..k")
         stride = p.full_element_bytes
         expected = (
             (2 * p.matrix_rows + input_count + 1 + p.matrix_cols) * stride
@@ -140,20 +146,31 @@ class AggregationProof:
 
         def take(count: int) -> tuple[Poly, ...]:
             nonlocal offset
+            if count < 0 or offset + count * stride > len(data):
+                raise AggregationError("truncated aggregation proof")
             chunk = data[offset : offset + count * stride]
             offset += count * stride
-            return tuple(
-                ring.decode(chunk[index * stride : (index + 1) * stride], p)
-                for index in range(count)
-            )
+            try:
+                return tuple(
+                    ring.decode(chunk[index * stride : (index + 1) * stride], p)
+                    for index in range(count)
+                )
+            except ValueError as error:
+                raise AggregationError(f"malformed proof polynomial: {error}") from None
 
         w = take(p.matrix_rows)
         f = take(p.matrix_rows)
         g = take(input_count)
-        g_w = ring.decode(data[offset : offset + stride], p)
+        try:
+            g_w = ring.decode(data[offset : offset + stride], p)
+        except ValueError as error:
+            raise AggregationError(f"malformed proof polynomial: {error}") from None
         offset += stride
         response = take(p.matrix_cols)
-        pi = sigma.OpeningProof.decode(data[offset:], p)
+        try:
+            pi = sigma.OpeningProof.decode(data[offset:], p)
+        except sigma.SigmaError as error:
+            raise AggregationError(f"malformed opening proof: {error}") from None
         return cls(w=w, omega=Omega(f=f, g=g, g_w=g_w), response=response, pi=pi)
 
 

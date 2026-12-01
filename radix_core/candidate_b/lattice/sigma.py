@@ -57,18 +57,25 @@ class OpeningProof:
     @classmethod
     def decode(cls, data: bytes, parameters: SmileParameters | None = None) -> OpeningProof:
         p = SMILE if parameters is None else parameters
+        if type(data) is not bytes:
+            raise SigmaError("opening proof must be bytes")
         expected = p.ring_degree + p.matrix_cols * p.ring_degree * 4
-        if type(data) is not bytes or len(data) != expected:
+        if len(data) != expected:
             raise SigmaError("opening proof has the wrong length")
         challenge = tuple(value - 1 for value in data[: p.ring_degree])
         if any(value not in CHALLENGE_COEFFICIENTS for value in challenge):
             raise SigmaError("challenge coefficient outside {-1,0,1}")
         payload = data[p.ring_degree :]
         stride = p.ring_degree * 4
-        response = tuple(
-            ring.decode(payload[index * stride : (index + 1) * stride], p)
-            for index in range(p.matrix_cols)
-        )
+        try:
+            response = tuple(
+                ring.decode(payload[index * stride : (index + 1) * stride], p)
+                for index in range(p.matrix_cols)
+            )
+        except ValueError as error:
+            # A polynomial that is short or non-canonical is bad *input*, not an
+            # internal fault: surface it as the decoder's own error type.
+            raise SigmaError(f"malformed response polynomial: {error}") from None
         return cls(challenge=challenge, response=response)
 
 

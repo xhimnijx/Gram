@@ -19,6 +19,11 @@ from radix_core.candidate_b.lattice.spend import Output, Spend
 
 ENVELOPE_VERSION = 1
 
+#: Hard ceiling on a decoded proof, in bytes. The testnet proof is 21,760 bytes at the
+#: declared shape; the cap leaves room for a larger ring while making it impossible for a
+#: shape argument to turn into an unbounded allocation. Checked before any decode work.
+MAX_PROOF_BYTES = S.MAX_PROOF_BYTES
+
 
 class CodecError(ValueError):
     """A malformed envelope or proof."""
@@ -28,30 +33,63 @@ def encode_proof(proof: S.Proof) -> bytes:
     return proof.encode()
 
 
-def decode_proof(
-    data: bytes, *, depth: int, rows: int, parameters: SmileParameters | None = None,
-    range_count: int = 0,
-) -> S.Proof:
-    """Inverse of `Proof.encode`, given the shape the statement implies.
+def _proof_shape_bytes(
+    depth: int, rows: int, range_count: int, p: SmileParameters
+) -> tuple[int, int]:
+    """`(expected_bytes, width)` for a proof at this statement shape.
 
-    Layout: commitment (kappa + lambda + depth + 1 polynomials), h, omega,
-    response_prime (ell), response (W), then the two ternary challenges at one byte
-    per coefficient.
+    Validates the shape itself, because these counts decide how much a decode will
+    allocate. They come from consensus parameters today, but a decoder must not
+    depend on its caller for its own memory safety.
     """
-    p = SMILE if parameters is None else parameters
-    poly_bytes = p.ring_degree * 4
-    # kappa + rows + 2m + 1. The previous formula was kappa + lambda + depth + 1,
-    # which is 23 for the tagged parameters (rows = 8) and wrong for every other
-    # shape -- it happened to work only because the harness only used tagged ones.
+    if type(depth) is not int or depth < 2:
+        raise CodecError("proof depth must be an integer of at least 2")
+    if type(rows) is not int or rows < 1:
+        raise CodecError("proof row count must be a positive integer")
+    if type(range_count) is not int or range_count < 0:
+        raise CodecError("proof range count must be a non-negative integer")
+    try:
+        width = S.masking_width(depth, p, rows)
+    except S.SetMembershipError as error:
+        raise CodecError(f"invalid proof shape: {error}") from None
     commitment_count = p.challenge_dim + rows + 2 * depth + 1 + range_count
-    width = S.masking_width(depth, p, rows)
-    # z is two bytes per coefficient, everything else four.
+    poly_bytes = p.full_element_bytes
     expected = (
         (commitment_count + 2) * poly_bytes
         + p.matrix_cols * p.ring_degree * 2
         + width * p.ring_degree * 2
         + 2 * p.ring_degree
     )
+    if expected > MAX_PROOF_BYTES:
+        raise CodecError(
+            f"proof shape needs {expected} bytes, above the {MAX_PROOF_BYTES}-byte maximum"
+        )
+    return expected, width
+
+
+def decode_proof(
+    data: bytes, *, depth: int, rows: int, parameters: SmileParameters | None = None,
+    range_count: int = 0,
+) -> S.Proof:
+    """Inverse of `Proof.encode`, given the shape the statement implies.
+
+    Layout: commitment (kappa + rows + 2*depth + 1 + range polynomials), h, omega,
+    response_prime (ell), response (W), then the two ternary challenges at one byte
+    per coefficient.
+
+    Strictness is the point of this function: proof bytes arrive from an untrusted
+    peer, and the previous version checked only the total length, so (a) a
+    non-canonical polynomial or a non-ternary challenge byte surfaced as a bare
+    `ValueError` from a helper -- indistinguishable to a caller from an internal
+    fault -- and (b) `decode_bounded` was trusted to police its own count. Everything
+    here now raises `CodecError` and refuses before allocating.
+    """
+    p = SMILE if parameters is None else parameters
+    if type(data) is not bytes:
+        raise CodecError("proof encoding must be bytes")
+    expected, width = _proof_shape_bytes(depth, rows, range_count, p)
+
+    poly_bytes = p.full_element_bytes
     if len(data) != expected:
         raise CodecError(f"proof must be {expected} bytes for this statement, got {len(data)}")
 
@@ -59,24 +97,55 @@ def decode_proof(
 
     def take(count: int) -> tuple[tuple[int, ...], ...]:
         nonlocal cursor
-        out = []
-        for _ in range(count):
-            out.append(ring.decode(data[cursor : cursor + poly_bytes], p))
-            cursor += poly_bytes
-        return tuple(out)
+        end = cursor + count * poly_bytes
+        if end > len(data):
+            raise CodecError("truncated proof")
+        start = cursor
+        cursor = end
+        try:
+            return tuple(
+                ring.decode(
+                    data[start + index * poly_bytes : start + (index + 1) * poly_bytes], p
+                )
+                for index in range(count)
+            )
+        except ValueError as error:
+            raise CodecError(f"malformed proof polynomial: {error}") from None
 
-    commitment = take(commitment_count)
+    def take_bounded(count: int) -> tuple[tuple[int, ...], ...]:
+        nonlocal cursor
+        chunk = count * 2 * p.ring_degree
+        end = cursor + chunk
+        if end > len(data):
+            raise CodecError("truncated proof")
+        try:
+            decoded = S.decode_bounded(data[cursor:end], count, p)
+        except S.SetMembershipError as error:
+            raise CodecError(f"malformed proof response: {error}") from None
+        cursor = end
+        return decoded
+
+    def take_challenge() -> tuple[int, ...]:
+        nonlocal cursor
+        end = cursor + p.ring_degree
+        if end > len(data):
+            raise CodecError("truncated proof")
+        raw = data[cursor:end]
+        cursor = end
+        # The encoder emits coefficients in {-1,0,1} as bytes {0,1,2}; the Rust port
+        # rejects anything greater, so the Python reference must too or the two
+        # implementations disagree about which byte strings are proofs.
+        if any(value > 2 for value in raw):
+            raise CodecError("challenge coefficient outside {-1,0,1}")
+        return tuple(value - 1 for value in raw)
+
+    commitment = take(p.challenge_dim + rows + 2 * depth + 1 + range_count)
     h = take(1)[0]
     omega = take(1)[0]
-    response_prime = S.decode_bounded(
-        data[cursor : cursor + p.matrix_cols * p.ring_degree * 2], p.matrix_cols
-    )
-    cursor += p.matrix_cols * p.ring_degree * 2
-    response = S.decode_bounded(data[cursor : cursor + width * p.ring_degree * 2], width)
-    cursor += width * p.ring_degree * 2
-    challenge = tuple(value - 1 for value in data[cursor : cursor + p.ring_degree])
-    cursor += p.ring_degree
-    challenge_prime = tuple(value - 1 for value in data[cursor : cursor + p.ring_degree])
+    response_prime = take_bounded(p.matrix_cols)
+    response = take_bounded(width)
+    challenge = take_challenge()
+    challenge_prime = take_challenge()
     return S.Proof(
         commitment=commitment,
         h=h,
