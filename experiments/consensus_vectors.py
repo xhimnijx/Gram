@@ -141,6 +141,7 @@ def header_vectors() -> list:
                 },
                 "transaction_root": hexed(block.transaction_root()),
                 "header": hexed(block.header()),
+                "header_bytes": len(block.header()),
                 "block_hash": hexed(block.block_hash()),
                 "pow_first_8_bytes_big_endian": int.from_bytes(block.block_hash()[:8], "big"),
                 "meets_power": block.meets_power(),
@@ -160,6 +161,10 @@ def transaction_vectors() -> list:
         vectors.append(
             {
                 "payload": payload,
+                # Recorded explicitly because the document is written with `sort_keys=True`,
+                # which would otherwise erase the very key order one of these vectors exists to
+                # demonstrate.
+                "key_order": list(payload.keys()),
                 "canonical": C.canonical_payload(payload).decode("utf-8"),
                 "id": hexed(C.transaction_id(payload)),
             }
@@ -273,6 +278,7 @@ def genesis_vectors() -> list:
         "genesis_anchor": hexed(chain.blocks[0].anchor),
         "genesis_hash": hexed(chain.blocks[0].block_hash()),
         "genesis_header": hexed(chain.blocks[0].header()),
+        "genesis_header_bytes": len(chain.blocks[0].header()),
         "genesis_state_root": hexed(chain.state_root()),
     }
 

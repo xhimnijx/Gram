@@ -111,9 +111,16 @@ def test_the_transaction_id_reproduces(vectors, index):
 
 
 def test_key_order_does_not_change_the_id(vectors):
-    """Vectors 0 and 1 are the same payload written in two key orders."""
+    """Vectors 0 and 1 are the same payload written in two key orders.
+
+    Compared by key *order* rather than dict equality: two dicts with the same items compare equal
+    regardless of insertion order, so `!=` would be False and the assertion would prove nothing.
+    """
     first, second = vectors["transactions"][0], vectors["transactions"][1]
-    assert first["payload"] != second["payload"]
+    assert first["key_order"] != second["key_order"], (
+        "the two vectors are in the same key order, so this proves nothing"
+    )
+    assert first["canonical"] == second["canonical"]
     assert first["id"] == second["id"]
 
 
@@ -318,6 +325,33 @@ def test_the_refusal_message_reproduces(vectors, index):
             chain.append(block)
 
     assert f"ChainError: {caught.value}" == vector["message"]
+
+
+# ------------------------------------------------------- documented sizes
+
+
+def test_the_header_sizes_the_spec_states_are_true(vectors):
+    """`docs/CONSENSUS-SPEC.md` §5 gives exact header sizes; they must stay true.
+
+    A genesis header is 128 bytes because its `state_root` is empty; the vector headers use a
+    512-byte coinbase and are 672; a mined header with a full 2048-byte coinbase is 2208.
+    """
+    fixed_with_roots = 160
+    assert vectors["genesis"]["genesis_header_bytes"] == fixed_with_roots - 32
+    for vector in vectors["header"]:
+        assert vector["header_bytes"] == fixed_with_roots + 512
+    assert fixed_with_roots + SMILE.matrix_rows * SMILE.ring_degree * 4 == 2208
+
+
+def test_the_coinbase_is_the_only_variable_length_field(vectors):
+    """The spec's `coinbase_len = total - 160` must hold for a real mined block."""
+    chain = C.Chain(parameters=P.parameters(), depth=P.DEPTH, verify=lambda *a, **k: True)
+    chain.genesis(P.genesis_allocations(P.parameters()))
+    chain.miner_key = tuple(tuple([9] * SMILE.ring_degree) for _ in range(SMILE.matrix_rows))
+    block = chain.mine(timestamp=C.GENESIS_TIME + C.TARGET_INTERVAL, allow_empty=True)
+
+    assert len(block.coinbase) == SMILE.matrix_rows * SMILE.ring_degree * 4
+    assert len(block.header()) == 160 + len(block.coinbase)
 
 
 # ----------------------------------------------------------------- drift guard
