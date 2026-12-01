@@ -336,22 +336,23 @@ def test_the_header_sizes_the_spec_states_are_true(vectors):
     A genesis header is 128 bytes because its `state_root` is empty; the vector headers use a
     512-byte coinbase and are 672; a mined header with a full 2048-byte coinbase is 2208.
     """
-    fixed_with_roots = 160
+    # 162, not 160: the protocol version is a 2-byte field at offset 0 (L-9).
+    fixed_with_roots = 162
     assert vectors["genesis"]["genesis_header_bytes"] == fixed_with_roots - 32
     for vector in vectors["header"]:
         assert vector["header_bytes"] == fixed_with_roots + 512
-    assert fixed_with_roots + SMILE.matrix_rows * SMILE.ring_degree * 4 == 2208
+    assert fixed_with_roots + SMILE.matrix_rows * SMILE.ring_degree * 4 == 2210
 
 
 def test_the_coinbase_is_the_only_variable_length_field(vectors):
-    """The spec's `coinbase_len = total - 160` must hold for a real mined block."""
+    """The spec's `coinbase_len = total - 162` must hold for a real mined block."""
     chain = C.Chain(parameters=P.parameters(), depth=P.DEPTH, verify=lambda *a, **k: True)
     chain.genesis(P.genesis_allocations(P.parameters()))
     chain.miner_key = tuple(tuple([9] * SMILE.ring_degree) for _ in range(SMILE.matrix_rows))
     block = chain.mine(timestamp=C.GENESIS_TIME + C.TARGET_INTERVAL, allow_empty=True)
 
     assert len(block.coinbase) == SMILE.matrix_rows * SMILE.ring_degree * 4
-    assert len(block.header()) == 160 + len(block.coinbase)
+    assert len(block.header()) == 162 + len(block.coinbase)
 
 
 # ----------------------------------------------------------------- drift guard

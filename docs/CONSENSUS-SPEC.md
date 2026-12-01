@@ -111,27 +111,35 @@ The header MUST be the concatenation, in this exact order, of:
 
 | Offset | Width | Field | Encoding |
 |---|---|---|---|
-| 0 | 8 | `height` | u64 little-endian |
-| 8 | 32 | `previous` | block hash of the parent |
-| 40 | 32 | `anchor` | the chain anchor at mining time |
-| 72 | 8 | `nonce` | u64 little-endian |
-| 80 | 8 | `timestamp` | u64 little-endian, seconds since the epoch |
-| 88 | 8 | `target` | u64 little-endian |
-| 96 | **variable** | `coinbase` | the reward recipient's encoded key, **no length prefix** |
-| 96+len | 32 | `transaction_root` | section 5.1 |
-| … | 32 | `state_root` | section 8 |
+| 0 | **2** | `version` | u16 little-endian; MUST be within `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` |
+| 2 | 8 | `height` | u64 little-endian |
+| 10 | 32 | `previous` | block hash of the parent |
+| 42 | 32 | `anchor` | the chain anchor at mining time |
+| 74 | 8 | `nonce` | u64 little-endian |
+| 82 | 8 | `timestamp` | u64 little-endian, seconds since the epoch |
+| 90 | 8 | `target` | u64 little-endian |
+| 98 | **variable** | `coinbase` | the reward recipient's encoded key, **no length prefix** |
+| 98+len | 32 | `transaction_root` | section 5.1 |
+| then | 32 | `state_root` | section 9 |
 
-The `coinbase` field is empty for genesis and 2048 bytes for every mined block (`k · d · 4`). Because
+The `coinbase` field is empty for genesis and 2048 bytes for every mined block (`k * d * 4`). Because
 it is the only variable-length field, a decoder recovers its length from the total header length.
-The fixed fields total 160 bytes **including both 32-byte roots**, so for a block with both roots
-present `coinbase_len = total − 160`. A mined header is therefore 2208 bytes (160 + 2048); the vector
-file's header vectors use a 512-byte coinbase and are 672 bytes. Genesis carries an **empty**
-`state_root`, so its header is 128 bytes and there is no coinbase to recover. A reimplementation MUST
+The fixed fields total **162** bytes **including both 32-byte roots**, so for a block with both roots
+present `coinbase_len = total - 162`. A mined header is therefore 2210 bytes (162 + 2048); the vector
+file's header vectors use a 512-byte coinbase and are 674 bytes. Genesis carries an **empty**
+`state_root`, so its header is 130 bytes and there is no coinbase to recover. A reimplementation MUST
 treat any other length as malformed.
 
-> **Note (not what `docs/HEADER-COMMITMENTS.md` §4 says).** That document specifies an 8-byte
-> `version` field at offset 0 and describes the coinbase as "length-prefixed". The implementation has
-> **neither**. See section 14, notes A–C.
+A block whose `version` is outside the accepted range MUST be refused, in **either** direction: a
+newer block may carry rules this node would silently misapply, and an older one may predate a rule it
+depends on. Genesis is exempt, or a node could not start.
+
+> **Changed by L-9.** The version field did not exist when this specification was first written: the
+> header began at `height` and the fixed fields totalled 160 bytes. It is now present and first, so an
+> implementation built against the earlier text produces every block hash wrong -- which the vectors
+> catch. `docs/HEADER-COMMITMENTS.md` section 4 specifies an **8-byte** version field; the
+> implementation uses 2, and that document is the one that is wrong. It also describes the coinbase as
+> "length-prefixed", which it is not. See section 14.
 
 ### 5.1 Transaction root
 

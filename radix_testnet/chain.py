@@ -92,6 +92,25 @@ def _hash(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
 
+#: The protocol version a block declares. A node refuses a block whose version it does not know,
+#: in EITHER direction: a newer block may carry rules this node would silently misapply, and an
+#: older one may be missing a rule this node depends on. Refusing is the only safe response, because
+#: a block that is misparsed is a consensus split.
+PROTOCOL_VERSION = 1
+MIN_PROTOCOL_VERSION = 1
+
+#: Height-based activation. A feature listed here is inactive before its height and active from it.
+#: Empty today -- the mechanism exists so the first upgrade is a data change rather than a rewrite,
+#: and so a node can answer "is this rule live at this height" in one place.
+ACTIVATIONS: dict[str, int] = {}
+
+
+def is_active(feature: str, height: int) -> bool:
+    """Whether `feature` is active at `height`. Unknown features are inactive, never active."""
+    at = ACTIVATIONS.get(feature)
+    return at is not None and height >= at
+
+
 @dataclass(frozen=True)
 class Block:
     height: int
@@ -106,6 +125,9 @@ class Block:
     coinbase: bytes = b""
     #: The ledger state after this block, as a Merkle root. Consensus: a mismatch rejects the block.
     state_root: bytes = b""
+    #: The protocol version this block was produced under. A node refuses a version it does not
+    #: know, in either direction; see PROTOCOL_VERSION.
+    version: int = PROTOCOL_VERSION
 
     def transaction_root(self) -> bytes:
         """A digest over every transaction this block carries.
@@ -129,6 +151,7 @@ class Block:
     def header(self) -> bytes:
         return b"".join(
             [
+                self.version.to_bytes(2, "little"),
                 self.height.to_bytes(8, "little"),
                 self.previous,
                 self.anchor,
@@ -146,6 +169,7 @@ class Block:
 
     def to_wire(self) -> dict:
         return {
+            "version": self.version,
             "height": self.height,
             "previous": self.previous.hex(),
             "anchor": self.anchor.hex(),
@@ -161,6 +185,10 @@ class Block:
     def from_wire(cls, payload: dict) -> "Block":
         try:
             return cls(
+                # A missing version means the block came from a node that predates versioning.
+                # Default to 0 so the version rule refuses it explicitly; defaulting to the current
+                # version would silently accept a block whose rules this node cannot know.
+                version=int(payload.get("version", 0)),
                 height=int(payload["height"]),
                 previous=bytes.fromhex(payload["previous"]),
                 anchor=bytes.fromhex(payload["anchor"]),
@@ -284,6 +312,29 @@ def block_byte_size(block: "Block") -> int:
     return len(block.header()) + sum(
         len(canonical_payload(payload)) for payload in block.transactions
     )
+
+
+def check_version(block: "Block") -> None:
+    """Refuse a block whose protocol version this node does not know.
+
+    Both directions matter. A newer block may carry rules this node would silently misapply; an
+    older one may predate a rule this node depends on. Either way the safe response is refusal: a
+    block that is misparsed is a consensus split, and a split is worse than a stalled peer.
+    """
+    if block.height == 0:
+        # Genesis is the anchor everything else is compared against, so it is exempt: refusing it
+        # would leave a node unable to start at all.
+        return
+    if block.version > PROTOCOL_VERSION:
+        raise ChainError(
+            f"block declares protocol version {block.version}, newer than this node's "
+            f"{PROTOCOL_VERSION}; upgrade to follow this chain"
+        )
+    if block.version < MIN_PROTOCOL_VERSION:
+        raise ChainError(
+            f"block declares protocol version {block.version}, older than the minimum this node "
+            f"accepts ({MIN_PROTOCOL_VERSION})"
+        )
 
 
 def check_limits(block: "Block") -> None:
@@ -828,6 +879,7 @@ class Chain:
         than silently applied -- the chain has no undo journal, so applying a block
         from a competing branch would corrupt state irrecoverably.
         """
+        check_version(block)
         check_limits(block)
         if block.height != self.height + 1:
             raise ChainError(

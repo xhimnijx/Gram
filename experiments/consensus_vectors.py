@@ -110,6 +110,9 @@ def header_vectors() -> list:
     """Header bytes, block hash, and the proof-of-work comparison."""
     vectors = []
     fields = dict(
+        # The protocol version is the FIRST field of the header (L-9). The vector carries it
+        # explicitly so an implementation that omits it produces a different, failing hash.
+        version=C.PROTOCOL_VERSION,
         height=1,
         previous=b"\x11" * 32,
         anchor=b"\x22" * 32,
@@ -129,6 +132,10 @@ def header_vectors() -> list:
             {
                 "name": name,
                 "fields": {
+                    # The version is part of the header and must be in the vector's fields, or an
+                    # implementation reconstructing the block from these fields defaults it to 0
+                    # and produces a different hash than the vector's own header.
+                    "version": fields["version"],
                     "height": fields["height"],
                     "previous": hexed(fields["previous"]),
                     "anchor": hexed(fields["anchor"]),
