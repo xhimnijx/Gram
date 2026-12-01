@@ -646,8 +646,9 @@ class Chain:
             )
         if block.previous != self.anchor:
             raise ChainError(
-                "block does not build on our tip; this is a fork, and fork "
-                "reconciliation is not implemented"
+                "block does not build on our tip; this is a fork. Fork resolution happens at "
+                "the node level -- Node.sync_from adopts the heavier chain by cumulative work "
+                "and rebuilds the ledger -- not by applying a stray block here."
             )
         expected = self.next_target()
         if block.target != expected:
