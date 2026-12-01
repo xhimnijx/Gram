@@ -1,5 +1,47 @@
 # The estimator run
 
+## RESULT: it has been run. 2026-12-01
+
+The estimator now runs here, in WSL Ubuntu under a conda-forge Sage environment created with
+micromamba. `experiments/estimate_sis_real.py` builds the two M-SIS relations from the project's own
+parameters (not from remembered numbers) and prices them:
+
+| relation | n | m | log2(bound) | ADPS16 (classical) | MATZOV |
+|---|---|---|---|---|---|
+| A | 512 | 1664 | 17.56 | **2^158.0** | 2^182.2 |
+| B0 | 1280 | 3840 | 27.76 | **2^154.8** | 2^180.3 |
+
+Estimator commit 67e4e7d. Raw output committed at `docs/vectors/estimator-sis.json`.
+
+**Two things follow, one good and one not.**
+
+The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two independent methods
+agreeing to the bit on one instance is real evidence that both are computing the same thing.
+
+The bad: relation B0 comes out at **2^154.8, twelve bits below** the 2^167 the delta model claimed.
+The delta model was optimistic on exactly the instance that matters, because B0 is the binding
+relation for the widest commitments. The headline figure for this scheme is therefore **2^154.8, not
+2^158**, and `docs/PAPER.md` has been corrected rather than the number quietly kept.
+
+**What these numbers do NOT bound.** The estimator prices a **generic** attack on an unstructured
+lattice of the given dimension and determinant. This scheme's lattice is a *module* lattice over
+`Z_q[X]/(X^128+1)` with a deliberately partially-split ring, which is more structure than a generic
+lattice carries and which the estimator does not model at all. C-17 exists because the HAWK break was
+exactly this kind of structural weakness surviving two rounds of human review.
+
+### Reproducing
+
+```bash
+wsl -d Ubuntu -e bash -c "cd /mnt/c/Radix && MAMBA_ROOT_PREFIX=/opt/mamba \
+  PYTHONPATH=/mnt/c/Radix:/opt/lattice-estimator \
+  /opt/bin/micromamba run -n est python experiments/estimate_sis_real.py"
+```
+
+The environment is micromamba at `/opt/mamba`, env `est`, with `sage` and `fpylll` from conda-forge
+(Ubuntu's own `sagemath` package does not exist for this release) and the estimator checked out at
+`/opt/lattice-estimator`.
+
+
 The outstanding item, and what actually blocks it.
 
 **Summary: it is not blocked on cryptographers. It is blocked on SageMath, which does

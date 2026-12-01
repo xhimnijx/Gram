@@ -1,0 +1,35 @@
+{
+  "estimator_commit": "67e4e7d",
+  "instances": [
+    {
+      "ADPS16_classical": {
+        "attack": "lattice",
+        "log2_rop": 157.97
+      },
+      "MATZOV_quantum": {
+        "attack": "lattice",
+        "log2_rop": 182.25
+      },
+      "label": "A",
+      "log2_length_bound": 17.558420713268664,
+      "m": 1664,
+      "n": 512,
+      "note": "extraction against 2*beta' (the z' mask over MATRIX_COLS)"
+    },
+    {
+      "ADPS16_classical": {
+        "attack": "lattice",
+        "log2_rop": 154.76
+      },
+      "MATZOV_quantum": {
+        "attack": "lattice",
+        "log2_rop": 180.3
+      },
+      "label": "B0",
+      "log2_length_bound": 27.764871590736092,
+      "m": 3840,
+      "n": 1280,
+      "note": "the main mask over the full width"
+    }
+  ]
+}

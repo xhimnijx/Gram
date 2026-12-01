@@ -34,9 +34,15 @@ The paper claims only these. Anything not on this list is not a claim.
 2. The proof is 21,760 bytes at ring size 1024 with the parameters given in §4.
 3. Proving costs 475 ms and verification 105.8 ms in Rust on the hardware named in §6.
 4. Four defects were found by differential testing and are reproducible from the artefacts.
-5. A delta-model estimate puts the two M-SIS instances at 2^158 and 2^167.
+5. A **lattice-estimator run** (commit 67e4e7d) puts the two M-SIS instances at **2^158.0** and
+   **2^154.8** under the classical ADPS16 model, and at 2^182.2 and 2^180.3 under MATZOV. The
+   weakest is therefore **2^154.8**, not the 2^167 the earlier delta model implied: the delta
+   model was optimistic by 12 bits on the second instance and exact on the first. See
+   `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
 
-**Not claimed:** any security level. The estimate is a delta model, not an estimator run; the
+**Not claimed:** a security level *against structure*. The estimator run bounds **generic** attacks
+on the M-SIS lattice treated as unstructured, and this scheme's lattice is a module lattice with
+algebraic structure that the estimator does not model (C-17). Beyond that: the
 extraction argument is the paper's, with a restatement signed by an external reviewer but not
 independently proved here; and the implementation has not been audited.
 
