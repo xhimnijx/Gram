@@ -94,13 +94,37 @@ def build_request(
     return b"".join(parts)
 
 
+def _prover_seed(seed: int | None) -> int:
+    """A per-proof seed, drawn from the CSPRNG when the caller does not supply one.
+
+    This defaulted to the constant 2026, which meant every proof ever produced drew its masks from
+    the same stream. The Rust `Rng` is an LCG, so a fixed seed gives a fixed sequence: the same mask
+    against two different messages, and `z1 - z2 = (c1 - c2)*s` hands over the secret. That is the
+    ECDSA nonce-reuse failure exactly.
+
+    The operational auditor found it by reading the default. The deeper problem -- an LCG in a
+    prover, and masks not bound to the message -- needs a Rust change and a rebuild, and is tracked
+    as a CRITICAL in `docs/AUDIT-REMEDIATION.md`. This removes the shared-stream behaviour today.
+    """
+    if seed is not None:
+        if seed == 2026:
+            raise RustProverError(
+                "refusing the historical fixed prover seed 2026: every proof would share one mask "
+                "stream. Pass a fresh seed or none, so one is derived from the CSPRNG."
+            )
+        return int(seed) & 0xFFFFFFFFFFFFFFFF
+    from radix_core.candidate_b.lattice import csprng
+
+    return int.from_bytes(csprng.fresh().sample_bytes(8), "little")
+
+
 def prove(
     keys: S.Keys,
     statement: S.Statement,
     secret,
     index: int,
     message: bytes,
-    seed: int = 2026,
+    seed: int | None = None,
 ) -> S.Proof:
     """Run the Rust prover and return a proof the Python verifier accepts."""
     binary = binary_path()
@@ -223,7 +247,7 @@ def prove_tagged(
     public,
     ring_keys,
     message: bytes,
-    seed: int = 2026,
+    seed: int | None = None,
 ):
     """The tagged path the testnet needs: prove over `A_ext` with the tag folded in.
 
