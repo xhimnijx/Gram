@@ -17,6 +17,7 @@ import pytest
 
 from radix_core.candidate_b.lattice.spend import Output
 from radix_testnet import params as P
+from radix_testnet.chain import coinbase_output_id
 from radix_testnet.chain import (
     SUPPLY_CAP_ATOMS,
     TAIL_END_BLOCKS,
@@ -130,7 +131,7 @@ def test_a_block_pays_its_coinbase_recipient():
 
     assert chain.height == 1
     miner_atoms, treasury_atoms = split_reward(1)
-    identifier = output_id(Output(key=keys[0], value=miner_atoms))
+    identifier = coinbase_output_id(Output(key=keys[0], value=miner_atoms), 1)
     assert identifier in chain.outputs, "the miner was not paid"
     assert chain.treasury == {1: treasury_atoms}
 
@@ -156,7 +157,7 @@ def test_a_reward_is_not_in_the_ring_pool_before_maturity():
     keys = mine(chain, 1)
 
     miner_atoms, _treasury = split_reward(1)
-    identifier = output_id(Output(key=keys[0], value=miner_atoms))
+    identifier = coinbase_output_id(Output(key=keys[0], value=miner_atoms), 1)
     assert identifier in chain.immature
     assert keys[0] not in chain.pool
 
@@ -176,7 +177,7 @@ def test_maturity_is_counted_in_blocks_not_wall_time():
     chain = build_chain()
     keys = mine(chain, 5)
     miner_atoms, _treasury = split_reward(1)
-    identifier = output_id(Output(key=keys[0], value=miner_atoms))
+    identifier = coinbase_output_id(Output(key=keys[0], value=miner_atoms), 1)
 
     assert identifier in chain.immature
     mine(chain, 3, start=GENESIS_TIME + 10 * TARGET_INTERVAL)
@@ -193,15 +194,14 @@ def test_every_block_reward_is_fully_accounted():
     assert sum(chain.treasury.values()) == treasury
 
 
-def test_the_same_key_cannot_accumulate_two_rewards():
-    """A documented limitation, asserted rather than papered over.
+def test_the_same_key_accumulates_every_reward():
+    """This test used to assert the OPPOSITE, and was wrong.
 
-    Output identity is the hash of (key, value); a reward to the same key with the same
-    value hashes identically, so two blocks paid to one key become one output. And
-    because the tag is a function of the secret, that key is spendable once regardless.
-
-    Fixing it needs one-time addressing. Until then a miner reusing one key accumulates
-    one reward, not n -- which is why every other test here rotates keys.
+    It documented "two blocks paid to one key become one output" as a limitation needing one-time
+    addressing. That was not a limitation, it was a bug: output identity was the hash of
+    (key, value), so identical rewards COLLIDED and the chain paid a miner once for two blocks.
+    `coinbase_output_id` scopes a reward by its block height, so this now asserts the correct
+    behaviour instead of enshrining the defect as a design note.
     """
     chain = build_chain()
     shared = key_for(7)
@@ -212,4 +212,10 @@ def test_the_same_key_cannot_accumulate_two_rewards():
         chain.mine(timestamp=stamp, allow_empty=True)
 
     rewards = [note for note in chain.outputs.values() if note.key == shared]
-    assert len(rewards) == 1, "identical rewards to one key must collapse to one output"
+    assert len(rewards) == 3, (
+        "three blocks paid one key and must produce three reward notes; this used to assert ONE, "
+        "which was the bug: identical rewards collided on output_id and the chain paid once"
+    )
+    assert sum(note.value for note in rewards) == sum(
+        split_reward(height)[0] for height in (1, 2, 3)
+    )

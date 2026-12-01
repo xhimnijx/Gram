@@ -8,7 +8,9 @@ UNVERIFIED.
 **Audited revision.** The repository was being modified by other processes while this
 audit ran (files under `radix_core/` and `radix_testnet/` changed between 22:05 and
 22:20 UTC; `radix_core/candidate_b/{protocol,lsag,group}.py` were removed during the
-audit). All line numbers and reproductions below refer to these exact file hashes:
+audit, and `csprng.py` gained a `shuffle` method for `Chain.ring_for` immediately before
+this report was written — `derive_nonce`, `_frame` and `CipherRng` are unchanged in
+substance). All line numbers and reproductions below refer to these exact file hashes:
 
 | file | bytes | sha256 (first 16) |
 |---|---|---|
@@ -18,7 +20,7 @@ audit). All line numbers and reproductions below refer to these exact file hashe
 | `radix_core/candidate_b/lattice/digits.py` | 7339 | `f8755482cd32e766` |
 | `radix_core/candidate_b/lattice/carry.py` | 5117 | `9693b5efb0ae7490` |
 | `radix_core/candidate_b/lattice/balance.py` | 7972 | `b6f906014c215954` |
-| `radix_core/candidate_b/lattice/csprng.py` | 6711 | `3922751c3838d70a` |
+| `radix_core/candidate_b/lattice/csprng.py` | 7512 | `fc798837ca267083` |
 | `radix_core/candidate_b/lattice/params.py` | 6717 | `f0c966dc0589b085` |
 | `radix_core/candidate_b/lattice/gaussian.py` | 3665 | `93d1dea3f387534a` |
 | `radix_testnet/params.py` | 10305 | `75a9ddb6deb20b93` |
@@ -29,7 +31,7 @@ Python 3.12.10, `python -m pytest -q -m "not slow"` → `711 passed, 1 xfailed,
 2 failed` in 606 s. Both failures are testnet node/network timeouts
 (`test_testnet_integrity.py::test_an_immature_reward_still_matures_after_a_restart`,
 `test_testnet_node.py::test_a_submitted_transaction_can_be_mined_and_appears_in_history`),
-not proof-system tests. Note that **every test that produces a real proof is marked
+not proof-system tests. Note that **every test that produces a real SMILE proof is marked
 `slow`** (setmembership, ring signature, tagged ring, range proof, relations), so the fast
 suite exercises no end-to-end proof at all.
 
@@ -44,7 +46,7 @@ declared limitation is *also* an implementation defect it is reported as the def
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| F1 | **HIGH** | Range and carry commitments are never absorbed into the Fiat–Shamir transcript; the range/binaryness constraint and every `LinearRelation` (carry/balance) are therefore vacuous against a prover that chooses them after the challenge | **Verified** (3 proofs, reproduced twice) |
+| F1 | **HIGH** | Range and carry commitments are never absorbed into the Fiat–Shamir transcript; the range/binaryness constraint and every `LinearRelation` (carry/balance) are therefore vacuous against a prover that chooses them after the challenge | **Verified** (two real proofs) |
 | F2 | **HIGH** | The deterministic prover nonce is derived from `(secret, message, domain)` only — the ring/statement is not bound. Same message over two different rings reuses the whole mask, and the witness key is extracted from two verifier-accepted proofs | **Verified** (2 accepted proofs + extraction). Frequency on unmodified honest signing UNVERIFIED |
 | F3 | MEDIUM | `balance.build` cannot produce a witness for *any* balanced spend (always raises `SubringError`), and its carry-plane packing uses two's-complement shifts on a coefficient-domain signed carry, encoding `-1` as slot value `3` | **Verified** |
 | F4 | LOW | Documented parameters do not match the code: PAPER §4 states `k'=1` but its `s=2665.5`, `beta=244,992` are the `W=33`/`k'=4` values; the code at `k'=1` uses `s=2541.4`/`beta=222,720` (tagged) and `2498.7`/`215,296` (untagged). Several docstrings repeat the stale values | **Verified** (arithmetic) |
@@ -168,7 +170,11 @@ proof2 = S.Proof(commitment=tuple(new_t if i == range_start else p
 assert proof2.challenge == proof.challenge                    # the challenge did not move
 assert orig_verify(keys, statement, proof2, b"range-equivocation") is True
 m_prime = ring.sub(new_t, ring.dot(row, r, SMILE))            # same r, different message
-assert digits.unpack_bits((m_prime,), SMILE) raises_or_fails  # 32/32 slots are not bits
+try:
+    digits.unpack_bits((m_prime,), SMILE)
+    raise AssertionError("unexpectedly still binary")
+except digits.DigitError:
+    pass                                                      # 32/32 slots are not bits
 ```
 
 Observed output:
@@ -201,7 +207,7 @@ The second proof was obtained from the first by replacing the carry commitment w
 
 Absorb the range and carry commitments at their stable positions, in both prover and
 verifier, before the challenge that is supposed to bind them. Minimal change: right after
-appending them in `prove`, do
+appending them in `prove` (with `head = sm.challenge_dim + depth + rows + 1`), do
 
 ```python
 tx.absorb(b"t-range", b"".join(ring.encode(p) for p in commitment[head:head + range_count]))
@@ -221,7 +227,7 @@ bug.
 
 **Severity:** HIGH (witness recovery; the demonstrated proof pair verifies)
 **File:line:** `radix_core/candidate_b/lattice/ring_signature.py:117-126` (`_nonce_stream`),
-`:161` (`sign`), `:257` (`sign_tagged`); `radix_core/candidate_b/lattice/csprng.py:128-167`
+`:161` (`sign`), `:257` (`sign_tagged`); `radix_core/candidate_b/lattice/csprng.py:144-183`
 (`derive_nonce`); `setmembership.py:526-553` (`ring_digest` is used by the *challenge*, not
 by the nonce)
 
@@ -329,15 +335,15 @@ search (expected tens of minutes of CPU) — the *mechanism* is verified, the ra
 
 ### Suggested fix
 
-Bind the full statement into the nonce derivation, e.g.
-`derive_nonce(secret_bytes, message, domain, statement_digest)` where `statement_digest =
-ring_digest(statement, params)` (and the parameter manifest for good measure), then document
-and test it. Add a test that two signatures of the same message over two different rings have
-*different* masks (compare `z1' - (c1' * s)` or instrument the sampler), and that the
-determinism test only asserts equality for the *same* ring. Until then, do not describe the
-scheme as reusing no nonces.
+Bind the full statement into the nonce derivation: extend `csprng.derive_nonce` with an
+additional length-prefixed `statement` field (not reusing the existing `counter`), and pass
+`ring_digest(statement, params)` (plus the parameter manifest for good measure), then
+document and test it. Add a test that two signatures of the same message over two different
+rings have *different* masks (compare `z1' - (c1' * s)` or instrument the sampler), and that
+the determinism test only asserts equality for the *same* ring. Until then, do not describe
+the scheme as reusing no nonces.
 
-Related smaller mismatch: `csprng.derive_nonce`'s docstring (`csprng.py:146-150`) says the
+Related smaller mismatch: `csprng.derive_nonce`'s docstring (`csprng.py:163-166`) says the
 `counter` argument "is the attempt index" and is required, but no caller ever passes it
 (`ring_signature.py:161,257`); retries rely on the `CipherRng` object advancing, so the
 documented design and the code disagree (INFO-level).
@@ -472,7 +478,7 @@ documentation only; no source change is required for the current parameters.
 **File:line:** `radix_core/candidate_b/lattice/setmembership.py:1198` (except list),
 `radix_core/candidate_b/lattice/ring.py:179-185` (`encode`),
 `radix_core/candidate_b/lattice/ring_signature.py:263-285` (`verify_tagged`),
-`radix_testnet/chain.py:1176-1178` (tag decode), `radix_testnet/tagged.py:56-59`
+`radix_testnet/chain.py:1181-1182` (tag decode), `radix_testnet/tagged.py:56-59`
 
 ### What is wrong
 
@@ -556,8 +562,7 @@ Run `pytest -m slow` in CI before citing the slow tests.
 
 **Severity:** INFO (no current parameter reaches it)
 **File:line:** `radix_core/candidate_b/lattice/setmembership.py:340,355-371,374-410`;
-`params.py:96-99`; verifier bound `setmembership.py:947-957`; `Proof.encode` at
-`setmembership.py:447-465`
+verifier bound `setmembership.py:947-957`; `Proof.encode` at `setmembership.py:447-465`
 
 ### What is wrong
 
@@ -602,9 +607,9 @@ These were checked specifically because the brief asks about them; I found no de
 
 * **Withdrawn tag construction is genuinely unreachable.** Every reference to
   `tagmod.TagKeys`/`TagProof` in non-test code is inside `setmembership.prove` (raises
-  `SetMembershipError` for any non-`None` `tag_keys`, `:585-593`), `Proof.encode`
+  `SetMembershipError` for any non-`None` `tag_keys`, `:628-633`), `Proof.encode`
   (serialises a tag proof if present) and `S.verify` (raises when `tag_keys` is passed,
-  returns `False` whenever `proof.tag_proof is not None`, `:1180-1197`). The only other
+  returns `False` whenever `proof.tag_proof is not None`, `:1190-1197`). The only other
   references are `tests/` and `experiments/tag_forgery_repro.py`. The known-broken
   `tag.py` cannot be reached from the production verifier; the supported tag
   (`ring_signature.sign_tagged`) proves `T = A' s` inside the extended `[A; A']` relation,
@@ -613,7 +618,7 @@ These were checked specifically because the brief asks about them; I found no de
   commitments and `w` are in `_head` before `c'`; `z'` is absorbed before the `gamma`
   draws; each level commitment is absorbed after the same `gamma` the prover used; `h`,
   `omega`, `t-psi` are absorbed before `c`; both challenges are re-derived and compared
-  (`:940`, `:1109`). Only the range/carry rows are missing (F1).
+  (`:980`, `:1109`). Only the range/carry rows are missing (F1).
 * **Unit checks.** `verify` requires `c` and `c'` to be units before the line-13 division
   (`:962`), with the correct regime-dependent test (`setmembership.py:187-204`). I verified
   the field regime independently: `q = 4,294,966,337` is prime, `v2(q-1) = 6` so
@@ -625,8 +630,8 @@ These were checked specifically because the brief asks about them; I found no de
   present on both `z` and `z'`, and the Gaussian tables match `mask_std` exactly at
   widths 13, 17, 29, 30, 33 (measured ratio of truncation point to sigma = 12.0001).
   `_reject` implements the paper's Rej1 formula correctly (I re-derived the exponent).
-* **Zero-prefix check.** `verify` rejects `h[0:4] != 0` (`:1186-1189`), matching the
-  prover's coefficient-prefix construction of `g` (`:649-653`), not a slot prefix.
+* **Zero-prefix check.** `verify` rejects `h[0:4] != 0` (`:1186-1188`), matching the
+  prover's coefficient-prefix construction of `g` (`:650-654`), not a slot prefix.
 * **Ring digest.** `ring_digest` binds modulus, degree, depth, the ordered matrix rows and
   the ordered ring keys, and is absorbed before `w`/`t`; a proof does not transfer to a
   different ring or a different `A` (tests exist and the construction is coherent).
