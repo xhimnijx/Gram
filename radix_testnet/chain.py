@@ -636,6 +636,19 @@ class Chain:
             state_root=computed,
         )
 
+    def pending_transactions(self) -> tuple:
+        """The transactions a block would include, in consensus order.
+
+        Sorted by transaction id, not by arrival. The mempool is a dict keyed by the canonical id,
+        and insertion order was consensus: two nodes that received the same transactions in
+        different orders built different blocks from the same mempool, and therefore different
+        transaction roots. Sorting makes a block a function of its contents.
+
+        Extracted from `mine` so the ordering can be tested without building real spends, which is
+        why the defect survived as long as it did -- every existing test used one transaction.
+        """
+        return tuple(payload for _identifier, payload in sorted(self.mempool.items()))
+
     def mine(self, timestamp: int | None = None, allow_empty: bool = False) -> Block:
         """Take the mempool, find a nonce, append the block.
 
@@ -655,7 +668,7 @@ class Chain:
             height=self.height + 1,
             previous=self.anchor,
             anchor=self.anchor,
-            transactions=tuple(self.mempool.values()),
+            transactions=self.pending_transactions(),
             nonce=0,
             timestamp=when,
             target=target,

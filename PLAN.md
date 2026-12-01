@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-01. **24 of 160 checkboxes are closed**, each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-01. **25 of 160 checkboxes are closed**, each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 
@@ -82,7 +82,7 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 ## L. Ledger and consensus
 
 - [x] **L-1** (M) Block size, transaction count and max proof byte limits. *Done when:* oversized blocks are refused with a specific error and a test. *Evidence:* `chain.check_limits` (`MAX_TRANSACTIONS` 256, `MAX_BLOCK_BYTES` 1,000,000, `MAX_PROOF_BYTES` 64 KiB per transaction), called **first** in `append` — before the height, link, target or any proof — so a hostile peer cannot make a node verify a signature inside a block it was going to refuse. `tests/test_testnet_limits.py`, 8 tests: each limit refused with its own message, a block exactly at each limit accepted, and an oversized block refused over a real socket.
-- [ ] **L-2** (M) Deterministic transaction ordering (mempool insertion order is consensus today). *Done when:* two nodes with different arrival orders build identical blocks from the same mempool.
+- [x] **L-2** (M) Deterministic transaction ordering (mempool insertion order is consensus today). *Done when:* two nodes with different arrival orders build identical blocks from the same mempool. *Evidence:* `Chain.pending_transactions` sorts by transaction id and is the only place the order is decided; `mine` uses it. `tests/test_testnet_ordering.py`, 6 tests -- opposite arrival orders, an explicit permutation, ordering by id rather than fee or insertion, and identical transaction root and block hash for the same set. *Why it survived until now:* every existing test used a single transaction, so insertion order and sorted order coincided. The ordering was extracted into its own method precisely so it can be tested without building real spends.
 - [ ] **L-3** (M) Block validation completeness: duplicate tx ids, coinbase bounds, tx count, timestamp bounds, `chain_id`/network magic in every signed message. *Done when:* each rule has a negative test.
 - [ ] **L-4** (L) Independent review of the difficulty algorithm (custom LWMA + slow start, `chain.py:412–455`) against a reference implementation. *Done when:* a written review and oscillation tests at the clamps.
 - [ ] **L-5** (M) Timestamp policy: median-time-past, future drift, clock skew. *Done when:* adversarial timestamp tests pass.
