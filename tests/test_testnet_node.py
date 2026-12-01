@@ -277,11 +277,12 @@ def test_the_auto_miner_settles_the_mempool_by_itself(tmp_path, monkeypatch):
     assert node.chain.mempool
 
     start_auto_miner(node, interval=0.05)
-    # 5 seconds was enough alone and not always enough under a full-suite load, where this
-    # test failed roughly one run in three. The assertion is unchanged -- a block must be
-    # mined and the mempool drained -- but the wait is long enough not to race the scheduler.
+    # Wait for the MEMPOOL to drain, not for the height to move. `Chain.mine` applies the block
+    # (which raises the height) and only then clears the mempool, and this thread reads both
+    # without the node lock -- so polling the height could observe height 1 with the transaction
+    # still queued. That was the intermittent failure: a race in the test, not in the miner.
     deadline = time.time() + 60
-    while time.time() < deadline and node.chain.height == 0:
+    while time.time() < deadline and node.chain.mempool:
         time.sleep(0.05)
     # `>= 1`, not `== 1`: at a 50 ms interval the miner can produce a second block before this
     # thread is scheduled again, and under load it does. What the test is about is that a block
