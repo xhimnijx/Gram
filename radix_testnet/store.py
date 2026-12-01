@@ -188,8 +188,18 @@ def key_from_wire(data) -> tuple:
     return tuple(tuple(int(value) for value in poly) for poly in data)
 
 
-def output_to_wire(note: Output) -> dict:
-    return {"key": key_to_wire(note.key), "value": note.value}
+def output_to_wire(note: Output, identifier: bytes | None = None) -> dict:
+    """A note on the wire, with the identifier it is stored under.
+
+    The identifier is persisted rather than recomputed because it is no longer always
+    `output_id(note)`: a block reward's id is scoped to its height, so two rewards to the same key
+    for the same amount stay distinct. Recomputing on load would collapse them back into one and the
+    reloaded ledger would disagree with the live one -- which is exactly how this was found.
+    """
+    payload = {"key": key_to_wire(note.key), "value": note.value}
+    if identifier is not None:
+        payload["id"] = identifier.hex()
+    return payload
 
 
 def output_from_wire(payload: dict) -> Output:
@@ -237,7 +247,10 @@ def chain_to_dict(chain: Chain) -> dict:
             for key, value in chain.immature.items()
         },
         "treasury": {int(height): int(amount) for height, amount in chain.treasury.items()},
-        "outputs": [output_to_wire(note) for note in chain.outputs.values()],
+        "outputs": [
+            output_to_wire(note, identifier)
+            for identifier, note in chain.outputs.items()
+        ],
         "spent_tags": sorted(tag.hex() for tag in chain.spent_tags),
         "extra_pool": [key_to_wire(key) for key in chain.pool[chain.decoy_count :]],
         "mempool": [
@@ -270,7 +283,10 @@ def chain_from_dict(payload: dict, parameters, verify) -> Chain:
         )
     for entry in payload["outputs"]:
         note = output_from_wire(entry)
-        chain.outputs[output_id(note)] = note
+        # Prefer the persisted identifier. A file written before ids were persisted falls back to
+        # the plain derivation, which is right for every note that is not a reward.
+        stored = entry.get("id")
+        chain.outputs[bytes.fromhex(stored) if stored else output_id(note)] = note
     chain.spent_tags = {bytes.fromhex(value) for value in payload["spent_tags"]}
     for entry in payload["extra_pool"]:
         key = key_from_wire(entry)
