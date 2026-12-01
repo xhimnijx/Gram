@@ -39,12 +39,39 @@ def test_the_genesis_allocation_is_derived_from_the_protocol():
 
 
 def test_every_node_holds_the_same_faucet_key():
-    """Which means every node can spend the genesis coins -- the faucet model."""
+    """Every node derives the same wallet -- and it holds **nothing**.
+
+    This test used to assert `balance > 0`, because the genesis allocation paid that wallet. The
+    genesis is now burned: the allocation pays keys derived by hash-to-key, for which no secret
+    exists, so no wallet holds the premine and the old assertion is not merely inconvenient but
+    wrong. What survives is determinism -- every node derives the same phrase and the same key from
+    the same seed -- and what is added is the consequence: the balance is zero.
+    """
     first = fresh_node()
     second = fresh_node()
     assert first.faucet.accounts[0].public == second.faucet.accounts[0].public
     assert first.faucet.seed == second.faucet.seed
-    assert first.faucet.accounts[0].balance > 0
+    assert first.faucet.accounts[0].balance == 0, (
+        "the faucet holds genesis funds; the allocation is supposed to be burned"
+    )
+
+
+def test_the_genesis_allocation_is_not_any_wallet_key():
+    """The burn, stated as the property that makes it a burn.
+
+    A spendable genesis would mean the allocation key is some wallet's public key. It is not: it is
+    hash-to-key output, so no wallet derived from a phrase can spend it.
+    """
+    from radix_testnet import params as P
+
+    allocations = P.genesis_allocations()
+    allocation_key = allocations[0][0]
+
+    wallet = P.genesis_wallet()
+    assert allocation_key != wallet.accounts[0].public
+
+    node = fresh_node()
+    assert allocation_key != node.faucet.accounts[0].public
 
 
 def test_a_node_with_its_own_wallet_still_gets_the_protocol_genesis():

@@ -15,6 +15,8 @@ import pytest
 
 from radix_testnet import chain as C
 from radix_testnet.node import Handler, Node
+
+from support import fund_node
 from radix_testnet.tagged import TaggedSpend
 from radix_core.candidate_b.lattice import ring, ring_signature as RS
 from radix_core.candidate_b.lattice.spend import Output
@@ -52,6 +54,10 @@ def served(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "SIGNATURE_DECODER", lambda blob, depth, rows: None)
     node = Node(data_dir=tmp_path)
     node.chain.verify = lambda parameters, spend: True
+    # The shipped genesis is BURNED -- it pays keys no secret exists for -- so a node starts with an
+    # empty faucet by design. These tests are about the node's HTTP surface, not about who owns the
+    # premine, so they fund the wallet explicitly. See docs/GENESIS.md.
+    fund_node(node)
     server = ThreadingHTTPServer(("127.0.0.1", 0), type("Bound", (Handler,), {"node": node}))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -271,6 +277,8 @@ def test_the_auto_miner_settles_the_mempool_by_itself(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "SIGNATURE_DECODER", lambda blob, depth, rows: None)
     node = Node(data_dir=tmp_path, persist=False)
     node.chain.verify = lambda parameters, spend: True
+    # The genesis is burned, so this node's faucet starts empty; the test needs a spendable note.
+    fund_node(node)
 
     spend, indices = _spend(node, __import__("random").Random(13))
     node.chain.submit(spend, indices)

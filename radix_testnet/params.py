@@ -96,11 +96,12 @@ def genesis_phrase() -> str:
 
 
 def genesis_wallet(parameters=None):
-    """The wallet whose first account receives the genesis allocation.
+    """The wallet derived from `genesis_seed()` -- **it does not hold the genesis coins.**
 
-    Derived from `genesis_seed()` through a derived phrase, versioned by `GENESIS_VERSION` so a
-    derivation change moves the allocation rather than reusing it. It carries a real phrase
-    because the node persists one and will not start without it.
+    Kept because the node persists a recovery phrase and refuses to start without one, so a
+    phrase must exist. Since the allocation is burned (see `genesis_allocations`), this wallet's
+    balance against the shipped genesis is zero. Tests that need spendable genesis funds must use
+    `spendable_allocations(wallet)` and say so.
     """
     from .wallet import Wallet
 
@@ -109,15 +110,63 @@ def genesis_wallet(parameters=None):
     )
 
 
-def genesis_allocations(parameters=None):
-    """The genesis allocation, derived rather than transmitted.
+def burned_key(index: int = 0, p=None) -> tuple:
+    """A genesis key produced by hash-to-key: **no secret exists for it.**
 
-    Every node computes this identically from the seed and version, so two nodes that have
-    never spoken still agree on block zero. The sync no longer carries an allocation
-    list, which was the testnet shortcut recorded in `p2p.py`.
+    `SHAKE256(domain || version || 0x00 || seed || index)` is read as `matrix_rows * ring_degree`
+    little-endian u32 values, each reduced into the ring. This is the whole burn: a normal key is
+    `A*s` for a sampled secret `s`, so somebody can sign for it. This key was never produced that
+    way and no `s` is derived anywhere, so the coins it holds are unmovable by construction rather
+    than by policy.
+
+    Determinism is preserved -- every node computes the same key from the same seed -- which is why
+    the allocation can still be derived instead of transmitted.
     """
-    wallet = genesis_wallet(parameters)
-    return [(wallet.accounts[0].public, GENESIS_VALUE * GENESIS_NOTES)]
+    from radix_core.candidate_b.lattice.params import SMILE
+
+    sm = SMILE if p is None else p
+    material = (
+        b"radix/genesis/key/"
+        + GENESIS_VERSION.encode("ascii")
+        + b"\x00"
+        + genesis_seed()
+        + int(index).to_bytes(4, "little")
+    )
+    raw = hashlib.shake_256(material).digest(sm.matrix_rows * sm.ring_degree * 4)
+    values = [
+        int.from_bytes(raw[offset : offset + 4], "little")
+        for offset in range(0, len(raw), 4)
+    ]
+    q = sm.modulus
+    key = tuple(
+        tuple(values[row * sm.ring_degree + column] % q for column in range(sm.ring_degree))
+        for row in range(sm.matrix_rows)
+    )
+    return key
+
+
+def genesis_allocations(parameters=None):
+    """The genesis allocation: **burned**, derived rather than transmitted.
+
+    Every node computes this identically from the seed and version, so two nodes that have never
+    spoken still agree on block zero. The keys come from `burned_key`, for which no secret exists,
+    so nobody -- not the operator, not whoever reads this repository -- can spend genesis coins.
+
+    This is the decision recorded in `docs/GENESIS.md`: a testnet faucet that anyone reading the
+    tree can drain is worse than no faucet at all, because the first thing an auditor asks is who
+    can move the premine.
+    """
+    return [(burned_key(0), GENESIS_VALUE * GENESIS_NOTES)]
+
+
+def spendable_allocations(wallet, value: int | None = None):
+    """An allocation that pays `wallet`, for **tests and examples only**.
+
+    Deliberately named so that a reader of a test knows it is not the shipped genesis. The shipped
+    genesis is burned; anything that needs to spend must be handed coins explicitly, which is what
+    this does.
+    """
+    return [(wallet.accounts[0].public, GENESIS_VALUE * GENESIS_NOTES if value is None else value)]
 
 
 def _canonical_allocation(allocations) -> bytes:

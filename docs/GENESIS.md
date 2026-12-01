@@ -66,31 +66,60 @@ $env:RADIX_GENESIS_SEED = "a seed only the operator knows"
 
 That is the mechanism by which a launch differs from a testnet.
 
-## What is still wrong
+## The allocation is burned
 
-**With the default seed committed in this repository, a reader can derive the genesis key and
-spend the genesis coins.** This is the honest limitation, and it is not a bug that can be fixed by
-changing a constant:
+**The genesis coins are unmovable.** The allocation pays keys derived by *hash-to-key*, not by key
+generation:
 
-> Determinism and unspendability cannot both come from a value that is in the tree. If two nodes
-> must agree without communicating, the thing they agree on must be public; if it is public, so is
-> the key.
+```
+material = "radix/genesis/key/" || GENESIS_VERSION || 0x00 || genesis_seed() || index (u32 LE)
+raw      = SHAKE256(material), read as matrix_rows * ring_degree little-endian u32 values
+key      = each value reduced into the ring
+```
 
-Removing the BIP-39 test vector raises the bar — genesis is no longer opened by a phrase printed in
-every tutorial — but it does not close the hole. Closing it requires one of:
+A normal key is `A·s` for a sampled secret `s`, so somebody can sign for it. This key was never
+produced that way and no `s` is derived anywhere, so the coins it holds cannot be spent by anyone —
+not the operator, not a reader of this repository, not whoever knows the seed. This is what Bitcoin's
+genesis output does.
 
-1. **A burn.** Derive the genesis key by hashing to a lattice point rather than by key generation,
-   so no valid secret exists and the allocation is unspendable by anyone, forever. This is what
-   Bitcoin's genesis output does. It requires the faucet to be funded by something other than
-   genesis, which means changes in `node.py` and in the tests that assert the faucet's balance.
-2. **An operator seed, always.** Remove the default and require `RADIX_GENESIS_SEED` at startup.
-   Everyone runs their own genesis unless they share the seed out of band. Correct for a launch,
-   inconvenient for a testnet.
-3. **An audited allocation manifest** committed before launch, with the keys generated offline and
-   only their public halves published. This is what a real genesis ceremony produces.
+Determinism is untouched: every node computes the same key from the same seed, so two nodes that have
+never spoken still agree on block zero. That is the whole reason the allocation is derived rather
+than transmitted, and the burn does not weaken it.
 
-None of these is an edit to `params.py` alone, which is why this document records the decision
-rather than making it.
+`tests/test_testnet_genesis_burn.py` is the evidence, and it is explicit about what it can and cannot
+show. "No secret exists" is a negative claim no finite test can prove; what the tests establish is
+the chain of facts that makes it as strong as it can be short of an audit:
+
+1. the key is hash-to-key output, shaped exactly like a real key and deterministic;
+2. it is **not** the image of `A·s` for any of 32 sampled secrets, and not any wallet's key;
+3. **a spend against it cannot be produced at all** — the prover refuses with *"the secret does not
+   open the claimed ring member"*, which is stronger than a proof that fails to verify, because there
+   is no malformed proof to exploit;
+4. a spend the attacker *can* authorise still verifies, so (3) is not passing because signatures are
+   broken.
+
+### What this costs
+
+A node now starts with an **empty faucet**. Coins enter the testnet only through mining rewards. That
+is the correct economy for a burned premine, and it means tests and examples that need to spend must
+fund a wallet explicitly — `params.spendable_allocations(wallet)` and `tests/support.py`'s
+`fund_node`. The escape hatch lives in the test tree on purpose: the burn must be unconditional in
+anything shipped.
+
+## What was still wrong, and why it is closed
+
+Before the burn this document recorded the opposite limitation:
+
+> With the default seed committed in this repository, a reader can derive the genesis key and spend
+> the genesis coins.
+
+That is now false. The mechanism that made it true — the allocation key being *some wallet's* public
+key — no longer exists, because no wallet is derived for the allocation at all.
+
+The three options this document listed are now settled: **the burn was chosen.** The operator-seed
+and audited-manifest routes remain available for a launch that wants a spendable premine, and both
+are still valid; they are simply not what this chain does.
+
 
 ## Defect found while doing this
 
