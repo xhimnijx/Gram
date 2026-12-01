@@ -22,6 +22,7 @@ from radix_core.candidate_b.lattice import ring, ring_signature as RS
 from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
 from radix_core.candidate_b.lattice.spend import Output
 
+from . import merkle
 from . import tagged as T
 
 GENESIS_PREVIOUS = b"\x00" * 32
@@ -86,6 +87,8 @@ class Block:
     target: int = GENESIS_TARGET
     #: Encoded public key that receives the block reward, empty for genesis.
     coinbase: bytes = b""
+    #: The ledger state after this block, as a Merkle root. Consensus: a mismatch rejects the block.
+    state_root: bytes = b""
 
     def transaction_root(self) -> bytes:
         """A digest over every transaction this block carries.
@@ -99,12 +102,12 @@ class Block:
         Candidates include their ring indices and the pool they were built against, so a root
         commits to *which* notes were spent, not merely how many.
         """
-        digest = hashlib.sha3_256(b"radix/txroot/v1")
-        # Sorted so the root depends on the set of spends, not on their order of arrival.
-        for payload in sorted(self.transactions, key=lambda item: repr(sorted(item.items()))):
-            digest.update(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
-            digest.update(b"\x00")
-        return digest.digest()
+        return merkle.root_of_payloads(
+            [
+                json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+                for payload in self.transactions
+            ]
+        )
 
     def header(self) -> bytes:
         return b"".join(
@@ -117,6 +120,7 @@ class Block:
                 self.target.to_bytes(8, "little"),
                 self.coinbase,
                 self.transaction_root(),
+                self.state_root,
             ]
         )
 
@@ -505,6 +509,43 @@ class Chain:
             result = min(result, schedule)
         return result
 
+    def _with_prospective_state_root(self, block: Block) -> Block:
+        """Apply `block` to a snapshot, read the resulting state root, and roll back.
+
+        The cost is one extra apply per mined block, which at testnet scale is the price of
+        committing the header to the ledger. A real implementation would maintain the root
+        incrementally (S-1) and this would be free.
+        """
+        saved_outputs = dict(self.outputs)
+        saved_pool = list(self.pool)
+        saved_tags = set(self.spent_tags)
+        saved_immature = dict(self.immature)
+        saved_treasury = dict(self.treasury)
+        saved_minted = self.minted
+        saved_blocks = len(self.blocks)
+        try:
+            self._apply(block, verify_transactions=False)
+            computed = self.state_root()
+        finally:
+            del self.blocks[saved_blocks:]
+            self.outputs = saved_outputs
+            self.pool = saved_pool
+            self.spent_tags = saved_tags
+            self.immature = saved_immature
+            self.treasury = saved_treasury
+            self.minted = saved_minted
+        return Block(
+            height=block.height,
+            previous=block.previous,
+            anchor=block.anchor,
+            transactions=block.transactions,
+            nonce=block.nonce,
+            timestamp=block.timestamp,
+            target=block.target,
+            coinbase=block.coinbase,
+            state_root=computed,
+        )
+
     def mine(self, timestamp: int | None = None, allow_empty: bool = False) -> Block:
         """Take the mempool, find a nonce, append the block.
 
@@ -534,6 +575,10 @@ class Chain:
                 else b""
             ),
         )
+        # The header commits to the state this block leaves behind, so the root must be known
+        # BEFORE the nonce is mined -- it is part of the hashed header. Compute it by applying the
+        # block to a snapshot, then roll back and build the real block with the root in place.
+        block = self._with_prospective_state_root(block)
         # Mine against the target, not a fixed number of bits. The nonce bound is a
         # sanity limit rather than a difficulty: at a realistic target the loop exits
         # in thousands of attempts, and a target this chain would never set is the
@@ -555,6 +600,31 @@ class Chain:
         self._apply(block, verify_transactions=False)
         self.mempool.clear()
         return block
+
+    def state_root(self) -> bytes:
+        """A Merkle root over the unspent notes and the spent tags.
+
+        One tree over both sets, so adding a note and spending one cannot cancel. See
+        `docs/HEADER-COMMITMENTS.md` §2; the encoding rules there are consensus, so any change
+        here is a format change.
+
+        Cost is O(n log n) per call, which is wrong for a real ledger and acceptable only because
+        this chain is small. S-1 replaces it with an incremental structure -- which will produce a
+        different root, so it is a format change when it lands rather than a drop-in.
+        """
+        payloads: list[bytes] = []
+        for identifier, note in sorted(self.outputs.items()):
+            payloads.append(
+                b"note\x00"
+                + bytes(identifier)
+                + note.value.to_bytes(8, "little")
+                + b"".join(
+                    coefficient.to_bytes(4, "little") for poly in note.key for coefficient in poly
+                )
+            )
+        for tag in sorted(self.spent_tags):
+            payloads.append(b"tag\x00" + tag)
+        return merkle.root_of_payloads(payloads)
 
     def append(self, block: Block, verify_transactions: bool = True) -> None:
         """Validate a block that came from somewhere else, then apply it.
@@ -587,7 +657,34 @@ class Chain:
             )
         if block.timestamp > int(time.time()) + FUTURE_DRIFT:
             raise ChainError("block timestamp is too far in the future")
-        self._apply(block, verify_transactions=verify_transactions)
+
+        # The state root is consensus (docs/HEADER-COMMITMENTS.md §2): the header commits to the
+        # ledger the block claims to leave behind. Applied and then checked, because the only way
+        # to know the resulting state is to compute it -- so the state is snapshotted first and
+        # restored if the header lied, rather than leaving the chain mutated.
+        saved_outputs = dict(self.outputs)
+        saved_pool = list(self.pool)
+        saved_tags = set(self.spent_tags)
+        saved_immature = dict(self.immature)
+        saved_treasury = dict(self.treasury)
+        saved_minted = self.minted
+        saved_blocks = len(self.blocks)
+        try:
+            self._apply(block, verify_transactions=verify_transactions)
+            computed = self.state_root()
+            if block.state_root and block.state_root != computed:
+                raise ChainError(
+                    "the block's state root does not match the ledger it produces"
+                )
+        except Exception:
+            del self.blocks[saved_blocks:]
+            self.outputs = saved_outputs
+            self.pool = saved_pool
+            self.spent_tags = saved_tags
+            self.immature = saved_immature
+            self.treasury = saved_treasury
+            self.minted = saved_minted
+            raise
 
     def allocations_wire(self) -> list:
         """The genesis allocation, as hex, so a replica can rebuild from it."""

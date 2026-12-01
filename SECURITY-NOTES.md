@@ -233,3 +233,31 @@ rather than the lattice: `[A | I_k](p, e1) = P` is an inhomogeneous close-vector
 instance, not an SIS one, so it must be priced with an ISIS/BDD estimator -- estimate about
 2^158, the same as A, and note that the estimate is only as good as the bound the verifier
 enforces on `(p, e1)`.
+
+
+## The estimate is provisional, and here is what would overturn it (2026-12-01)
+
+The figures in this document -- `2^158` for A, `2^167` for B0 -- come from a delta model. A delta
+model bounds the cost of **generic** lattice algorithms. It cannot see a structural weakness.
+
+On 2026-12-01 Anthropic reported that Claude found a nontrivial automorphism in HAWK's lattice,
+halving its effective key size from `2^64` to `2^38`. HAWK had survived **two rounds of expert
+human review over two years** with the higher number. Quoting their post: the attack "is specific to
+HAWK and does not impact other NIST post-quantum signature candidates or lattice-based cryptography
+in general."
+
+That is the correct reading and also the reason not to relax:
+
+- HAWK rests on the Lattice **Isomorphism** Problem. This scheme rests on Module-SIS and
+  Module-LWE, and `A` is sampled uniformly, so there is no hidden asymmetry of the kind the attack
+  requires.
+- But this scheme is **more** structured than a generic lattice, not less. `R_q = Z_q[X]/(X^128+1)`
+  at `ord_256(q) = 4` is a module over a ring that splits only partially, into 32 quartic fields,
+  and it carries the negacyclic Galois action `X -> X^k`. That structure was chosen deliberately --
+  it is what gives the `q^-4` challenge-difference bound and makes slot-constant binaryness sound --
+  and it has never been examined for an exploitable symmetry.
+
+So the honest status of every number here is: **provisional pending C-17**. Until the automorphism
+group of `Lambda^perp(A)` is written down and argued about, `2^158` is a bound on generic attacks and
+nothing more. That is a weaker claim than the one this document makes elsewhere, and it is the
+correct one.

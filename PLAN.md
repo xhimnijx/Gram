@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-11-10. **20 of 159 checkboxes are closed**, each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-01. **20 of 160 checkboxes are closed**, each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 
@@ -98,8 +98,8 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 ## C. Cryptography and privacy
 
 - [ ] **C-1** (XL) **Close the value-binding / range-proof research.** The trace-pairing route was measured and reverted; the coefficient-domain bridge is open. This is the schedule-critical item. *Done when:* a written construction, a soundness argument, and a working proof in both languages.
-- [ ] **C-2** (L) Run a lattice estimator against the final parameters and publish the security level. *Done when:* estimator output committed and referenced by the audit.
-- [ ] **C-3** (XL) **Independent audit #1**: protocol and proof system (SMILE transcription, tag, range, balance). *Done when:* signed report received, findings tracked as issues.
+- [ ] **C-2** (L) Run a lattice estimator against the final parameters and publish the security level. *Done when:* estimator output committed and referenced by the audit. **Amended 2026-12-01:** the published figure must state that the delta model it replaces bounds only **generic** lattice algorithms. HAWK survived two years of expert review with a 2^64 estimate that a nontrivial automorphism reduced to 2^38 — a structural weakness the model could not see. `2^158` is a band (2^143–2^173), not a point, and the audit must treat it that way.
+- [ ] **C-3** (XL) **Independent audit #1**: protocol and proof system (SMILE transcription, tag, range, balance). *Done when:* signed report received, findings tracked as issues. **Amended 2026-12-01:** scope must include **algebraic and structural** review, not only transcription fidelity — in particular C-17. HAWK's break was not an implementation error; it was mathematics that two rounds of human review missed. An audit that checks the code matches the paper would not have caught it.
 - [ ] **C-4** (L) Remediate audit findings and run **audit #2** on the fixes. *Done when:* no open critical or high findings, retest letters attached.
 - [ ] **C-5** (XL) Written soundness proofs for the range/carry/balance layer and the same-witness tag. *Done when:* proofs reviewed by an external cryptographer and referenced from the spec.
 - [ ] **C-6** (M) **CSPRNG everywhere.** *Half done:* no cryptographic randomness is instantiated from `random` any more -- keygen and the default proof-mask generator both use `csprng.CipherRng` -- but nonce derivation with domain separation is untouched. Keygen uses `random.Random` seeded by SHA-256 (`wallet.py:39–41`); proof masks default to `random.Random()` (`wallet.py:230`). *Done when:* no cryptographic randomness comes from `random`, and nonce derivation is deterministic with domain separation.
@@ -112,6 +112,7 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 - [ ] **C-13** (L) Proof size and verification cost: 23–32 KB and 110 ms are far from a phone budget. *Done when:* measured on the declared target device and inside the budget, or the budget is renegotiated.
 - [ ] **C-14** (M) Post-quantum transport key exchange (ML-KEM) if post-quantum is a network-level claim. *Done when:* the handshake is specified, implemented and audited with the transport.
 - [ ] **C-15** (L) A second independent implementation or a formal spec for differential testing. Python and Rust currently share one author and one mental model. *Done when:* a third implementation or a mechanised specification agrees on all vectors.
+- [ ] **C-17** (L) **Structural cryptanalysis of the module lattice.** Enumerate the automorphism group of `Λ⊥(A)` for `R_q = Z_q[X]/(X^128+1)` at `ord_256(q) = 4`, and determine whether the partial splitting into 32 quartic fields, or the negacyclic Galois action `X ↦ X^k`, admits a symmetry an attacker can exploit to reduce enumeration. *Where:* the whole `candidate_b/lattice` parameter choice; `docs/SECURITY-NOTES.md`. *Done when:* the automorphism group is written down, the answer (exploitable or not) is recorded with an argument, and — if the answer is negative — that negative result is published rather than assumed. *Why this exists:* on 2026-12-01 Anthropic reported that Claude found a nontrivial automorphism in HAWK's lattice, halving its effective key size (2^64 → 2^38) after HAWK had survived two rounds of expert human review over two years. HAWK rests on the Lattice Isomorphism Problem, not Module-SIS, and Anthropic state the attack is specific to HAWK and does not affect lattice cryptography in general. The result is therefore **not** a break of this scheme — but it is exactly the class of weakness a delta model cannot see, and this scheme has **more** structure than a generic lattice (a module over a partially split ring), chosen deliberately to buy the `q^-4` challenge bound. That choice has never been examined for exploitable symmetry. *Reference:* https://www.anthropic.com/research/discovering-cryptographic-weaknesses
 - [ ] **C-16** (S) Remove or archive the classical LSAG track (`candidate_b/lsag.py`, `group.py`, `protocol.py`). *Done when:* it is out of the launch tree and out of the release build.
 
 ---
@@ -251,7 +252,7 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 - [ ] **M1 — Sound single node.** P0-1, P0-4, P0-7, L-1…L-3, S-1. *Exit:* value is bound, forks converge, restart is lossless, supply is conserved.
 - [ ] **M2 — Real network.** Phase N, S-3…S-6, C-6. *Exit:* a 50-node testnet survives partitions and restarts.
 - [ ] **M3 — Feature-complete testnet.** Phases W, A, O, E-3…E-6. *Exit:* a stranger can install, receive, spend and recover without help.
-- [ ] **M4 — Audited.** C-2…C-5, C-10, T-1…T-9; two audit cycles and remediation. *Exit:* no open critical or high findings, and soundness proofs are written.
+- [ ] **M4 — Audited.** C-2…C-5, **C-17**, C-10, T-1…T-9; two audit cycles and remediation. *Exit:* no open critical or high findings, soundness proofs are written, and the automorphism question has an answer rather than an assumption.
 - [ ] **M5 — Launch.** T-7, T-8, Phase X. *Exit:* section G is fully ticked.
 
 **Rough shape:** 60–90 engineer-months of implementation plus two audit cycles. For ~8 engineers and 2 cryptographers that is 18–30 months, call it about two years. Critical path: **C-1 → C-5 → C-3/C-4**. Nothing shortens it except narrowing D2, because the audit cannot start on a protocol that is still changing.
@@ -288,6 +289,12 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 ## Schedule notes
 
 **What compresses the plan.** Dropping the confidentiality claim removes the range proof from the critical path and turns a research bet into an engineering project; it is the single largest saving. Choosing PoS removes PoW economics and 51%-cost analysis but adds validator-set and finality work, roughly neutral unless that expertise already exists. Keeping ring size at 32² and accepting 30 KB proofs avoids the proof-size research track.
+
+**The risk this plan under-weighted until 2026-12-01.** The cryptanalysis items (C-2, C-3, C-17) were scoped as
+documentation of a settled result. HAWK is the counter-example: a scheme with two years of expert review whose
+security estimate was wrong by 26 bits because of a symmetry nobody had looked for. Any security number here is
+provisional until C-17 answers the equivalent question, and the audit must be able to find mathematics, not just
+transcription errors.
 
 **What extends it a lot.** If the lattice proof system genuinely cannot express value balance (the `R`-linearity bridge), a second proof subsystem is needed — that is a new protocol, not a patch, and pushes past 36 months. If audit #1 finds a soundness break in the ring signature itself, the SMILE track may need replacing.
 

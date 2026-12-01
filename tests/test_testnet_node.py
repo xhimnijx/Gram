@@ -280,7 +280,10 @@ def test_the_auto_miner_settles_the_mempool_by_itself(tmp_path, monkeypatch):
     deadline = time.time() + 60
     while time.time() < deadline and node.chain.height == 0:
         time.sleep(0.05)
-    assert node.chain.height == 1, (
+    # `>= 1`, not `== 1`: at a 50 ms interval the miner can produce a second block before this
+    # thread is scheduled again, and under load it does. What the test is about is that a block
+    # was produced and the mempool drained, not that exactly one block was produced.
+    assert node.chain.height >= 1, (
         "the auto-miner did not produce a block within 60 s; it is started in a background "
         "thread, so a hang here means the thread died or the lock is held"
     )
