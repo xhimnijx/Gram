@@ -243,6 +243,56 @@ def block_work(target: int) -> int:
 TAIL_END_BLOCKS = 1_000_104
 
 
+#: Consensus limits. These are refusal thresholds, not tuning knobs: a block that breaks one is
+#: invalid, and the error says which one. `MAX_PROOF_BYTES` is set above the measured proof sizes
+#: (~22-32 KB tagged) with room for the largest shape the parameters can produce, so a valid proof
+#: is never refused for being close to the line.
+MAX_BLOCK_BYTES = 1_000_000
+MAX_TRANSACTIONS = 256
+MAX_PROOF_BYTES = 64 * 1024
+
+
+def transaction_proof_bytes(payload: dict) -> int:
+    """The encoded signature bytes a transaction payload carries."""
+    total = 0
+    for blob in payload.get("signatures", ()) or ():
+        # Hex on the wire, so a byte of proof costs two characters.
+        total += len(blob) // 2 if isinstance(blob, str) else len(blob)
+    return total
+
+
+def block_byte_size(block: "Block") -> int:
+    """A block's serialised size, header included."""
+    return len(block.header()) + sum(
+        len(canonical_payload(payload)) for payload in block.transactions
+    )
+
+
+def check_limits(block: "Block") -> None:
+    """Refuse a block that exceeds a consensus limit, naming the limit that was broken.
+
+    Checked before anything expensive: a hostile peer should not be able to make this node verify
+    a proof inside a block it was always going to refuse.
+    """
+    if len(block.transactions) > MAX_TRANSACTIONS:
+        raise ChainError(
+            f"block carries {len(block.transactions)} transactions, over the limit of "
+            f"{MAX_TRANSACTIONS}"
+        )
+    size = block_byte_size(block)
+    if size > MAX_BLOCK_BYTES:
+        raise ChainError(
+            f"block is {size} bytes, over the limit of {MAX_BLOCK_BYTES}"
+        )
+    for index, payload in enumerate(block.transactions):
+        proof = transaction_proof_bytes(payload)
+        if proof > MAX_PROOF_BYTES:
+            raise ChainError(
+                f"transaction {index} carries {proof} proof bytes, over the limit of "
+                f"{MAX_PROOF_BYTES}"
+            )
+
+
 def emission(height: int) -> int:
     """The total reward for a block at `height`, in atoms.
 
@@ -726,6 +776,7 @@ class Chain:
         than silently applied -- the chain has no undo journal, so applying a block
         from a competing branch would corrupt state irrecoverably.
         """
+        check_limits(block)
         if block.height != self.height + 1:
             raise ChainError(
                 f"block height {block.height} does not follow our tip {self.height}"
