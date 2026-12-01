@@ -449,6 +449,21 @@ def output_id(note: Output, p: SmileParameters = SMILE) -> bytes:
     return _hash(note.encode(p))
 
 
+def coinbase_output_id(note: Output, height: int, p: SmileParameters = SMILE) -> bytes:
+    """The identity of a block reward, scoped to its block.
+
+    A reward note is `(key, amount)`, and two blocks paying the same key the same amount encode
+    identically -- so the second reward OVERWROTE the first in `outputs` and the chain paid a miner
+    once for two blocks. The conservation identity did not catch it because it counts value created
+    (`created_atoms`) rather than dictionary entries, which is exactly the right way to keep the
+    accounting honest and exactly why the collision survived.
+
+    Scoping the id by height makes every reward distinct. It does not weaken note identity: the chain
+    cannot tell which note a ring signature spent anyway, which is the whole point of the ring.
+    """
+    return _hash(note.encode(p) + b"coinbase" + height.to_bytes(8, "little"))
+
+
 @dataclass
 class Chain:
     parameters: RS.Parameters
@@ -1055,7 +1070,7 @@ class Chain:
                 self.treasury[block.height] = treasury_atoms
             if miner_atoms:
                 note = Output(key=self._decode_key(block.coinbase), value=miner_atoms)
-                identifier = output_id(note)
+                identifier = coinbase_output_id(note, block.height)
                 self.outputs[identifier] = note
                 self.created_atoms += note.value
                 # A reward is not spendable until COINBASE_MATURITY blocks later, so a
