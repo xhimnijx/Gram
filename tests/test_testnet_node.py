@@ -215,7 +215,10 @@ def test_state_survives_a_restart(served):
     reloaded = Node(data_dir=tmp_path)
     reloaded.chain.verify = lambda parameters, spend: True
     assert reloaded.chain.height == height
-    assert len(reloaded.chain.outputs) == 2
+    # Recipient output, change, and the miner's reward: a node now credits its own account when it
+    # mines, instead of producing blocks that pay nobody.
+    assert len(reloaded.chain.outputs) == 3
+    assert reloaded.chain.outputs == node.chain.outputs, "the reloaded ledger differs from the original"
     assert reloaded.chain.anchor == node.chain.anchor
     assert len(reloaded.chain.spent_tags) == 1
 

@@ -112,6 +112,7 @@ def chain_to_dict(chain: Chain) -> dict:
                 # recomputed a different next_target and rejected valid peer blocks.
                 "target": block.target,
                 "coinbase": block.coinbase.hex(),
+                "state_root": block.state_root.hex(),
             }
             for block in chain.blocks
         ],
@@ -149,6 +150,7 @@ def chain_from_dict(payload: dict, parameters, verify) -> Chain:
                 timestamp=int(entry["timestamp"]),
                 target=int(entry.get("target", 0)) or GENESIS_TARGET,
                 coinbase=bytes.fromhex(entry.get("coinbase", "")),
+                state_root=bytes.fromhex(entry.get("state_root", "")),
             )
         )
     for entry in payload["outputs"]:

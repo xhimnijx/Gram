@@ -582,6 +582,11 @@ class Node:
 
     def mine(self) -> dict:
         with self.lock:
+            # A node that mines without a miner key produces blocks that pay nobody, which is
+            # legal but almost never intended: the reward is simply not created. Default it to
+            # the node's own faucet account, which is what the wallet already owns.
+            if self.chain.miner_key is None:
+                self.chain.miner_key = self.faucet.accounts[0].public
             block = self.chain.mine()
             self.faucet.scan(self.chain)
             self._persist()

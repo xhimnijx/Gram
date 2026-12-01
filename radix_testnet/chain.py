@@ -137,6 +137,7 @@ class Block:
             "timestamp": self.timestamp,
             "target": self.target,
             "coinbase": self.coinbase.hex(),
+            "state_root": self.state_root.hex(),
         }
 
     @classmethod
@@ -151,6 +152,7 @@ class Block:
                 timestamp=int(payload["timestamp"]),
                 target=int(payload.get("target", GENESIS_TARGET)),
                 coinbase=bytes.fromhex(payload.get("coinbase", "")),
+                state_root=bytes.fromhex(payload.get("state_root", "")),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise ChainError(f"malformed block: {error}") from None
@@ -593,6 +595,10 @@ class Chain:
                 timestamp=block.timestamp,
                 target=block.target,
                 coinbase=block.coinbase,
+                # Carried through: the nonce loop rebuilds the block on every attempt, and
+                # dropping this field made every mined block carry an EMPTY state root -- so the
+                # enforcement in `append` never fired, because it skips an empty root.
+                state_root=block.state_root,
             )
             if block.nonce > 1 << 32:
                 raise ChainError("no nonce found")

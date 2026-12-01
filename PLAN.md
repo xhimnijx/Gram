@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-01. **20 of 160 checkboxes are closed**, each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-01. **21 of 160 checkboxes are closed**, each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 
