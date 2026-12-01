@@ -443,7 +443,7 @@ class Node:
                         "fee": payload.get("fee", 0),
                         "value": sum(int(note["value"]) for note in payload.get("outputs", [])),
                         "outputs": len(payload.get("outputs", [])),
-                        "id": C._hash(str(payload).encode()).hex()[:16],
+                        "id": C.transaction_id(payload).hex()[:16],
                     }
                 )
         for identifier, payload in reversed(list(self.chain.mempool.items())):
@@ -607,9 +607,15 @@ class Node:
             }
 
     def transaction_key(self, payload: dict) -> str:
-        """A stable key for a transaction payload, used to suppress relay loops."""
-        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return hashlib.sha256(canonical).hexdigest()
+        """The canonical transaction id, used to suppress relay loops.
+
+        This used to be its own SHA-256 over canonical JSON while `submit` hashed `str(payload)`,
+        so one transaction had two identities. It now defers to `chain.transaction_id`, which is
+        the single encoder (P0-8).
+        """
+        from . import chain as C
+
+        return C.transaction_id(payload).hex()
 
     def relay_tx(self, payload: dict) -> dict:
         """Best-effort flood of a transaction to every configured peer."""

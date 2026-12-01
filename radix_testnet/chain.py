@@ -71,6 +71,22 @@ class ChainError(ValueError):
     """A block or transaction the chain refuses."""
 
 
+def canonical_payload(payload: dict) -> bytes:
+    """The one serialisation a transaction id is derived from.
+
+    `submit` hashed `str(payload)` and `transaction_key` hashed canonical JSON, so the same
+    transaction had two identities depending on which path asked. `str` of a dict depends on
+    insertion order, so even one path was unstable across processes. This is the single encoder;
+    the mempool, the id, the size and the relay dedupe all use it.
+    """
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def transaction_id(payload: dict) -> bytes:
+    """The canonical id of a transaction payload."""
+    return _hash(b"radix/txid/v1" + canonical_payload(payload))
+
+
 def _hash(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
@@ -439,10 +455,10 @@ class Chain:
         """Validate and admit a transaction. Returns its id."""
         self._check_spend(spend, indices)
         payload = spend_to_wire(spend, indices)
-        identifier = _hash(str(payload).encode())
+        identifier = transaction_id(payload)
         payload = dict(payload, fee=int(getattr(spend, "fee", 0)))
         admit(self.mempool, identifier, payload, int(getattr(spend, "fee", 0)),
-              len(str(payload)))
+              len(canonical_payload(payload)))
         self.pending_tags.update(spend.tag_bytes())
         return identifier
 
