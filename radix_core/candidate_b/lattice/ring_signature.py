@@ -115,15 +115,19 @@ def keygen(
 
 
 def _nonce_stream(secret: tuple[Poly, ...], message: bytes, domain: bytes,
-                  params: SmileParameters | None = None):
-    """The prover's randomness, derived from the secret and the message.
+                  statement_digest: bytes, params: SmileParameters | None = None):
+    """The prover's randomness, derived from the secret, the message and the statement.
 
     `secret` is encoded canonically so the derivation depends on every coefficient; `domain`
-    separates this use from any other derivation in the codebase.
+    separates this use from any other derivation in the codebase; `statement_digest` is
+    `setmembership.ring_digest` of the **same** statement the proof is made over, so two signings
+    of one message over two different rings cannot share a mask. Leaving the ring out was
+    AUDIT-1 finding F2: both proofs verify, the challenges differ, and
+    ``z1' - z2' = (c1' - c2') * s`` hands over the witness.
     """
     sm = SMILE if params is None else params
     material = b"".join(ring.encode(poly, sm) for poly in secret)
-    return csprng.derive_nonce(material, message, domain)
+    return csprng.derive_nonce(material, message, domain, statement=statement_digest)
 
 
 def sign(
@@ -138,11 +142,15 @@ def sign(
     """RS.Sign: prove knowledge of a preimage of one key in `ring_keys`.
 
     **`rng` no longer supplies the prover's mask.** The mask is derived from
-    `(secret, message, b"radix/domain/ring-signature")` so a nonce can never be reused across two
-    messages, which is the C-6 requirement. The parameter is kept because every existing caller
-    passes one and removing it would be an API break with no benefit; it is unused, and that is
-    deliberate rather than an oversight.
+    `(secret, message, domain, ring digest)`: the digest is `setmembership.ring_digest` over A and
+    the ordered ring keys -- the same digest the Fiat-Shamir transcript absorbs -- so signing the
+    same message over two different rings draws two independent masks. Without that binding the
+    responses differ to `(c1' - c2') * s` and the witness is recoverable from two verifier-accepted
+    proofs (AUDIT-1 F2). The caller `rng` is kept because every existing caller passes one and
+    removing it would be an API break with no benefit; it is unused, and that is deliberate rather
+    than an oversight.
     """
+    sm = SMILE if params is None else params
     if parameters.tag_rows:
         raise RingSignatureError("these parameters carry tag rows; use sign_tagged")
     if len(ring_keys) != parameters.ring_size:
@@ -158,8 +166,11 @@ def sign(
         secret,
         index,
         message,
-        _nonce_stream(secret, message, b"radix/domain/ring-signature", params),
-        params,
+        _nonce_stream(
+            secret, message, b"radix/domain/ring-signature",
+            S.ring_digest(statement, sm), sm,
+        ),
+        sm,
     )
 
 
@@ -226,9 +237,11 @@ def sign_tagged(
 ) -> tuple[S.Proof, tuple[Poly, ...]]:
     """Sign over the extended ring {(pk_j, T)}, where every member shares T.
 
-    The mask is derived from `(secret, message, b"radix/domain/tagged-signature")`; `rng` is unused
-    for the same reason as in `sign`. The tagged domain is distinct from the untagged one, so the two
-    protocols can never derive the same mask from the same secret.
+    The mask is derived from `(secret, message, domain, extended ring digest)`; `rng` is unused
+    for the same reason as in `sign`, and the digest covers the extended statement
+    `A_ext = [A; A']` with the tag T folded into every ring member. The tagged domain is distinct
+    from the untagged one, so the two protocols can never derive the same mask from the same
+    secret.
 
     One witness, one proof. The tag rows are part of the proved relation, so a
     forger cannot choose T independently of the secret it opened.
@@ -254,7 +267,10 @@ def sign_tagged(
         secret,
         index,
         message,
-        _nonce_stream(secret, message, b"radix/domain/tagged-signature", sm),
+        _nonce_stream(
+            secret, message, b"radix/domain/tagged-signature",
+            S.ring_digest(statement, sm), sm,
+        ),
         sm,
     )
     return proof, tag

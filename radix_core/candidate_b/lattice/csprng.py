@@ -146,14 +146,27 @@ def derive_nonce(
     message: bytes,
     domain: bytes,
     counter: int = 0,
+    *,
+    statement: bytes = b"",
 ) -> "CipherRng":
-    """A deterministic random stream keyed by `(secret, message, domain, counter)`.
+    """A deterministic random stream keyed by `(secret, message, domain, counter, statement)`.
 
     **Why this exists.** In a lattice ring signature the prover's mask `y` must never repeat. If the
     same `y` is used for two different challenges the secret falls out of two equations
     (`z = y + c*s`), which is the same failure mode as ECDSA nonce reuse, and the same defence
     applies: bind the randomness to the secret and to the message rather than hoping the RNG is
     fresh.
+
+    **The statement is part of the key, not a label.** Binding `(secret, message)` alone is not
+    enough for a ring signature: the challenge is also a function of the ring, so signing one
+    message over two different rings would derive the same masks twice, both proofs would verify,
+    and the two responses would difference to `(c1' - c2') * s` -- the nonce-reuse failure this
+    function exists to prevent, one level up (AUDIT-1 finding F2). A prover binds the digest of
+    the statement it is proving, using the same notion of "the statement" the Fiat-Shamir
+    transcript already absorbs (`setmembership.ring_digest` for a ring signature). The field is
+    length-prefixed like every other, so a digest cannot be shifted into the message or the
+    counter. An empty `statement` is for callers with no public statement to bind; a signature
+    prover must not leave it empty.
 
     **Domain separation is not decoration.** Every use site passes its own `domain`, and the domain
     is inside the hashed preimage, so a stream derived for `b"ring-signature"` can never coincide
@@ -174,10 +187,19 @@ def derive_nonce(
         raise TypeError("the message must be bytes")
     if not isinstance(domain, (bytes, bytearray)) or not domain:
         raise ValueError("a nonce derivation needs a non-empty domain")
+    if not isinstance(statement, (bytes, bytearray)):
+        raise TypeError("the statement digest must be bytes")
     if counter < 0:
         raise ValueError("the counter must not be negative")
 
     material = _frame(
-        [NONCE_PREFIX, domain, bytes(secret), bytes(message), int(counter).to_bytes(8, "little")]
+        [
+            NONCE_PREFIX,
+            domain,
+            bytes(secret),
+            bytes(message),
+            bytes(statement),
+            int(counter).to_bytes(8, "little"),
+        ]
     )
     return CipherRng(hashlib.sha3_256(material).digest())
