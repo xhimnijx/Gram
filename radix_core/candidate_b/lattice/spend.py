@@ -99,17 +99,14 @@ class Spend:
             raise SpendError("anchor must be 32 bytes")
 
     def message(self, p: SmileParameters | None = None) -> bytes:
-        """The canonical bytes each input signature commits to."""
-        return _frame(
-            [
-                self.anchor,
-                _u16(len(self.input_values)),
-                b"".join(_u64(value) for value in self.input_values),
-                _u16(len(self.outputs)),
-                b"".join(note.encode(p) for note in self.outputs),
-                _u64(self.fee),
-            ]
-        )
+        """The canonical bytes each input signature commits to.
+
+        Delegates to `_message` rather than writing the frame out again. It used to be a second
+        copy of the same construction, which meant the builder signed one format and the verifier
+        reconstructed another -- invisible until something was added to only one of them. Adding
+        the network magic did exactly that and made every spend fail verification.
+        """
+        return _message(self.anchor, self.input_values, self.outputs, self.fee, p)
 
     @property
     def tags(self) -> tuple[bytes, ...] | None:
@@ -135,9 +132,17 @@ class Spend:
         return self.total_in == self.total_out
 
 
+#: The network this signature is valid on. Included in every signed message so a transaction
+#: signed for one network cannot be replayed on another -- devnet, testnet, stagenet and mainnet
+#: will differ here and nowhere else in the signed bytes. Changing this invalidates every existing
+#: signature and every persisted chain, which is the point.
+NETWORK_MAGIC = b"radix-testnet-v1"
+
+
 def _message(anchor: bytes, input_values, outputs, fee: int, p) -> bytes:
     return _frame(
         [
+            NETWORK_MAGIC,
             anchor,
             _u16(len(input_values)),
             b"".join(_u64(value) for value in input_values),

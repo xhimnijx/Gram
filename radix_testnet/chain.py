@@ -284,6 +284,19 @@ def check_limits(block: "Block") -> None:
         raise ChainError(
             f"block is {size} bytes, over the limit of {MAX_BLOCK_BYTES}"
         )
+    # Duplicate transaction ids: the same spend twice in one block is either a double spend
+    # attempt or a malformed block, and either way it must not be applied twice.
+    identifiers = [transaction_id(payload) for payload in block.transactions]
+    if len(set(identifiers)) != len(identifiers):
+        raise ChainError("block contains the same transaction twice")
+
+    if block.height == 0 and block.coinbase:
+        raise ChainError("the genesis block must not carry a coinbase recipient")
+    if block.coinbase:
+        chunk = SMILE.ring_degree * 4
+        if len(block.coinbase) % chunk:
+            raise ChainError("the coinbase key is not a whole number of polynomials")
+
     for index, payload in enumerate(block.transactions):
         proof = transaction_proof_bytes(payload)
         if proof > MAX_PROOF_BYTES:
