@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-01. **34 of 160 checkboxes are closed**, 3 half done (P0-7, L-4, L-8), each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-01. **35 of 160 checkboxes are closed**, 3 half done (P0-7, L-4, L-8), each with the test named in its *done when* condition. The other 152 are open. 159 tracked checkboxes across 17 sections.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 
@@ -119,7 +119,7 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 
 ## N. Networking
 
-- [ ] **N-1** (M) **Start a peer listener in the shipped product.** `p2p.Server` is started only in tests; `app.py` never imports it and `cli.py` only dials. *Done when:* a packaged node accepts an inbound peer.
+- [x] **N-1** (M) **Start a peer listener in the shipped product.** `p2p.Server` is started only in tests; `app.py` never imports it and `cli.py` only dials. *Done when:* a packaged node accepts an inbound peer. *Evidence:* `app.py` starts `p2p.Server` on `p2p_port` (default 8643) and `cli.py` passes `--p2p-port` through to `serve`, so the listener ships rather than existing only in tests. `tests/test_testnet_listener.py`, 6 tests: the listener starts and stops with the server, the CLI exposes the port, a real socket answers `hello`, the listener reports its own genesis, and relayed transactions pass authentication.
 - [ ] **N-2** (L) Peer identity: signed handshake with a node key; drop the shared-secret HMAC model. *Where:* `p2p.py:52–88`. *Done when:* a peer is identified by key, and a message from an unknown key is refused.
 - [ ] **N-3** (L) Transport encryption (Noise or TLS) with replay resistance. *Done when:* a passive observer cannot read or replay traffic, demonstrated by test.
 - [x] **N-4** (S) Fix `relay_tx` dropping the secret (`node.py:596`) and add a relay+auth test. *Done when:* transaction relay works with authentication enabled. *Evidence:* same test as S-05; the relayed message reaches the peer and produces a payload-level error rather than an authentication failure.
