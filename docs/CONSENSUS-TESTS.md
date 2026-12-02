@@ -69,7 +69,7 @@ to a reader -- but the `could mask?` column is about the verifier.
 | `tests/test_testnet_fork_choice.py` | verifier | **No** | Work-based fork choice; empty blocks only. |
 | `tests/test_testnet_genesis_burn.py` | verifier | **No** | The load-bearing burn test uses the **real** verifier; the stub is in the control test, which then calls the real `T.verify_tagged_spend` directly, so the chain stub is never consulted. |
 | `tests/test_testnet_gossip.py` | verifier+codec | **Narrow** | Inventory relay, dedup, mempool sync. The verifier is used as an accept/reject knob and call counter; the claim is relay behaviour. Real-proof relay refusal: T-1. |
-| `tests/test_testnet_integrity.py` | verifier | **Narrow** | Header/transaction-root commitments and "a peer block is appended with verification"; the latter asserts the verifier is consulted, using a stub. Real verdict over the transport: T-1. |
+| `tests/test_testnet_integrity.py` | verifier | **No** | Header/transaction-root commitments; the "a peer block is appended with verification" check is by **source inspection** of the call site (`_verify_block_work`), and the restart tests use empty blocks, so no verdict is exercised or claimed. Real-proof verdict over the transport: T-1. |
 | `tests/test_testnet_limits.py` | verifier | **No** | Block size/count/proof-byte limits; proof bytes are measured from the envelope, never decoded. |
 | `tests/test_testnet_multi_input.py` | verifier+codec | **Narrow** | Fast parts are selection/structure/limit checks. W-1's real-crypto tests are `slow` in the same module and run under **both** backends (`test_a_two_input_spend_is_proven_and_verified_with_real_cryptography`, `test_an_honest_input_cannot_carry_a_forged_one`). The node adds no spend-shape rule -- `_admit_transaction_locked` delegates to `Chain.submit` -- so there is no separate node-level multi-input gap. |
 | `tests/test_testnet_node.py` | verifier+codec | **Narrow** | The HTTP surface through a real socket: routing, status, persistence, logging. Its one mining test uses the stub. Real crypto end to end: `test_testnet_end_to_end.py`; real-proof block over the node transport: T-1. |
@@ -100,6 +100,16 @@ Two helper files outside the test glob carry the same seam and are used by the m
 `tests/bench_watch_only_scan.py` (a benchmark, not a gate). They do not run as tests; the modules
 that consume them are classified above.
 
+The matrix currently has 53 rows: 34 **No** and 19 **Narrow**, none **Yes**. That is a real finding,
+not an omission: reading each module against what it claims, the only modules whose headline touched
+a verdict (`test_testnet_peer_block_verification.py`, `test_testnet_adoption.py`,
+`test_testnet_integrity.py`, `test_testnet_two_nodes.py`) were each deliberately testing the seam --
+"is the verifier consulted?" -- rather than the verdict, and T-1 added the verdict where the block
+transport was otherwise untested. "Yes" is kept in the vocabulary for the case a reader must not
+mistake: a test that asserts *a spend is refused* on the strength of proof material while stubbing
+the verifier is **Yes**, and its stub is masking the consensus claim, not merely accelerating a
+plumbing test.
+
 Modules with **no** verifier stub and real cryptography today: `tests/test_testnet_end_to_end.py`,
 `tests/test_testnet_inflation_regression.py`, `tests/test_testnet_multi_input.py` (slow half),
 `tests/test_testnet_ring_key_references.py` (slow half), `tests/test_testnet_stealth_end_to_end.py`,
@@ -109,13 +119,14 @@ Modules with **no** verifier stub and real cryptography today: `tests/test_testn
 ## T-1: the real-proof adversarial suite
 
 `tests/test_testnet_consensus_real_proofs.py` (slow) closes the gap the matrix marks **Narrow** for
-the block/adoption transport paths. It generates two real proofs once in a module-scoped fixture --
-one honest spend built by the shipped wallet, and one **genuine** proof of the P0-1 forgery built the
-pre-P0-1 way (the prover really signs the lie, so the refusal can only be the value binding) -- and
-then drives every attack at a node over the real authenticated p2p transport. Each negative asserts
-the specific refusal reason, that the chain fingerprint is unchanged, that the node still serves, and
-that the honest version of the same block is ACCEPTED by the same node over the same path
-(`refuse_then_accept`).
+the block/adoption transport paths. `tests/test_chaos.py`'s own docstring already tells its reader
+that "the slow T-1 suite covers verification itself"; this is that suite. It generates two real
+proofs once in a module-scoped fixture -- one honest spend built by the shipped wallet, and one
+**genuine** proof of the P0-1 forgery built the pre-P0-1 way (the prover really signs the lie, so the
+refusal can only be the value binding) -- and then drives every attack at a node over the real
+authenticated p2p transport. Each negative asserts the specific refusal reason, that the chain
+fingerprint is unchanged, that the node still serves, and that the honest version of the same block
+is ACCEPTED by the same node over the same path (`refuse_then_accept`).
 
 | attack | rule the node must refuse with | test |
 |---|---|---|
@@ -126,7 +137,7 @@ that the honest version of the same block is ACCEPTED by the same node over the 
 | duplicate tag | "double spend: this tag has already been used" | `tests/test_testnet_consensus_real_proofs.py::test_a_block_spending_one_tag_twice_is_refused` |
 | wrong anchor | "the spend is anchored to a different block" | `tests/test_testnet_consensus_real_proofs.py::test_a_block_anchored_to_a_different_block_is_refused` |
 | forged transaction over the tx relay path | the real verifier, and the mempool stays empty | `tests/test_testnet_consensus_real_proofs.py::test_a_relayed_forged_transaction_is_refused_and_the_honest_one_admitted` |
-| forged spend inside a heavier peer chain (sync adoption) | `Chain.rebuild` verifies the peer's transactions: "does not validate" | `tests/test_testnet_consensus_real_proofs.py::test_a_peer_chain_carrying_a_forged_spend_is_not_adopted` |
+| forged / invalid-proof spend inside a heavier peer chain (sync adoption) | `Chain.rebuild` verifies the peer's transactions: "does not validate" | `tests/test_testnet_consensus_real_proofs.py::test_a_peer_chain_carrying_a_forged_spend_is_not_adopted` |
 
 **Are the negatives load-bearing?** A negative test that refuses for the wrong reason would be
 worse than none, so the suite was mutation-tested by patching the *node* with the defect each test
@@ -142,6 +153,20 @@ is supposed to catch (an experiment, not a committed test):
   duplicate block is otherwise fully valid (balanced, correct state root) precisely so the tag rule
   is the only thing that can accept-or-refuse it on the honest path.
 
+Observed on the reference machine (Rust backend, 2026-12-02), one line per attack:
+
+```
+bad proof (tampered message)                           -> the ring signature does not verify
+forged input value (P0-1, genuine proof over the lie)  -> the ring signature does not verify
+substituted decoy (S-4)                                -> the ring signature does not verify
+duplicate tag                                          -> double spend: this tag has already been used
+wrong anchor                                           -> the spend is anchored to a different block
+    each: fingerprint unchanged; node still serving at height 0; honest block accepted on the same node
+adoption of forged chain                               -> the peer's chain does not validate: the ring signature does not verify
+    (the same refusal is asserted for a peer chain carrying the tampered-message block)
+    honest chain adopted through the same path: True, height 1
+```
+
 **Economics.** The proof material is generated once per module (`world` fixture) and shared. The
 backend is Rust when `rust_backend.available()` is true (the binary exists and is not older than its
 sources), otherwise the Python reference implementation: the scheduled CI job that runs `-m slow`
@@ -155,8 +180,8 @@ Measured cost on the reference machine (2026-12-02, 8 tests, one module):
 
 | backend | proof build | proof verify | module wall time |
 |---|---|---|---|
-| Rust | 0.6 s | 0.4 s | **12.3 s** |
-| Python reference | 37.7 s | 12.5 s | **177 s** (measured by forcing the fallback: `RADIX_PROVE_BIN` pointed at a non-existent binary) |
+| Rust | 0.6 s | 0.4 s | **15.6 s** (13-16 s across runs) |
+| Python reference | 37.7 s | 12.5 s | **182 s** (measured by forcing the fallback: `RADIX_PROVE_BIN` pointed at a non-existent binary) |
 
 The Python column is the conservative case CI actually gets; it is the price of not skipping. The
 fast suite gains only the matrix gate below (about 2 s, dominated by parsing every test module).
