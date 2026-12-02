@@ -1,14 +1,19 @@
 """On-disk state so a restart does not throw the chain away.
 
-Two things are persisted: the chain (blocks, unspent outputs, spent tags, the keys
-appended to the ring pool beyond the deterministic decoys) and the small
-key-value stores the wallet needs (address book, settings).
+Two things are persisted: the chain (blocks, every output -- spent ones included, because the
+chain cannot tell which output a ring spent -- spent tags, the keys appended to the ring pool
+beyond the deterministic decoys, each with the ring reference the node resolves wire references
+with) and the small key-value stores the wallet needs (address book, settings).
 
 Blocks are **not** re-verified on load. A local file that this process wrote is
 trusted, and re-verifying a 1024-member proof per block would cost ~20 s each. That
 is a deliberate choice, and it is why the data directory must not be shared between
 machines: a harness that trusts its own file is fine, a node that trusts a peer's
 file is not.
+
+The ring-pool references (PLAN S-3) are trusted the same way. They are a pure function of the
+keys and are not covered by the state root, so a corrupted one can only make a valid transaction
+fail to resolve (fail closed); it cannot make an invalid proof verify.
 """
 
 from __future__ import annotations
@@ -32,13 +37,22 @@ CONFIG_FILE = "config.json"
 #: The schema version this build writes.
 #:
 #: Bumped to 2 when the ledger-accounting fields were added, to 3 when output hints (C-8) were
-#: added, and to 4 when the transaction envelope became version 3 (PLAN S-4). It is now 5:
-#: PLAN P0-1 changed what a spend *means* by deriving a value-adjusted ring statement from the
-#: ledger, so every version 3 transaction -- and therefore every chain.json that contains one --
-#: can no longer verify. A v4 database loads only if it carries no transactions at all; one that
-#: does is refused at load by the v4->v5 step, with P0-1 named, rather than arriving at the first
-#: transaction long after the operator believes the node started.
-STATE_VERSION = 5
+#: added, and to 4 when the transaction envelope became version 3 (PLAN S-4). It was 5 when PLAN
+#: P0-1 changed what a spend *means* by deriving a value-adjusted ring statement from the ledger,
+#: so every version 3 transaction -- and therefore every chain.json that contains one -- can no
+#: longer verify. A v4 database loads only if it carries no transactions at all; one that does is
+#: refused at load by the v4->v5 step, with P0-1 named.
+#:
+#: **6 (PLAN S-3):** each ring-pool key is now written together with the ring reference
+#: (`SHA256(RING_KEY_HASH_DOMAIN || encode(key))`) the node resolves wire references with, and the
+#: pool is written **de-duplicated** by that reference. Both are derived from the key: the change
+#: makes a restart read the references instead of re-deriving them (measured at ~61 us per key,
+#: i.e. seconds per hundred thousand keys) and stops the file from carrying a second position for
+#: a key that no valid ring could name. **Nothing is invalidated by this bump:** a v5 file is
+#: migrated forward by `_migrate_v5_to_v6`, which computes the references once and writes the new
+#: shape. The version moves because a *v5 build* cannot read a v6 file -- the entry shape is new --
+#: and refusing by number is better than mis-reading a pool.
+STATE_VERSION = 6
 
 
 class StateVersionError(ValueError):
@@ -176,6 +190,48 @@ def _migrate_v4_to_v5(payload: dict) -> dict:
     return migrated
 
 
+def _migrate_v5_to_v6(payload: dict) -> dict:
+    """Carry a v5 database forward to v6: ring-pool entries gain their key reference.
+
+    PLAN S-3 indexed the ring pool by key hash, so the node no longer derives a reference by
+    encoding every key in the pool on every lookup. The persisted pool therefore records the
+    reference beside the key it names, and writes each key **once** rather than at every position
+    it ever occupied (a duplicate position is not a second member of the set a ring is drawn from
+    -- PLAN S-4, and the v5 loader dropped duplicates anyway).
+
+    This is a *lossless* migration, unlike v3->v4 and v4->v5: a v5 entry is a key list, and the
+    reference is a pure function of the key. It is computed here once, at load, and the write-back
+    stores the new shape. Nothing about the chain, the transactions or the state root changes. The
+    version still moves, because a v5 build cannot read the new entry shape and must refuse the
+    file by number rather than guess at it.
+    """
+    from . import chain as C
+
+    migrated = dict(payload)
+    entries = []
+    seen: set[bytes] = set()
+    for entry in migrated.get("extra_pool") or []:
+        if isinstance(entry, dict):
+            # Already v6 (a crash between migrating and writing back re-runs this step).
+            key = key_from_wire(entry["key"])
+            reference = bytes.fromhex(entry["hash"])
+        elif isinstance(entry, list):
+            key = key_from_wire(entry)
+            reference = C.ring_key_hash(key)
+        else:
+            raise StateVersionError(
+                f"a v5 ring-pool entry is {type(entry).__name__}, not a key list; the file is "
+                "malformed rather than old"
+            )
+        if reference in seen:
+            continue
+        seen.add(reference)
+        entries.append({"key": key_to_wire(key), "hash": reference.hex()})
+    migrated["extra_pool"] = entries
+    migrated["version"] = 6
+    return migrated
+
+
 #: Ordered migration steps: `(from_version, to_version, function)`.
 #:
 #: A dictionary would let a gap pass silently; a list applied in order means v1 reaches the
@@ -186,6 +242,7 @@ MIGRATIONS: tuple[tuple[int, int, object], ...] = (
     (2, 3, _migrate_v2_to_v3),
     (3, 4, _migrate_v3_to_v4),
     (4, 5, _migrate_v4_to_v5),
+    (5, 6, _migrate_v5_to_v6),
 )
 
 
@@ -315,6 +372,35 @@ def tag_bytes(tag) -> bytes:
 
 
 # -------------------------------------------------------------------- chain
+def pool_to_wire(chain: Chain) -> list[dict]:
+    """The ring pool beyond the deterministic decoys, as `{key, hash}` entries (PLAN S-3).
+
+    Each entry carries the ring reference the node resolves wire references with. That is a pure
+    function of the key, so it is *derived* state -- but it costs a 2,048-byte key encoding
+    (~61 us measured) to recompute, and a node with a large pool would pay it for every key on
+    every restart. Persisting it turns a load into a `bytes.fromhex` and a dict insert.
+
+    The pool is written **de-duplicated by reference**: a second position for a key is not a
+    second member of the set a ring is drawn from (PLAN S-4), `chain_from_dict` has always
+    skipped it, and the in-memory derivation no longer appends it (PLAN S-3) -- so writing it
+    would only make the file larger than the ledger it describes.
+
+    Trust note: the reference is read back without being verified against the key. A local
+    `chain.json` is trusted on load (see the module docstring -- blocks are not re-verified
+    either), and the pool is not covered by the state root. A wrong reference there can only
+    make a valid transaction fail to resolve (fail closed), never make an invalid proof verify.
+    """
+    seen: set[bytes] = {chain.pool_key_hash(key) for key in chain.pool[: chain.decoy_count]}
+    entries = []
+    for key in chain.pool[chain.decoy_count :]:
+        reference = chain.pool_key_hash(key)
+        if reference in seen:
+            continue
+        seen.add(reference)
+        entries.append({"key": key_to_wire(key), "hash": reference.hex()})
+    return entries
+
+
 def chain_to_dict(chain: Chain) -> dict:
     return {
         "version": STATE_VERSION,
@@ -356,7 +442,7 @@ def chain_to_dict(chain: Chain) -> dict:
             for identifier, note in chain.outputs.items()
         ],
         "spent_tags": sorted(tag.hex() for tag in chain.spent_tags),
-        "extra_pool": [key_to_wire(key) for key in chain.pool[chain.decoy_count :]],
+        "extra_pool": pool_to_wire(chain),
         "mempool": [
             {"id": identifier.hex(), "payload": payload}
             for identifier, payload in chain.mempool.items()
@@ -393,9 +479,16 @@ def chain_from_dict(payload: dict, parameters, verify) -> Chain:
         chain.outputs[bytes.fromhex(stored) if stored else output_id(note)] = note
     chain.spent_tags = {bytes.fromhex(value) for value in payload["spent_tags"]}
     for entry in payload["extra_pool"]:
-        key = key_from_wire(entry)
+        # v6 entries carry the reference; a legacy key list still loads (the migration converts
+        # it, but a hand-built payload in a test or a crash-interrupted write may not have).
+        if isinstance(entry, dict):
+            key = key_from_wire(entry["key"])
+            reference = bytes.fromhex(entry["hash"]) if entry.get("hash") else None
+        else:
+            key = key_from_wire(entry)
+            reference = None
         if key not in chain.pool:
-            chain.pool.append(key)
+            chain.pool.append(key, reference)
     chain.minted = int(payload.get("minted", 0))
     chain.spent_atoms = int(payload.get("spent_atoms", 0))
     chain.created_atoms = int(payload.get("created_atoms", 0))

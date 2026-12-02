@@ -40,6 +40,16 @@ transactions per 120-second block** — until the ring encoding shrinks or proof
 121,357 bytes per transaction those bounds follow arithmetically: 100 GB/year is 2,257 transactions a day
 and 300 GB/year is 6,772.
 
+**What a node actually stores is larger than the wire figure, and it was measured.** The table is
+wire bytes; the state file also carries every block body *plus* the ledger (each output's key, the
+ring pool, the spent tags) and rewrites all of it on every save. Measured over 24 one-transaction
+blocks: **187 KB/block as written (45.8 GiB/year)**, **145 KB/block compact (38.0 GB/year)**, of
+which 33.3 GB is block bodies and 6.3 GB is ledger state — see
+[`S-3-INDEXING.md`](S-3-INDEXING.md) §4. The block-body term agrees with the table; the extra
+~6 GB/year is state, and the rewrite-per-save is S-1's problem. In memory the same year retains
+~20 GiB (ring pool 9.9 GiB + notes 10.0 GiB + tags 0.15 GiB), because a key is ~20 KiB as tuples
+of Python ints against 2,048 bytes encoded.
+
 The target was previously stated as 0.05–0.5 tx/s. It is lowered here because the previous figure was
 derived from the proof size rather than the measured transaction size, and 0.5 tx/s would write about
 1.9 TB a year.

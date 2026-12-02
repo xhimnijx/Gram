@@ -142,6 +142,255 @@ def pool_key_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]
     return index
 
 
+#: The deterministic decoys, generated once per process and shared by every chain.
+#:
+#: `Chain.__post_init__` used to sample 1,024 uniform keys per chain: measured at ~166 ms and
+#: ~24 MB per chain, which a 50-node harness pays fifty times over for byte-identical key
+#: material. The keys are immutable tuples, so sharing them is safe, and their key hashes are
+#: the most expensive part of the pool index to recompute (`ring_key_hash` is ~61 us/key before
+#: any cache), so the shared index is built once too.
+#:
+#: `(keys, by_hash, by_key, hash_function)`: `by_hash` is the digest -> key map and `by_key` the
+#: key -> (first position, digest) map whose first 1,024 entries are exactly `keys`.
+_DECOY_STATE: tuple | None = None
+
+
+def deterministic_decoys() -> tuple[tuple[Poly, ...], ...]:
+    """The 1,024 deterministic decoys every chain starts with, generated once."""
+    return _decoy_state()[0]
+
+
+def _decoy_state() -> tuple:
+    global _DECOY_STATE
+    if _DECOY_STATE is None:
+        rng = random.Random(1024)
+        keys = tuple(
+            tuple(ring.sample_uniform(rng) for _ in range(SMILE.matrix_rows))
+            for _ in range(DECOYS)
+        )
+        by_hash: dict[bytes, tuple] = {}
+        by_key: dict[tuple, tuple[int, bytes]] = {}
+        hash_function = ring_key_hash
+        for position, key in enumerate(keys):
+            digest = hash_function(key)
+            by_hash[digest] = key
+            by_key[key] = (position, digest)
+        _DECOY_STATE = (keys, by_hash, by_key, hash_function)
+    return _DECOY_STATE
+
+
+class KeyPool(list):
+    """The ring pool: keys in insertion order, plus a key-hash index (PLAN S-3).
+
+    The ring pool used to be a plain list, and every ring lookup rebuilt a digest map over the
+    whole pool: `pool_key_index` costs ~61 us per key, so two passes over the 1,024 deterministic
+    decoys cost ~123 ms per transaction before the chain has grown at all, and the cost grows
+    linearly with the pool. The list stays the public interface -- positions are how the wallet
+    and `ring_for` name members locally, and no consensus rule reads a position (PLAN S-4) -- but
+    the key hashes are computed when a key enters the pool and kept in two dicts:
+
+    * ``_by_hash``: ``ring_key_hash(key) -> key``. This is what a wire reference resolves against.
+    * ``_by_key``: ``key -> (first position, digest)``. This is what membership, position lookup
+      and the pool's own serialisation use, and it is why a duplicate position costs nothing: the
+      second position of a key is not a second member of the set a ring must be drawn from.
+
+    Resolution still reads the pool's **contents**, never its order (PLAN S-4). Two pools holding
+    the same keys in different orders produce the same ``_by_hash`` mapping; the test for that is
+    `tests/test_testnet_ring_key_references.py`, and `tests/test_s3_index.py` pins the index
+    itself. A ring reference that resolves through the index therefore cannot become
+    insertion-order-dependent: the index is keyed by a hash of the key.
+
+    Consistency: the index is *derived*, never persisted. Any bulk mutation (slice assignment,
+    sort, insert, ...) invalidates it and it is rebuilt lazily; appends maintain it in place. The
+    one assumption worth naming: if `ring_key_hash` itself is replaced (a test forces a digest
+    collision to prove resolution refuses an ambiguous reference), the cached digests belong to
+    the old function, so the index is rebuilt with the new one before it is used -- otherwise the
+    substitution would be silently invisible.
+    """
+
+    __slots__ = ("_by_hash", "_by_key", "_ready", "_hash_function")
+
+    def __init__(self, keys=(), *, digests=None):
+        super().__init__()
+        self._by_hash: dict[bytes, tuple] = {}
+        self._by_key: dict[tuple, tuple[int, bytes]] = {}
+        self._ready = False
+        self._hash_function = ring_key_hash
+        if digests is not None:
+            # Paired material must be readable twice; a one-shot iterator would silently produce
+            # an empty index over a non-empty list.
+            keys = tuple(keys)
+        if isinstance(keys, KeyPool) and keys._ready:
+            # Same keys in the same order: the index is a copy, not a re-derivation. This is the
+            # clone path used by the 50-node harness.
+            list.extend(self, keys)
+            self._by_hash = dict(keys._by_hash)
+            self._by_key = dict(keys._by_key)
+            self._ready = True
+            self._hash_function = keys._hash_function
+            return
+        list.extend(self, keys)
+        if digests is not None:
+            for position, (key, digest) in enumerate(zip(keys, digests)):
+                self._record(key, digest, position)
+            self._ready = True
+
+    # -- construction helpers ------------------------------------------------
+    @classmethod
+    def from_index(cls, keys, by_hash: dict, by_key: dict, hash_function=None) -> "KeyPool":
+        """A pool whose index is already known (the shared deterministic decoys)."""
+        pool = cls()
+        list.extend(pool, keys)
+        pool._by_hash = dict(by_hash)
+        pool._by_key = dict(by_key)
+        pool._ready = True
+        pool._hash_function = ring_key_hash if hash_function is None else hash_function
+        return pool
+
+    def _record(self, key, digest: bytes, position: int) -> None:
+        previous = self._by_hash.get(digest)
+        if previous is not None and previous != key:
+            raise ChainError(
+                "two distinct ring keys share one key hash, so a ring reference is ambiguous"
+            )
+        self._by_hash[digest] = key
+        # A duplicate position is not a second member of the set: keep the first position.
+        self._by_key.setdefault(key, (position, digest))
+
+    def _invalidate(self) -> None:
+        self._by_hash = {}
+        self._by_key = {}
+        self._ready = False
+
+    def _ensure(self) -> None:
+        """Build (or rebuild) the index if it is missing or was invalidated."""
+        if self._ready and self._hash_function is ring_key_hash:
+            return
+        hash_function = ring_key_hash
+        decoy_keys, _, decoy_by_key, decoy_function = _decoy_state()
+        decoys = decoy_by_key if decoy_function is hash_function else None
+        by_hash: dict[bytes, tuple] = {}
+        by_key: dict[tuple, tuple[int, bytes]] = {}
+        for position, key in enumerate(self):
+            if decoys is not None:
+                known = decoys.get(key)
+                digest = known[1] if known is not None else hash_function(key)
+            else:
+                digest = hash_function(key)
+            previous = by_hash.get(digest)
+            if previous is not None and previous != key:
+                raise ChainError(
+                    "two distinct ring keys share one key hash, so a ring reference is ambiguous"
+                )
+            by_hash[digest] = key
+            by_key.setdefault(key, (position, digest))
+        self._by_hash = by_hash
+        self._by_key = by_key
+        self._ready = True
+        self._hash_function = hash_function
+
+    # -- the index -----------------------------------------------------------
+    @property
+    def by_hash(self) -> dict[bytes, tuple]:
+        """The digest -> key map a wire reference resolves against."""
+        self._ensure()
+        return self._by_hash
+
+    def hash_of(self, key) -> bytes:
+        """The pool's ring reference for one key it holds."""
+        self._ensure()
+        return self._by_key[key][1]
+
+    def position_of(self, key) -> int:
+        """The first position of one key the pool holds (local, never consensus)."""
+        self._ensure()
+        return self._by_key[key][0]
+
+    def iter_positions(self):
+        """``(key, first position)`` for every *distinct* key, in first-insertion order."""
+        self._ensure()
+        return ((key, value[0]) for key, value in self._by_key.items())
+
+    def filtered(self, keep) -> "KeyPool":
+        """A new pool with only the keys ``keep(key)`` accepts, preserving order and duplicates."""
+        self._ensure()
+        kept = KeyPool()
+        kept._ready = True
+        kept._hash_function = self._hash_function
+        for key in self:
+            if not keep(key):
+                continue
+            list.append(kept, key)
+            known = self._by_key[key]
+            kept._record(key, known[1], len(kept) - 1)
+        return kept
+
+    # -- list interface ------------------------------------------------------
+    def __contains__(self, item):
+        self._ensure()
+        try:
+            return item in self._by_key
+        except TypeError:  # an unhashable object can still be list-equal to something
+            return list.__contains__(self, item)
+
+    def append(self, key, digest: bytes | None = None) -> None:
+        position = len(self)
+        list.append(self, key)
+        if self._ready:
+            if digest is None:
+                digest = self._hash_function(key)
+            self._record(key, digest, position)
+
+    def extend(self, keys) -> None:
+        for key in keys:
+            self.append(key)
+
+    def copy(self) -> "KeyPool":
+        return KeyPool(self)
+
+    def insert(self, index, key) -> None:
+        list.insert(self, index, key)
+        self._invalidate()
+
+    def pop(self, index=-1):
+        value = list.pop(self, index)
+        self._invalidate()
+        return value
+
+    def remove(self, value) -> None:
+        list.remove(self, value)
+        self._invalidate()
+
+    def clear(self) -> None:
+        list.clear(self)
+        self._invalidate()
+
+    def sort(self, *args, **kwargs) -> None:
+        list.sort(self, *args, **kwargs)
+        self._invalidate()
+
+    def reverse(self) -> None:
+        list.reverse(self)
+        self._invalidate()
+
+    def __setitem__(self, index, value) -> None:
+        list.__setitem__(self, index, value)
+        self._invalidate()
+
+    def __delitem__(self, index) -> None:
+        list.__delitem__(self, index)
+        self._invalidate()
+
+    def __iadd__(self, other):
+        self.extend(list(self) if other is self else other)
+        return self
+
+    def __imul__(self, count):
+        list.__imul__(self, count)
+        self._invalidate()
+        return self
+
+
 def tag_to_bytes(tag, p: SmileParameters = SMILE) -> bytes:
     """One wire tag (a tuple of polynomials) as the bytes the tag sets hold.
 
@@ -669,7 +918,10 @@ class Chain:
     spent_tags: set[bytes] = field(default_factory=set)
     pending_tags: set[bytes] = field(default_factory=set)
     mempool: dict[bytes, dict] = field(default_factory=dict)
-    pool: list[tuple[Poly, ...]] = field(default_factory=list)
+    #: The ring pool: the keys a ring reference may name (PLAN S-3). A `KeyPool`, not a plain
+    #: list, so resolution and membership are dict lookups instead of a digest pass over the
+    #: whole pool per transaction. Positions in it are local and never consensus (PLAN S-4).
+    pool: list[tuple[Poly, ...]] = field(default_factory=KeyPool)
     allocations: dict[bytes, int] = field(default_factory=dict)
     #: The genesis allocation, kept so a replica can be rebuilt from it.
     genesis_allocations: list = field(default_factory=list)
@@ -679,6 +931,20 @@ class Chain:
     immature: dict = field(default_factory=dict)
     #: The key this node mines to. A foreign block names its own recipient.
     miner_key: tuple | None = None
+    #: Cached `note_values()` index (PLAN S-3), with the outputs-dict fingerprint it was derived
+    #: from. Derived state: invalidated whenever `outputs` is mutated and rebuilt on demand.
+    _value_classes: dict | None = field(default=None, repr=False, compare=False, init=False)
+    _value_classes_key: tuple | None = field(
+        default=None, repr=False, compare=False, init=False
+    )
+
+    # Every write of `pool` goes through the attribute setter, so a caller that replaces the
+    # pool wholesale (`chain.pool = [...]`, which the checkpoint, the tests and older code do)
+    # gets a pool whose index is derived from what it assigned -- never a stale one.
+    def __setattr__(self, name, value) -> None:
+        if name == "pool" and not isinstance(value, KeyPool):
+            value = KeyPool(value)
+        object.__setattr__(self, name, value)
 
     # ---------------------------------------------------------------- genesis
     def __post_init__(self) -> None:
@@ -687,11 +953,8 @@ class Chain:
 
             self.verify = prover.verify_tagged
         if not self.pool:
-            rng = random.Random(1024)
-            self.pool = [
-                tuple(ring.sample_uniform(rng) for _ in range(SMILE.matrix_rows))
-                for _ in range(DECOYS)
-            ]
+            keys, by_hash, by_key, hash_function = _decoy_state()
+            self.pool = KeyPool.from_index(keys, by_hash, by_key, hash_function)
 
     @property
     def decoy_count(self) -> int:
@@ -740,7 +1003,8 @@ class Chain:
             # *distinct* members is a soundness condition, not a preference.
             self.outputs[output_id(note)] = note
             if key not in self.pool:
-                self.pool = [*self.pool, key]
+                self.pool.append(key)
+        self._invalidate_value_classes()
         # Canonical order, so the digest does not depend on how the caller listed them.
         canonical = sorted(
             (
@@ -797,11 +1061,39 @@ class Chain:
         consulted. That is what lets "this key holds a note worth V" be read from the set of
         notes ever paid to the key without tracking spends per note (which the ring cannot do).
 
-        Recomputed per block and per admission rather than cached: a stale cache would make the
-        verifier derive a different statement from the prover's and reject a valid spend, and
-        the cost here is one pass over the output map.
+        **Indexed (PLAN S-3).** This used to be one pass over the whole output map per block
+        *and per mempool admission*, so the cost of admitting a transaction grew with the ledger.
+        It is now derived once per output-set change and reused: the returned dict is the cached
+        index and callers MUST treat it as read-only (the verifier only looks values up). The
+        cache is invalidated by every path in this file that adds to `outputs`; it is also
+        guarded by an outputs-dict fingerprint, so a caller that replaces the whole `outputs`
+        mapping (the store, the checkpoint path, a test forging a ledger) gets a rebuild rather
+        than a stale statement. A stale statement would be a consensus bug -- the verifier would
+        derive a different value-adjusted ring from the prover's and reject a valid spend. The
+        fingerprint is `(id(outputs), len(outputs))`, which covers every supported mutation: the
+        chain only ever *adds* notes, and a caller replaces the mapping rather than editing it in
+        place. (Overwriting an existing entry at the same length is not a supported path and would
+        not be observed.)
         """
-        return VB.value_classes((note.key, note.value) for note in self.outputs.values())
+        fingerprint = (id(self.outputs), len(self.outputs))
+        cached = self._value_classes
+        if cached is not None and self._value_classes_key == fingerprint:
+            return cached
+        classes = VB.value_classes((note.key, note.value) for note in self.outputs.values())
+        self._value_classes = classes
+        self._value_classes_key = fingerprint
+        return classes
+
+    def _invalidate_value_classes(self) -> None:
+        """Drop the `note_values()` index because `outputs` changed."""
+        self._value_classes = None
+        self._value_classes_key = None
+
+    def pool_key_hash(self, key) -> bytes:
+        """The ring reference for one pool key, from the pool's index (PLAN S-3)."""
+        if isinstance(self.pool, KeyPool):
+            return self.pool.hash_of(key)
+        return ring_key_hash(key)
 
     def _first_pool_positions(self) -> dict:
         """The first pool position of every distinct key, keyed by the key.
@@ -813,7 +1105,12 @@ class Chain:
         tuples resolving to one key sequence let a relay change the transaction id without
         invalidating the proof. The wire now carries a key hash per member, so there is nothing to
         canonicalise and nothing that pool order can change.
+
+        The `KeyPool` keeps this map directly (PLAN S-3), so this is no longer a pass over the
+        pool.
         """
+        if isinstance(self.pool, KeyPool):
+            return dict(self.pool.iter_positions())
         first: dict = {}
         for position, key in enumerate(self.pool):
             first.setdefault(key, position)
@@ -838,9 +1135,19 @@ class Chain:
 
         The deterministic decoys are never removed: no key material for them is known to an
         attacker, and dropping one could take the pool below `DECOYS`.
+
+        This used to rebuild the pool on every block in which *any* reward was immature -- which
+        is most blocks -- at a cost linear in the pool. The index (PLAN S-3) makes the common
+        case a membership test over the immature keys only: a blocked key that is not in the pool
+        cannot be removed from it.
         """
         blocked = self._immature_keys()
         if not blocked:
+            return
+        if isinstance(self.pool, KeyPool):
+            if not any(key in self.pool for key in blocked):
+                return
+            self.pool = self.pool.filtered(lambda candidate: candidate not in blocked)
             return
         self.pool = [
             *self.pool[: self.decoy_count],
@@ -859,21 +1166,33 @@ class Chain:
         A key with an immature reward is not eligible at all (AUDIT-2 M-3), so asking for it here
         is an error rather than a ring a validator would refuse.
         """
-        first = self._first_pool_positions()
-        try:
-            mine = first[key]
-        except KeyError:
-            raise ChainError("the key is not in the ring pool") from None
+        if isinstance(self.pool, KeyPool):
+            try:
+                mine = self.pool.position_of(key)
+            except KeyError:
+                raise ChainError("the key is not in the ring pool") from None
+        else:
+            try:
+                mine = self._first_pool_positions()[key]
+            except KeyError:
+                raise ChainError("the key is not in the ring pool") from None
         blocked = self._immature_keys()
         if key in blocked:
             raise ChainError(
                 "the key's block reward is still immature, so it is not in the ring pool"
             )
-        candidates = [
-            position
-            for candidate, position in first.items()
-            if position != mine and candidate not in blocked
-        ]
+        if isinstance(self.pool, KeyPool):
+            candidates = [
+                position
+                for candidate, position in self.pool.iter_positions()
+                if position != mine and candidate not in blocked
+            ]
+        else:
+            candidates = [
+                position
+                for candidate, position in self._first_pool_positions().items()
+                if position != mine and candidate not in blocked
+            ]
         if len(candidates) < DECOYS - 1:
             raise ChainError("the ring pool does not contain enough eligible decoys")
         rng.shuffle(candidates)
@@ -899,7 +1218,7 @@ class Chain:
         transaction's payload cannot disagree with its proof (PLAN S-4).
         """
         self._check_admission(spend, indices)
-        payload = spend_to_wire(spend, indices)
+        payload = spend_to_wire(spend, indices, pool=self.pool)
         identifier = transaction_id(payload)
         payload = dict(payload, fee=int(getattr(spend, "fee", 0)))
         admit(self.mempool, identifier, payload, int(getattr(spend, "fee", 0)),
@@ -1047,7 +1366,7 @@ class Chain:
                 "same inputs, so its outputs are smaller; it does not change what is spent"
             )
         self._check_admission(spend, indices, replacing=identifier)
-        payload = dict(spend_to_wire(spend, indices), fee=new_fee)
+        payload = dict(spend_to_wire(spend, indices, pool=self.pool), fee=new_fee)
         new_identifier = transaction_id(payload)
         if new_identifier == identifier:
             raise ChainError(
@@ -1185,7 +1504,10 @@ class Chain:
                     f"an output value of {note.value!r} atoms is outside [0, MAX_ATOM); "
                     "value binding is only sound below q/2 (PLAN P0-1)"
                 )
-        available = pool_key_index(self.pool)
+        # Membership is a dict lookup on the pool's own key-hash index (PLAN S-3): the pool
+        # already holds every key's reference, so this neither re-derives 1,024 digests per ring
+        # nor builds a map over the pool. A reference that resolves must be in the pool, and an
+        # unhashable or unknown object is simply not (the index is keyed by keys it holds).
         blocked = self._immature_keys()
         for ring_keys in spend.rings:
             if len(ring_keys) != DECOYS:
@@ -1204,7 +1526,7 @@ class Chain:
                     "a ring contains a key whose block reward is still immature"
                 )
             for key in ring_keys:
-                if ring_key_hash(key) not in available:
+                if key not in self.pool:
                     raise ChainError(
                         "a ring references a key that is not in the ring pool"
                     )
@@ -1395,9 +1717,14 @@ class Chain:
         The snapshot does not include `pending_tags` because `_apply` no longer touches them: it
         reports which tags the *ledger* has spent, and the mempool is reconciled by the caller
         that owns the transition. (A rollback that silently forgot them was AUDIT-2 L-3.)
+
+        `pool` is snapshotted with `.copy()`, which keeps the `KeyPool` index (PLAN S-3) instead
+        of forcing a rebuild of it on every rollback. The cached value-class index is restored
+        alongside the output map it was derived from, so a speculative apply leaves no stale
+        statement behind.
         """
         saved_outputs = dict(self.outputs)
-        saved_pool = list(self.pool)
+        saved_pool = self.pool.copy() if isinstance(self.pool, KeyPool) else list(self.pool)
         saved_tags = set(self.spent_tags)
         saved_immature = dict(self.immature)
         saved_treasury = dict(self.treasury)
@@ -1405,6 +1732,7 @@ class Chain:
         saved_spent = self.spent_atoms
         saved_created = self.created_atoms
         saved_burned = self.burned_atoms
+        saved_classes = self._value_classes
         saved_blocks = len(self.blocks)
         try:
             self._apply(block, verify_transactions=False)
@@ -1420,6 +1748,13 @@ class Chain:
             self.spent_atoms = saved_spent
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
+            # The saved outputs are a copy of the pre-apply mapping, so the pre-apply value-class
+            # index still describes them; point its fingerprint at the restored object instead of
+            # forcing an O(outputs) rebuild after every speculative apply.
+            self._value_classes = saved_classes
+            self._value_classes_key = (
+                (id(self.outputs), len(self.outputs)) if saved_classes is not None else None
+            )
         return Block(
             height=block.height,
             previous=block.previous,
@@ -1642,7 +1977,7 @@ class Chain:
         # to know the resulting state is to compute it -- so the state is snapshotted first and
         # restored if the header lied, rather than leaving the chain mutated.
         saved_outputs = dict(self.outputs)
-        saved_pool = list(self.pool)
+        saved_pool = self.pool.copy() if isinstance(self.pool, KeyPool) else list(self.pool)
         saved_tags = set(self.spent_tags)
         saved_immature = dict(self.immature)
         saved_treasury = dict(self.treasury)
@@ -1650,6 +1985,7 @@ class Chain:
         saved_spent = self.spent_atoms
         saved_created = self.created_atoms
         saved_burned = self.burned_atoms
+        saved_classes = self._value_classes
         saved_blocks = len(self.blocks)
         try:
             self._apply(block, verify_transactions=verify_transactions)
@@ -1674,6 +2010,12 @@ class Chain:
             self.spent_atoms = saved_spent
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
+            # The saved outputs are a copy of the pre-apply mapping, so the pre-apply value-class
+            # index still describes them (see `_with_prospective_state_root`).
+            self._value_classes = saved_classes
+            self._value_classes_key = (
+                (id(self.outputs), len(self.outputs)) if saved_classes is not None else None
+            )
             raise
         # The block is part of our chain now, so the queue must be re-checked against the ledger it
         # produced: entries it confirmed are spent (their tags are on-chain) and entries anchored
@@ -1767,7 +2109,9 @@ class Chain:
         # in a way no prover could predict when it built the proof (PLAN P0-1).
         anchor_value_classes = self.note_values() if verify_transactions else None
         for payload in block.transactions:
-            spend, indices = spend_from_wire(payload, self.pool, self.depth, self.rows)
+            spend, indices = spend_from_wire(
+                payload, self.pool, self.depth, self.rows, with_positions=False
+            )
             # The activation rule is consensus, so it is checked even for a block this node mined
             # or already validated for its signatures.
             self._check_output_activation(spend, block.height)
@@ -1782,11 +2126,14 @@ class Chain:
             for note in spend.outputs:
                 self.outputs[output_id(note)] = note
                 self.created_atoms += note.value
-                # Preserve the historical pool derivation (a repeated output key appends a second
-                # position, which is non-canonical and therefore unreferencable by a valid ring),
-                # except for keys the maturity rule freezes.
-                if note.key not in immature_keys:
-                    self.pool = [*self.pool, note.key]
+                # A key joins the pool **once** (PLAN S-3). Repeating it at a second position
+                # was the historical derivation, but under key-hash references (PLAN S-4) a
+                # duplicate position can never be a distinct member of a valid ring -- a ring
+                # must name 1,024 distinct keys -- and the loader already dropped duplicates
+                # (`store.chain_from_dict` checks membership), so the in-memory pool and its own
+                # reloaded form disagreed. One position per key makes them agree.
+                if note.key not in immature_keys and note.key not in self.pool:
+                    self.pool.append(note.key)
             for tag in spend.tag_bytes():
                 self.spent_tags.add(tag)
             # `pending_tags` is deliberately NOT touched here. Applying a block answers a question
@@ -1823,6 +2170,11 @@ class Chain:
                 self.immature[identifier] = block.height
 
         self.blocks.append(block)
+        # The outputs changed, so the `note_values()` index no longer describes the ledger. It is
+        # dropped here rather than maintained incrementally: the next caller rebuilds it from
+        # `outputs` in one pass, and the anchor snapshot this block was checked against is a
+        # separate object that nothing below mutates (PLAN S-3).
+        self._invalidate_value_classes()
         # A reward freezes its key: every pool position holding it is removed, however it got
         # there, so a key with any immature reward cannot be named by a ring (AUDIT-2 M-3). Then
         # rewards that are now deep enough mature and re-admit their keys if nothing is still
@@ -1862,7 +2214,7 @@ class Chain:
         for identifier in ready:
             note = self.outputs[identifier]
             if note.key not in still_immature and note.key not in self.pool:
-                self.pool = [*self.pool, note.key]
+                self.pool.append(note.key)
 
 
 #: Signature codec, as a pair of callables so tests can substitute a stub.
@@ -1987,7 +2339,7 @@ def _ring_reference_key(reference, index: dict, p: SmileParameters = SMILE) -> t
         ) from None
 
 
-def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
+def spend_to_wire(spend: T.TaggedSpend, indices=None, pool=None) -> dict:
     """One transaction as wire data, with each ring member referenced by key hash.
 
     `indices` is the caller's local pool-position tuple. It is accepted for call compatibility and
@@ -1995,6 +2347,11 @@ def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
     so the wire and the proof cannot name different rings and the payload cannot depend on pool
     order. Two nodes holding the same key set in different orders therefore serialise one spend to
     byte-identical wire data -- the same transaction id and the same transaction root (PLAN S-4).
+
+    `pool`, when given, is a `KeyPool` the ring members are known to be in; its key-hash index is
+    used instead of re-encoding 1,024 keys per input (PLAN S-3). It is an optimisation only: the
+    payload is identical either way, and a key the pool does not hold falls back to the pure
+    derivation.
 
     Like every envelope field, `ring_key_hashes` is part of the canonical payload and therefore of
     the transaction id. It is not part of the **signed message** (section 8): the proof binds the
@@ -2007,7 +2364,7 @@ def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
         "anchor": spend.anchor.hex(),
         "input_values": list(spend.input_values),
         "ring_key_hashes": [
-            [ring_key_hash(key, sm).hex() for key in ring_keys] for ring_keys in spend.rings
+            [_key_reference(key, pool, sm) for key in ring_keys] for ring_keys in spend.rings
         ],
         "outputs": [_output_to_wire(note) for note in spend.outputs],
         "fee": spend.fee,
@@ -2017,6 +2374,17 @@ def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
         ],
         "params": {"ring_degree": sm.ring_degree},
     }
+
+
+def _key_reference(key, pool, p: SmileParameters = SMILE) -> str:
+    """One ring reference as canonical lowercase hex, through the pool's index when it has one."""
+    if isinstance(pool, KeyPool):
+        try:
+            return pool.hash_of(key).hex()
+        except KeyError:
+            pass
+    return ring_key_hash(key, p).hex()
+
 
 
 
@@ -2040,8 +2408,8 @@ def _wire_integer(value, name: str) -> int:
 
 
 def spend_from_wire(
-    payload: dict, pool: list, depth: int, rows: int
-) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
+    payload: dict, pool: list, depth: int, rows: int, *, with_positions: bool = True
+) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...] | None]:
     """Rebuild a spend from wire data, resolving its ring references against `pool`.
 
     Resolution reads only the pool's **contents**. Its order is not consumed anywhere, which is the
@@ -2049,6 +2417,16 @@ def spend_from_wire(
     same names to the same keys. The returned `indices` are this node's local canonical positions,
     for callers that want them; they are derived state and are never written back into the
     transaction.
+
+    When `pool` is a `KeyPool` its key-hash index is used (PLAN S-3), so resolution costs 1,024
+    dict lookups instead of a digest pass over the whole pool. That is an optimisation with no
+    effect on what resolves: the index is keyed by `ring_key_hash` of the key, never by a
+    position, so a different pool *order* produces the same mapping and the same ring. A plain
+    list is accepted too and is resolved by `pool_key_index` exactly as before.
+
+    `with_positions=False` skips deriving the local position tuple, which no consensus rule reads;
+    the `_apply` path takes it because it hands the positions nowhere. Callers that show the
+    positions (the node, the wallet) keep the default.
     """
     sm = SMILE
     try:
@@ -2090,7 +2468,10 @@ def spend_from_wire(
                     f"an input value of {value} atoms is outside (0, MAX_ATOM); value binding "
                     "is only sound below q/2 and needs a positive claim (PLAN P0-1)"
                 )
-        index = pool_key_index(pool, sm)
+        if isinstance(pool, KeyPool):
+            index = pool.by_hash
+        else:
+            index = pool_key_index(pool, sm)
         rings = []
         for ring_references in references:
             if not isinstance(ring_references, list):
@@ -2101,10 +2482,17 @@ def spend_from_wire(
         rings = tuple(rings)
         # Local pool positions for the keys just resolved. Non-consensus: a convenience for the
         # caller, never re-derived into a transaction.
-        first: dict = {}
-        for position, key in enumerate(pool):
-            first.setdefault(key, position)
-        indices = tuple(tuple(first[key] for key in ring_keys) for ring_keys in rings)
+        indices = None
+        if with_positions:
+            if isinstance(pool, KeyPool):
+                indices = tuple(
+                    tuple(pool.position_of(key) for key in ring_keys) for ring_keys in rings
+                )
+            else:
+                first: dict = {}
+                for position, key in enumerate(pool):
+                    first.setdefault(key, position)
+                indices = tuple(tuple(first[key] for key in ring_keys) for ring_keys in rings)
         outputs = tuple(_output_from_wire(note) for note in payload["outputs"])
         signatures = tuple(
             _decode_signature(bytes.fromhex(blob), depth, rows)
