@@ -237,3 +237,34 @@ def test_the_migration_does_not_mutate_its_input():
     assert payload == {"version": 1, "blocks": [{"height": 0}]}, (
         "migrate() mutated the payload it was given"
     )
+
+def test_a_pre_s4_database_is_refused_at_load():
+    """A v3 database that carries a retired transaction envelope must refuse, not load.
+
+    S-4 replaced position-referenced rings with key-hash references. Before this bump, such a file
+    LOADED: the blocks parsed, the ledger rebuilt, the node came up -- and then it could not mine,
+    relay or validate a successor, because the first transaction it touched carried a retired
+    envelope. Failing far from the cause is worse than failing at load, because by then an operator
+    believes the node started.
+    """
+    from radix_testnet import chain as C, store
+    from radix_testnet import params as P
+
+    base = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    base["version"] = 3
+    base["blocks"] = [{"height": 0, "transactions": [{"v": C.ENVELOPE_V1}]}]
+    with pytest.raises(store.StateVersionError, match="S-4"):
+        store.migrate(base)
+
+
+def test_a_v3_database_with_no_retired_transactions_migrates():
+    """The bump is about the ENVELOPE, not about the version number itself."""
+    from radix_testnet import chain as C, store
+    from radix_testnet import params as P
+
+    payload = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    payload["version"] = 3
+    payload["blocks"] = []
+    migrated = store.migrate(payload)
+    assert migrated["version"] == store.STATE_VERSION
+

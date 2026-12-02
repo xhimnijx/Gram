@@ -36,7 +36,7 @@ CONFIG_FILE = "config.json"
 #: through the migration. The bump matters in the other direction -- an OLD node reading a v3
 #: file refuses it by version instead of loading the notes without their hints, which would make
 #: the recipient's payments undetectable while looking like a healthy chain.
-STATE_VERSION = 3
+STATE_VERSION = 4
 
 
 class StateVersionError(ValueError):
@@ -101,6 +101,44 @@ def _migrate_v2_to_v3(payload: dict) -> dict:
     return migrated
 
 
+def _migrate_v3_to_v4(payload: dict) -> dict:
+    """Refuse a database written before S-4, which changed the transaction envelope.
+
+    S-4 replaced position-referenced rings with key-hash references, so every transaction written before
+    envelope v3 is invalid and there is no migration -- the old payload names positions, and positions are
+    exactly what was removed.
+
+    Without this step such a file LOADS cleanly: the blocks parse, the ledger rebuilds, the node comes up,
+    and then it cannot mine, relay or validate a successor because the first transaction it touches carries
+    a retired envelope. Failing at the first transaction is the wrong place to fail: by then an operator
+    believes the node started and the chain is fine.
+
+    So this migration does not migrate. It refuses, by name, at load.
+    """
+    from . import chain as C
+
+    blocks = payload.get("blocks") or []
+    for block in blocks:
+        for transaction in block.get("transactions") or ():
+            if not isinstance(transaction, dict):
+                continue
+            version = transaction.get("v", C.ENVELOPE_VERSION)
+            if version in C.RETIRED_ENVELOPES:
+                raise StateVersionError(
+                    f"this database was written before PLAN S-4, which changed the transaction "
+                    f"envelope: it contains a version {version} transaction "
+                    f"({C.ENVELOPE_V1 if version == C.ENVELOPE_V1 else C.ENVELOPE_V2} is retired), "
+                    f"and this build speaks version {C.ENVELOPE_VERSION}. Pre-S-4 transactions "
+                    "reference ring members by position in the decoy pool, and a pool-order "
+                    "difference can invalidate a valid proof -- that is the defect S-4 fixed. "
+                    "There is no migration: the old payload names positions, and positions are "
+                    "what was removed. Start a new chain with a fresh data directory."
+                )
+    migrated = dict(payload)
+    migrated["version"] = 4
+    return migrated
+
+
 #: Ordered migration steps: `(from_version, to_version, function)`.
 #:
 #: A dictionary would let a gap pass silently; a list applied in order means v1 reaches v3 only by
@@ -109,6 +147,7 @@ def _migrate_v2_to_v3(payload: dict) -> dict:
 MIGRATIONS: tuple[tuple[int, int, object], ...] = (
     (1, 2, _migrate_v1_to_v2),
     (2, 3, _migrate_v2_to_v3),
+    (3, 4, _migrate_v3_to_v4),
 )
 
 
