@@ -43,6 +43,8 @@ def test_the_spend_envelope_round_trips(world):
 
     payload = spend_to_wire(spend, indices)
     rebuilt, rebuilt_indices = spend_from_wire(payload, chain.pool, chain.depth, chain.rows)
+    # The returned positions are this node's local indices for the resolved keys; they are not
+    # transmitted (PLAN S-4), so equality here means this chain's pool still resolves them.
     assert rebuilt_indices == indices
     assert rebuilt.anchor == spend.anchor
     assert rebuilt.input_values == spend.input_values
@@ -101,13 +103,34 @@ def test_a_second_spend_of_the_same_note_is_refused_by_the_tag(world):
         chain.submit(spend, indices)
 
 
-def test_the_ring_is_rebuilt_from_indices_not_transmitted(world):
+def test_the_ring_is_referenced_by_key_hash_not_by_position(world):
+    """PLAN S-4: the wire carries a hash per member; the ring is rebuilt from the pool's keys.
+
+    The old envelope carried 1024 pool POSITIONS per input and the ring was reconstructed from
+    them, which is why a pool reordering invalidated a valid proof. The envelope now carries one
+    key hash per member, so any node holding the same keys -- in any order -- reconstructs exactly
+    the ring the proof binds.
+    """
+    from radix_testnet.chain import ring_key_hash, spend_from_wire, spend_to_wire
+
     _parameters, _faucet, _recipient, chain, spend, indices = world
-    reconstructed = tuple(tuple(chain.pool[index] for index in ring_) for ring_ in indices)
-    assert reconstructed == spend.rings
-    # 1024 members, each a 4-polynomial key
-    assert len(reconstructed[0]) == 1024
-    assert len(reconstructed[0][0]) == core_params.SMILE.matrix_rows
+    payload = spend_to_wire(spend, indices)
+    assert "ring_indices" not in payload
+    assert payload["ring_key_hashes"][0] == [
+        ring_key_hash(member).hex() for member in spend.rings[0]
+    ]
+
+    # 1024 members, each a 4-polynomial key, all named without a single position.
+    rebuilt, _ = spend_from_wire(payload, chain.pool, chain.depth, chain.rows)
+    assert rebuilt.rings == spend.rings
+    assert len(rebuilt.rings[0]) == 1024
+    assert len(rebuilt.rings[0][0]) == core_params.SMILE.matrix_rows
+
+    shuffled = list(chain.pool)
+    random.Random(5).shuffle(shuffled)
+    assert shuffled != chain.pool
+    reordered, _ = spend_from_wire(payload, shuffled, chain.depth, chain.rows)
+    assert reordered.rings == spend.rings, "a pool reordering changed the resolved ring"
 
 
 def test_the_faucet_address_round_trips(world):

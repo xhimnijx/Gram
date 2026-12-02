@@ -1,7 +1,7 @@
 """PLAN A-3, the negative contract: what the explorer must never serve, and why.
 
 This file is the executable form of `docs/EXPLORER.md` §2–§6. It asserts the *absences*: no
-amount, no output key, no hint, no ring index, no tag, no signature, no coinbase key, and — the
+amount, no output key, no hint, no ring member reference, no tag, no signature, no coinbase key, and — the
 one that matters most — no chain-side balance for an address. The API is allowed exactly one
 balance in its whole surface: the **local wallet view** of this node's own address, labelled as
 local state, on a loopback listener only.
@@ -153,6 +153,7 @@ def test_the_never_served_list_covers_the_policy():
         "balance",
         "input_values",
         "ring_indices",
+        "ring_key_hashes",
         "tags",
         "signatures",
         "key",
@@ -187,6 +188,7 @@ def test_a_transaction_page_carries_no_wire_value_or_key(served):
     assert '"990"' not in text, "the output value leaked into the transaction page"
     assert '"input_values"' not in text
     assert '"ring_indices"' not in text
+    assert '"ring_key_hashes"' not in text
     assert '"signatures"' not in text
     assert '"tags"' not in text
     assert '"key"' not in text

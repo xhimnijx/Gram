@@ -119,6 +119,11 @@ def constants() -> dict:
         "spend_tag": hexed(SP.SPEND_TAG),
         "hash_function": "sha256",
         "merkle_hash_function": "sha3-256",
+        # PLAN S-4: transaction envelope version, and the domain-separated ring key reference.
+        "envelope_version": C.ENVELOPE_VERSION,
+        "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
+        "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
+        "hash_bytes": C.HASH_BYTES,
     }
 
 
@@ -176,9 +181,19 @@ def header_vectors() -> list:
 def transaction_vectors() -> list:
     vectors = []
     payloads = [
-        {"v": 1, "anchor": "00" * 32, "input_values": [1000], "fee": 10},
-        {"v": 1, "fee": 10, "input_values": [1000], "anchor": "00" * 32},   # same, different order
-        {"v": 1, "inputs": [], "fee": 0, "tags": [], "outputs": []},
+        {"v": 3, "anchor": "00" * 32, "input_values": [1000], "fee": 10},
+        {"v": 3, "fee": 10, "input_values": [1000], "anchor": "00" * 32},   # same, different order
+        {"v": 3, "inputs": [], "fee": 0, "tags": [], "outputs": []},
+        # The S-4 envelope field: one ordered tuple of 32-byte key hashes per input. This vector
+        # pins the field name and its encoding into the canonical payload (and therefore the id);
+        # the hash function itself is pinned by the `ring_references` section.
+        {
+            "v": 3,
+            "anchor": "00" * 32,
+            "input_values": [1000],
+            "fee": 10,
+            "ring_key_hashes": [["aa" * 32, "bb" * 32]],
+        },
     ]
     for payload in payloads:
         vectors.append(
@@ -193,6 +208,71 @@ def transaction_vectors() -> list:
             }
         )
     return vectors
+
+
+def ring_reference_vectors() -> dict:
+    """The stable reference a transaction carries for each ring member (PLAN S-4).
+
+    A reference is `SHA256(domain || encode(key))`, domain-separated from every other 32-byte
+    identity in the protocol. Positions in the ring pool are deliberately absent: a position is a
+    function of pool order, which is exactly what invalidated valid proofs before this revision.
+    """
+    cases = [("fill_1", note_key(1)), ("fill_7", note_key(7)), ("fill_12345", note_key(12345))]
+    return {
+        "domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
+        "hash_bytes": C.HASH_BYTES,
+        "key_bytes": len(C.encode_key(note_key(1))),
+        "envelope_version": C.ENVELOPE_VERSION,
+        "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
+        "hashes": [
+            {
+                "name": name,
+                "key": key_to_vector(key),
+                "hash": hexed(C.ring_key_hash(key)),
+            }
+            for name, key in cases
+        ],
+    }
+
+
+def transaction_refusal_vectors() -> list:
+    """Refusals of the transaction envelope, in the order `spend_from_wire` applies them.
+
+    These are separate from `refusals` because they are decoded against a ring pool rather than
+    validated as a block; the pool is the deterministic decoy pool every chain starts with, so a
+    second implementation can rebuild it from the parameters alone.
+    """
+    chain = fresh_chain()
+    base = {
+        "v": C.ENVELOPE_VERSION,
+        "anchor": "00" * 32,
+        "input_values": [1000],
+        "ring_key_hashes": [["aa" * 32]],
+        "outputs": [],
+        "fee": 10,
+        "signatures": [],
+        "tags": [],
+        "params": {"ring_degree": SMILE.ring_degree},
+    }
+    cases = [
+        ("retired_version_1", dict(base, v=1)),
+        ("retired_version_2", dict(base, v=2)),
+        ("unknown_version", dict(base, v=9)),
+        ("missing_ring_key_hashes", {k: v for k, v in base.items() if k != "ring_key_hashes"}),
+        ("reference_not_hex", dict(base, ring_key_hashes=[["zz" * 32]])),
+        ("reference_short", dict(base, ring_key_hashes=[["aa" * 16]])),
+        ("reference_not_in_pool", dict(base, ring_key_hashes=[["00" * 31 + "01"]])),
+    ]
+    return [
+        {
+            "name": name,
+            "payload": payload,
+            "message": refusal(
+                C.spend_from_wire, payload, chain.pool, P.DEPTH, chain.rows
+            ),
+        }
+        for name, payload in cases
+    ]
 
 
 def message_vectors() -> list:
@@ -532,6 +612,7 @@ def build() -> dict:
         "genesis": genesis_vectors(),
         "header": header_vectors(),
         "transactions": transaction_vectors(),
+        "ring_references": ring_reference_vectors(),
         "signed_messages": message_vectors(),
         "merkle": merkle_vectors(),
         "state_root": state_root_vectors(),
@@ -543,6 +624,7 @@ def build() -> dict:
         "difficulty_rounding": difficulty_rounding_vectors(),
         "work": work_vectors(),
         "refusals": refusal_vectors(),
+        "transaction_refusals": transaction_refusal_vectors(),
     }
 
 

@@ -24,7 +24,7 @@ import pytest
 
 from radix_testnet import params as P
 from radix_testnet import stealth as ST
-from radix_testnet.chain import Chain, ChainError, spend_from_wire
+from radix_testnet.chain import Chain, ChainError, ENVELOPE_VERSION, spend_from_wire
 from radix_testnet.wallet import Wallet
 
 pytestmark = pytest.mark.slow
@@ -97,7 +97,8 @@ def test_the_chain_stored_the_hints_and_the_wire_round_trips(world):
     assert len(hinted) == 4, "two payments and two change notes should all carry hints"
     for block in chain.blocks[1:]:
         for payload in block.transactions:
-            assert payload["v"] == 2
+            # One current envelope version (S-4); the hint is content inside it, not a version.
+            assert payload["v"] == ENVELOPE_VERSION
             for note in payload["outputs"]:
                 if "hint" in note:
                     assert len(bytes.fromhex(note["hint"])) == ST.HINT_BYTES

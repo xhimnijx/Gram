@@ -7,11 +7,13 @@ file pins is the one that makes it worth anything:
 * the hint is **committed** -- it is inside `Output.encode()`, therefore inside the signed
   transaction message, therefore inside `output_id`, the transaction id and the state root. A
   relay that strips it changes all three, so a payment cannot be quietly made undetectable;
-* the hint is **absent from every pre-C-8 note**, byte for byte. The encoding is only extended
-  when a hint exists, so existing output ids, transaction ids, state roots, consensus vectors and
-  `chain.json` files are unchanged;
-* the envelope version is canonical (`v=2` if and only if some output carries a hint), so the
-  same spend cannot be given two transaction ids by relabelling it;
+* the hint is **absent from every pre-C-8 note**, byte for byte. The *note frame* is only extended
+  when a hint exists, so a note's `output_id`, the state root input and the signed message are the
+  pre-C-8 bytes for an unhinted note. (Transaction ids did change in this revision for a different
+  reason: PLAN S-4 replaced positional ring references with key hashes in the envelope.) The vectors
+  pin the note frame, and the envelope vector pins the new payload;
+* the envelope version is a single current version (3, PLAN S-4's key-hash ring references);
+  hints are optional within it, and the retired versions 1 and 2 are refused by name;
 * a node that does not understand the hint refuses the block instead of accepting a note it
   cannot detect -- and the persistence layer bumps its schema so an older node refuses a newer
   `chain.json` rather than loading the notes without their hints.
@@ -155,7 +157,6 @@ def test_stripping_the_hint_changes_the_signed_message(stub_signature_codec):
     payload = C.spend_to_wire(original, ((0,),))
     stripped = copy.deepcopy(payload)
     stripped["outputs"][0].pop("hint")
-    stripped["v"] = 1
 
     rebuilt, _ = C.spend_from_wire(payload, [note_key()], P.DEPTH, 1)
     stripped_spend, _ = C.spend_from_wire(stripped, [note_key()], P.DEPTH, 1)
@@ -166,15 +167,21 @@ def test_stripping_the_hint_changes_the_signed_message(stub_signature_codec):
     assert C.transaction_id(stripped) != C.transaction_id(payload)
 
 
-def test_the_envelope_version_is_chosen_by_the_outputs(stub_signature_codec):
+def test_the_envelope_version_is_the_key_hash_version(stub_signature_codec):
+    """One current version for every transaction; hint presence no longer selects it.
+
+    C-8 used the version to make the envelope a function of its outputs (`v=2` iff a hint), so a
+    relay could not relabel a hinted transaction as unhinted. S-4 reintroduced a single version, 3,
+    for the key-hash ring reference; hints are optional content inside it, and versions 1 and 2 are
+    retired (refused by `spend_from_wire`), so there is no alternative label to choose.
+    """
     plain = tagged_spend([Output(key=note_key(), value=100)])
     hinted = tagged_spend([Output(key=note_key(), value=100, hint=HINT)])
 
     plain_payload = C.spend_to_wire(plain, ((0,),))
     hinted_payload = C.spend_to_wire(hinted, ((0,),))
-    assert plain_payload["v"] == C.ENVELOPE_V1
+    assert plain_payload["v"] == C.ENVELOPE_V3 == hinted_payload["v"]
     assert "hint" not in plain_payload["outputs"][0]
-    assert hinted_payload["v"] == C.ENVELOPE_V2
     assert hinted_payload["outputs"][0]["hint"] == HINT.hex()
 
     rebuilt, indices = C.spend_from_wire(hinted_payload, [note_key()], P.DEPTH, 1)
@@ -187,10 +194,14 @@ def test_the_envelope_version_is_chosen_by_the_outputs(stub_signature_codec):
 @pytest.mark.parametrize(
     "mutation, message",
     [
-        (lambda payload: payload.__setitem__("v", 1), "does not match whether"),
-        (lambda payload: payload["outputs"][0].pop("hint"), "does not match whether"),
-        (lambda payload: payload.__setitem__("v", 3), "unknown transaction envelope version"),
+        (lambda payload: payload.__setitem__("v", 1), "retired"),
+        (lambda payload: payload.__setitem__("v", 2), "retired"),
+        (lambda payload: payload.__setitem__("v", 9), "unknown transaction envelope version"),
         (lambda payload: payload.__setitem__("v", None), "unknown transaction envelope version"),
+        (
+            lambda payload: payload.pop("ring_key_hashes"),
+            "no ring_key_hashes list",
+        ),
         (
             lambda payload: payload["outputs"][0].__setitem__("hint", HINT.hex().upper()),
             "not canonical lowercase hex",
@@ -206,7 +217,7 @@ def test_the_envelope_version_is_chosen_by_the_outputs(stub_signature_codec):
     ],
 )
 def test_a_relabelled_or_malformed_hint_is_refused(stub_signature_codec, mutation, message):
-    """The envelope must be a function of its outputs, not a claim the relay can edit."""
+    """The envelope must be a function of its contents, not a claim the relay can edit."""
     payload = C.spend_to_wire(
         tagged_spend([Output(key=note_key(), value=100, hint=HINT)]), ((0,),)
     )
