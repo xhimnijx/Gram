@@ -201,12 +201,13 @@ height rule lets an attacker mine a low-difficulty fork cheaply.
 ## 7. What this specification does NOT decide
 
 A first peer-to-peer layer now exists (`radix_testnet/p2p.py`): framed messages over TCP, a
-hello carrying height and cumulative work, whole-chain sync from a peer that is ahead,
-and block push after mining. Peers are Ed25519 node identities that can be allowlisted
+hello carrying height and cumulative work, whole-chain sync from a peer that is ahead, and
+inventory gossip -- `inv`/`getdata` block and transaction relay with dedup, plus mempool sync
+(N-5; see [GOSSIP.md](GOSSIP.md)). Peers are Ed25519 node identities that can be allowlisted
 (N-2), and post-handshake traffic is AES-256-GCM encrypted under a hybrid
 X25519 + ML-KEM-768 session key with per-direction replay counters (N-3; see
 [TRANSPORT-ENCRYPTION.md](TRANSPORT-ENCRYPTION.md)). What it deliberately is not is listed
-below. It has no discovery, no gossip, trusts whoever it connects to, and **refuses a fork
+below. It has no address discovery, trusts whoever it connects to, and **refuses a fork
 rather than reconciling one**, because the chain cannot undo an applied block.
 
 Every item here needs a peer-to-peer layer that does not exist. Writing parameters for
@@ -214,10 +215,10 @@ them now would be fiction.
 
 | Item | Why it is blocked |
 |---|---|
-| Propagation delay, orphan rate | two nodes on localhost can exchange blocks; that is not a network to measure |
+| Propagation delay, orphan rate | gossip reaches 50 nodes over loopback (`docs/GOSSIP.md`), but 50 machines over a lossy WAN is not measured; that is F-4 |
 | Whether 120 s survives measurement | depends on propagation |
 | Mempool policy, fee market | needs competing miners |
-| Peer discovery, eclipse resistance | a minimal request/response transport exists (`p2p.py`) with Ed25519 node identities, allowlists, hybrid encryption and replay protection; what is missing is discovery, gossip and eclipse resistance |
+| Peer discovery, eclipse resistance | inventory relay (N-5) and mempool sync exist; what is missing is address discovery, a peer store and eclipse resistance (N-6) |
 | Difficulty bootstrap (§3.5) | needs a launch decision, not a measurement |
 | Consensus among *validating* nodes | implemented in the minimal form: a node with more work wins, ties break on the lower tip hash, and a diverged chain is replaced by replaying the winner from genesis. What is missing is the cost discipline -- a full replay is fine at testnet size and would need checkpoints at mainnet size |
 | Checkpointing / weak subjectivity | depends on the above |

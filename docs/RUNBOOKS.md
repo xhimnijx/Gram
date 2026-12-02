@@ -1552,10 +1552,11 @@ input value (the sum of all inputs) comes back in one output.
 - It is a **race**: if another node mines the original first, the cancellation is refused as too
   late and the payment went through. There is no guarantee.
 - You pay the higher fee if the cancellation is mined.
-- It is **node-local**: a peer that still has the original pending refuses the replacement as a
-  double spend (it cannot tell the two are the same spend being superseded). Until mempool
-  synchronisation (PLAN N-5), replace on every node that matters, or accept that this node's
-  queue is the one being changed.
+- It is **not network-wide**: the replacement is relayed like any other transaction (N-5), but a
+  peer that still has the original pending refuses it as a double spend (it cannot tell the two
+  are the same spend being superseded). Resolving that needs a signed replacement marker, which
+  does not exist. Replace on every node that matters, or accept that this node's queue is the
+  one being changed.
 - The returned funds land on the oldest input's account through its meta-address (a fresh
   one-time key), so they stay spendable.
 
@@ -1609,7 +1610,9 @@ the resulting selection the next time.
 
 ### 13.7 What W-8 does not claim
 
-No fee market (E-1), no network-wide RBF (N-5), no guarantee that a cancellation wins the race, and
-no offline/air-gapped replacement workflow (W-10). Multi-input replacement **is** supported since
-W-1 for transactions this node's wallet built (`docs/COIN-SELECTION.md`). Tests:
-`tests/test_testnet_rbf.py`, `tests/test_testnet_multi_input.py`.
+No fee market (E-1), no network-wide replacement marker (N-5 relayed the replacement as a
+transaction but cannot resolve a peer that still holds the original), no guarantee that a
+cancellation wins the race, and no offline/air-gapped replacement workflow (W-10). Multi-input
+replacement **is** supported since W-1 for transactions this node's wallet built
+(`docs/COIN-SELECTION.md`). Tests: `tests/test_testnet_rbf.py`,
+`tests/test_testnet_multi_input.py`.

@@ -40,9 +40,13 @@ later unless *both* X25519 and ML-KEM-768 fall.
 
 What this is NOT
 ----------------
-- **Not a network.** There is no discovery, no gossip, no address book. A node trusts
-  whoever it connects to *as an identity* and adopts their chain only if the chain carries
-  more work. That is fine for two machines on a LAN and unacceptable anywhere else.
+- **Not a network with discovery.** There is inventory relay (PLAN N-5, below): a block or
+  transaction is announced, a peer asks for what it lacks, and the body is pushed, so a
+  chain of nodes propagates without every node talking to every other one. But there is no
+  address discovery, no peer store and no gossip of *addresses*: a node still has to be
+  configured with at least one peer (PLAN N-6). A node trusts whoever it connects to *as an
+  identity* and adopts their chain only if the chain carries more work. That is fine for two
+  machines on a LAN and unacceptable anywhere else.
 - **Not TLS, not Noise, and not traffic-analysis resistant.** The session is encrypted with
   AES-256-GCM using a hand-rolled frame format: a handful of standard primitives used
   correctly and explained below, not a standard protocol with a decade of interoperability
@@ -155,6 +159,52 @@ on an established session, and a body that is not a JSON object with a string ty
 gone: the AEAD tag is the one and only authentication check on a session frame, so there are
 not two authentication paths that could disagree.
 
+Gossip relay, still protocol 4 (PLAN N-5)
+-----------------------------------------
+The transport above is **unchanged**: every message below is a session frame sealed by
+`Session.send` and opened by `Session.receive`, under the same AEAD key, nonce rule,
+sequence check and refusal contract. There is one framing and one authentication path, and
+this section adds message *types*, not bytes on the wire. `PROTOCOL_VERSION` therefore stays
+4: a v4 node that predates this item answers an unknown type with a transport-level `error`,
+and the announcer falls back to the direct `block`/`tx` push it sent before N-5 -- a mixed
+network still moves blocks and transactions, it just does not get multi-hop relay until both
+ends are upgraded. **What a v4 node without N-5 cannot do:** understand `inv`, `getdata`,
+`getmempool`, `mempool` or `data`; fetch a mempool; or forward a block it did not receive.
+
+The relay is inventory-based, because pushing every block and transaction to every peer does
+not extend past one hop and duplicates work on a network:
+
+    inv         blocks: [block hash hex], txs: [txid hex]     (announce what we have)
+                -> getdata  (the receiver's list of what it lacks, empty when it has it all)
+    getdata     blocks: [], txs: [txid hex]                   (ask a peer for transaction bodies)
+                -> data     (the bodies it has; missing names the rest)
+    getmempool  (empty)                                       (what is pending at the peer?)
+                -> mempool  (pending tx ids, capped)
+    block       block: wire dict                              (push one block body)
+                -> ok (+ known: true when it was already held) / error
+    tx          payload: wire dict                            (push one transaction body)
+                -> ok (+ known: true) / error
+
+A node announces inventory once, for a block or transaction it has just accepted; the peer
+answers with a `getdata` naming only what it lacks, and the announcer pushes exactly those
+bodies over the same session (a connection carries more than one request, which is what the
+per-direction sequence counter was built to count). A node that already holds an item does not
+ask for it again and does not re-announce it, so a flood carries each item across each edge at
+most once and the person in the middle admits it once.
+
+Every field a peer can make this node act on is bounded **before** the work, by a protocol
+constant rather than by what the message claims: at most `INV_MAX_BLOCKS` hashes and
+`INV_MAX_TXS` ids per announcement, at most `GETDATA_MAX_BLOCKS` block hashes and
+`GETDATA_MAX_TXS` ids in one `getdata`, at most `GETDATA_MAX_BYTES` of bodies served per
+request, and at most `MEMPOOL_SYNC_MAX` ids in a `mempool` reply. An over-limit message is
+refused by name; it is not truncated silently. Blocks are push-only bodies -- `getdata`
+serves transactions, which is what mempool sync needs; catching up a *chain* stays
+`getchain`/`sync_from`'s job. The receiver of an `inv` keeps no state pending a body (a peer
+that announces and then sends nothing simply costs one `getdata` reply), so a peer cannot
+make this node wait for a body it never sends. Serving inventory is metered by the node (a
+token bucket for `getdata`, bounded seen-sets for dedup); the exact bounds live in
+`radix_testnet/node.py` and `docs/GOSSIP.md`.
+
 Key material
 ------------
 The node key is long-term and stored in the node's data directory (`node.key`, written
@@ -241,6 +291,58 @@ PROTOCOL_VERSION = 4
 #: exists so a peer can *state* its offer and be refused explicitly; it is never
 #: negotiated. See the module docstring and `_require_hybrid_kex`.
 HYBRID_KEX = "x25519-mlkem768"
+
+# --------------------------------------------------- gossip inventory (PLAN N-5)
+#
+# These are **protocol** limits, not node policy: they bound what one message can make the
+# receiver do, they are checked before any work on peer input, and exceeding one is a
+# refusal by name (never a silent truncation). The dedup-memory bounds (seen sets) are node
+# policy and live in `radix_testnet/node.py`; see `docs/GOSSIP.md` for both and for why the
+# transport itself did not need a version bump.
+
+#: A block hash or transaction id is 32 bytes, carried on the wire as 64 lowercase hex
+#: characters. The inventory messages name items by hash/id rather than by index or height,
+#: so an announcement cannot be confused with a different chain's block.
+INVENTORY_HASH_BYTES = 32
+
+#: How many inventory entries one `inv` announcement may carry, per category. A node that
+#: wants to announce more sends more announcements; a single message cannot make the
+#: receiver hash-check, look up or remember an unbounded list.
+INV_MAX_BLOCKS = 64
+INV_MAX_TXS = 256
+
+#: How many items a node will ask for in one `getdata` request (and therefore how many it
+#: will accept back in one `data` reply). A peer that announces more than this is asked for
+#: the rest on a later exchange, so one announcement cannot trigger an unbounded fetch.
+GETDATA_MAX_BLOCKS = 16
+GETDATA_MAX_TXS = 128
+
+#: The largest number of body bytes one `getdata` request may be answered with. Entry caps
+#: alone are not enough: a block body is allowed to be `MAX_BLOCK_BYTES` and a transaction
+#: payload is dominated by its ~22-32 KiB proof and 1,024 ring references, so a count bound
+#: still permits a multi-megabyte reply. The rest is reported as `missing`; the requester
+#: asks again for it.
+GETDATA_MAX_BYTES = 4 * 1024 * 1024
+
+#: How many pending transaction ids a `mempool` reply may carry. The chain's own mempool cap
+#: is `chain.MEMPOOL_MAX` (64) today, so this is well above what an honest peer returns; it
+#: exists so the bound is the protocol's and not an assumption about the peer's policy.
+MEMPOOL_SYNC_MAX = 256
+
+#: How long the client side waits on one *inventory* request (announce, mempool ids, body
+#: fetch) before treating the peer as gone. The replies are cheap -- id lists and serialised
+#: bodies -- so a peer that does not answer within this is not slow, it is broken. Deliberately
+#: shorter than the 30 s default for an operator-triggered call: one stalled peer must not hold
+#: a block's propagation for half a minute.
+GOSSIP_TIMEOUT = 10.0
+
+#: How long the client side waits for a peer's answer to a pushed **body** (`block` or `tx`).
+#: This is longer than `GOSSIP_TIMEOUT` on purpose: the reply is sent only after the peer has
+#: validated the body, and validation is a real proof check per transaction -- ~100-200 ms in
+#: the shipped Rust backend, seconds in the pure-Python reference verifier, and a block may
+#: carry several transactions. Bounding it at the server's own 120 s socket timeout keeps a
+#: stalled peer bounded without failing an honest one that is simply slow.
+GOSSIP_VERIFY_TIMEOUT = 120.0
 
 #: The environment variable naming the node keys this node will talk to.
 #:
@@ -508,6 +610,58 @@ def _decode_body(payload: bytes) -> dict:
     if not isinstance(message, dict) or not isinstance(message.get("type"), str):
         raise PeerError("peer sent a message with no type")
     return message
+
+
+def decode_inventory(message: dict, field: str, limit: int) -> list[bytes]:
+    """Decode one bounded list of 32-byte ids from an ``inv``/``getdata``/``mempool`` message.
+
+    Peer input, so every failure is a `PeerError` naming the field and what was wrong rather
+    than an exception escaping to a caller. The order is preserved and duplicates are
+    **kept**: a message that names the same hash twice is legal but pointless, and making the
+    codec silently dedupe it would hide a peer's sloppy or hostile behaviour from the test
+    that counts what was asked for. The *node* dedupes when it acts (it looks up each name
+    once), and the per-message limit is enforced on the list as sent.
+
+    The limit is a protocol constant from this module; it is checked before the bodies are
+    parsed, so an over-limit announcement cannot make the receiver read an unbounded list.
+    """
+    value = message.get(field, [])
+    if value is None:
+        value = []
+    if not isinstance(value, (list, tuple)):
+        raise PeerError(f"the peer sent {field!r} as {type(value).__name__}, not a list")
+    if len(value) > limit:
+        raise PeerError(
+            f"the peer sent {len(value)} entries in {field!r}, over the limit of {limit} "
+            "per message; a node that has more to announce sends more messages"
+        )
+    out: list[bytes] = []
+    for position, item in enumerate(value):
+        if not isinstance(item, str):
+            raise PeerError(
+                f"entry {position} of {field!r} is {type(item).__name__}, not a hex string"
+            )
+        try:
+            raw = bytes.fromhex(item)
+        except ValueError:
+            raise PeerError(f"entry {position} of {field!r} is not hex") from None
+        if len(raw) != INVENTORY_HASH_BYTES:
+            raise PeerError(
+                f"entry {position} of {field!r} is {len(raw)} bytes, not "
+                f"{INVENTORY_HASH_BYTES} (a block hash or transaction id)"
+            )
+        out.append(raw)
+    return out
+
+
+def encode_inventory(items) -> list[str]:
+    """The wire form of an id list: lowercase hex, one 32-byte name per entry.
+
+    Accepts either raw 32-byte ids or the hex strings the rest of the relay already holds
+    (the dedup sets and the per-announcement lookups are keyed by hex), because converting a
+    name back to bytes only to hex it again would be a place for the two forms to disagree.
+    """
+    return [item if isinstance(item, str) else bytes(item).hex() for item in items]
 
 
 def encode_frame(message: dict, limit: int = MAX_MESSAGE) -> bytes:

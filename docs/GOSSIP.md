@@ -1,0 +1,236 @@
+# Inventory gossip (PLAN N-5)
+
+**Status: implemented, tested, not independently audited.** All of the relay below travels in
+the protocol-4 session frames described in `docs/TRANSPORT-ENCRYPTION.md` -- there is one
+framing and one authentication path, and N-5 added message *types*, not bytes on the wire.
+`PROTOCOL_VERSION` therefore stays **4**. The code is `radix_testnet/p2p.py` (caps, wire
+codec) and `radix_testnet/node.py` (relay decisions, dedup, budgets); the tests are
+`tests/test_testnet_gossip.py` with the multi-hop transaction path covered in
+`tests/test_testnet_relay.py`.
+
+## The gap this closes
+
+Before N-5 a block or transaction was pushed to every **configured** peer, in full. A node one
+hop from the miner got it; a node two hops away never did unless it was also configured with
+the miner. Nothing fetched what it was missing, a mempool could not be synchronised at all,
+and a block or transaction that arrived twice from two peers was handled by "let `Chain.append`
+refuse it", which is both noisy and work.
+
+## What changed on the wire
+
+Five message types were added. No frame byte, handshake step, domain separator or version
+number changed; `Session.send`/`Session.receive` remain the only path a message may take.
+
+| message | direction | payload | reply | purpose |
+|---|---|---|---|---|
+| `inv` | announcer → receiver | `blocks`: block hashes (hex), `txs`: transaction ids (hex) | `getdata` | "here is what I have" |
+| `getdata` | receiver → announcer (as the reply to `inv`) | `blocks`, `txs` | -- | "send me these; the rest I have" |
+| `getdata` | requester → peer (a pull) | `txs`; `blocks` is refused by name | `data` | fetch transaction bodies (mempool sync) |
+| `data` | peer → requester | `txs`: wire payloads, `missing`: ids it does not have | -- | the pulled bodies |
+| `getmempool` | requester → peer | -- | `mempool` | "what is pending at your node?" |
+| `mempool` | peer → requester | `txs`: pending ids, `truncated`, `height` | -- | the pending inventory |
+| `block` | announcer → receiver | `block` (wire dict), optional `hash` | `ok` (+`known: true`) / `error` | one block body |
+| `tx` | announcer → receiver | `payload` (wire dict) | `ok` (+`known: true`) / `error` | one transaction body |
+
+The relay flow is one **session**, i.e. one handshake, per peer exchange:
+
+```
+A (has a new block)                                   B
+  ├── inv   [hash] ────────────────────────────────►
+  │                                                  checks its dedup window
+  ◄───────────────────────────── getdata [hash] ─────┤ (empty if B already has it)
+  ├── block {wire, hash} ───────────────────────────►
+  │                                                  Chain.append(verify_transactions=True)
+  ◄───────────────────────────── ok / ok+known ──────┤
+  │                                                  B then relays to its own peers (one hop
+  │                                                  more), after releasing the chain lock
+```
+
+* **Blocks** are announced with `inv` and pushed by the announcer. Blocks are push-only:
+  `getdata` serves transaction bodies, because that is what mempool sync needs; catching up a
+  *chain* remains `hello`/`getchain`/`sync_from`.
+* **Transactions** are announced by id; a peer that lacks one asks for the body, so a
+  transaction accepted at one node reaches every node in the connected graph, each edge once.
+* **Mempool sync** (`Node.sync_mempool(peer)`) is `getmempool` for the id list, then `getdata`
+  for the bodies this node lacks, in request-sized chunks. A joining or restarted node does not
+  wait for the next announcement.
+* **Mixed network:** a protocol-4 node from before N-5 answers `inv` with an `error`
+  ("unknown message type 'inv'"). The announcer detects that and falls back to the direct
+  `block`/`tx` push this code sent before, so the change is additive in practice: a mixed
+  network still moves blocks and transactions, one hop only and without inventory dedup. The
+  fallback is logged (`p2p.inv_unsupported`). **What is invalidated:** nothing in the
+  handshake, the framing, the AEAD rules or the on-disk formats. Tooling that pushed `block`/
+  `tx` directly keeps working; a *duplicate* push of a block now returns `ok` with
+  `known: true` instead of an error (the safety property is unchanged -- see dedup, below).
+
+## Bounds, and why they are before any work
+
+A peer is authenticated as an identity, but `TrustPolicy` empty is **open enrollment**, so
+every bound has to hold for an arbitrary (but authenticated) key. All limits are checked on
+the incoming message before any lookup, serialisation or allocation whose size the peer chose.
+
+### Protocol limits (`radix_testnet/p2p.py`)
+
+| constant | value | bounds |
+|---|---|---|
+| `INV_MAX_BLOCKS` | 64 | block hashes in one `inv` |
+| `INV_MAX_TXS` | 256 | transaction ids in one `inv` |
+| `GETDATA_MAX_BLOCKS` | 16 | block hashes one `inv` reply (one `getdata`) may ask for |
+| `GETDATA_MAX_TXS` | 128 | transaction ids in one `getdata`, and bodies in one `data` |
+| `GETDATA_MAX_BYTES` | 4 MiB | body bytes served for one `getdata`; the rest is reported `missing` |
+| `MEMPOOL_SYNC_MAX` | 256 | pending ids in one `mempool` reply |
+| `GOSSIP_TIMEOUT` | 10 s | client wait on a cheap inventory reply |
+| `GOSSIP_VERIFY_TIMEOUT` | 120 s | client wait on a pushed body's reply (which waits on validation) |
+
+An over-limit message is **refused by name** (`PeerError`, so the peer gets an `error` frame),
+never silently truncated: a node that has more to announce sends more messages. The entry caps
+alone are not enough for bodies -- a single transaction is dominated by a ~22-28 KiB proof and
+1,024 ring references -- which is why `getdata` also has a byte cap.
+
+### Node limits (`radix_testnet/node.py`)
+
+* **Dedup windows are bounded.** `seen_blocks` and `seen_txs` are `_BoundedSet`s of
+  `SEEN_BLOCKS_MAX = 4096` and `SEEN_TXS_MAX = 4096` entries, evicting oldest-first, and both
+  are seeded with this node's own last `SEEN_BLOCKS_SEED = 64` blocks (and their transactions)
+  at startup and after a chain adoption. 4,096 strings of 64 hex characters is a few hundred
+  KiB per window -- fixed, not a function of what peers send. The trade-off is stated where it
+  is made: an item older than the window that a peer re-announces costs one bounded re-fetch,
+  and the ledger then refuses it as already-applied/already-pending. It can never be applied
+  twice.
+* **Peer-triggered proof work is already bounded** by `peer_verify_budget` (AUDIT-3 H-2): a
+  relayed transaction is verified at most twice per 10 s node-wide, before the expensive work.
+  The dedup id is recorded *before* verification, so repeating an invalid transaction costs one
+  check, not one per retry.
+* **Serving inventory is bounded** by `peer_data_budget` (4 `getdata` replies per 10 s,
+  node-wide): without it a peer could ask one connection to re-serialise the mempool forever.
+* **No relay state is kept pending a body.** The receiver of an `inv` answers with the list of
+  what it lacks and keeps nothing; if the announcer never sends the body there is no wait, no
+  timer and no allocation. A peer that announces forever costs one bounded reply per message and
+  grows nothing.
+* `MAX_PEER_CONNECTIONS` (64, shipped listener) already bounds concurrent sessions, so a peer
+  cannot hold an unbounded number of idle "announce then hang" connections.
+
+### Bad peers, as tests
+
+`tests/test_testnet_gossip.py` covers: over-limit `inv`/`getdata` refused; malformed entries
+refused by name; an announcement that never delivers a body (ten announcements on a held-open
+session, then another peer is served and the dedup window is unchanged); a lying peer that
+advertises 256 ids but serves none (one capped `getdata` batch per call, `more: true`); a peer
+advertising over the protocol cap (refused before any fetch); a peer that refuses
+`getmempool`; malformed `data` replies. None of these can hang the node, and each asserts the
+bound rather than just the absence of a crash.
+
+## Dedup: exactly-once as a count, not a hope
+
+* **Blocks:** the hash is recorded when the block is accepted (and when it is mined) and checked
+  *inside the chain lock* as well, so two peers announcing the same block concurrently produce
+  one `Chain.append` and one relay. A duplicate push returns `ok`/`known` and never re-applies.
+* **Transactions:** the id is recorded under the chain lock before verification; a relayed
+  transaction is verified once, admitted once and relayed once, and every other offer (from the
+  echo of its own announcement or from three other peers) is answered `known`.
+* The tests assert the counts: `test_a_block_offered_by_three_peers_is_admitted_and_relayed_once`,
+  `test_concurrent_duplicate_block_pushes_admit_the_block_once`,
+  `test_a_transaction_offered_by_three_peers_is_admitted_and_relayed_once`,
+  `test_concurrent_duplicate_transaction_pushes_are_verified_and_relayed_once`, and the
+  50-node test's exact per-node append/relay counts.
+
+## Propagation, measured
+
+The relay is **synchronous and depth-first**: a node announces to its peers in order and waits
+for each exchange, so when `broadcast_block` returns, the flood it started has finished (or a
+peer timed out). That is a deliberate prototype choice -- it makes a test deterministic and an
+operator's `mine` self-contained -- and it is also the main limitation (below).
+
+Measured on the development machine (Windows, CPython 3.12), as the test's own assertion
+message from `test_a_block_propagates_across_fifty_relayed_nodes_and_is_admitted_once_each`:
+
+* **50 nodes in a line, 49 relay hops, 50 listeners: 469 ms** for a mined block to reach the far
+  end. Every one of the 49 receivers appended it exactly once; all 50 nodes announced it
+  exactly once; all 50 agree on the tip. The test builds the 50 nodes from one genesis (each
+  node's ring pool is shared immutable data) and starts 50 real loopback listeners, so it is a
+  fast test (~5 s including construction, of which the relay is the 469 ms).
+* A star with one hub and 8 leaves (leaves never speak to each other) also passes; the hub is
+  what carries the block across.
+
+That is not the same as a 50-process testnet on real machines over a WAN -- it is 50 nodes and
+50 real sockets in one process on loopback. The plan's phrase "a 50-node network" is
+demonstrated at that scale; cross-process, cross-machine and lossy-network propagation is F-4's
+item, and the async relay loop that a real deployment wants is listed under "not done".
+
+## Compact blocks: measured, then skipped
+
+The item says to measure the block size first and skip compact blocks if they do not earn their
+complexity here. Measured (`test_the_measured_block_size_and_the_compact_block_decision`):
+
+* an **empty block is 349 bytes** of wire JSON;
+* a **one-transaction block is 120,044 bytes**, of which **99.7 %** is the transaction body
+  (1,024 ring-member hashes, one 22,528-byte encoded proof, tags, outputs). With a real proof
+  the transaction is ~120 KB on the wire because the payload is hex-encoded JSON;
+* moving that body on the wire path costs **0.62 ms** (AES-GCM seal + open of a 120 KB frame);
+* validating it costs **~110 ms plus ~50 ms of process start** per input with the shipped Rust
+  backend (`radix_testnet/prover.py`), and 20-38 s per input with the pure-Python reference
+  verifier. `chain.append` verifies transactions on every peer block, so **every relay hop pays
+  the verification cost again**, and every hop also hashes the header (whose
+  `transaction_root` commits to the transaction bodies) regardless of how the bodies arrived.
+
+A compact (BIP-152-style) block would cut the 120 KB to something near the 349-byte empty block
+-- a real bandwidth saving -- but it saves ~0.6 ms out of a per-hop cost dominated by
+~9.6 ms of handshake/round-trip plus ~110-160 ms of validation, and it would add a second way
+to *assemble* a block (receiver rebuilds the transaction list from its mempool, with a fallback
+request when its claim is stale). That is exactly the kind of consensus-adjacent path this
+prototype should not add for <1 % of the measured hop cost, on a testnet where the item's
+done-when is propagation, not bandwidth. **Decision: not implemented in N-5.** Revisit when
+F-4 has measured a wide-area 50-node run: if per-hop transfer starts to dominate the per-hop
+cost (e.g. a 120 KB block costs >100 ms at one hop), the design sketch is:
+
+1. the receiver's `getdata` reply additionally carries the transaction ids it already has
+   (bounded by `MEMPOOL_SYNC_MAX`);
+2. the `block` body omits those transaction payloads and carries the full ordered txid list;
+3. the receiver rebuilds the exact list by id (a txid is `SHA-256` of the canonical payload, so
+   a matching id means matching bytes) and `Chain.append` still fails closed on any mismatch --
+   `transaction_root` and `state_root` are in the header, so a rebuilt block that is not the
+   block is refused, not accepted;
+4. a stale/incorrect claim falls back to one full-block resend.
+
+## What is not done (stated, not hidden)
+
+* **No asynchronous gossip loop.** Relay is synchronous and depth-first. Propagation latency
+  scales with the network's diameter, and the node that mined a block blocks in
+  `broadcast_block` while the flood runs (bounded per hop by `GOSSIP_TIMEOUT` /
+  `GOSSIP_VERIFY_TIMEOUT`). A real deployment wants an outbound queue and an inbound gossip
+  loop; that is a later item.
+* **No orphan pool / block buffering.** A block whose parent this node lacks is refused
+  (`does not follow our tip`), not held; catch-up is `sync_from`'s `hello`/`getchain` path.
+  The synchronous flood does not reorder a single topology, but a node that is behind when a
+  block is relayed needs a `sync_from`.
+* **No per-peer inventory/bloom filters.** Every accepted item is announced to every configured
+  peer; a peer that already has it costs one round trip to say so. Fine at testnet scale; a
+  real network wants per-peer state.
+* **No compact blocks** (measured above), no address gossip (`N-6`), no block bodies over a
+  `getdata` pull (push-only), no relay of `getmempool` results (a syncing node pulls).
+* **Pre-existing, unchanged:** a peer block's transactions are verified without the
+  `peer_verify_budget` (a peer can push the same PoW-valid, proof-invalid block repeatedly and
+  make the node verify it each time); the block-push path and the relay are not rate limited
+  beyond the inventory caps. Both are noted for F-4/audit rather than silently "fixed" here.
+* The 50-node demonstration is one process and loopback sockets, not 50 machines (above).
+
+## Test map
+
+`tests/test_testnet_gossip.py` (31 tests):
+
+* inventory bounds and malformed input: over-limit `inv`, over-limit `getdata`, malformed
+  entries, announcement caps, `getdata` byte cap, `getmempool` shape;
+* bad peers: silent announcer, lying peer, over-advertising peer, refusing peer, malformed
+  `data`;
+* block relay/dedup: three offers, eight concurrent offers, already-held block not re-fetched,
+  duplicate push acknowledged not re-applied, claimed-hash mismatch refused, fork still
+  refused, orphan refused and not remembered, unreachable peer reported, pre-N-5 fallback;
+* transaction relay/dedup: three offers, eight concurrent offers, invalid transaction verified
+  once, five-node line relay, mempool sync (fetch missing, no re-fetch, empty peer), bounded
+  dedup windows;
+* propagation: 50-node line and hub/star topologies;
+* compact-block measurement and decision.
+
+Also updated: `tests/test_chaos.py::test_a_replayed_block_is_acknowledged_but_never_reapplied`
+(the old test asserted a duplicate push was refused; N-5 makes it an idempotent acknowledgement
+and the test now asserts the stronger property -- nothing reaches `Chain.append` again).

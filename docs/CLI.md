@@ -284,9 +284,11 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
   contract (A-1); `/api` keeps its old bounded/truncated behaviour on purpose, so the GUI
   protocol does not change under the GUI.
 - **Network-wide replacement and a fee market** — W-8 replaces a pending transaction in *this
-  node's* mempool. A peer that still holds the original refuses the replacement as a double
-  spend until mempool synchronisation and a replacement announcement exist (PLAN N-5), and there
-  is no fee market at all (PLAN E-1): a higher fee does not buy priority. See
+  node's* mempool and relays the replacement like any transaction (N-5 has inventory relay and
+  mempool sync; see [`docs/GOSSIP.md`](GOSSIP.md)). A peer that still holds the original still
+  refuses the replacement as a double spend, because it cannot tell the two are the same spend:
+  that needs a signed replacement marker, which N-5 did not add. There is no fee market at all
+  (PLAN E-1): a higher fee does not buy priority. See
   [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md).
 - **The QR endpoints** — GUI/Android only, as explained above.
 

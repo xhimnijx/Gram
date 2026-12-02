@@ -901,20 +901,46 @@ def test_a_peer_block_with_a_forged_coinbase_is_refused(byzantine_target):
     assert chain_fingerprint(node) == before, "a refused block changed the node's chain"
 
 
-def test_a_replayed_block_is_refused(byzantine_target):
-    """A block this node already has, re-sent: refused as a height mismatch, not applied."""
+def test_a_replayed_block_is_acknowledged_but_never_reapplied(byzantine_target):
+    """A block this node already has, re-sent: idempotent acknowledgement, never a second apply.
+
+    N-5 made duplicate block delivery ordinary -- two peers can announce the same block -- so
+    the answer to a block whose hash is already in the dedup window is ``ok`` with
+    ``known: true`` rather than a refusal. The safety property the old assertion encoded is
+    kept and asserted directly: the block never reaches `Chain.append` again, the chain
+    fingerprint is unchanged, and a replay of a block that is *not* in the window is still
+    refused as a non-successor instead of being applied.
+    """
     node, address = byzantine_target
+    # A real node records every accepted block; this fixture mines straight into the chain, so
+    # record the tip the way `handle_p2p`/`broadcast_block` would have.
+    node._remember_block(node.chain.tip)
     before = chain_fingerprint(node)
+    appended = []
+    original_append = node.chain.append
 
-    with pytest.raises(p2p.PeerError, match="does not follow our tip"):
-        push_block(address, node.chain.tip)
+    def counting_append(block, *args, **kwargs):
+        result = original_append(block, *args, **kwargs)
+        appended.append(block.block_hash().hex())
+        return result
 
-    with pytest.raises(p2p.PeerError, match="does not follow our tip"):
-        push_block(address, node.chain.blocks[1])
+    node.chain.append = counting_append
+    try:
+        reply = push_block(address, node.chain.tip)
+        assert reply.get("type") == "ok", reply
+        assert reply.get("known") is True, reply
 
+        # An older block that has fallen out of the dedup window is still refused by the
+        # successor rule rather than silently applied.
+        with pytest.raises(p2p.PeerError, match="does not follow our tip"):
+            push_block(address, node.chain.blocks[1])
+    finally:
+        node.chain.append = original_append
+
+    assert appended == [], "a replayed block reached the chain"
     assert chain_fingerprint(node) == before, "a replayed block changed the node's chain"
 
-    # The listener survived both refusals and still reports the unchanged chain.
+    # The listener survived both replies and still reports the unchanged chain.
     hello = p2p.Peer.parse(address).call({"type": "hello"})
     assert hello["height"] == before["height"]
     assert hello["tip"] == before["tip"]
