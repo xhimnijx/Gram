@@ -275,6 +275,7 @@ message = SPEND_TAG
 
 notes_blob = note_1 || ... || note_n_out
 note       = SPEND_TAG || u16(2048) || key_bytes || u16(8) || u64be(value)
+             [|| u16(len(hint)) || hint]          # the optional stealth hint (C-8)
 key_bytes  = encode(poly_1) || ... || encode(poly_k)      # 512 bytes each
 
 Every part after the tag is written as u16be(len(part)) || part. The `u16be(n_in)` and
@@ -293,6 +294,25 @@ order** (the tagged proof absorbs a ring digest over the statement keys), and se
 canonicalisation makes the index tuple a function of those keys. Putting the indices in the signed
 message instead would change every existing proof; this revision does not do that.
 
+### 8.1 The stealth hint (C-8)
+
+A note MAY carry a `hint`: the sender's sealed key material (ML-KEM-768 ciphertext plus an
+AES-256-GCM-wrapped tag) that lets the recipient detect and spend a one-time output. It is at most
+2,048 bytes.
+
+**The hint is inside the frame, not beside it.** It sits in `Output.encode()`, therefore in the
+signed message above, in `output_id`, in the state root and in the transaction id. A prover who could
+strip or alter a hint could make a payment permanently undetectable while the proof still verified --
+a privacy break dressed as an availability problem -- so it MUST be committed.
+
+**An empty hint MUST reproduce the old frame byte-for-byte.** That is what keeps every pre-C-8
+vector, genesis commit and stored chain valid; `docs/vectors/consensus-v1.json` pins it.
+
+The wire envelope is canonical: version `v=2` if and only if at least one output carries a hint. A
+hint on a `v=1` envelope, or the reverse, MUST be refused. The feature is gated by
+`ACTIVATIONS["stealth-output"]`, checked both when a spend is admitted and unconditionally when a
+block is applied.
+
 ## 9. The state root
 
 ```
@@ -301,6 +321,7 @@ outputs is a map identifier -> note.
   block reward:   identifier = coinbase_output_id(note, h)
                                              = SHA256(note_frame || b"coinbase" || u64le(h))
   note_frame = Output.encode() = SPEND_TAG || u16(2048) || key_bytes || u16(8) || u64le(value)
+                                  [|| u16(len(hint)) || hint]   # C-8, see section 9.1
 
 payloads = [ b"note\x00" || identifier || u64le(value) || coefficient_1_le32 || ...
              for (identifier, note) in sorted(outputs by identifier) ]
@@ -453,6 +474,12 @@ is deliberate: reusing one reward key keeps that key frozen while any reward to 
 One-time addressing (PLAN W-2) remains the real fix; until then, using a fresh reward key per block
 is the recommended practice, and this rule is what prevents the bypass where an ordinary output
 paying a reward key made the reward spendable early.
+
+
+Within step 9's application, every spend MUST also pass the **activation** check: a transaction
+carrying a stealth hint is refused at any height where `ACTIVATIONS["stealth-output"]` is not
+active. This is enforced unconditionally at apply time, not only at admission, because a block
+arrives from a peer without having passed admission on this node.
 
 ## 13. Rewards, supply and fees
 
