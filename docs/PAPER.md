@@ -184,6 +184,18 @@ nothing tied it to the data. It now derives the bound from the table's own sigma
 
 Stated plainly, because a paper that hides these is not credible.
 
+- **Value is bound to notes; amounts are not confidential (P0-1, partial).** The inflation
+  defect this study measured — a spend declaring 1,000,000,000 atoms against a 4,000-atom note
+  was built by the real prover, accepted by the real verifier and mined — is closed. Each input
+  signature is now checked against a **value-adjusted ring statement** derived from the anchor
+  state, so a declared input value must be the value of a note the spender can actually open
+  (`docs/VALUE-BINDING.md`; `docs/CONSENSUS-SPEC.md` §8.2). That is **binding, not hiding**:
+  amounts remain public, an output's range is a public integer bound rather than a range proof,
+  and the balance relation is still the ledger's arithmetic over declared values. Completing
+  P0-1's confidentiality clause needs the commitment/range/balance construction whose structural
+  obstacle is the two bullets below (C-1); with public amounts a zero-knowledge range proof would
+  add nothing yet. The construction adds one assumption — inhomogeneous module-SIS for the public
+  value shift — stated in `docs/VALUE-BINDING.md` §4 and not independently reviewed.
 - **The amount range is proven in the wrong subspace, and two reviewers have now said so.**
   The range constraint in this implementation proves that committed messages are constant and
   binary *per CRT slot*. The paper's `ǎ` is a coefficient-domain polynomial whose coefficients
@@ -231,8 +243,8 @@ Stated plainly, because a paper that hides these is not credible.
 ## 9. Reproducibility
 
 ```powershell
-python -m pytest -q -m "not slow"    # 606 passed, 1 known xfail
-cd proof_rust && cargo test          # 74 passed
+python -m pytest -q -m "not slow"    # 1562 passed, 1 skipped (POSIX-only file-mode test)
+cd proof_rust && cargo test --release # 74 passed (70 unit + 4 integration)
 python experiments/verify_rust_proof.py
 python experiments/estimate_sis.py --check
 ```

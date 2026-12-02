@@ -191,7 +191,7 @@ def test_a_confirmed_transaction_is_browsable_by_id(served):
     assert transaction["output_count"] == 1
     assert transaction["signature_count"] == 1
     assert transaction["ring_size"] == C.DECOYS
-    assert transaction["envelope"] == C.ENVELOPE_V3
+    assert transaction["envelope"] == C.ENVELOPE_VERSION
     assert transaction["hinted_outputs"] == 0
     assert transaction["confirmations"] == node.chain.height - block.height
 

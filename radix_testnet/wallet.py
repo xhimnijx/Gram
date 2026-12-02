@@ -1027,6 +1027,11 @@ class Wallet:
             fee=fee,
             anchor=chain.anchor,
             rng=generator,
+            # The value classes at the anchor (PLAN P0-1): the proof is built over the
+            # value-adjusted ring, so the declared input value is bound to the note being
+            # spent. A member holding the declared value is unchanged; every other member
+            # (all the decoys) is shifted so it cannot be opened for this value.
+            note_values=chain.note_values(),
         )
         return spend, (indices,)
 

@@ -180,7 +180,7 @@ def test_the_envelope_version_is_the_key_hash_version(stub_signature_codec):
 
     plain_payload = C.spend_to_wire(plain, ((0,),))
     hinted_payload = C.spend_to_wire(hinted, ((0,),))
-    assert plain_payload["v"] == C.ENVELOPE_V3 == hinted_payload["v"]
+    assert plain_payload["v"] == C.ENVELOPE_VERSION == hinted_payload["v"]
     assert "hint" not in plain_payload["outputs"][0]
     assert hinted_payload["outputs"][0]["hint"] == HINT.hex()
 

@@ -7,7 +7,7 @@ not bring different training, different tooling, legal accountability, or an out
 
 `PLAN.md` C-3 remains open until a firm with those things signs.
 
-**Last updated 2026-12-02. Suite: 1060 passed, 0 xfailed.**
+**Last updated 2026-12-02. Suite: 1562 passed, 1 skipped (POSIX-only test), 0 xfailed.** PLAN P0-1 landed after this list was written; the forgery below is closed, the confidentiality half of C-1 is not.
 
 ## Status by finding
 
@@ -33,7 +33,7 @@ not bring different training, different tooling, legal accountability, or an out
 |---|---|---|---|
 | C-1 | Block validation consulted our own mempool's `pending_tags` | CRITICAL | **FIXED** — admission and validation separated; `pending_tags` derived, not maintained |
 | C-2 | `mine` mined stale-anchor transactions, splitting the node off permanently | CRITICAL | **FIXED** — the queue is revalidated against the anchor, and a stale transaction is dropped |
-| C-3 | Value binding / the 10⁹ forgery | CRITICAL | **OPEN — this is P0-1, the research item** |
+| C-3 | Value binding / the 10⁹ forgery | CRITICAL | **PARTIAL — the forgery is closed (PLAN P0-1); the confidentiality half (C-1) is open** |
 | H-1 | Adoption trusted the peer's *claimed* work | HIGH | **FIXED** — work is measured from the delivered blocks |
 | H-2 | Checkpoint replay accepted fabricated blocks with no PoW | HIGH | **FIXED** |
 | M-* | finality skips short chains, 512-byte coinbase, maturity via ordinary output, ring-index duplication, difficulty off-by-one, stale spec | MEDIUM | Open |
@@ -88,8 +88,15 @@ Three smaller ones, none reachable today:
 
 ## Still blocking, in order of consequence
 
-1. **C-3 / P0-1 — value binding.** The 10⁹ forgery works, and `/api/status` reports `consistent:
-   True`. Every other item on this page is smaller than this one.
+1. **C-3 / P0-1 — the confidentiality half.** The 10⁹ forgery is now **refused by the real
+   verifier in both proof backends**: each input signature is checked against a value-adjusted ring
+   statement derived from the anchor state, so a declared value must be the value of a note the
+   spender can open (`docs/VALUE-BINDING.md`, `docs/CONSENSUS-SPEC.md` §8.2,
+   `tests/test_testnet_inflation_regression.py`). What remains is P0-1's other sentence: amount
+   commitments, output range proofs and balance as a relation proven *inside* the proof. Amounts
+   are still public, so that is C-1's open construction, not a wiring task — the structural
+   obstacle is stated in `docs/PAPER.md` §8. The value binding also adds the inhomogeneous
+   module-SIS assumption on the public shift, which no independent reviewer has seen.
 2. **Two-implementation agreement is broken.** F1 changed the transcript; the checked-in Rust binaries
    predate it, so they reject fresh Python proofs. The *format* is still compatible — the Rust verifier
    distinguishes "decoded but invalid" from "malformed" — but the invariant this project treats as

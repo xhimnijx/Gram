@@ -57,7 +57,7 @@ API chooses to serve, and the *why* is the policy.
 | Transaction id | derived from the payload | **yes** | Public identity; it covers the payload without revealing it. |
 | Fee | yes | **yes** | Public by design: the miner is paid it, and the economics are public. Hiding a fee would not make a transfer private. |
 | Transaction root, state root | in the header | **yes** | Public commitments over public data. They are hashes; they link nothing. |
-| Supply accounting (notes ever, minted, spent, burned, treasury, circulating, `consistent`) | yes; already in `/api/status` | **yes** | Aggregate figures already published, with the P0-1 caveat stated (§5). |
+| Supply accounting (notes ever, minted, spent, burned, treasury, circulating, `consistent`) | yes; already in `/api/status` | **yes** | Aggregate figures already published, with the accounting caveat stated (§5). |
 | The D2 privacy claim (`mode`, `confidential`, `ring`, `claim`) | already in `/api/status` | **yes** | The explorer shows the same report so it cannot advertise a confidence the proof does not provide. |
 | **Per-transaction amounts** | **yes, today** (C-1 open) | **no** | Target model hides them; the explorer's data model must not depend on a temporary leak. This is not protection — see §5. |
 | **Recipient linkage** (which output pays which address) | no | **no** | Outputs are one-time keys + sealed ML-KEM hints; only a view key links them. The explorer does not serve note keys or hints, and does not host a scan service. |
@@ -196,9 +196,11 @@ problem:
     not independently verify proofs or work. A lying or compromised node lies through this page.
     The API exposes no proof-verification service (S-6's chain tool is the verifier).
 11. **The code's own accounting is not a value proof.** The supply block's `consistent` flag
-    means the accounting identity holds. Per `chain.total_supply` and P0-1, a spend that lies
-    about its input value keeps the identity true, because the same lie is on both sides.
-    `consistent: true` must never be read as "nobody minted value".
+    means the accounting identity holds. A spend that lies about its input value would keep the
+    identity true, because the same lie is on both sides — which is why PLAN P0-1 bound value to
+    notes in the verifier rather than relying on this identity. Since P0-1 the real verifier
+    refuses such a spend, but `consistent: true` is still an accounting fact, not a soundness
+    proof (a lie smuggled past a stubbed or broken verifier would still balance the books).
 12. **Aggregate metadata is still metadata.** Transaction counts, fee levels, block cadence and
     the mined/empty pattern are visible — any block explorer publishes them. The explorer does not
     join them to identities, and cannot: no address index exists.

@@ -369,6 +369,35 @@ def _history_ending_at(history, tip: Block) -> list[Block]:
     return blocks
 
 
+def _refuse_pre_value_binding_transactions(blocks) -> None:
+    """Refuse a checkpoint whose stored blocks carry a retired transaction envelope.
+
+    PLAN P0-1 changed the transaction envelope to version 4: every version 3 (and older) spend
+    proof was made over the unadjusted ring statement and cannot verify under the value binding.
+    A signed checkpoint is a trust anchor, so an old one would otherwise restore a chain whose
+    recorded blocks this node would refuse to accept from a peer -- and `replay_from` validates
+    only the suffix, so the inconsistency would never surface. Refuse it at the anchor, naming the
+    reason. A synthetic block with no `v` field is not a transaction and is left alone; every real
+    transaction carries one.
+    """
+    from . import chain as C
+
+    for block in blocks:
+        for payload in getattr(block, "transactions", ()) or ():
+            if not isinstance(payload, dict):
+                continue
+            version = payload.get("v")
+            if version is None or version in C.SUPPORTED_ENVELOPES:
+                continue
+            raise CheckpointError(
+                f"this checkpoint records a transaction with envelope version {version!r}, but "
+                f"this build speaks version {C.ENVELOPE_VERSION}: PLAN P0-1 bound each spend's "
+                "declared input value to a real note, and a pre-P0-1 signature cannot verify "
+                "against the value-adjusted statement. The checkpoint is stale and must be "
+                "re-created from a chain built by this node."
+            )
+
+
 def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=None,
             signers=None, threshold: int | None = None) -> Chain:
     """Build a chain whose state is exactly this snapshot, with no blocks replayed.
@@ -412,6 +441,7 @@ def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=N
     chain.genesis(Chain.allocations_from_wire(state["allocations"]))
     genesis_hash = chain.tip.block_hash()
     tip = Block.from_wire(state["tip"])
+    _refuse_pre_value_binding_transactions([tip, *(history or ())])
     if tip.block_hash().hex() != state["block_hash"]:
         raise CheckpointError("the stored tip does not match the recorded block hash")
     if tip.height < 0:

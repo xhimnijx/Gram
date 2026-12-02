@@ -58,15 +58,19 @@ The four properties, and where each is asserted:
    ``test_a_block_that_carries_one_tag_twice_is_refused`` /
    ``test_a_peer_block_reusing_a_spent_tag_is_refused`` cover the consensus path where a peer
    hands over a block that tries it.
-3. **No inflation** -- **not** asserted as true, because it is not true: P0-1 makes
-   ``input_values`` self-declared. Two tests state the exact boundary.
-   ``test_a_balanced_spend_is_accepted_and_the_accounting_identity_holds`` asserts the property
-   that *is* true today: a spend whose declared inputs equal its outputs plus fee is accepted
-   and the identity holds. ``test_a_forged_input_is_accepted_so_the_ledger_does_not_yet_bind_value``
-   asserts that a spend declaring a billion atoms against a four-thousand-atom genesis is
-   **accepted**, that the identity *still* holds, and that the ledger ends up holding notes
-   worth more than everything ever minted. That test is the honest marker of where the
-   invariant stops; when C-1 binds value to notes it must be inverted to expect a refusal.
+3. **No inflation, bounded where it can be** -- P0-1 closed the inflation hole by binding each
+   declared input value to a note of that value *inside the verifier* (the value-adjusted ring
+   statement, ``radix_core.candidate_b.lattice.value_binding``). This suite runs with the
+   verifier stubbed, so it cannot exercise that crypto; the real-crypto regression is
+   ``tests/test_testnet_inflation_regression.py`` (``slow``, both backends). What this suite
+   asserts instead is the boundary: ``test_a_balanced_spend_is_accepted_and_the_accounting_identity_holds``
+   pins that a spend whose declared inputs equal its outputs plus fee is accepted and the
+   identity holds, and ``test_the_accounting_identity_alone_cannot_catch_a_forged_input``
+   shows that when the verifier is bypassed a balanced forgery still passes every accounting
+   check -- which is why the fix had to live in the proof, not in the books. Two further tests
+   assert the *chain's* side of the binding from here: it hands the verifier a value-adjusted
+   statement, and the real prover refuses to sign a value the ledger does not attribute to the
+   note.
 4. **Determinism** -- ``test_the_same_script_produces_the_same_ledger`` runs one script twice on
    fresh ``Chain`` objects and compares the full block list, state root, supply report, treasury,
    spent/pending tags and per-block transaction counts; ``test_a_separate_process_produces_the_same_ledger``
@@ -76,15 +80,17 @@ The four properties, and where each is asserted:
    supply, or two nodes that saw the same blocks cannot agree.
 
 **Honest limits of what this suite proves.** The verifier is stubbed, so it says nothing about
-the proof system; it says a great deal about the accounting and the tag bookkeeping. It cannot
-show that value is conserved (P0-1) -- property 3 shows the opposite. It does not model
-concurrency (mempool races between two nodes), disk persistence, or reorg selection (fork choice
-is ``tests/test_testnet_fork_choice.py``); "determinism" here is that replay and a fresh process
-agree, not that every node implementation agrees. The random scripts are bounded (see
-``BUDGET_*``): a bug that needs more than 14 operations or more than five seeds will not be seen
-by this build. The model itself is written from the same specification as the chain, so a
-misunderstanding shared by both would pass -- the explicit forged-spend test exists partly so
-that gap is visible rather than implied.
+the proof system; it says a great deal about the accounting and the tag bookkeeping. The
+no-inflation property is now enforced *inside the verifier* by P0-1 and is covered by the
+real-crypto regression module, not here: this suite's forged-input test deliberately shows that
+the accounting identity alone still cannot see a balanced forgery, so a green run here must not
+be read as a soundness proof. It does not model concurrency (mempool races between two nodes),
+disk persistence, or reorg selection (fork choice is ``tests/test_testnet_fork_choice.py``);
+"determinism" here is that replay and a fresh process agree, not that every node implementation
+agrees. The random scripts are bounded (see ``BUDGET_*``): a bug that needs more than 14
+operations or more than five seeds will not be seen by this build. The model itself is written
+from the same specification as the chain, so a misunderstanding shared by both would pass -- the
+explicit forged-spend tests exist partly so that gap is visible rather than implied.
 """
 
 from __future__ import annotations
@@ -841,22 +847,84 @@ def test_a_balanced_spend_is_accepted_and_the_accounting_identity_holds():
         assert Output(child.key, child.value) in ledger.chain.outputs.values()
 
 
-def test_a_forged_input_is_accepted_so_the_ledger_does_not_yet_bind_value():
-    """P0-1's gap, marked explicitly instead of papered over.
+def test_the_chain_verifies_a_spend_against_the_value_adjusted_statement():
+    """P0-1, from the chain's side: the statement handed to the verifier is value-adjusted.
 
-    A spend declaring 1,000,000,000 atoms against a 4,000-atom genesis is accepted: the ledger
-    has no notion of which note an ``input_values`` entry came from, so a balanced forgery is
-    internally consistent and every accounting check passes. The identity below is still true --
-    that is the point. It cannot tell you that value is conserved, only that the books balance.
+    The verifier is stubbed here, so this test captures the spend it is given. For a declared
+    value the spender's key really holds, that key is unchanged and every member that does not
+    hold the value is shifted by ``-g*V``; for a fabricated value the spender's own member is
+    shifted too, which is exactly why the proof cannot open it. The value-bound version of this
+    argument with real cryptography is ``tests/test_testnet_inflation_regression.py``.
+    """
+    from radix_core.candidate_b.lattice import value_binding as VB
 
-    Two things are honest about this test's scope:
+    chain = fresh_chain([(synthetic_public(1), 4_000)])
+    seen: list = []
 
-    * the signature verifier is stubbed here (see the module docstring). The forgery is not a
-      malformed proof: ``input_values`` are inside the signed message, so the real prover signs
-      the lie rather than having it bolted on afterwards -- ``test_testnet_inflation_regression.py``
-      demonstrates the same forgery with real cryptography and stays ``slow``;
-    * when C-1 binds value to notes this test must be **inverted** to expect ``ChainError``. A
-      passing run of this file means the gap is still open, not that it is closed.
+    def capturing_verify(parameters, spend, *args, **kwargs):
+        seen.append(spend)
+        return True
+
+    chain.verify = capturing_verify
+    source_key = synthetic_public(1)
+    generator = random.Random(99)
+    indices = (chain.ring_for(source_key, generator),)
+    ring_keys = tuple(chain.pool[position] for position in indices[0])
+    recipient_key = synthetic_public(2)
+    real_index = ring_keys.index(source_key)
+    value_classes = chain.note_values()
+
+    honest = TaggedSpend(
+        anchor=chain.anchor,
+        input_values=(4_000,),
+        rings=(ring_keys,),
+        outputs=(Output(key=recipient_key, value=3_990),),
+        fee=10,
+        signatures=(None,),
+        tags=(synthetic_tag(1),),
+    )
+    chain.submit(honest, indices)
+    statement = seen[-1]
+    assert statement.rings[0][real_index] == source_key, (
+        "a member holding the declared value must be unchanged: that is what keeps honest spends"
+    )
+    assert any(
+        adjusted != referenced
+        for adjusted, referenced in zip(statement.rings[0], ring_keys)
+    ), "the decoys were not shifted, so the statement carries no value at all"
+
+    # The honest spend still holds its tag in the mempool; the forged variants below re-use the
+    # same note, so the queue is cleared to let them reach the balance and value checks.
+    chain.mempool.clear()
+    chain._sync_pending_tags()
+
+    forged = dataclasses.replace(honest, input_values=(1_000_000_000,))
+    with pytest.raises(C.ChainError, match="does not balance"):
+        chain.submit(forged, indices)  # the output total no longer matches
+    # Balance the forgery so only the value binding stands between it and acceptance.
+    forged = dataclasses.replace(
+        honest,
+        input_values=(1_000_000_000,),
+        outputs=(Output(key=recipient_key, value=1_000_000_000 - 10),),
+    )
+    chain.submit(forged, indices)
+    forged_statement = seen[-1]
+    assert forged_statement.rings[0][real_index] == VB.adjusted(
+        source_key, -1_000_000_000
+    ), "the spender's member was not shifted for a value its note does not hold"
+    assert forged_statement.rings[0][real_index] != source_key
+    assert value_classes[source_key] == {4_000}
+
+
+def test_the_accounting_identity_alone_cannot_catch_a_forged_input():
+    """Why P0-1 had to be fixed in the verifier and not in the books.
+
+    A balanced forgery moves both sides of the conservation identity by the same lie, so every
+    accounting check passes. With the verifier stubbed, such a spend still travels the ledger --
+    this is not a hole in the suite, it is the boundary the real-crypto regression exists for:
+    ``tests/test_testnet_inflation_regression.py`` shows the real verifier refusing it in both
+    backends. A green conservation run is therefore not a soundness claim, and this test keeps
+    that visible.
     """
     chain = fresh_chain([(synthetic_public(1), 4_000)])
     source_key = synthetic_public(1)
@@ -875,15 +943,15 @@ def test_a_forged_input_is_accepted_so_the_ledger_does_not_yet_bind_value():
         tags=(synthetic_tag(1),),
     )
 
-    # Internally balanced, and the declared value is bound into the signed message.
+    # Internally balanced, and the declared value is bound into the signed message -- the
+    # pre-P0-1 construction signs the lie rather than bolting it on.
     assert forged.total_in == forged.total_out
     honest = dataclasses.replace(forged, input_values=(4_000,))
     assert forged.message() != honest.message(), (
         "input_values are not part of the signed message, so the forgery would be even easier"
     )
 
-    identifier = chain.submit(forged, indices)
-    assert identifier is not None
+    chain.submit(forged, indices)  # the stub accepts: nothing here can see the lie
     chain.miner_key = MINER_KEY
     chain.mine(timestamp=chain.tip.timestamp + C.TARGET_INTERVAL, allow_empty=False)
 
@@ -892,15 +960,44 @@ def test_a_forged_input_is_accepted_so_the_ledger_does_not_yet_bind_value():
         "the conservation identity is an accounting check; a balanced forgery moves both sides"
     )
     assert report["spent"] > report["genesis"] + report["minted"], (
-        "the ledger should be spending more than it ever created; if this fails, value binding "
-        "may have landed and this test should be inverted"
+        "the ledger should be spending more than it ever created while the verifier is bypassed"
     )
-    held = sum(note.value for note in chain.outputs.values())
-    assert held > report["genesis"] + report["minted"], (
-        "the ledger holds notes worth more than everything ever minted; that is the inflation "
-        "P0-1 permits and this test exists to keep it visible"
-    )
-    assert forged_output in chain.outputs.values()
+
+
+def test_the_prover_refuses_to_sign_a_forged_input_value():
+    """P0-1: given the ledger's notes, the prover will not produce the lie at all.
+
+    `build_tagged_spend` derives the value-adjusted ring first, so the secret no longer opens the
+    member it is asked to prove and the Python reference prover raises before sampling a mask.
+    This is the cheap end of the same guarantee the slow regression checks through the verifier:
+    a wallet that passes the ledger cannot build the 10^9-atom spend, so there is nothing to
+    submit.
+    """
+    from radix_core.candidate_b.lattice import ring_signature as RS
+    from radix_core.candidate_b.lattice import setmembership as S
+    from radix_testnet import tagged as T
+
+    # A real lattice keypair: the pre-flight check that refuses the forgery is exactly "does the
+    # secret open the value-adjusted member", so synthetic keys would not exercise it.
+    parameters = PARAMETERS
+    secret, public = RS.keygen(parameters, random.Random(4711))
+    chain = fresh_chain([(public, 4_000)])
+    indices = (chain.ring_for(public, random.Random(1)),)
+    ring_keys = tuple(chain.pool[position] for position in indices[0])
+
+    with pytest.raises(S.SetMembershipError, match="does not open"):
+        T.build_tagged_spend(
+            parameters,
+            secrets=(secret,),
+            publics=(public,),
+            rings=(ring_keys,),
+            input_values=(1_000_000_000,),
+            outputs=(Output(key=synthetic_public(2), value=1_000_000_000 - 10),),
+            fee=10,
+            anchor=chain.anchor,
+            rng=random.Random(4),
+            note_values=chain.note_values(),
+        )
 
 
 def test_fees_are_burned_when_a_block_has_transactions_but_no_coinbase():
