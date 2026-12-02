@@ -1455,6 +1455,29 @@ class Node:
         return buffer.getvalue()
 
     # ---------------------------------------------------------------- reads
+    def _burned_report(self) -> dict:
+        """The burned treasury: a live figure, never a balance anyone can spend.
+
+        Reported with the words that make the distinction hard to miss, because the field name `treasury`
+        invites exactly the wrong assumption. A client that wants "how much money is in the fund" must come
+        away with "there is no fund; here is what has been burned".
+        """
+        supply = self.chain.total_supply()
+        burned = supply.get("treasury", 0)
+        return {
+            "atoms": burned,
+            "units": burned / 100,
+            "spendable": False,
+            "policy": "burned",
+            "what": (
+                "10% of every block's emission is booked to a treasury entry that NO RULE CAN SPEND and no "
+                "key holds. It is a burn, not a fund: the atoms are counted in `supply.minted` and in the "
+                "conservation identity, and they never become a note. This figure is the running total, "
+                "exposed so it can be watched and audited, not so it can be claimed."
+            ),
+            "by_height": len(self.chain.treasury) if hasattr(self.chain, "treasury") else 0,
+        }
+
     def status(self) -> dict:
         return {
             "banner": "TESTNET - NO VALUE - NO SECURITY CLAIM",
@@ -1478,6 +1501,11 @@ class Node:
             "outputs": len(self.chain.outputs),
             # P0-7: exact ledger accounting, and whether it balances.
             "supply": self.chain.total_supply(),
+        # The "treasury" is 10% of every block's EMISSION, booked at the height that credited it. No rule
+        # can spend it and no key holds it: it is a BURN. The figure is exposed because it is a real,
+        # auditable quantity and an operator should be able to watch it grow -- but it is deliberately not
+        # called a fund, because a fund implies a spender. See docs/TREASURY.md and DECISIONS.md D10.
+        "burned": self._burned_report(),
             # L-7: weak subjectivity, stated as a policy rather than implied.
             "finality": {
                 "depth": C.FINALITY_DEPTH,
