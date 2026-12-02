@@ -141,6 +141,28 @@ def pool_key_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]
     return index
 
 
+def tag_to_bytes(tag, p: SmileParameters = SMILE) -> bytes:
+    """One wire tag (a tuple of polynomials) as the bytes the tag sets hold.
+
+    The single encoder for tags: `payload_tags`, `_sync_pending_tags` and the double-spend sets all
+    go through it, so a tag cannot be pending in one spelling and spent in another. A tag is
+    public data -- it is carried in the transaction envelope -- so this is an encoding, not a
+    secret-handling step.
+    """
+    return b"".join(ring.encode(tuple(poly), p) for poly in tag)
+
+
+def payload_tags(payload: dict, p: SmileParameters = SMILE) -> tuple[bytes, ...]:
+    """The double-spend tags one wire transaction carries, in input order.
+
+    Kept as a tuple, not a set, because a replacement must match the ORIGINAL transaction's tag
+    list exactly -- including a duplicate tag if one ever appears -- and because the order is what
+    pairs a tag with its input when a caller inspects a mismatch. `_sync_pending_tags` takes the
+    union of these when it derives the pending set.
+    """
+    return tuple(tag_to_bytes(tag, p) for tag in payload.get("tags", ()) or ())
+
+
 #: The protocol version a block declares. A node refuses a block whose version it does not know,
 #: in EITHER direction: a newer block may carry rules this node would silently misapply, and an
 #: older one may be missing a rule this node depends on. Refusing is the only safe response, because
@@ -496,6 +518,53 @@ def admit(mempool: dict, identifier: bytes, payload: dict, fee: int, size: int,
     return cheapest
 
 
+#: Replacement (RBF) policy, and the honest statement of what it is for.
+#:
+#: **Inclusion in this chain is not decided by the fee.** `mine` takes every transaction in the
+#: mempool and `pending_transactions` orders them by transaction id (L-2), so the next block this
+#: node mines contains the transaction regardless of whether it pays the minimum fee or a hundred
+#: times it. There is no auction: a bigger fee cannot push a transaction past another one, because
+#: there is no queue to move in. The fee is a floor (`MIN_FEE_ATOMS`, so a free transaction is a
+#: DoS with extra steps) and a mempool admission ratio only when the pool is full, where the worst
+#: fee *rate* is evicted (`admit`).
+#:
+#: A replacement therefore **replaces the payload, it does not outbid anyone.** It exists so that a
+#: pending spend can be corrected (a different recipient, a different change amount, a higher fee
+#: reducing the change) or cancelled back to its owner while no block has consumed its tag. It
+#: cannot make a stuck transaction confirm sooner -- only mining a block can do that -- and the
+#: documentation says so rather than implying a fee market that does not exist
+#: (docs/FEES-AND-REPLACEMENT.md).
+#:
+#: The tag is the double-spend key. A replacement must carry **exactly the same tags** as the
+#: transaction it replaces: spending the same note again is the only thing that makes it a
+#: replacement rather than a second, unrelated spend. Both payloads name the same tags, so at most
+#: one of them can ever be applied to the ledger -- the replacement is not a second spend.
+
+
+@dataclass(frozen=True)
+class ReplacementTerms:
+    """What it would take to replace one transaction, and whether that is still possible.
+
+    `status` is `"pending"` (replaceable now), `"confirmed"` (mined; too late) or `"unknown"` (not
+    in this node's mempool, so there is nothing to replace). `detail` is the sentence the node
+    refuses with, phrased for the operator and naming what happened; `fee` is the pending
+    transaction's fee, which a replacement must strictly exceed.
+    """
+
+    status: str
+    #: The height that mined it, for `"confirmed"`.
+    height: int | None
+    #: The pending transaction's fee, for `"pending"`.
+    fee: int | None
+    #: The number of tags the pending transaction spends (one per input).
+    tag_count: int
+    detail: str
+
+    @property
+    def replaceable(self) -> bool:
+        return self.status == "pending"
+
+
 def block_reward(height: int, total_fees: int) -> tuple[int, int]:
     """`(miner_atoms, treasury_atoms)` including fees.
 
@@ -764,10 +833,182 @@ class Chain:
         self._sync_pending_tags()
         return identifier
 
-    def _check_admission(self, spend: T.TaggedSpend, indices=None) -> None:
-        """Mempool admission: the ledger rules, plus no conflict with what is already pending."""
+    # ------------------------------------------------------ replacement (W-8)
+    def transaction_status(self, identifier: bytes) -> tuple[str, int | None]:
+        """Where one transaction is: `("pending", None)`, `("confirmed", height)`, `("unknown", None)`.
+
+        "Unknown" is not proof that a transaction never existed: the mempool is not a journal, so a
+        transaction evicted from a full pool, or dropped when the tip moved and its signed anchor
+        went stale, leaves no record here. `replacement_terms` turns that into a refusal that names
+        the possibilities instead of pretending to know which one happened.
+        """
+        if identifier in self.mempool:
+            return ("pending", None)
+        for block in reversed(self.blocks):
+            for payload in block.transactions:
+                if transaction_id(payload) == identifier:
+                    return ("confirmed", block.height)
+        return ("unknown", None)
+
+    def replacement_terms(self, identifier: bytes) -> ReplacementTerms:
+        """What a replacement for this transaction must satisfy, or why it is too late.
+
+        This is the one place the three outcomes are worded, so the chain's refusal, the node's
+        refusal and the tests cannot disagree about what "too late" means.
+        """
+        status, height = self.transaction_status(identifier)
+        if status == "pending":
+            payload = self.mempool[identifier]
+            return ReplacementTerms(
+                status="pending",
+                height=None,
+                fee=int(payload.get("fee", 0)),
+                tag_count=len(payload_tags(payload)),
+                detail=(
+                    "this transaction is pending; a replacement must pay a strictly higher fee "
+                    "and spend exactly the same tags and declared input values"
+                ),
+            )
+        if status == "confirmed":
+            return ReplacementTerms(
+                status="confirmed",
+                height=height,
+                fee=None,
+                tag_count=0,
+                detail=(
+                    f"too late to replace this transaction: it was already mined in block {height}. "
+                    "It is part of the chain now; spending its tag again would be a double spend "
+                    "against the block that confirmed it, and nothing here can un-mine a block."
+                ),
+            )
+        return ReplacementTerms(
+            status="unknown",
+            height=None,
+            fee=None,
+            tag_count=0,
+            detail=(
+                "there is no pending transaction with that id, so there is nothing to replace: it "
+                "was never accepted by this node, it was evicted when the mempool was full, or it "
+                "was dropped when the chain tip moved and its signed anchor went stale (AUDIT-2 "
+                "C-2). A dropped transaction's tag is free again, so submitting a newly built "
+                "spend is accepted -- no replacement is needed for that case."
+            ),
+        )
+
+    def payload_replaceable(self, payload: dict) -> bool:
+        """Whether a queued payload can still be mined -- and therefore still replaced.
+
+        A replacement carries the same signed anchor as the transaction it replaces, so a payload
+        anchored to an older tip can be neither mined nor replaced: the wallet has to re-create it.
+        Read defensively because this is also used on listings built from state this node did not
+        produce (a hand-edited file, a test double).
+        """
+        tip = self.blocks[-1] if self.blocks else None
+        block_hash = getattr(tip, "block_hash", None)
+        if block_hash is None:
+            return False
+        try:
+            anchor = bytes.fromhex(payload.get("anchor", ""))
+        except (TypeError, ValueError):
+            return False
+        return anchor == block_hash()
+
+    def replace(self, identifier: bytes, spend: T.TaggedSpend, indices=None) -> bytes:
+        """Replace one pending transaction with a new one that spends the same tags at a higher fee.
+
+        This chain has no fee market, so a replacement does not outbid anything and cannot make
+        inclusion happen sooner -- the next block this node mines contains every pending
+        transaction anyway (`pending_transactions`, L-2). What a replacement changes is the
+        PAYLOAD: the fee and the outputs (and therefore the change), the recipient, or a
+        cancellation back to the sender. The old payload is evicted and only the new one can be
+        mined; both carry the same tags, so at most one of them can ever reach the ledger.
+
+        Rules, all enforced here rather than by convention:
+
+        * the id must be pending in **this** node's mempool -- one already mined is refused as too
+          late, by name, because a replacement for it would be a double spend;
+        * the replacement pays a strictly higher fee;
+        * it spends exactly the same tags as the original (same inputs; a different tag set is a
+          different spend, and while the original is pending one of its tags spent elsewhere is a
+          double spend);
+        * its declared `input_values` are unchanged (so the extra fee comes out of the outputs, not
+          out of what is claimed to be spent);
+        * every ordinary admission rule still applies (balance, anchor, ring membership, proof).
+
+        Returns the replacement's transaction id. Raises `ChainError`, leaving the mempool
+        byte-identical, when any rule fails.
+        """
+        old = self.mempool.get(identifier)
+        if old is None:
+            raise ChainError(self.replacement_terms(identifier).detail)
+        old_fee = int(old.get("fee", 0))
+        new_fee = int(getattr(spend, "fee", 0))
+        if new_fee <= old_fee:
+            raise ChainError(
+                "a replacement must pay a strictly higher fee than the transaction it replaces; "
+                f"that one pays {old_fee} atom(s) and this one pays {new_fee}"
+            )
+        old_tags = payload_tags(old)
+        new_tags = spend.tag_bytes()
+        # Compare the tag LISTS, not sets: a shorter spend that happens to share the one tag of a
+        # longer one is not the same spend, and would otherwise slip through this rule.
+        if sorted(old_tags) != sorted(new_tags):
+            raise ChainError(
+                "a replacement must spend exactly the same tags as the transaction it replaces; "
+                f"that one spends {len(old_tags)} and this one spends {len(new_tags)}. A "
+                "different tag set is a different spend: while the original is pending, another "
+                "transaction spending one of its tags is a double spend, and a transaction "
+                "spending none of them is simply a new transaction, not a replacement"
+            )
+        old_inputs = tuple(int(value) for value in old.get("input_values", ()) or ())
+        new_inputs = tuple(int(value) for value in spend.input_values)
+        if old_inputs != new_inputs:
+            raise ChainError(
+                "a replacement must spend the same inputs: the declared input values differ "
+                f"({old_inputs} vs {new_inputs}). A replacement pays a higher fee out of the "
+                "same inputs, so its outputs are smaller; it does not change what is spent"
+            )
+        self._check_admission(spend, indices, replacing=identifier)
+        payload = dict(spend_to_wire(spend, indices), fee=new_fee)
+        new_identifier = transaction_id(payload)
+        if new_identifier == identifier:
+            raise ChainError(
+                "the replacement serialises to the same transaction as the one it replaces"
+            )
+        if new_identifier in self.mempool:
+            raise ChainError("the replacement is already in the mempool")
+        # Evict and admit in one checked step. Removing the predecessor first means the pool is
+        # one below its cap, so `admit` cannot evict some third transaction to make room for the
+        # replacement; if it ever raises anyway, the old payload is put back.
+        del self.mempool[identifier]
+        try:
+            admit(self.mempool, new_identifier, payload, new_fee,
+                  len(canonical_payload(payload)))
+        except ChainError:
+            self.mempool[identifier] = old
+            self._sync_pending_tags()
+            raise
+        self._sync_pending_tags()
+        return new_identifier
+
+    def _check_admission(self, spend: T.TaggedSpend, indices=None, *,
+                         replacing: bytes | None = None) -> None:
+        """Mempool admission: the ledger rules, plus no conflict with what is already pending.
+
+        `replacing` names the pending transaction this spend would replace (W-8). That
+        transaction's tags are pending *because of it*, so they are the only pending tags the
+        replacement may reuse; every other pending tag is still a double spend. Keeping this
+        exception narrow is the point: a replacement consumes its predecessor's claim, it does not
+        inherit permission to spend somebody else's note.
+        """
+        superseded: frozenset[bytes] = frozenset()
+        if replacing is not None:
+            predecessor = self.mempool.get(replacing)
+            if predecessor is None:
+                raise ChainError("there is no pending transaction with that id to replace")
+            superseded = frozenset(payload_tags(predecessor))
         for tag in spend.tag_bytes():
-            if tag in self.pending_tags:
+            if tag in self.pending_tags and tag not in superseded:
                 raise ChainError("double spend: this tag is already pending in the mempool")
         # The block this transaction would be mined into is the next height, so that is the
         # height the activation rule is asked about.
@@ -854,7 +1095,7 @@ class Chain:
     @staticmethod
     def _tag_bytes(tag) -> bytes:
         """A wire tag (a list of polynomials) as the bytes used in the tag sets."""
-        return b"".join(ring.encode(tuple(poly), SMILE) for poly in tag)
+        return tag_to_bytes(tag)
 
     def _sync_pending_tags(self) -> None:
         """Rebuild `pending_tags` as the union of the mempool transactions' tags.
@@ -865,8 +1106,7 @@ class Chain:
         """
         pending: set[bytes] = set()
         for payload in self.mempool.values():
-            for tag in payload.get("tags", ()) or ():
-                pending.add(self._tag_bytes(tag))
+            pending.update(payload_tags(payload))
         self.pending_tags = pending
 
     def _mempool_entry_is_mineable(self, payload: dict) -> bool:

@@ -792,6 +792,188 @@ class Wallet:
         raise WalletError("no account owns that note")
 
     # ---------------------------------------------------------------- sending
+    def _outputs_for(
+        self,
+        target: Recipient,
+        amount: int,
+        fee: int,
+        note_value: int,
+        source_account: int,
+        change_account: int | None = None,
+    ) -> tuple[Output, ...]:
+        """The payment and change outputs for a spend of one note.
+
+        Shared by `build_spend` and `build_replacement`, so a replacement cannot pay change under a
+        different rule than an ordinary spend -- the change account cycling, the meta-address
+        payment and the C-8 hint are decided once. Raises `WalletError` rather than letting an
+        unaffordable amount reach the prover.
+        """
+        if amount <= 0:
+            raise WalletError("the amount must be positive")
+        change_value = note_value - amount - fee
+        if change_value < 0:
+            raise WalletError(
+                f"the amount {amount} plus the fee {fee} is more than the note's value "
+                f"{note_value}"
+            )
+
+        outputs: list[Output] = []
+        if target.is_stealth:
+            payment = ST.make_payment(target.meta, self.parameters)
+            outputs.append(Output(key=payment.public, value=amount, hint=payment.hint))
+        else:
+            outputs.append(Output(key=target.public, value=amount))
+
+        if change_value:
+            if target.is_stealth:
+                # Fresh one-time key to ourselves: the receiving account keeps its funds
+                # spendable, and the change note is unlinkable to this transaction's recipient.
+                index = source_account if change_account is None else change_account
+                if not 0 <= index < len(self.accounts):
+                    raise WalletError(f"there is no change account {index}")
+                change = ST.make_payment(self.accounts[index].meta(), self.parameters)
+                outputs.append(Output(key=change.public, value=change_value, hint=change.hint))
+            else:
+                index = (
+                    change_account
+                    if change_account is not None
+                    else (source_account + 1) % len(self.accounts)
+                )
+                if not 0 <= index < len(self.accounts):
+                    raise WalletError(f"there is no change account {index}")
+                outputs.append(Output(key=self.accounts[index].public, value=change_value))
+        return tuple(outputs)
+
+    def _note_for_transaction(self, chain, payload: dict) -> OwnedNote:
+        """The note this wallet owns whose spend tag the wire transaction reveals.
+
+        A pending spend has not spent anything: its tag is in the node's mempool, not in
+        `chain.spent_tags`, so a scan still lists the note. That is what makes replacement possible
+        at all -- the wallet must be able to sign the same note again.
+
+        Only owned notes are considered, so a transaction this wallet did not build (or cannot
+        spend) is refused rather than half-replaced.
+        """
+        from . import chain as C
+
+        tags = set(C.payload_tags(payload))
+        if not tags:
+            raise WalletError(
+                "that transaction carries no tags, so this wallet cannot tell which note it "
+                "spends and cannot build a replacement for it"
+            )
+        self.scan(chain)
+        for account in self.accounts:
+            for note in account.notes:
+                if note.tag in tags:
+                    return note
+        raise WalletError(
+            "no note this wallet owns has the tag that transaction spends, so this wallet cannot "
+            "replace it. Build the replacement with the wallet that owns the note and submit it "
+            "with `replace --tx <file>`"
+        )
+
+    def build_replacement(
+        self,
+        chain,
+        original: dict,
+        recipient: str,
+        amount: int,
+        fee: int,
+        rng: random.Random | None = None,
+        change_account: int | None = None,
+    ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
+        """Build a higher-fee replacement for a pending transaction this wallet signed (W-8).
+
+        The new spend spends **the same note** -- the tag is a function of the secret, so signing
+        the same note again reproduces the original's tag exactly -- pays the same `input_values`,
+        and moves the difference into the fee. That is the only shape the chain accepts as a
+        replacement: same tags, same inputs, strictly higher fee (`Chain.replace`).
+
+        The recipient and amount are the replacement's own: a payment can be corrected (lower
+        change, different recipient) and a cancellation passes the sender's own address. The C-8
+        output and change rules are the ones `build_spend` uses -- `_outputs_for` is shared.
+
+        This build's wallet signs one input per spend (PLAN W-1 is open), so a multi-input
+        transaction is refused with that reason rather than silently rebuilt as one input.
+        """
+        original_fee = int(original.get("fee", 0))
+        if fee <= original_fee:
+            raise WalletError(
+                f"a replacement must pay a strictly higher fee than the {original_fee} atom(s) "
+                f"the pending transaction pays; {fee} is not higher. The chain would refuse it"
+            )
+        if len(original.get("tags") or ()) > 1 or len(original.get("input_values") or ()) > 1:
+            raise WalletError(
+                "this build's wallet signs one input per transaction (PLAN W-1 is open), so it "
+                "cannot rebuild a multi-input spend. Build the replacement with an external "
+                "wallet and submit it with `replace --tx <file>`"
+            )
+        # Raises if the note is not this wallet's; also refreshes the notes against the chain.
+        note = self._note_for_transaction(chain, original)
+        # Validated before the ring and the prover: a mistyped recipient must not cost a proof.
+        target = self.parse_recipient(recipient)
+        outputs = self._outputs_for(
+            target, amount, fee, note.value, note.account, change_account
+        )
+
+        # The zero-knowledge masks come from this generator. A predictable mask reveals
+        # the secret it was meant to hide, so the default must be cryptographic.
+        generator = rng or csprng.fresh()
+        # Positions are local: `ring_for` samples this node's pool and the keys are resolved here,
+        # but the transaction references the keys by hash, never by these positions (PLAN S-4).
+        indices = chain.ring_for(note.key, generator)
+        ring_keys = tuple(chain.pool[index] for index in indices)
+        spend = T.build_tagged_spend(
+            self.parameters,
+            secrets=(note.secret,),
+            publics=(note.key,),
+            rings=(ring_keys,),
+            input_values=(note.value,),
+            outputs=outputs,
+            fee=fee,
+            anchor=chain.anchor,
+            rng=generator,
+        )
+        return spend, (indices,)
+
+    def cancel_spend(
+        self,
+        chain,
+        original: dict,
+        fee: int,
+        rng: random.Random | None = None,
+    ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
+        """Build the cancellation of a pending spend: spend the same note back to this wallet.
+
+        A blockchain cannot retract a submitted transaction: only a block spends a tag, and a
+        pending transaction has spent nothing yet, so there is no "remove from the mempool"
+        operation that other nodes would honour. In this chain -- where a spend is a tagged ring
+        signature and the tag belongs to the key, not the note -- the only meaningful cancellation
+        is a **replacement whose output pays the sender again**. If it is mined, the value comes
+        back (less the higher fee) and the original's tag is consumed by this transaction instead.
+
+        The amount is the whole note minus the fee, paid to the account that owns the note through
+        its published meta-address, so the returned funds stay spendable by the same account.
+        """
+        original_fee = int(original.get("fee", 0))
+        if fee <= original_fee:
+            raise WalletError(
+                f"a cancellation must pay a strictly higher fee than the {original_fee} atom(s) "
+                f"the pending transaction pays; {fee} is not higher"
+            )
+        note = self._note_for_transaction(chain, original)
+        account = self.accounts[note.account]
+        amount = note.value - fee
+        if amount <= 0:
+            raise WalletError(
+                f"the fee {fee} is not smaller than the pending note's value {note.value}, so "
+                "this cancellation would create no output and burn the whole note"
+            )
+        return self.build_replacement(
+            chain, original, account.receiving_address(), amount, fee, rng=rng
+        )
+
     def build_spend(
         self,
         chain,
@@ -822,35 +1004,11 @@ class Wallet:
         self.scan(chain)
         source = self.spendable_note(amount, fee)
         note = source.output
-        change_value = note.value - amount - fee
         # Validated before the ring and the prover: a mistyped recipient must not cost a proof.
         target = self.parse_recipient(recipient)
-
-        outputs: list[Output] = []
-        if target.is_stealth:
-            payment = ST.make_payment(target.meta, self.parameters)
-            outputs.append(Output(key=payment.public, value=amount, hint=payment.hint))
-        else:
-            outputs.append(Output(key=target.public, value=amount))
-
-        if change_value:
-            if target.is_stealth:
-                # Fresh one-time key to ourselves: the receiving account keeps its funds
-                # spendable, and the change note is unlinkable to this transaction's recipient.
-                index = source.account if change_account is None else change_account
-                if not 0 <= index < len(self.accounts):
-                    raise WalletError(f"there is no change account {index}")
-                change = ST.make_payment(self.accounts[index].meta(), self.parameters)
-                outputs.append(Output(key=change.public, value=change_value, hint=change.hint))
-            else:
-                index = (
-                    change_account
-                    if change_account is not None
-                    else (source.account + 1) % len(self.accounts)
-                )
-                if not 0 <= index < len(self.accounts):
-                    raise WalletError(f"there is no change account {index}")
-                outputs.append(Output(key=self.accounts[index].public, value=change_value))
+        outputs = self._outputs_for(
+            target, amount, fee, note.value, source.account, change_account
+        )
 
         # The zero-knowledge masks come from this generator. A predictable mask reveals
         # the secret it was meant to hide, so the default must be cryptographic.
@@ -865,7 +1023,7 @@ class Wallet:
             publics=(note.key,),
             rings=(ring_keys,),
             input_values=(note.value,),
-            outputs=tuple(outputs),
+            outputs=outputs,
             fee=fee,
             anchor=chain.anchor,
             rng=generator,

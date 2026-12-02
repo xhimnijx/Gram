@@ -120,6 +120,18 @@ SAFE_FETCH_SITES = frozenset({"same-origin", "none"})
 #: on any other bind (PLAN A-2; see `send_route_refusal`).
 SEND_ROUTE = "/api/send"
 
+#: The route that replaces (or cancels) one pending transaction with a new one this node's wallet
+#: signs (PLAN W-8). It signs from the wallet exactly like `SEND_ROUTE`, and the legacy `/api`
+#: surface has no authentication, so it is subject to the SAME A-2 loopback-only rule: a network
+#: bind must not gain an unauthenticated signing route beside the one A-2 closed. The
+#: authenticated `/rpc/v1/replace` is the remote path.
+REPLACE_ROUTE = "/api/replace"
+
+#: Every unauthenticated route that makes this node sign with its wallet. The A-2 rule is a
+#: property of signing, not of one path, so it is stated over the set: a second signing route
+#: added later is covered by adding it here rather than by remembering to duplicate a check.
+SIGNING_ROUTES = frozenset({SEND_ROUTE, REPLACE_ROUTE})
+
 #: Why the block explorer's routes (PLAN A-3) have no CLI command, for the `why` rule above.
 #: The two QR routes had the same treatment before A-3; the explorer is a browser page, and its
 #: JSON routes exist to feed that page from this node. The CLI already reads the same chain
@@ -253,6 +265,15 @@ RPC_ENDPOINTS = {
         "loopback_only": True,
         "purpose": "build and sign a spend from the node's wallet",
     },
+    REPLACE_ROUTE: {
+        "methods": ("POST",),
+        "cli": "replace",
+        "loopback_only": True,
+        "purpose": (
+            "replace a pending transaction with a higher-fee one that spends the same tags, or "
+            "cancel it by paying it back to this wallet (the old one is evicted)"
+        ),
+    },
     "/api/mine": {
         "methods": ("POST",),
         "cli": "mine",
@@ -301,14 +322,17 @@ def is_loopback_bind(host: str) -> bool:
     return address.is_loopback
 
 
-def send_route_refusal(server_address) -> str | None:
-    """Why `/api/send` is unreachable on this listener, or None when it is reachable.
+def send_route_refusal(server_address, route: str = SEND_ROUTE) -> str | None:
+    """Why a wallet-signing route is unreachable on this listener, or None when it is reachable.
 
-    The rule (PLAN A-2): the route builds and signs a spend from the node's wallet with no
-    authentication, so it is served only by a listener bound to a loopback address. A wildcard
-    bind, a LAN address or a public address refuses the route. This is a policy, not an opt-in
-    flag: the risk is theft, the API has nothing to authenticate, and a flag that re-enables the
-    route is a flag an operator will copy from a blog post without reading this comment.
+    The rule (PLAN A-2): a route that builds and signs a spend from the node's wallet with no
+    authentication is served only by a listener bound to a loopback address. A wildcard bind, a
+    LAN address or a public address refuses the route. This is a policy, not an opt-in flag: the
+    risk is theft, the API has nothing to authenticate, and a flag that re-enables the route is a
+    flag an operator will copy from a blog post without reading this comment.
+
+    `route` names the route being decided, so one rule covers every signing route (W-8's
+    `/api/replace` included) and the refusal names the route the caller actually tried.
 
     The address is read from the server's ACTUAL bound socket address, never from a constructor
     argument, so a caller cannot accidentally declare a public listener local. Failure to read
@@ -318,13 +342,13 @@ def send_route_refusal(server_address) -> str | None:
         bound = server_address[0]
     except (AttributeError, IndexError, TypeError):
         return (
-            f"{SEND_ROUTE} is disabled: this listener's bind address is unknown, so it cannot "
+            f"{route} is disabled: this listener's bind address is unknown, so it cannot "
             "be shown to be loopback"
         )
     if is_loopback_bind(bound):
         return None
     return (
-        f"{SEND_ROUTE} is disabled because this node is bound to {bound!r}, which is not a "
+        f"{route} is disabled because this node is bound to {bound!r}, which is not a "
         "loopback address. The route is unauthenticated and signs spends from this node's "
         "wallet, so serving it on a network address would let anyone who can reach the port "
         "spend the wallet. Run the node on 127.0.0.1 and use the local GUI or CLI, or reach it "
@@ -578,6 +602,17 @@ def resolve_wallet_passphrase(
             f"the wallet passphrase must not exceed {MAX_WALLET_PASSPHRASE_BYTES} bytes"
         )
     return encoded, "prompt"
+
+
+def chain_anchor_hex(chain) -> str | None:
+    """The tip hash as hex, or None when the tip is not a chain block this node produced.
+
+    Guarded because history is also listed over state a test double or a hand-edited file can
+    produce: a tip without `block_hash` means "cannot say", never a crash in a read route.
+    """
+    tip = chain.blocks[-1] if chain.blocks else None
+    block_hash = getattr(tip, "block_hash", None)
+    return block_hash().hex() if block_hash is not None else None
 
 
 class Node:
@@ -1334,9 +1369,22 @@ class Node:
         return out
 
     def history(self, limit: int = 50) -> list[dict]:
+        """Confirmed transactions from blocks, then pending ones from the mempool (W-8 shape).
+
+        Every entry carries the full `txid` (the truncated `id` is kept for the existing clients),
+        the number of `confirmations`, the saved `label` for it if any, and -- for a pending
+        transaction -- whether it is still `replaceable`. The fields exist so the CLI and the GUI
+        can show how deeply a transaction is buried and can offer a replacement or cancellation
+        only while that is still possible.
+        """
+        labels = self.settings.get("tx_labels")
+        labels = labels if isinstance(labels, dict) else {}
+        anchor_hex = chain_anchor_hex(self.chain)
         entries = []
         for block in reversed(self.chain.blocks):
+            confirmations = self.chain.height - block.height + 1
             for payload in reversed(block.transactions):
+                txid = C.transaction_id(payload).hex()
                 entries.append(
                     {
                         "status": "confirmed",
@@ -1345,10 +1393,15 @@ class Node:
                         "fee": payload.get("fee", 0),
                         "value": sum(int(note["value"]) for note in payload.get("outputs", [])),
                         "outputs": len(payload.get("outputs", [])),
-                        "id": C.transaction_id(payload).hex()[:16],
+                        "id": txid[:16],
+                        "txid": txid,
+                        "confirmations": confirmations,
+                        "label": labels.get(txid),
+                        "replaceable": False,
                     }
                 )
         for identifier, payload in reversed(list(self.chain.mempool.items())):
+            txid = identifier.hex()
             entries.append(
                 {
                     "status": "pending",
@@ -1357,7 +1410,13 @@ class Node:
                     "fee": payload.get("fee", 0),
                     "value": sum(int(note["value"]) for note in payload.get("outputs", [])),
                     "outputs": len(payload.get("outputs", [])),
-                    "id": identifier.hex()[:16],
+                    "id": txid[:16],
+                    "txid": txid,
+                    "confirmations": 0,
+                    "label": labels.get(txid),
+                    "replaceable": bool(
+                        anchor_hex is not None and payload.get("anchor") == anchor_hex
+                    ),
                 }
             )
         return entries[:limit]
@@ -1432,6 +1491,10 @@ class Node:
                 ),
             },
             "pool": len(self.chain.pool),
+            # PLAN W-8: what this chain actually does about fees. It is a flat minimum, not a
+            # market; reporting it explicitly is the honest alternative to a "recommended fee"
+            # that would imply an auction the chain does not have.
+            "fees": self.fee_policy(),
             # PLAN N-2: the node's own identity, and whether it authorises by allowlist.
             # The public key is public; it is what peers put in their allowlists, so an
             # operator needs to be able to read it without opening a key file.
@@ -1486,17 +1549,71 @@ class Node:
         ]
 
     def mempool(self) -> list[dict]:
+        """The pending transactions, with the data a replacement needs (W-8).
+
+        `id` stays truncated for the existing listings, but `txid` is the full id a replacement
+        names (or a unique prefix of it). `replaceable` says whether the payload is still anchored
+        to the tip: a replacement re-signs the same anchor, so an unanchored payload has to be
+        re-created by the wallet instead of replaced.
+        """
         out = []
         for identifier, payload in self.chain.mempool.items():
             out.append(
                 {
                     "id": identifier.hex()[:16],
+                    "txid": identifier.hex(),
                     "fee": payload["fee"],
                     "outputs": len(payload["outputs"]),
                     "value": sum(int(note["value"]) for note in payload["outputs"]),
+                    "replaceable": self.chain.payload_replaceable(payload),
                 }
             )
         return out
+
+    # ------------------------------------------------------- fee policy (W-8)
+    def fee_policy(self) -> dict:
+        """What this chain actually does about fees, stated instead of guessed (PLAN W-8).
+
+        There is no fee market to estimate: the miner includes every pending transaction and
+        orders them by transaction id (L-2), so no fee makes inclusion sooner or later. The fee
+        is a floor (`MIN_FEE_ATOMS`) and, only when the mempool is full, an admission ratio that
+        evicts the worst rate. Reporting the minimum as the recommendation is truthful here --
+        paying more buys nothing today -- and the text says that rather than implying a market.
+        """
+        return {
+            "atoms_per_unit": C.ATOMS_PER_UNIT,
+            "minimum_fee_atoms": C.MIN_FEE_ATOMS,
+            "recommended_fee_atoms": C.MIN_FEE_ATOMS,
+            "market": False,
+            "inclusion": (
+                "every transaction in the mempool is included in the next block this node mines; "
+                "a fee above the minimum does not buy priority, because there is no priority "
+                "ordering by fee"
+            ),
+            "ordering": "transaction id, not fee (L-2); there is no fee auction",
+            "mempool": {
+                "size": len(self.chain.mempool),
+                "maximum": C.MEMPOOL_MAX,
+                "eviction": "only when full, the worst fee rate is evicted",
+            },
+            "replacement": {
+                "requires": (
+                    "a strictly higher fee, exactly the same tags, and the same declared input "
+                    "values; the old payload is evicted and only one of the two can be mined"
+                ),
+                "why": (
+                    "the fee does not determine inclusion here, so a replacement changes the "
+                    "payload (fee, outputs, recipient, or a cancellation back to the owner); it "
+                    "does not outbid another transaction"
+                ),
+                "cancel": (
+                    "a cancellation is a replacement that pays the note back to the sender "
+                    "through their own meta-address, less the higher fee. A pending transaction "
+                    "cannot be retracted from the chain: only a block spends a tag, and until "
+                    "then nothing has been spent"
+                ),
+            },
+        }
 
     # ---------------------------------------------------------------- writes
     def send(self, recipient: str, amount: int, fee: int) -> dict:
@@ -1583,6 +1700,229 @@ class Node:
             self.relay_tx(payload)
         return result
 
+    # ------------------------------------------------------- replacement (W-8)
+    def _known_transaction_ids(self) -> list[bytes]:
+        """Every transaction id this node can name: the pending ones, then the mined ones."""
+        identifiers = list(self.chain.mempool)
+        for block in self.chain.blocks:
+            for payload in block.transactions:
+                identifiers.append(C.transaction_id(payload))
+        return identifiers
+
+    def resolve_transaction_id(self, text) -> bytes:
+        """Resolve a full transaction id, or a unique prefix of one, to its 32 bytes (W-8).
+
+        `mempool` and `history` have always printed a 16-hex-character short id, so a client has
+        to be able to name what it was shown; a prefix that matches more than one transaction is
+        refused rather than guessed, because replacing the wrong transaction would evict it.
+        """
+        if not isinstance(text, str):
+            raise ValueError(f"a transaction id must be text, not {type(text).__name__}")
+        candidate = text.strip().lower()
+        if len(candidate) < 16:
+            raise ValueError(
+                "a transaction id needs at least 16 hex characters (the short ids `mempool` and "
+                "`history` print); a full id is 64"
+            )
+        if len(candidate) > 64:
+            raise ValueError("a transaction id is at most 64 hex characters")
+        try:
+            raw = bytes.fromhex(candidate)
+        except ValueError:
+            raise ValueError("a transaction id may contain hex characters only") from None
+        if len(candidate) == 64:
+            return raw
+        matches = sorted(
+            {
+                identifier
+                for identifier in self._known_transaction_ids()
+                if identifier.startswith(raw)
+            }
+        )
+        if not matches:
+            raise ChainError(
+                f"no transaction id in this node's history or mempool starts with {candidate}; "
+                "the short ids `mempool` and `history` print are 16 characters, and a full id is 64"
+            )
+        if len(matches) > 1:
+            raise ChainError(
+                f"{candidate} matches {len(matches)} transactions; pass more characters (or the "
+                "full id) so the replacement names exactly one"
+            )
+        return matches[0]
+
+    @staticmethod
+    def _replacement_result(old: bytes, new: bytes, fee: int) -> dict:
+        """The reply shape of a successful replacement: the short ids, the full ids and the fee."""
+        return {
+            "id": new.hex()[:16],
+            "txid": new.hex(),
+            "replaced": old.hex()[:16],
+            "replaced_txid": old.hex(),
+            "fee": fee,
+        }
+
+    def _carry_label(self, old: bytes, new: bytes) -> None:
+        """Copy a saved label from the replaced transaction onto its replacement, if it has one."""
+        labels = self.settings.get("tx_labels")
+        if not isinstance(labels, dict):
+            return
+        label = labels.get(old.hex())
+        if not label:
+            return
+        labels[new.hex()] = label
+        self.settings["tx_labels"] = labels
+        store.save_settings(self.data_dir, self.settings)
+
+    def _relay_replacement(self, wire: dict) -> None:
+        """Relay a replacement after it is safely in our own mempool. Called outside the lock.
+
+        This is best effort, and the limitation is real: a peer that still has the ORIGINAL
+        pending refuses the replacement as a double spend (it has no way to know the two are the
+        same spend being superseded). A node that has not seen the original accepts the
+        replacement normally. Gossip and mempool sync are N-5; until then RBF is node-local.
+        """
+        self.seen_txs.add(self.transaction_key(wire))
+        if self.peers:
+            self.relay_tx(wire)
+
+    def replace(self, identifier_text, *, recipient=None, amount=None, fee=None,
+                cancel: bool = False) -> dict:
+        """Build and sign a replacement for a pending transaction, then submit it (PLAN W-8).
+
+        This is the wallet-signed form: the node re-spends the note that the pending transaction
+        spends (same tag, same inputs), pays a strictly higher fee, and either pays `recipient`
+        `amount` or -- with `cancel=True` -- pays the whole note back to this wallet.
+
+        Raises `ChainError` when the transaction is already mined ("too late"), when it is not
+        pending here, or when the chain refuses the replacement (fee not higher, different tags,
+        a bad anchor/proof). Nothing is evicted on a refusal.
+        """
+        with self.lock:
+            identifier = self.resolve_transaction_id(identifier_text)
+            terms = self.chain.replacement_terms(identifier)
+            if not terms.replaceable:
+                raise ChainError(terms.detail)
+            if fee is None:
+                raise ValueError(
+                    "a replacement needs a fee strictly above the pending transaction's"
+                )
+            new_fee = int(fee)
+            original = self.chain.mempool[identifier]
+            if cancel:
+                spend, indices = self.faucet.cancel_spend(self.chain, original, new_fee)
+            else:
+                if recipient is None or amount is None:
+                    raise ValueError(
+                        "a signed replacement needs `to` and `amount`, or `cancel: true`"
+                    )
+                spend, indices = self.faucet.build_replacement(
+                    self.chain, original, str(recipient), int(amount), new_fee
+                )
+            new_identifier = self.chain.replace(identifier, spend, indices)
+            self._carry_label(identifier, new_identifier)
+            self._persist()
+            self.log.event(
+                "tx.replaced",
+                old=identifier.hex()[:16],
+                new=new_identifier.hex()[:16],
+                fee=new_fee,
+                route="wallet",
+            )
+            wire = C.spend_to_wire(spend, indices)
+            result = self._replacement_result(identifier, new_identifier, new_fee)
+        self._relay_replacement(wire)
+        return result
+
+    def replace_raw(self, identifier_text, payload: dict) -> dict:
+        """Submit an already-built replacement for a pending transaction (PLAN W-8).
+
+        The externally built form: the caller signed the replacement elsewhere and names the
+        pending transaction it supersedes. The node verifies the spend, enforces the same
+        replacement rules (`Chain.replace`) and evicts exactly that one payload.
+        """
+        if not isinstance(payload, dict):
+            raise ValueError("a replacement transaction must be a JSON object")
+        with self.lock:
+            identifier = self.resolve_transaction_id(identifier_text)
+            # Status first, and before decoding the payload: "too late" is a fact about the
+            # original, and a payload built against an older ring pool must not mask it with an
+            # unrelated "key is not in the ring pool" error (a block may have frozen the key).
+            terms = self.chain.replacement_terms(identifier)
+            if not terms.replaceable:
+                raise ChainError(terms.detail)
+            spend, indices = C.spend_from_wire(
+                payload, self.chain.pool, self.chain.depth, self.chain.rows
+            )
+            new_identifier = self.chain.replace(identifier, spend, indices)
+            self._carry_label(identifier, new_identifier)
+            self._persist()
+            self.log.event(
+                "tx.replaced",
+                old=identifier.hex()[:16],
+                new=new_identifier.hex()[:16],
+                fee=int(spend.fee),
+                route="raw",
+            )
+            result = self._replacement_result(identifier, new_identifier, int(spend.fee))
+        self._relay_replacement(payload)
+        return result
+
+
+def replace_transaction(node: Node, payload: dict) -> dict:
+    """One implementation of a replacement request, shared by `/api/replace` and `/rpc/v1/replace`.
+
+    Two accepted forms, and the caller picks exactly one:
+
+    * an already-built transaction: ``{"id": ..., "tx": {wire payload}}``;
+    * a replacement this node signs from its wallet: ``{"id": ..., "to": ..., "amount": ...,
+      "fee": ...}``, or ``{"id": ..., "cancel": true, "fee": ...}`` to spend the note back to
+      this wallet.
+
+    The `id` is the full transaction id or a unique prefix (the 16-character form the listings
+    print). Keeping this one function means the legacy and versioned surfaces cannot drift in
+    what they accept or in the reason they refuse.
+    """
+    identifier = payload.get("id")
+    if not isinstance(identifier, str) or not identifier.strip():
+        raise ValueError(
+            "a replacement needs `id`: the pending transaction it supersedes (the full id, or "
+            "the 16-character id `mempool`/`history` print)"
+        )
+    signed_fields = {"to", "amount", "cancel"}
+    if "tx" in payload:
+        extra = sorted(signed_fields & set(payload))
+        if extra:
+            raise ValueError(
+                "pass either a built transaction (`tx`) or the fields to sign one, not both; "
+                f"{', '.join(extra)} cannot be combined with `tx`"
+            )
+        transaction = payload["tx"]
+        if not isinstance(transaction, dict):
+            raise ValueError("`tx` must be the wire transaction object `spend_to_wire` produces")
+        return node.replace_raw(identifier, transaction)
+    fee = payload.get("fee")
+    if not isinstance(fee, int) or isinstance(fee, bool):
+        raise ValueError(
+            "a signed replacement needs an integer `fee` strictly above the pending "
+            "transaction's fee"
+        )
+    if payload.get("cancel") is True:
+        if "to" in payload or "amount" in payload:
+            raise ValueError(
+                "a cancellation pays the note back to this wallet; do not pass `to` or `amount`"
+            )
+        return node.replace(identifier, fee=fee, cancel=True)
+    if "to" not in payload or "amount" not in payload:
+        raise ValueError(
+            "a signed replacement needs `to` and `amount`, or `cancel: true`; an already-built "
+            "replacement goes in `tx`"
+        )
+    amount = payload["amount"]
+    if not isinstance(amount, int) or isinstance(amount, bool):
+        raise ValueError("`amount` must be an integer number of atoms")
+    return node.replace(identifier, recipient=str(payload["to"]), amount=amount, fee=fee)
+
 
 class Handler(BaseHTTPRequestHandler):
     node: Node
@@ -1628,14 +1968,14 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def _send_refusal(self) -> str | None:
-        """The A-2 deployment rule for `/api/send`, evaluated per request.
+    def _send_refusal(self, route: str = SEND_ROUTE) -> str | None:
+        """The A-2 deployment rule for one wallet-signing route, evaluated per request.
 
         Reading `self.server.server_address` here rather than trusting a flag set at
         construction means the answer can only ever come from the socket the kernel actually
         bound, and a server that has no readable address fails closed.
         """
-        return send_route_refusal(getattr(self.server, "server_address", None))
+        return send_route_refusal(getattr(self.server, "server_address", None), route)
 
     def _bound_address(self) -> str:
         """The address this listener is actually bound to, for reporting and the A-2 rule."""
@@ -1800,11 +2140,18 @@ class Handler(BaseHTTPRequestHandler):
                 status = self.node.status()
                 # PLAN A-2: a client can see that this deployment cannot sign before it tries,
                 # rather than discovering it from a refusal. `enabled` is the same decision the
-                # POST handler enforces, from the same bound address.
+                # POST handler enforces, from the same bound address. W-8's replacement route
+                # signs too, so it is reported the same way rather than left to a 403 surprise.
                 send_refusal = self._send_refusal()
+                replace_refusal = self._send_refusal(REPLACE_ROUTE)
                 status["rpc"] = {
                     "bind": self._bound_address(),
                     "send": {"enabled": send_refusal is None, "refusal": send_refusal},
+                    "replace": {
+                        "enabled": replace_refusal is None,
+                        "refusal": replace_refusal,
+                        "route": REPLACE_ROUTE,
+                    },
                 }
                 self._json(200, status)
             elif path == "/api/blocks":
@@ -1888,12 +2235,14 @@ class Handler(BaseHTTPRequestHandler):
             if rpc_serve(self, "POST"):
                 return
             path = self.path.split("?")[0]
-        # PLAN A-2, checked before anything else: the spend route exists only on a loopback
-        # listener. Refusing here means a caller on a network address never reaches the code
-        # that reads the body or signs, and the rule applies to a local caller too -- it is a
-        # property of the deployment, not of who is connecting.
-        if path == SEND_ROUTE:
-            deployment_refusal = self._send_refusal()
+        # PLAN A-2, checked before anything else: every route that signs with this node's wallet
+        # exists only on a loopback listener. Refusing here means a caller on a network address
+        # never reaches the code that reads the body or signs, and the rule applies to a local
+        # caller too -- it is a property of the deployment, not of who is connecting. W-8's
+        # replacement route signs as well, so it is covered by the same set rather than by a
+        # second copy of the rule.
+        if path in SIGNING_ROUTES:
+            deployment_refusal = self._send_refusal(path)
             if deployment_refusal is not None:
                 self.node.log.event(
                     "request.refused", level="warn", route=path, reason=deployment_refusal
@@ -1956,6 +2305,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.node.mine())
             elif path == "/api/tx":
                 self._json(200, self.node.submit_raw(payload))
+            elif path == "/api/replace":
+                # W-8: one implementation, shared with the authenticated `/rpc/v1/replace`.
+                self._json(200, replace_transaction(self.node, payload))
             elif path == "/api/addressbook":
                 entry = {"name": str(payload["name"])[:40], "address": str(payload["address"])}
                 if not entry["name"] or not entry["address"]:
@@ -2016,6 +2368,15 @@ def make_server(
             route=SEND_ROUTE,
             bind=str(server.server_address[0]),
             reason=refusal,
+        )
+    replace_refusal = send_route_refusal(server.server_address, REPLACE_ROUTE)
+    if replace_refusal is not None:
+        node.log.event(
+            "rpc.replace_disabled",
+            level="warn",
+            route=REPLACE_ROUTE,
+            bind=str(server.server_address[0]),
+            reason=replace_refusal,
         )
     return server, node
 
@@ -2252,6 +2613,15 @@ RPC_V1_ROUTES = {
         "auth": True,
         "paginated": False,
         "purpose": "submit an already-built wire transaction",
+    },
+    "/replace": {
+        "methods": ("POST",),
+        "auth": True,
+        "paginated": False,
+        "purpose": (
+            "replace a pending transaction with a higher-fee one that spends the same tags, or "
+            "cancel it by paying it back to this node's wallet (W-8)"
+        ),
     },
 }
 
@@ -2883,7 +3253,23 @@ def rpc_page_blocks(node, limit: int, cursor: str | None = None) -> dict:
     return {"blocks": page, "page": info}
 
 
-def _rpc_history_entry(status: str, height, timestamp, payload: dict) -> dict:
+def _rpc_history_entry(
+    status: str,
+    height,
+    timestamp,
+    payload: dict,
+    *,
+    confirmations: int = 0,
+    label: str | None = None,
+    replaceable: bool = False,
+) -> dict:
+    """One history entry, with the W-8 fields the legacy `Node.history` also carries.
+
+    `txid` is the full id (the `id` field stays the 16-character short form), `confirmations`
+    counts blocks on top of the transaction, `label` is the operator's saved name if any, and
+    `replaceable` is true only for a pending transaction that is still anchored to the tip.
+    """
+    txid = C.transaction_id(payload).hex()
     return {
         "status": status,
         "height": height,
@@ -2891,7 +3277,11 @@ def _rpc_history_entry(status: str, height, timestamp, payload: dict) -> dict:
         "fee": payload.get("fee", 0),
         "value": sum(int(note["value"]) for note in payload.get("outputs", [])),
         "outputs": len(payload.get("outputs", [])),
-        "id": C.transaction_id(payload).hex()[:16],
+        "id": txid[:16],
+        "txid": txid,
+        "confirmations": confirmations,
+        "label": label,
+        "replaceable": replaceable,
     }
 
 
@@ -2903,21 +3293,44 @@ def rpc_history_entries(node) -> list[tuple[tuple, dict]]:
     one. The order matches `Node.history` exactly; this function exists because the cursor
     needs the key beside every entry.
     """
+    labels = node.settings.get("tx_labels")
+    labels = labels if isinstance(labels, dict) else {}
+    anchor_hex = chain_anchor_hex(node.chain)
     keyed: list[tuple[tuple, dict]] = []
     for block in reversed(node.chain.blocks):
         transactions = block.transactions
         for index in range(len(transactions) - 1, -1, -1):
+            payload = transactions[index]
+            txid = C.transaction_id(payload).hex()
             keyed.append(
                 (
                     ("c", block.height, index),
                     _rpc_history_entry(
-                        "confirmed", block.height, block.timestamp, transactions[index]
+                        "confirmed",
+                        block.height,
+                        block.timestamp,
+                        payload,
+                        confirmations=node.chain.height - block.height + 1,
+                        label=labels.get(txid),
                     ),
                 )
             )
     for identifier, payload in reversed(list(node.chain.mempool.items())):
+        txid = identifier.hex()
         keyed.append(
-            (("p", identifier.hex()), _rpc_history_entry("pending", None, None, payload))
+            (
+                ("p", txid),
+                _rpc_history_entry(
+                    "pending",
+                    None,
+                    None,
+                    payload,
+                    label=labels.get(txid),
+                    replaceable=bool(
+                        anchor_hex is not None and payload.get("anchor") == anchor_hex
+                    ),
+                ),
+            )
         )
     return keyed
 
@@ -3187,6 +3600,13 @@ def rpc_status_payload(handler) -> dict:
     payload["legacy"] = {
         "api": "/api",
         "send": {"enabled": send_refusal is None, "refusal": send_refusal},
+        # W-8: the legacy replacement route signs with the wallet too, so it is reported with the
+        # same loopback rule (PLAN A-2), not with the versioned surface's token rule below.
+        "replace": {
+            "enabled": handler._send_refusal(REPLACE_ROUTE) is None,
+            "refusal": handler._send_refusal(REPLACE_ROUTE),
+            "route": REPLACE_ROUTE,
+        },
     }
     payload["api"] = {
         "version": RPC_CURRENT,
@@ -3205,6 +3625,18 @@ def rpc_status_payload(handler) -> dict:
             ),
             "short": None if config.auth_configured else "no bearer token configured",
             "route": f"{RPC_ROOT}{RPC_CURRENT}/send",
+        },
+        # W-8: an authenticated replacement route exists on every bind, because the bearer token
+        # is what the unauthenticated legacy route lacked (same reason as /rpc/v1/send).
+        "replace": {
+            "enabled": config.auth_configured,
+            "refusal": (
+                None
+                if config.auth_configured
+                else "no bearer token is configured on this node"
+            ),
+            "short": None if config.auth_configured else "no bearer token configured",
+            "route": f"{RPC_ROOT}{RPC_CURRENT}/replace",
         },
     }
     return payload
@@ -3305,6 +3737,8 @@ def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
             result = node.mine()
         elif suffix == "/tx":
             result = node.submit_raw(payload)
+        elif suffix == "/replace":
+            result = replace_transaction(node, payload)
         elif suffix == "/addressbook":
             result = rpc_write_addressbook(node, payload)
         elif suffix == "/settings":

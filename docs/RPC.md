@@ -498,12 +498,72 @@ JSON object body (an empty body is `{}`).
 | POST | `/rpc/v1/send` | yes | no | **build and sign a spend from this node's wallet** and submit it |
 | POST | `/rpc/v1/mine` | yes | no | mine the mempool into a block |
 | POST | `/rpc/v1/tx` | yes | no | submit an already-built wire transaction |
+| POST | `/rpc/v1/replace` | yes | no | replace a pending transaction with a higher-fee one, or cancel it (PLAN W-8) |
 
 Behaviour of the write routes is the node's existing behaviour, unchanged by the versioned
 surface: `send` runs the real tagged ring signature (~0.5–2 s with the Rust prover, ~1–2 minutes
 with the Python reference oracle), `mine` refuses an empty mempool with `400 rejected`, `tx`
 verifies an externally built transaction instead of signing, and settings/address book are
 persisted beside the chain.
+
+### 8.1 `POST /rpc/v1/replace` — replacement and cancellation (PLAN W-8)
+
+There is **no fee market in this chain** (section 8.2); a replacement is not a bid. It evicts
+one pending payload and puts a higher-fee transaction that spends the same tags in its place,
+so only one of the two can ever be mined. `docs/FEES-AND-REPLACEMENT.md` is the relevant
+document; the contract is:
+
+```json
+{"id": "<txid>", "tx": {"v": 3, "...": "..."}}
+```
+
+```json
+{"id": "<txid>", "to": "rtxm1...", "amount": 90, "fee": 25}
+```
+
+```json
+{"id": "<txid>", "cancel": true, "fee": 25}
+```
+
+* `id` is the full transaction id or a unique prefix (the 16-character short form
+  `mempool`/`history` print). An ambiguous prefix is `400 rejected`, never guessed.
+* `tx` submits a replacement built and signed elsewhere; the node verifies it and does not
+  sign. `to`/`amount` and `cancel` make the node sign from its wallet (slow, like `send`);
+  passing `tx` together with them is a `400`.
+* `fee` is required with the signing forms and must be strictly greater than the pending
+  transaction's fee (the original's fee is in `mempool`/`history`).
+* Success returns `{"id", "txid", "replaced", "replaced_txid", "fee"}`: the short and full ids
+  of the replacement, the short and full id of what it superseded, and the new fee.
+* Refusals are `400 rejected` with the node's own reason: a fee that is not strictly higher, a
+  different tag set or declared inputs, a proof/anchor/balance failure, or
+  **"too late to replace this transaction: it was already mined in block N"**. Nothing is
+  evicted on a refusal.
+
+`/api/replace` is the same operation on the unauthenticated loopback surface. Like `/api/send`
+it makes this node sign with its wallet, so it is subject to the same A-2 rule: **served only
+by a loopback listener**, reported as `rpc.replace.enabled` in `/api/status`.
+
+The same A-2 decision applies to `POST /rpc/v0/replace`, which is the `/api/replace` alias and
+therefore loopback-only; remote replacement needs the bearer token of `/rpc/v1/replace`.
+
+### 8.2 Fees, memory-pool fields and history fields
+
+`GET /rpc/v1/status` carries the same `fees` object as `/api/status`, which states the
+uncomfortable true thing: inclusion is not fee-ordered. `minimum_fee_atoms` is 1,
+`recommended_fee_atoms` is 1, `market` is `false`, and `inclusion`/`ordering` say that every
+pending transaction is included in the next block this node mines, ordered by transaction id
+(PLAN L-2). A higher fee only matters for (a) paying the miner, (b) the full-mempool eviction
+rate (`mempool.eviction`), and (c) satisfying the replacement rule. Do not client-side invent a
+priority fee; there is no priority.
+
+`/rpc/v1/mempool` entries carry `txid` (full id; `id` remains the 16-character short form) and
+`replaceable` (whether the payload is still anchored to the tip and may be replaced/cancelled).
+`/rpc/v1/history` entries carry `txid`, `confirmations` (blocks on top of a confirmed
+transaction, `0` for a pending one), `label` (the operator's saved name, or `null`) and
+`replaceable` (pending only). These are additive fields; the existing fields keep their
+meaning.
+
+### 8.3 The `/rpc/v1/status` payload
 
 `GET /rpc/v1/status` is the same payload the local `/api/status` returns, plus:
 
@@ -517,15 +577,16 @@ persisted beside the chain.
   },
   "rpc": {
     "bind": "127.0.0.1",
-    "send": {"enabled": true, "refusal": null, "short": null, "route": "/rpc/v1/send"}
+    "send": {"enabled": true, "refusal": null, "short": null, "route": "/rpc/v1/send"},
+    "replace": {"enabled": true, "refusal": null, "short": null, "route": "/rpc/v1/replace"}
   }
 }
 ```
 
 so a client can see — before trying — whether this deployment can authenticate it and whether
-`send` is available. On a node with no token, `send.enabled` is `false` and `short` says there is
-no bearer token configured; the legacy `/api/status` `rpc.send` block keeps its A-2 meaning
-(loopback vs not) and is unchanged by this document.
+`send`/`replace` are available. On a node with no token, both `enabled` fields are `false` and
+`short` says there is no bearer token configured; the legacy `/api/status` `rpc.send` and
+`rpc.replace` blocks keep their A-2 meaning (loopback vs not) and are unchanged by this document.
 
 ---
 
