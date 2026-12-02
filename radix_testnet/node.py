@@ -1973,7 +1973,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"settings": self.node.settings})
             else:
                 self._error(404, "no such route")
-        except (ChainError, SpendError, WalletError, KeyError, ValueError) as error:
+        # TypeError belongs here: int(payload["amount"]) on a JSON array or object raises it, and a
+        # client typing its own request wrongly is a 400, not a server fault. Without this clause the
+        # broad handler below answered 500 -- which docs/RPC.md defines as a bug. Found by T-3.
+        except (ChainError, SpendError, WalletError, KeyError, TypeError, ValueError) as error:
             self.node.log.event("request.rejected", level="warn", route=path, reason=str(error))
             self._error(400, str(error))
         except Exception as error:  # noqa: BLE001
@@ -3316,7 +3319,7 @@ def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
                 headers,
             )
             return
-    except (ChainError, SpendError, WalletError, KeyError, ValueError) as error:
+    except (ChainError, SpendError, WalletError, KeyError, TypeError, ValueError) as error:
         node.log.event(
             "request.rejected",
             level="warn",

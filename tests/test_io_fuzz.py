@@ -1465,9 +1465,11 @@ def test_rpc_known_defects_client_typed_fields_are_500(io_server):
             b'{"to": "rtx1x", "amount": 1, "fee": {}}',
         ):
             reply = _http(io_server.server, "POST", path, body=payload, headers=headers)
-            assert reply.status == 500, f"{path}: expected today's 500, got {reply!r}"
+            # FIXED: int() on a JSON array/object raises TypeError, which fell past the typed catch
+            # into the broad handler's 500. A client typing its own request wrongly is a 400.
+            assert reply.status == 400, f"{path}: expected 400, got {reply!r}"
             if path.startswith("/rpc/"):
-                assert reply.error_code == "internal", reply
+                assert reply.error_code == "rejected", reply
 
     giant = "9" * 5000
     for path in (
