@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "radix-sdk"
+version = "0.1.0"
+description = "Python client for the Radix testnet /rpc/v1 contract (signing stays on the node)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+# Deliberately empty. The reference SDK uses only the standard library, so installing it can
+# never change the dependency closure of the node or drag in a package the audit must cover.
+dependencies = []
+
+[project.optional-dependencies]
+# The SDK's own tests use the main project's pytest. Nothing else is needed.
+test = ["pytest==9.1.1"]
+
+[tool.setuptools.packages.find]
+include = ["radix_sdk*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
