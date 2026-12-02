@@ -21,6 +21,7 @@ the private one.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import os
 import secrets
@@ -44,6 +45,7 @@ from radix_core.wallet_keystore import (
 )
 
 from . import address as A
+from . import chain as C
 from . import mnemonic as M
 from . import stealth as ST
 from . import tagged as T
@@ -185,6 +187,10 @@ class OwnedNote:
     account: int
     #: `A'·secret` encoded: the tag this spend reveals. Cached because a scan rebuilds the list.
     tag: bytes
+    #: Position of this note's output in the chain's output order at the scan that found it:
+    #: older notes have a smaller `order`. Coin selection uses it for a deterministic
+    #: oldest-first tie-break (PLAN W-1); it is derived from the ledger, not persisted.
+    order: int = 0
 
     @property
     def key(self) -> tuple:
@@ -197,6 +203,48 @@ class OwnedNote:
     @property
     def hint(self) -> bytes:
         return self.output.hint
+
+
+@dataclass(frozen=True)
+class CoinSelection:
+    """The notes one spend will spend, and the change it returns (PLAN W-1).
+
+    `notes` is in **input order: oldest first**, so the transaction's input order -- and with it
+    the tag order and the signed message -- is a deterministic function of the ledger rather than
+    of dictionary iteration. `total_in - amount - fee` is the change; zero means no change
+    output. `source_account` is the account of the first (oldest) selected note: the account the
+    change is paid to when the payment target is a meta-address, and the account the change rule
+    cycles from otherwise.
+    """
+
+    notes: tuple[OwnedNote, ...]
+    amount: int
+    fee: int
+
+    @property
+    def total_in(self) -> int:
+        return sum(note.value for note in self.notes)
+
+    @property
+    def change(self) -> int:
+        return self.total_in - self.amount - self.fee
+
+    @property
+    def source_account(self) -> int:
+        return self.notes[0].account
+
+    @property
+    def tags(self) -> tuple[bytes, ...]:
+        return tuple(note.tag for note in self.notes)
+
+    def describe(self) -> str:
+        """One line for an operator: what is spent, what is paid, what comes back."""
+        inputs = " + ".join(str(note.value) for note in self.notes)
+        return (
+            f"{len(self.notes)} input(s) {inputs} atoms (oldest first), "
+            f"amount {self.amount}, fee {self.fee}, change {self.change}"
+        )
+
 
 
 @dataclass(frozen=True)
@@ -681,12 +729,12 @@ class Wallet:
         unspent = 0
         spent_notes = 0
         per_account = [0] * len(self.accounts)
-        for identifier, note in chain.outputs.items():
+        for order, (identifier, note) in enumerate(chain.outputs.items()):
             outputs += 1
             cost["outputs"] += 1
             if note.hint:
                 cost["hinted"] += 1
-                owned = self._open_hint_note(identifier, note, spent, cost)
+                owned = self._open_hint_note(identifier, note, spent, cost, order)
                 if owned is not None:
                     self.accounts[owned.account].notes.append(owned)
                     per_account[owned.account] += 1
@@ -709,6 +757,7 @@ class Wallet:
                             secret=account.secret,
                             account=account.index,
                             tag=tag,
+                            order=order,
                         )
                     )
                     per_account[account.index] += 1
@@ -726,7 +775,9 @@ class Wallet:
             per_account=tuple(per_account),
         )
 
-    def _open_hint_note(self, identifier: bytes, note: Output, spent, cost: dict) -> OwnedNote | None:
+    def _open_hint_note(
+        self, identifier: bytes, note: Output, spent, cost: dict, order: int = 0
+    ) -> OwnedNote | None:
         """Resolve one hinted note to an owned note, or `None`. Uses and fills the cache."""
         if identifier in self._detected:
             cost["cached"] += 1
@@ -734,7 +785,11 @@ class Wallet:
             if cached is None or cached.tag in spent:
                 return None
             return OwnedNote(
-                output=note, secret=cached.secret, account=cached.account, tag=cached.tag
+                output=note,
+                secret=cached.secret,
+                account=cached.account,
+                tag=cached.tag,
+                order=order,
             )
         for account in self.accounts:
             shared = ST.open_hint(account.view_secret, note.hint)
@@ -754,7 +809,9 @@ class Wallet:
             )
             if tag in spent:
                 return None
-            return OwnedNote(output=note, secret=secret, account=account.index, tag=tag)
+            return OwnedNote(
+                output=note, secret=secret, account=account.index, tag=tag, order=order
+            )
         # The hint was not sealed to any of this wallet's viewing keys.
         self._detected[identifier] = None
         return None
@@ -763,20 +820,178 @@ class Wallet:
     def balance(self) -> int:
         return sum(account.balance for account in self.accounts)
 
-    def spendable_note(self, amount: int, fee: int) -> OwnedNote:
-        """The note a spend of `amount + fee` should use.
+    # ------------------------------------------------------- coin selection (W-1)
+    #
+    # PLAN W-1: a wallet that can only spend one note cannot pay more than its largest note and
+    # cannot consolidate. The chain accepts several inputs in one transaction -- one ring, one
+    # tag and one proof per input -- bounded by the per-transaction proof budget
+    # (`chain.max_inputs`: two at this revision, since a proof is 22,528 bytes and the budget is
+    # 65,536). Selection therefore chooses at most two notes and must be *deterministic*, or two
+    # wallets holding the same notes would build different transactions from the same request.
 
-        Exact match first, then the smallest covering note account by account -- the same order
-        the pre-C-8 wallet used, so coin selection did not change with the addressing change.
+    @staticmethod
+    def _check_amount_and_fee(amount: int, fee: int) -> None:
+        """Fast refusal for amounts the value rules cannot represent, before any proof work.
+
+        Amounts are bounded exactly as the chain bounds them (PLAN P0-1): an output value is in
+        `[0, MAX_ATOM)` and a fee in `[0, MAX_ATOM)`. The wallet uses the same constants so a
+        request that cannot become a valid transaction is refused in milliseconds instead of
+        after a proof.
         """
-        for account in self.accounts:
-            for note in account.notes:
-                if note.value == amount + fee:
-                    return note
-        for account in self.accounts:
-            for note in sorted(account.notes, key=lambda entry: entry.value):
-                if note.value > amount + fee:
-                    return note
+        if type(amount) is not int or type(fee) is not int:
+            raise WalletError(
+                f"the amount and the fee must be integers, not {type(amount).__name__} and "
+                f"{type(fee).__name__}"
+            )
+        if amount <= 0:
+            raise WalletError("the amount must be positive")
+        if fee < 0:
+            raise WalletError("the fee cannot be negative")
+        if amount >= C.MAX_ATOM:
+            raise WalletError(
+                f"the amount {amount} is outside the range a note can hold "
+                f"(0 <= value < {C.MAX_ATOM}); the value binding is only sound below q/2"
+            )
+        if fee >= C.MAX_ATOM:
+            raise WalletError(
+                f"the fee {fee} is outside the range the chain accepts (0 <= fee < {C.MAX_ATOM})"
+            )
+
+    def _spendable_notes(self) -> list[OwnedNote]:
+        """Every unspent note, oldest first, with a shared tag collapsed to one claimable note.
+
+        Order is `OwnedNote.order`, the position of the note's output in the chain, so "oldest"
+        is a property of the ledger rather than of account iteration.
+
+        At most one note per tag may be used. The tag is per key, the chain refuses a transaction
+        that publishes one tag twice, and once that tag is spent no other note under the same
+        key can ever be claimed -- so spending a key can only ever bring in one of its notes. The
+        note kept is the **largest** under the tag, because that is the value a spend of that key
+        can declare; the smaller ones are lost either way (a pre-C-8 static key paid more than
+        once is the only way this case arises).
+        """
+        candidates = [note for account in self.accounts for note in account.notes]
+        candidates.sort(key=lambda note: note.order)
+        by_tag: dict[bytes, OwnedNote] = {}
+        for note in candidates:
+            held = by_tag.get(note.tag)
+            if held is None or note.value > held.value:
+                by_tag[note.tag] = note
+        return [note for note in candidates if by_tag[note.tag] is note]
+
+    @staticmethod
+    def _cheapest_pair(candidates: list[OwnedNote], target: int):
+        """The two-note combination with the least change; ties to the older pair.
+
+        `candidates` are sorted by value and, within equal value, by age, and `bisect` finds the
+        smallest note that completes each candidate -- O(n log n), because a wallet with many
+        notes must not pay a quadratic selection cost. The tie-break is
+        `(change, older order, newer order)`, so equal-change pairs are decided by ledger order
+        and the result does not depend on dictionary iteration.
+        """
+        ordered = sorted(candidates, key=lambda note: (note.value, note.order))
+        values = [note.value for note in ordered]
+        best = None
+        best_key = None
+        for first in ordered:
+            need = target - first.value
+            if need <= 0:
+                # A single note covers the target: `select_notes` would have taken it already.
+                continue
+            position = bisect.bisect_left(values, need)
+            if position < len(ordered) and ordered[position] is first:
+                position += 1
+            if position >= len(ordered):
+                continue
+            second = ordered[position]
+            older, newer = sorted((first.order, second.order))
+            key = (first.value + second.value - target, older, newer)
+            if best_key is None or key < best_key:
+                best_key = key
+                best = (first, second)
+        return best
+
+    def select_notes(self, amount: int, fee: int) -> CoinSelection:
+        """Choose the notes a spend of ``amount + fee`` should spend (PLAN W-1).
+
+        The policy, in order, over the spendable notes (unspent, at most one per tag):
+
+        1. **One note that matches the target exactly** -- fewest inputs, no change output.
+           Among several, the oldest.
+        2. **The smallest single note that covers the target** -- one input, least change; ties
+           the older note. A single covering note beats any two-note combination, even an exact
+           one, because fewer inputs means one proof less.
+        3. **The two-note combination with the least change** (an exact sum has zero change),
+           and among equal change the older pair. Two is the most the chain admits; see
+           `chain.max_inputs`.
+        4. Otherwise `WalletError`, naming the limit and the balance. To pay more than two notes
+           are worth, **consolidate** (docs/COIN-SELECTION.md): send a payment to one of this
+           wallet's own addresses and keep the change, then spend the larger note.
+
+        No randomness participates: the same wallet and the same chain always select the same
+        notes, so this is testable exactly. The `rng` a caller passes to `build_spend` picks ring
+        decoys only; it never changes what is spent.
+        """
+        self._check_amount_and_fee(amount, fee)
+        target = amount + fee
+        limit = C.max_inputs(self.parameters)
+        candidates = self._spendable_notes()
+        if not candidates:
+            raise WalletError(
+                f"no unspent notes to spend {amount} + {fee} atoms from (balance {self.balance})"
+            )
+
+        chosen: tuple[OwnedNote, ...]
+        exact = [note for note in candidates if note.value == target]
+        if exact:
+            chosen = (exact[0],)  # candidates are oldest first
+        else:
+            covering = [note for note in candidates if note.value > target]
+            if covering:
+                chosen = (min(covering, key=lambda note: (note.value, note.order)),)
+            elif limit >= 2:
+                pair = self._cheapest_pair(candidates, target)
+                if pair is None:
+                    raise self._uncovered(target, amount, fee, limit, len(candidates))
+                chosen = tuple(sorted(pair, key=lambda note: note.order))
+            else:
+                raise self._uncovered(target, amount, fee, limit, len(candidates))
+        return CoinSelection(notes=chosen, amount=amount, fee=fee)
+
+    def _uncovered(
+        self, target: int, amount: int, fee: int, limit: int, note_count: int
+    ) -> WalletError:
+        """The refusal for an amount no permitted combination of notes covers.
+
+        It names the limit and how to get past it. "No note covers this" would be misleading
+        when the balance is sufficient: the failure is that one transaction may not carry more
+        than `limit` proofs, so the funds must be consolidated first.
+        """
+        return WalletError(
+            f"no selection of at most {limit} note(s) covers {amount} + {fee} = {target} atoms: "
+            f"balance {self.balance} across {note_count} spendable note(s). A transaction "
+            f"carries at most {limit} inputs because each carries a proof against the "
+            f"{C.MAX_PROOF_BYTES}-byte per-transaction proof budget; pay a larger amount by "
+            "consolidating first -- send a payment to one of this wallet's own addresses and "
+            "keep the change (see docs/COIN-SELECTION.md)"
+        )
+
+    def spendable_note(self, amount: int, fee: int) -> OwnedNote:
+        """A single note that covers `amount + fee`, or `WalletError`.
+
+        The one-input part of `select_notes`: exact match first, then the smallest covering
+        note, oldest first among ties. `build_spend` itself uses `select_notes` and may spend
+        two notes; this helper remains for callers that specifically want one note.
+        """
+        self._check_amount_and_fee(amount, fee)
+        target = amount + fee
+        candidates = self._spendable_notes()
+        exact = [note for note in candidates if note.value == target]
+        if exact:
+            return exact[0]
+        covering = [note for note in candidates if note.value > target]
+        if covering:
+            return min(covering, key=lambda note: (note.value, note.order))
         raise WalletError(f"no unspent note covers {amount} + {fee} (balance {self.balance})")
 
     def spendable_account(self, amount: int, fee: int) -> Account:
@@ -792,29 +1007,60 @@ class Wallet:
         raise WalletError("no account owns that note")
 
     # ---------------------------------------------------------------- sending
+    def _static_accounts_spent(self, notes: tuple[OwnedNote, ...]) -> frozenset[int]:
+        """Account indices whose **static** tag this spend burns, so must not receive change.
+
+        A pre-C-8 note's secret is the account's secret, so spending it publishes the account's
+        tag: paying change to that account's plain key would create a note nobody can ever spend.
+        A one-time-addressed note's secret is fresh, so spending it burns only that note's tag and
+        the account itself is unaffected. Multi-input spends can combine both kinds, which is why
+        the change rule needs this set rather than assuming only the source account is spent.
+        """
+        return frozenset(
+            note.account
+            for note in notes
+            if note.secret == self.accounts[note.account].secret
+        )
+
     def _outputs_for(
         self,
         target: Recipient,
         amount: int,
         fee: int,
-        note_value: int,
+        total_in: int,
         source_account: int,
         change_account: int | None = None,
+        locked_accounts: frozenset[int] = frozenset(),
     ) -> tuple[Output, ...]:
-        """The payment and change outputs for a spend of one note.
+        """The payment and change outputs for a spend whose inputs are worth `total_in`.
 
         Shared by `build_spend` and `build_replacement`, so a replacement cannot pay change under a
         different rule than an ordinary spend -- the change account cycling, the meta-address
-        payment and the C-8 hint are decided once. Raises `WalletError` rather than letting an
-        unaffordable amount reach the prover.
+        payment and the C-8 hint are decided once. `total_in` is the sum over **all** inputs, which
+        is what makes the balance relation hold for a multi-input spend (PLAN W-1): the change is
+        what the inputs are worth over the payment and the fee, not a single note's remainder.
+        Raises `WalletError` rather than letting an unaffordable amount reach the prover.
+
+        `locked_accounts` are accounts whose static tag this spend burns (`_static_accounts_spent`).
+        A plain-address change output must not pay one of them: its note could never be spent,
+        because the tag is already on chain in the same transaction. The change rule cycles past
+        them and refuses if there is no free account left.
         """
         if amount <= 0:
             raise WalletError("the amount must be positive")
-        change_value = note_value - amount - fee
+        change_value = total_in - amount - fee
         if change_value < 0:
             raise WalletError(
-                f"the amount {amount} plus the fee {fee} is more than the note's value "
-                f"{note_value}"
+                f"the amount {amount} plus the fee {fee} is more than the inputs' value "
+                f"{total_in}"
+            )
+        if change_value >= C.MAX_ATOM:
+            # Every output value must be in [0, MAX_ATOM) at the chain (PLAN P0-1); a change
+            # output above that could never be accepted, so refuse it here rather than after a
+            # proof that the chain will reject.
+            raise WalletError(
+                f"the change {change_value} is outside the range a note can hold "
+                f"(0 <= value < {C.MAX_ATOM}); spend from fewer or smaller inputs"
             )
 
         outputs: list[Output] = []
@@ -828,50 +1074,158 @@ class Wallet:
             if target.is_stealth:
                 # Fresh one-time key to ourselves: the receiving account keeps its funds
                 # spendable, and the change note is unlinkable to this transaction's recipient.
+                # A fresh key is safe even when the account's static tag is spent in this
+                # transaction: the one-time secret, and so the tag, is a different one.
                 index = source_account if change_account is None else change_account
                 if not 0 <= index < len(self.accounts):
                     raise WalletError(f"there is no change account {index}")
                 change = ST.make_payment(self.accounts[index].meta(), self.parameters)
                 outputs.append(Output(key=change.public, value=change_value, hint=change.hint))
             else:
-                index = (
-                    change_account
-                    if change_account is not None
-                    else (source_account + 1) % len(self.accounts)
+                index = self._plain_change_account(
+                    source_account, change_account, locked_accounts
                 )
-                if not 0 <= index < len(self.accounts):
-                    raise WalletError(f"there is no change account {index}")
                 outputs.append(Output(key=self.accounts[index].public, value=change_value))
         return tuple(outputs)
 
-    def _note_for_transaction(self, chain, payload: dict) -> OwnedNote:
-        """The note this wallet owns whose spend tag the wire transaction reveals.
+    def _plain_change_account(
+        self,
+        source_account: int,
+        change_account: int | None,
+        locked_accounts: frozenset[int],
+    ) -> int:
+        """The account a plain-address change output pays: next free account, or a refusal.
 
-        A pending spend has not spent anything: its tag is in the node's mempool, not in
-        `chain.spent_tags`, so a scan still lists the note. That is what makes replacement possible
-        at all -- the wallet must be able to sign the same note again.
+        The pre-C-8 rule cycles to the account after the source. With multiple inputs that account
+        may be one whose static tag this very spend burns, and paying change to it would burn the
+        change; so cycle past every locked account, and refuse rather than build a spend whose
+        change is unspendable.
+        """
+        count = len(self.accounts)
+        if change_account is not None:
+            if not 0 <= change_account < count:
+                raise WalletError(f"there is no change account {change_account}")
+            if change_account in locked_accounts:
+                raise WalletError(
+                    f"change account {change_account}'s key is spent by this transaction's own "
+                    "inputs, so a plain-address change output paid to it could never be spent; "
+                    "choose another change account or omit --change-account"
+                )
+            return change_account
+        for step in range(1, count + 1):
+            index = (source_account + step) % count
+            if index not in locked_accounts:
+                return index
+        raise WalletError(
+            "every account's key is spent by this transaction's own inputs, so there is nowhere "
+            "to pay plain-address change: pay a meta-address instead, or spend fewer accounts"
+        )
+
+    def _notes_for_transaction(self, chain, payload: dict) -> tuple[OwnedNote, ...]:
+        """The notes this wallet owns whose spend tags the wire transaction reveals, in tag order.
+
+        A pending spend has not spent anything: its tags are in the node's mempool, not in
+        `chain.spent_tags`, so a scan still lists the notes. That is what makes replacement possible
+        at all -- the wallet must be able to sign the same notes again.
+
+        Returns them in the transaction's **tag order**, because a replacement must declare the
+        same `input_values` in the same order, and each declared value is bound to the note its own
+        input proves (PLAN P0-1). The declared values are checked against the notes here: a
+        transaction whose declared inputs disagree with the notes this wallet owns was not built by
+        this wallet (or the chain state moved under it), and rebuilding it would produce a spend
+        that cannot verify.
 
         Only owned notes are considered, so a transaction this wallet did not build (or cannot
-        spend) is refused rather than half-replaced.
+        spend) is refused rather than half-replaced -- including a multi-input transaction some of
+        whose tags belong to another wallet.
         """
-        from . import chain as C
-
-        tags = set(C.payload_tags(payload))
+        tags = tuple(C.payload_tags(payload))
         if not tags:
             raise WalletError(
                 "that transaction carries no tags, so this wallet cannot tell which note it "
                 "spends and cannot build a replacement for it"
             )
+        if len(set(tags)) != len(tags):
+            raise WalletError(
+                "that transaction spends the same tag twice, which the chain would refuse; this "
+                "wallet cannot build a replacement for it"
+            )
+        declared = tuple(int(value) for value in payload.get("input_values") or ())
+        if len(declared) != len(tags):
+            raise WalletError(
+                f"that transaction carries {len(tags)} tag(s) and {len(declared)} declared input "
+                "value(s); one value per input is required, so this wallet cannot rebuild it"
+            )
         self.scan(chain)
+        owned: dict[bytes, OwnedNote] = {}
         for account in self.accounts:
             for note in account.notes:
-                if note.tag in tags:
-                    return note
-        raise WalletError(
-            "no note this wallet owns has the tag that transaction spends, so this wallet cannot "
-            "replace it. Build the replacement with the wallet that owns the note and submit it "
-            "with `replace --tx <file>`"
+                owned.setdefault(note.tag, note)
+        try:
+            notes = tuple(owned[tag] for tag in tags)
+        except KeyError:
+            raise WalletError(
+                "no note this wallet owns has the tags that transaction spends, so this wallet "
+                "cannot replace it. Build the replacement with the wallet that owns every note and "
+                "submit it with `replace --tx <file>`"
+            ) from None
+        values = tuple(note.value for note in notes)
+        if values != declared:
+            raise WalletError(
+                f"that transaction declares input values {declared}, but the notes this wallet "
+                f"owns under its tags are worth {values}. The declared values are bound to the "
+                "notes by the proof (PLAN P0-1), so this wallet cannot reproduce the transaction; "
+                "build the replacement with the wallet that built the original"
+            )
+        limit = C.max_inputs(self.parameters)
+        if len(notes) > limit:
+            raise WalletError(
+                f"that transaction spends {len(notes)} inputs, over the {limit}-input limit one "
+                "transaction can carry; this wallet cannot rebuild it"
+            )
+        return notes
+
+    def _build_tagged_spend_for(
+        self, chain, notes: tuple[OwnedNote, ...], outputs: tuple[Output, ...], fee: int,
+        generator,
+    ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
+        """Sign one spend over `notes` (one ring, tag and proof per input): the prover seam.
+
+        One place builds the multi-input proof so `build_spend` and `build_replacement` cannot
+        disagree about what is signed. Every input is signed over the **same** message (the whole
+        transaction: all input values, all outputs, the fee), so the balance relation
+        `sum(input_values) == sum(outputs) + fee` covers all inputs at once and each input's
+        declared value is, separately, bound to a note by the value-adjusted statement (P0-1).
+
+        `note_values` is passed here and nowhere else: it is the anchor ledger's value classes,
+        and without it the builder would sign the raw rings and the chain would refuse the result
+        as value-unbound. That omission was a latent W-8 defect for replacements; one shared
+        helper is why it cannot reappear in one path only.
+        """
+        # The zero-knowledge masks come from this generator. A predictable mask reveals
+        # the secret it was meant to hide, so the default must be cryptographic.
+        indices = tuple(chain.ring_for(note.key, generator) for note in notes)
+        rings = tuple(
+            tuple(chain.pool[position] for position in ring_indices)
+            for ring_indices in indices
         )
+        spend = T.build_tagged_spend(
+            self.parameters,
+            secrets=tuple(note.secret for note in notes),
+            publics=tuple(note.key for note in notes),
+            rings=rings,
+            input_values=tuple(note.value for note in notes),
+            outputs=outputs,
+            fee=fee,
+            anchor=chain.anchor,
+            rng=generator,
+            # The value classes at the anchor (PLAN P0-1): each input's proof is built over its
+            # own value-adjusted ring, so every declared value is bound to the note that input
+            # opens. Multi-input does not weaken this: the adjustment is per input, from that
+            # input's declared value, and every input's ring is checked separately on chain.
+            note_values=chain.note_values(),
+        )
+        return spend, indices
 
     def build_replacement(
         self,
@@ -885,17 +1239,20 @@ class Wallet:
     ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
         """Build a higher-fee replacement for a pending transaction this wallet signed (W-8).
 
-        The new spend spends **the same note** -- the tag is a function of the secret, so signing
-        the same note again reproduces the original's tag exactly -- pays the same `input_values`,
+        The new spend spends **the same notes** -- the tag is a function of the secret, so signing
+        the same notes again reproduces the original's tags exactly -- pays the same `input_values`,
         and moves the difference into the fee. That is the only shape the chain accepts as a
         replacement: same tags, same inputs, strictly higher fee (`Chain.replace`).
 
+        Multi-input replacements are supported since W-1: `_notes_for_transaction` finds every note
+        whose tag the original publishes (refusing if this wallet does not own all of them) and
+        returns them in tag order, so the rebuilt `input_values` are the original's tuple. One
+        ring, tag and proof are produced per input.
+
         The recipient and amount are the replacement's own: a payment can be corrected (lower
         change, different recipient) and a cancellation passes the sender's own address. The C-8
-        output and change rules are the ones `build_spend` uses -- `_outputs_for` is shared.
-
-        This build's wallet signs one input per spend (PLAN W-1 is open), so a multi-input
-        transaction is refused with that reason rather than silently rebuilt as one input.
+        output and change rules are the ones `build_spend` uses -- `_outputs_for` and
+        `_build_tagged_spend_for` are shared.
         """
         original_fee = int(original.get("fee", 0))
         if fee <= original_fee:
@@ -903,39 +1260,24 @@ class Wallet:
                 f"a replacement must pay a strictly higher fee than the {original_fee} atom(s) "
                 f"the pending transaction pays; {fee} is not higher. The chain would refuse it"
             )
-        if len(original.get("tags") or ()) > 1 or len(original.get("input_values") or ()) > 1:
-            raise WalletError(
-                "this build's wallet signs one input per transaction (PLAN W-1 is open), so it "
-                "cannot rebuild a multi-input spend. Build the replacement with an external "
-                "wallet and submit it with `replace --tx <file>`"
-            )
-        # Raises if the note is not this wallet's; also refreshes the notes against the chain.
-        note = self._note_for_transaction(chain, original)
+        self._check_amount_and_fee(amount, fee)
+        # Raises if any note is not this wallet's; also refreshes the notes against the chain.
+        notes = self._notes_for_transaction(chain, original)
+        total_in = sum(note.value for note in notes)
         # Validated before the ring and the prover: a mistyped recipient must not cost a proof.
         target = self.parse_recipient(recipient)
         outputs = self._outputs_for(
-            target, amount, fee, note.value, note.account, change_account
+            target,
+            amount,
+            fee,
+            total_in,
+            notes[0].account,
+            change_account,
+            locked_accounts=self._static_accounts_spent(notes),
         )
 
-        # The zero-knowledge masks come from this generator. A predictable mask reveals
-        # the secret it was meant to hide, so the default must be cryptographic.
         generator = rng or csprng.fresh()
-        # Positions are local: `ring_for` samples this node's pool and the keys are resolved here,
-        # but the transaction references the keys by hash, never by these positions (PLAN S-4).
-        indices = chain.ring_for(note.key, generator)
-        ring_keys = tuple(chain.pool[index] for index in indices)
-        spend = T.build_tagged_spend(
-            self.parameters,
-            secrets=(note.secret,),
-            publics=(note.key,),
-            rings=(ring_keys,),
-            input_values=(note.value,),
-            outputs=outputs,
-            fee=fee,
-            anchor=chain.anchor,
-            rng=generator,
-        )
-        return spend, (indices,)
+        return self._build_tagged_spend_for(chain, notes, outputs, fee, generator)
 
     def cancel_spend(
         self,
@@ -944,17 +1286,18 @@ class Wallet:
         fee: int,
         rng: random.Random | None = None,
     ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
-        """Build the cancellation of a pending spend: spend the same note back to this wallet.
+        """Build the cancellation of a pending spend: spend the same notes back to this wallet.
 
         A blockchain cannot retract a submitted transaction: only a block spends a tag, and a
         pending transaction has spent nothing yet, so there is no "remove from the mempool"
         operation that other nodes would honour. In this chain -- where a spend is a tagged ring
         signature and the tag belongs to the key, not the note -- the only meaningful cancellation
         is a **replacement whose output pays the sender again**. If it is mined, the value comes
-        back (less the higher fee) and the original's tag is consumed by this transaction instead.
+        back (less the higher fee) and the original's tags are consumed by this transaction instead.
 
-        The amount is the whole note minus the fee, paid to the account that owns the note through
-        its published meta-address, so the returned funds stay spendable by the same account.
+        The amount is the whole input value minus the fee, paid to the account of the oldest note
+        through its published meta-address, so the returned funds stay spendable by the same
+        account. For a multi-input transaction that is the sum of every input, in one output.
         """
         original_fee = int(original.get("fee", 0))
         if fee <= original_fee:
@@ -962,13 +1305,14 @@ class Wallet:
                 f"a cancellation must pay a strictly higher fee than the {original_fee} atom(s) "
                 f"the pending transaction pays; {fee} is not higher"
             )
-        note = self._note_for_transaction(chain, original)
-        account = self.accounts[note.account]
-        amount = note.value - fee
+        notes = self._notes_for_transaction(chain, original)
+        total_in = sum(note.value for note in notes)
+        account = self.accounts[notes[0].account]
+        amount = total_in - fee
         if amount <= 0:
             raise WalletError(
-                f"the fee {fee} is not smaller than the pending note's value {note.value}, so "
-                "this cancellation would create no output and burn the whole note"
+                f"the fee {fee} is not smaller than the pending inputs' value {total_in}, so "
+                "this cancellation would create no output and burn the whole value"
             )
         return self.build_replacement(
             chain, original, account.receiving_address(), amount, fee, rng=rng
@@ -983,57 +1327,56 @@ class Wallet:
         rng: random.Random | None = None,
         change_account: int | None = None,
     ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
-        """Build a tagged spend from one note. The slow part: 1-2 minutes.
+        """Build a tagged spend, from one note or from the notes `select_notes` chooses.
+
+        The note selection is `select_notes` (PLAN W-1): at most one exact match, else the smallest
+        single covering note, else the two-note combination with the least change. The chain admits
+        at most `chain.max_inputs(self.parameters)` inputs per transaction -- two at this revision,
+        because each input carries a 22,528-byte proof against the 65,536-byte per-transaction
+        budget -- so a larger payment must be consolidated first (docs/COIN-SELECTION.md). The
+        selection is deterministic; the `rng` only picks ring decoys.
+
+        Each input gets its own ring, secret, tag and proof, all over the one transaction message,
+        so the balance relation covers all inputs at once while each declared input value is
+        separately bound to its note by the value-adjusted statement (PLAN P0-1).
 
         If the recipient is a meta-address (C-8), the output pays a **fresh** one-time key and
         carries the hint that lets the recipient's viewing key find it; the change goes to the
-        sender's own meta-address for the same account, so the account keeps a spendable note
-        instead of being burned by its tag.
+        sender's own meta-address for the **oldest input's** account, so the account keeps a
+        spendable note instead of being burned by its tag.
 
         If the recipient is a plain address, the output pays it directly and change cycles to the
-        next account, exactly as before C-8. That path is retained for compatibility -- existing
-        addresses and funds must keep working -- and it is linkable by construction.
+        next account from the oldest input's account, exactly as before C-8. That path is retained
+        for compatibility -- existing addresses and funds must keep working -- and it is linkable
+        by construction.
 
-        The returned second value is this node's local pool positions for the ring: it is how the
-        wallet reaches the keys to sign over and it never crosses the wire. The transaction that
-        results references each member by key hash (PLAN S-4), so a peer whose pool holds the same
-        keys in a different order accepts it.
+        The returned second value is this node's local pool positions for the ring: one tuple per
+        input, in input order. It is how the wallet reaches the keys to sign over and it never
+        crosses the wire. The transaction that results references each member by key hash (PLAN
+        S-4), so a peer whose pool holds the same keys in a different order accepts it.
+
+        The slow part is one proof per input: 1-2 minutes each in Python, about a second each on
+        the Rust backend.
         """
-        if amount <= 0:
-            raise WalletError("the amount must be positive")
+        self._check_amount_and_fee(amount, fee)
         self.scan(chain)
-        source = self.spendable_note(amount, fee)
-        note = source.output
+        selection = self.select_notes(amount, fee)
         # Validated before the ring and the prover: a mistyped recipient must not cost a proof.
         target = self.parse_recipient(recipient)
         outputs = self._outputs_for(
-            target, amount, fee, note.value, source.account, change_account
+            target,
+            amount,
+            fee,
+            selection.total_in,
+            selection.source_account,
+            change_account,
+            locked_accounts=self._static_accounts_spent(selection.notes),
         )
 
-        # The zero-knowledge masks come from this generator. A predictable mask reveals
-        # the secret it was meant to hide, so the default must be cryptographic.
         generator = rng or csprng.fresh()
-        # Positions are local: `ring_for` samples this node's pool and the keys are resolved here,
-        # but the transaction references the keys by hash, never by these positions (PLAN S-4).
-        indices = chain.ring_for(note.key, generator)
-        ring_keys = tuple(chain.pool[index] for index in indices)
-        spend = T.build_tagged_spend(
-            self.parameters,
-            secrets=(source.secret,),
-            publics=(note.key,),
-            rings=(ring_keys,),
-            input_values=(note.value,),
-            outputs=outputs,
-            fee=fee,
-            anchor=chain.anchor,
-            rng=generator,
-            # The value classes at the anchor (PLAN P0-1): the proof is built over the
-            # value-adjusted ring, so the declared input value is bound to the note being
-            # spent. A member holding the declared value is unchanged; every other member
-            # (all the decoys) is shifted so it cannot be opened for this value.
-            note_values=chain.note_values(),
+        return self._build_tagged_spend_for(
+            chain, selection.notes, outputs, fee, generator
         )
-        return spend, (indices,)
 
 
 # ============================================================================= recovery (W-6)

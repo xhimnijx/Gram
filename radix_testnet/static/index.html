@@ -357,7 +357,8 @@ function viewSend() {
   const account = state.accounts[0] || { address: "" };
   return `
     <div class="page-head"><div><h1>Send</h1>
-      <div class="sub">Pay a testnet address from the first funded account.</div></div></div>
+      <div class="sub">Pay a testnet address from the wallet. The node selects which notes to spend
+        (up to two per transaction, one proof each) and keeps any change.</div></div></div>
     <div class="grid cols-2">
       <section class="card">
         <label class="field" for="to">Recipient address</label>
@@ -630,7 +631,7 @@ function showTransaction(entry) {
     ${replaceable ? `
       <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
       <div class="sub" style="margin-bottom:8px">Replace or cancel this pending transaction</div>
-      <div class="hint">The replacement spends the same note with a strictly higher fee, so the old
+      <div class="hint">The replacement spends the same note(s) with a strictly higher fee, so the old
         one is evicted and only one can ever be mined. Paying more does NOT make a block happen
         sooner here -- it only changes the transaction. If the original gets mined first, the
         replacement is refused as too late.</div>

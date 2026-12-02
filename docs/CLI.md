@@ -195,6 +195,7 @@ locally (offline signing is PLAN W-10).
 |---|---|
 | `wallet` | prints the wallet **fingerprint**, the phrase-file path and the account count. The recovery phrase is never printed to stdout, because in the shipped systemd unit stdout is the journal — use `wallet --show` to be told that again explicitly. |
 | `wallet --restore "word1 ... word12"` | installs a recovery phrase; refuses to overwrite an existing wallet or a chain's wallet without `--force`, writes the file atomically and does not echo the phrase. |
+| `wallet --plan AMOUNT [--fee N] [--json]` | dry-runs **coin selection** (PLAN W-1) against the local chain and wallet: which notes a spend of `AMOUNT + fee` would use, their accounts and chain order, the change, the spendable balance and the input limit. Signs nothing and needs no node. It refuses, naming the limit and the balance, when the amount needs more than one transaction's inputs; `docs/COIN-SELECTION.md` has the policy and the consolidation workflow. |
 | `address` | the node faucet's short and full addresses, from `/api/status`. |
 | `accounts --full` | each account's full `rtxm1...` meta-address; without `--full` it prints short forms. |
 
@@ -202,7 +203,11 @@ locally (offline signing is PLAN W-10).
 
 The node builds and signs spends; the CLI is the client. Signing a Candidate-B tagged ring
 signature takes ~1–2 minutes in Python and ~0.5 s with the Rust backend, so `send` says so
-before it starts.
+before it starts. Since PLAN W-1 a spend may combine notes: the wallet selects one exact note, else
+the smallest single covering note, else the two-note combination with the least change (oldest
+first, deterministic), and signs one proof per input. One transaction carries at most two inputs at
+this revision's proof budget; `wallet --plan` shows the selection and
+[`docs/COIN-SELECTION.md`](COIN-SELECTION.md) states the policy and the consolidation workflow.
 
 | Command | What it does |
 |---|---|
@@ -291,8 +296,10 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
   right endpoint, renders, and works against a live node.
 - `tests/test_testnet_rbf.py` — W-8: the replacement rules and their adversarial cases, the
   node's `/api/replace` and `/rpc/v1/replace` routes, the A-2 rule on the replacement route,
-  cancellation, the fee policy, history labels/confirmations, the wallet builders, and the CLI
-  commands above.
+  cancellation, the fee policy, history labels/confirmations, the wallet builders (including
+  multi-input replacement/cancellation since W-1), and the CLI commands above.
+- `tests/test_testnet_multi_input.py` — W-1: coin selection, multi-input spends, the derived
+  input limit, and `wallet --plan`.
 - `tests/test_testnet_cli_token.py` — the CLI's A-1 mode: the versioned path, the header,
   pagination pass-through, the cleartext refusal, and that the token never enters a URL.
 - `tests/test_testnet_rpc_send_binding.py` — the `/api/send` loopback rule, including the

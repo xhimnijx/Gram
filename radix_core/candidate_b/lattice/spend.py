@@ -254,6 +254,37 @@ def verify_spend(
         return False
 
 
+def encoded_proof_bytes(
+    parameters: RS.Parameters, params: SmileParameters | None = None
+) -> int:
+    """The exact encoded size of one proof at `parameters`' statement shape.
+
+    Measured by encoding a proof of the right shape, not by restating `Proof.encode`'s layout:
+    the chain derives how many inputs fit under its per-transaction proof budget from this
+    number (`radix_testnet.chain.max_inputs`), and a formula copied beside the encoder could
+    disagree with it without either side noticing. `codec.decode_proof` requires exactly this
+    many bytes for a transaction, so a size limit stated against this value is the same limit
+    the decoder enforces.
+
+    A tagged spend carries one of these per input (see `radix_testnet.tagged`); `parameters`
+    must be the ring parameters the transaction is proved under.
+    """
+    sm = SMILE if params is None else params
+    rows = len(parameters.matrix) + parameters.tag_rows
+    width = S.masking_width(parameters.depth, sm, rows)
+    poly = (0,) * sm.ring_degree
+    proof = S.Proof(
+        commitment=(poly,) * (sm.challenge_dim + rows + 2 * parameters.depth + 1),
+        h=poly,
+        omega=poly,
+        challenge=poly,
+        challenge_prime=poly,
+        response_prime=(poly,) * sm.matrix_cols,
+        response=(poly,) * width,
+    )
+    return len(proof.encode())
+
+
 class TagSet:
     """Spent tags. Immutable: ``accept`` returns a new set or raises.
 

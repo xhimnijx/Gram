@@ -252,6 +252,16 @@ irrelevant:
 | `tags` | list[list[list[int]]] | one tag per input; the tags within one transaction MUST be distinct |
 | `params` | object | `{"ring_degree": 128}` |
 
+**Input count.** A transaction carries one or more inputs, and the number is bounded by the
+per-transaction proof budget rather than by a separately tuned constant: each input carries one
+encoded tagged proof (`spend.encoded_proof_bytes`), and `check_limits` refuses a transaction whose
+proof bytes exceed `MAX_PROOF_BYTES` (§12, step 2.6). At this revision's parameters a proof is
+**22,528 bytes** and `MAX_PROOF_BYTES` is **65,536**, so `MAX_INPUTS = 2`: two inputs fit
+(45,056 bytes), three do not (67,584). `chain.max_inputs` derives the same number from the same two
+constants, and `_check_spend` refuses a transaction over it by name (§12.1, step 2.2) — so a node
+cannot admit to its mempool a transaction it could never mine into a block any peer accepts. The
+wallet obeys the same bound (PLAN W-1); the coin-selection policy is `docs/COIN-SELECTION.md`.
+
 **Version rule.** `v` MUST be `4`. Version `3` is retired **although its fields were the same**:
 its signatures were made over the unadjusted ring statement, so no version 3 transaction can
 prove what it spends under this rule (§8.2, section 15 note Q). Versions `1` (pre-C-8) and `2`
@@ -439,6 +449,17 @@ The supply cap (§13.5) is far below the bound, so no honest note is affected.
 verifier MUST refuse the transaction. Otherwise one key's value could be claimed twice while the
 spent-tag set — being a set — recorded it once.
 
+**Several inputs are bound independently (PLAN W-1).** The rule is stated per input: input `i` with
+declared value `V_i` is checked against the value-adjusted ring derived from **its own** declared
+value and the anchor state. Nothing is aggregated before the shift, so an honest input cannot carry
+a forged one: the honest input's member is unchanged, but the forged input's own member is shifted
+and has no witness. The balance relation `sum(input_values) == sum(outputs) + fee` is over the whole
+transaction (all signatures sign that one message), and it is sound across inputs only because each
+summand is separately proven against a note: the tags being distinct means the inputs open distinct
+keys, hence distinct notes, so the sum is backed by real value rather than by arithmetic over
+declared numbers. A key that holds more than one note can still only ever be spent once (one tag),
+which is why the distinct-tag rule is load-bearing here and not a tidy-up.
+
 **What it proves.** The adjusted member for a value the real note does not hold has no obtainable
 short preimage, so the declared value must be the value of the note that is being opened. The
 security assumptions and the remaining gap (amount commitments, range proofs, balance as a proven
@@ -584,11 +605,12 @@ Applied in this order, and the order matters because fees must be known before t
    2. if the block is being verified, check the proof, the tags, the anchor and the balance, and
       enforce section 7.3 rules 3–4: the resolved ring MUST contain 1024 distinct keys and MUST NOT
       name a key with an immature reward. The tags within the transaction MUST be distinct, the
-      `fee` MUST be in `[0, MAX_ATOM)`, and the signatures MUST be checked against the
-      **value-adjusted ring statement** derived from the snapshot in step 1 (§8.2). Decoding
-      produces the referenced ring from its references, so there is no separate "declared ring
-      equals resolved ring" comparison: the references are the only naming of the ring on the wire,
-      and the adjusted statement is derived from them by the verifier;
+      input count MUST NOT exceed `MAX_INPUTS` (§7.1: the proof budget divided by one proof, 2 at
+      this revision), the `fee` MUST be in `[0, MAX_ATOM)`, and the signatures MUST be checked
+      against the **value-adjusted ring statement** derived from the snapshot in step 1 (§8.2).
+      Decoding produces the referenced ring from its references, so there is no separate "declared
+      ring equals resolved ring" comparison: the references are the only naming of the ring on the
+      wire, and the adjusted statement is derived from them by the verifier;
    3. refuse if any of its tags is already in `spent_tags`;
    4. add each output to the ledger; add each output key to the ring pool **unless** that key has an
       immature reward (step 5);
@@ -733,7 +755,7 @@ chain (or checkpoint) is already wrong.
 Recorded because the project rule is that the code is authoritative and disagreements are reported,
 not smoothed over. Notes marked **resolved** describe an earlier disagreement that this revision
 fixed; they are kept so a reader of an older copy of this document knows it is superseded. Notes
-K–P record deliberate consensus changes made in this revision.
+K–T record deliberate consensus changes, each naming the plan item that made it.
 
 **A. Hash function for the block header.** `docs/HEADER-COMMITMENTS.md` §4 states the hash is
 `SHA3-256(header_bytes)`. The code is `SHA256` (`chain._hash`). The genesis hash differs, so this is
@@ -855,6 +877,21 @@ second spend, so this is a transaction-identity malleability rather than a sound
 exists because S-4 deliberately keeps ring references out of the signed message; binding them
 would close it at the price of another signed-format change, and is recorded as follow-up rather
 than done here.
+
+**T. Multi-input spends and the input limit (PLAN W-1).** The envelope already carried one ring,
+value, signature and tag **per input**, so a transaction could always express several inputs; what
+W-1 adds is wallet-side selection and an explicit consensus-side bound. A transaction MUST carry at
+least one input and at most `MAX_INPUTS = MAX_PROOF_BYTES // encoded_proof_bytes(parameters)`, which
+is **2** at this revision (22,528-byte proofs against a 65,536-byte budget). The bound is not a new
+field and the envelope stays **version 4**: every transaction that was valid before W-1 is still
+valid (it had one input), and a transaction over the limit was already unmineable because
+`check_limits` refused its proof bytes — the explicit check in `_check_spend` only makes the refusal
+cheap, by name, and reachable on the mempool admission path. No signed byte, proof byte, genesis or
+state root changes. The soundness argument is §8.2's per-input statement applied `n` times: each
+declared input value is bound to a note of that value, the distinct-tag rule makes the inputs open
+distinct keys, and the balance relation sums declared values that are each proven. Tests:
+`tests/test_testnet_multi_input.py` (fast rules; real prover/verifier in both backends, slow) and
+`docs/VALUE-BINDING.md` §2.6.
 
 ## 16. Using the vectors
 

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from radix_core.candidate_b.lattice import ring, ring_signature as RS
 from radix_core.candidate_b.lattice import value_binding as VB
 from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
-from radix_core.candidate_b.lattice.spend import Output
+from radix_core.candidate_b.lattice.spend import Output, encoded_proof_bytes
 
 from . import merkle
 from . import units as U
@@ -387,6 +387,48 @@ MAX_PROOF_BYTES = 64 * 1024
 #: range congruent to ``V`` modulo ``q`` is ``V`` itself. The emission cap (about 2^29.1) is two
 #: orders of magnitude below this bound, so no honest note is anywhere near it.
 MAX_ATOM = VB.MAX_ATOM
+
+
+#: Cache for `max_inputs`, keyed by the shape the proof size depends on. The function is pure and
+#: called once per transaction on the block path, where rebuilding a 22,528-byte dummy proof just
+#: to divide a constant would be paid for no reason.
+_MAX_INPUTS_CACHE: dict = {}
+
+
+def max_inputs(parameters, params: SmileParameters = SMILE) -> int:
+    """The most inputs one transaction may carry: the proof budget divided by one proof.
+
+    A tagged spend is **one encoded proof per input** (``radix_testnet.tagged``), and
+    ``check_limits`` refuses a transaction whose proof bytes exceed ``MAX_PROOF_BYTES``, so the
+    number of inputs a transaction can carry is not a policy choice -- it is the budget divided
+    by the encoded proof size. At this revision that is
+    ``65536 // 22528 == 2`` proofs: two inputs fit (45,056 bytes), three do not (67,584).
+
+    Derived from the encoder rather than restated (``spend.encoded_proof_bytes``), so changing
+    the proof shape or the budget moves the limit with it. The bound is enforced in
+    ``_check_spend`` as well as by the block-level proof-size limit: without it, ``submit``
+    would admit a transaction into the mempool that this node could never mine into a block any
+    peer accepts. It is also the bound the wallet's coin selection obeys, so a wallet never
+    builds something unminable (PLAN W-1).
+    """
+    key = (
+        parameters.depth,
+        len(parameters.matrix),
+        parameters.tag_rows,
+        params.modulus,
+        params.ring_degree,
+        params.matrix_cols,
+        params.matrix_rows,
+        params.challenge_dim,
+        params.masking_dim,
+    )
+    limit = _MAX_INPUTS_CACHE.get(key)
+    if limit is None:
+        per_input = encoded_proof_bytes(parameters, params)
+        limit = max(1, MAX_PROOF_BYTES // per_input)
+        _MAX_INPUTS_CACHE[key] = limit
+    return limit
+
 
 
 def transaction_proof_bytes(payload: dict) -> int:
@@ -1097,6 +1139,20 @@ class Chain:
         # not assumed.
         if len(set(tags)) != len(tags):
             raise ChainError("the spend uses the same tag twice, spending one key twice")
+        # Bound the input count by the per-transaction proof budget (PLAN W-1). Each input
+        # carries one encoded tagged proof, and `check_limits` refuses a transaction whose
+        # proof bytes exceed MAX_PROOF_BYTES, so a spend over this limit could never be mined.
+        # Refusing it here too means `submit`/`replace` cannot admit a transaction this node
+        # would then be unable to put in a valid block; the two checks derive from the same
+        # constants (`max_inputs`), so they cannot disagree.
+        input_limit = max_inputs(self.parameters)
+        if len(spend.input_values) > input_limit:
+            raise ChainError(
+                f"the spend has {len(spend.input_values)} inputs, over the limit of "
+                f"{input_limit}: each input carries a "
+                f"{encoded_proof_bytes(self.parameters)}-byte proof and MAX_PROOF_BYTES is "
+                f"{MAX_PROOF_BYTES}"
+            )
         if spend.anchor != self.anchor:
             raise ChainError("the spend is anchored to a different block")
         if not spend.balanced:

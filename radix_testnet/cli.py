@@ -793,6 +793,86 @@ def command_wallet(args: argparse.Namespace) -> int:
         except StateError as error:
             raise SystemExit(str(error)) from None
 
+    if args.plan is not None and (args.restore or args.encrypt):
+        raise SystemExit(
+            "--plan inspects the wallet that is already here; it cannot be combined with "
+            "--restore or --encrypt"
+        )
+
+    if args.plan is not None:
+        # PLAN W-1: show what a spend of this amount would spend, without signing anything.
+        # Coin selection is deterministic, so the plan is the transaction that would be built
+        # (ring decoys differ). This reads the data directory directly, like `--rescan`: no node
+        # and no proof are involved, so an unusable plan is a fast refusal rather than 1-2
+        # minutes of proving followed by a failed send.
+        state_file = data_dir / store.STATE_FILE
+        if not state_file.exists():
+            raise SystemExit(
+                f"no chain at {state_file}: start the node once so there are notes to select from"
+            )
+        try:
+            chain = store.load_chain(data_dir, parameters, None)
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"cannot read {state_file}: {error}") from None
+        if chain is None:  # pragma: no cover - the existence check above already refused
+            raise SystemExit(f"no chain at {state_file}")
+        if keystore.exists():
+            wallet_text = read_wallet_keystore(
+                data_dir, password(False, "unlock the wallet to plan a spend")
+            )
+        elif legacy.exists():
+            wallet_text = read_plaintext_wallet(data_dir)
+        else:
+            raise SystemExit(
+                f"no wallet at {keystore}. Start the node once to create one, or restore an "
+                'existing phrase with: wallet --restore "word1 word2 ..."'
+            )
+        wallet = _wallet_from_text(wallet_text, parameters)
+        wallet.scan(chain)
+        try:
+            selection = wallet.select_notes(args.plan, args.fee)
+        except WalletError as error:
+            raise SystemExit(str(error)) from None
+        from .chain import max_inputs as chain_max_inputs
+
+        limit = chain_max_inputs(parameters)
+        spendable = wallet._spendable_notes()
+        if args.json:
+            import json
+
+            print(
+                json.dumps(
+                    {
+                        "amount": args.plan,
+                        "fee": args.fee,
+                        "input_limit": limit,
+                        "inputs": [
+                            {"value": note.value, "account": note.account, "order": note.order}
+                            for note in selection.notes
+                        ],
+                        "total_in": selection.total_in,
+                        "change": selection.change,
+                        "spendable_notes": len(spendable),
+                        "balance": wallet.balance,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        print(f"plan         {selection.describe()}")
+        for note in selection.notes:
+            print(
+                f"  input      {note.value:>10} atoms  account {note.account}  "
+                f"chain order {note.order}"
+            )
+        print(
+            f"spendable    {wallet.balance} atoms over {len(spendable)} note(s); selectable "
+            f"in one transaction: {limit} input(s)"
+        )
+        print("             nothing was signed; ring decoys are chosen at build time")
+        return 0
+
     if args.restore:
         if (keystore.exists() or legacy.exists()) and not args.force:
             where = keystore if keystore.exists() else legacy
@@ -1222,6 +1302,23 @@ def build_parser() -> argparse.ArgumentParser:
     wallet.add_argument(
         "--gap", type=int, default=None, metavar="N",
         help="stop account discovery after N consecutive unused accounts (default 4)",
+    )
+    wallet.add_argument(
+        "--plan",
+        type=int,
+        default=None,
+        metavar="AMOUNT",
+        help=(
+            "dry-run coin selection for a spend of AMOUNT atoms: which notes would be spent, the "
+            "change, and how many inputs one transaction may carry; signs nothing (PLAN W-1)"
+        ),
+    )
+    wallet.add_argument(
+        "--fee",
+        type=int,
+        default=10,
+        metavar="ATOMS",
+        help="fee for --plan (default 10)",
     )
     wallet.add_argument(
         "--derivation-version", dest="derivation_version", metavar="VERSION", default=None,

@@ -6,12 +6,14 @@ part of P0-1 that is *not* built is named at the end rather than implied away.
 
 **Where:** `radix_core/candidate_b/lattice/value_binding.py` (the shift and the adjustment rule),
 `radix_testnet/tagged.py` (`proof_rings`, `value_bound`, `build_tagged_spend`),
-`radix_testnet/chain.py` (`note_values`, `_check_spend`, `MAX_ATOM`, envelope v4),
-`radix_testnet/wallet.py` (the wallet passes the ledger's value classes).
+`radix_testnet/chain.py` (`note_values`, `_check_spend`, `MAX_ATOM`, envelope v4, `max_inputs`),
+`radix_testnet/wallet.py` (the wallet passes the ledger's value classes, per input).
 **Vectors:** `docs/vectors/consensus-v1.json` § `value_binding`, § `transaction_refusals`.
 **Spec:** `docs/CONSENSUS-SPEC.md` §8.2.
 **Regressions:** `tests/test_testnet_inflation_regression.py` (slow, both backends, inverted from
-S-01), `tests/test_testnet_value_binding.py` (fast), `tests/test_ledger_properties.py`.
+S-01), `tests/test_testnet_value_binding.py` (fast), `tests/test_testnet_multi_input.py`
+(multi-input composition: fast structural tests plus real-crypto runs in both backends),
+`tests/test_ledger_properties.py`.
 
 ## 1. The defect
 
@@ -113,6 +115,45 @@ exists because the *meaning* changed and every version 3 signature is invalid. T
   records a version 3 transaction is refused at restore, because a checkpoint is a trust anchor and
   `replay_from` validates only the suffix — the stale history would otherwise never surface.
 
+### 2.6 Several inputs in one spend (PLAN W-1)
+
+A spend may carry `n` inputs. Each input has its own ring, its own secret, its own tag and its own
+proof, and **every input's signature signs the same message** — the whole transaction: all declared
+input values, all outputs, the fee (`spend._message`). The chain verifies each input independently:
+
+    for input i:  verify(adjusted_ring_i, tag_i, signature_i, message)
+    where         adjusted_ring_i = adjust_ring(ring_i, input_values[i], note_values)
+
+The balance rule stays `sum(input_values) == sum(outputs) + fee`, and it is sound across inputs for
+two separate reasons that have to hold together:
+
+1. **Each summand is proven.** The per-input adjustment is unchanged from §2.2: input `i`'s proof
+   only opens a member of `adjusted_ring_i`, so its declared `V_i` is the value of a note that input
+   opens. There is no aggregated shift and no aggregation of declared values before the statement is
+   derived, so an honest input cannot make a forged input's member open: the honest member is left
+   alone, the forged input's own member is shifted away from its key, and that input's proof fails.
+   This is tested by `test_a_forged_input_value_is_shifted_for_its_own_input_only` (fast, structural)
+   and `test_an_honest_input_cannot_carry_a_forged_one` (slow, the real prover signs the lie and the
+   real verifier refuses it in both backends).
+2. **The summands are distinct notes.** The tags within a transaction must be distinct (§4, item 3).
+   Two inputs that opened the same key would publish one tag; the chain refuses that, and if it did
+   not, one key's value could be counted twice while the spent-tag set recorded it once. Since the
+   tag is a function of the secret alone, distinct tags mean distinct secrets — and opening distinct
+   ring members under distinct secrets means the inputs are backed by distinct keys, hence by
+   distinct notes. Summing `n` proven values therefore sums `n` real notes, not one note `n` times.
+
+**The input count is bounded, and not by a new field.** Each input carries one encoded tagged proof
+(22,528 bytes at these parameters) and `check_limits` refuses a transaction whose proof bytes exceed
+`MAX_PROOF_BYTES` (65,536), so at most **two** inputs fit: `chain.max_inputs` derives the same number
+from the same two constants, and `_check_spend` refuses a spend over it by name. The envelope stays
+version 4 and no signed or proof byte changes: a transaction with several inputs was already
+expressible, and one over the limit was already unmineable.
+
+What this does **not** change: the security assumptions are still §4's (per input, no aggregation
+assumption is added), amounts are still public, and balance is still proven by summing declared
+values that are each bound to a note rather than as a relation inside the proof (§5). The wallet-side
+selection policy — which notes to combine, in which order, and why — is `docs/COIN-SELECTION.md`.
+
 What is **not** invalidated: the genesis block and the genesis allocation (same bytes, same hash —
 the allocation's value rule is enforced when the chain is built, but the shipped allocation was
 already within `MAX_ATOM`), the signed message format (§8), the proof encoding, the state-root
@@ -177,7 +218,9 @@ statement.
    independently reviewed.
 3. **Unique tags within a spend.** Two inputs with one key would publish one tag twice; the chain
    refuses that (`the spend uses the same tag twice`), because otherwise one key's value could be
-   claimed twice while the tag set, being a set, recorded it once.
+   claimed twice while the tag set, being a set, recorded it once. For a multi-input spend this is
+   what makes the summed inputs back *distinct* notes rather than one note counted several times
+   (§2.6).
 4. **Bounded values.** Input values are in `(0, MAX_ATOM)`, output values in `[0, MAX_ATOM)`, with
    `MAX_ATOM = q/2`. This is not cosmetic: at `V = 0` the shift is the identity and *every* key
    would open; at `V = q` (or any multiple) `g*V = 0` for the same reason. Below `q/2` the integer

@@ -1501,7 +1501,7 @@ priority fee because none exists.
 ### 13.2 Replace or cancel a pending transaction
 
 Use the 16-character id `mempool`/`history` print, or the full id, as `--id`. The replacement
-must pay a **strictly higher fee** than the original; it must spend the **same note** (same
+must pay a **strictly higher fee** than the original; it must spend the **same note(s)** (same
 tags) and declare the same input values; and the old payload is evicted so only one of the two
 can ever be mined.
 
@@ -1540,13 +1540,14 @@ the command says so before it starts.
 | `there is no pending transaction with that id` | Not in this node's mempool: never accepted, evicted, or dropped as stale. | Re-create the spend against the current tip (`send`/`tx`) if it was dropped; check `history` if it may have been mined. |
 | `matches N transactions` | The id prefix is ambiguous. | Pass the full id, or more characters. |
 | `no note this wallet owns has the tag...` | The pending transaction was not built from a note in this node's wallet. | Build the replacement with the owning wallet and submit it with `--tx`. |
-| `multi-input` (PLAN W-1) | This build's wallet signs one input per spend, so it cannot rebuild a multi-input transaction. | Build externally and submit with `--tx`. |
+| `declares input values ... but the notes ... are worth ...` | The declared inputs are bound to notes by the proof, and they do not match the notes this wallet owns — the transaction was built elsewhere, or the ledger moved under this wallet. | Build the replacement with the wallet that built the original, and submit it with `--tx`. |
 
 ### 13.4 What cancellation is, and is not
 
-A cancellation is a replacement that pays the note back to this wallet, less the higher fee. It
+A cancellation is a replacement that pays the value back to this wallet, less the higher fee. It
 is the only available meaning: a pending transaction has spent nothing yet, so a node cannot
-"remove" it from the chain, and only a block spends a tag.
+"remove" it from the chain, and only a block spends a tag. For a multi-input transaction the whole
+input value (the sum of all inputs) comes back in one output.
 
 - It is a **race**: if another node mines the original first, the cancellation is refused as too
   late and the payment went through. There is no guarantee.
@@ -1555,7 +1556,7 @@ is the only available meaning: a pending transaction has spent nothing yet, so a
   double spend (it cannot tell the two are the same spend being superseded). Until mempool
   synchronisation (PLAN N-5), replace on every node that matters, or accept that this node's
   queue is the one being changed.
-- The returned funds land on the note's owning account through its meta-address (a fresh
+- The returned funds land on the oldest input's account through its meta-address (a fresh
   one-time key), so they stay spendable.
 
 ### 13.5 Labels and confirmations
@@ -1573,8 +1574,42 @@ carried onto a replacement. `history` prints `[label]`, the number of confirmati
 blocks — a node policy, not proof-of-work finality (`docs/FINALITY.md`); `/api/status` publishes
 the finalized height and hash.
 
-### 13.6 What W-8 does not claim
+### 13.6 Paying an amount that spans more than two notes (W-1)
 
-No fee market (E-1), no network-wide RBF (N-5), no multi-input replacement (W-1), no guarantee
-that a cancellation wins the race, and no offline/air-gapped replacement workflow (W-10).
-Tests: `tests/test_testnet_rbf.py`.
+A transaction carries at most **two** inputs, because each input costs one 22,528-byte proof and the
+per-transaction proof budget is 65,536 bytes (`docs/COIN-SELECTION.md`). The wallet selects
+automatically: one exact note, else the smallest single covering note, else the two-note combination
+with the least change, oldest first on ties. To see the selection without signing anything:
+
+```bash
+python -m radix_testnet.cli wallet --plan 6000 --fee 10
+```
+
+```text
+plan         2 input(s) 3000 + 4000 atoms (oldest first), amount 6000, fee 10, change 990
+  input            3000 atoms  account 0  chain order 0
+  input            4000 atoms  account 1  chain order 1
+spendable    7000 atoms over 2 note(s); selectable in one transaction: 2 input(s)
+             nothing was signed; ring decoys are chosen at build time
+```
+
+If the amount needs more than two notes, the command refuses by name (with the balance and the
+limit). Consolidate first: pay **one of your own addresses** enough to merge the notes you want into
+one, then spend the larger note:
+
+```bash
+# Merge two notes into one fresh note (less the fee), then pay for real.
+python -m radix_testnet.cli send --to <your own meta-address> --amount 1990 --fee 10
+python -m radix_testnet.cli mine
+```
+
+A meta-address payment lands on a fresh one-time key, so the merged note is spendable by the same
+account; paying a plain address lands as a static note that is spendable once. `wallet --plan` shows
+the resulting selection the next time.
+
+### 13.7 What W-8 does not claim
+
+No fee market (E-1), no network-wide RBF (N-5), no guarantee that a cancellation wins the race, and
+no offline/air-gapped replacement workflow (W-10). Multi-input replacement **is** supported since
+W-1 for transactions this node's wallet built (`docs/COIN-SELECTION.md`). Tests:
+`tests/test_testnet_rbf.py`, `tests/test_testnet_multi_input.py`.
