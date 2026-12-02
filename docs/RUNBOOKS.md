@@ -1,0 +1,1009 @@
+# Runbooks: start, stop, upgrade, rollback, reindex, restore, chain halt
+
+**Status: rehearsed on one machine, 2026-12-02.** These are procedures, not prose. Every
+command below marked **TESTED** was actually executed against a throwaway data directory on
+a Windows 11 host (Python 3.12.10, package `radix-testnet 0.1.0`, source at `C:\Radix`), and
+the "expected output" blocks are what that execution printed. Anything that could not be
+executed here is marked **UNTESTED** with the reason; a command being in this file does not
+mean it was run.
+
+The three numbers to know before reading anything else:
+
+- **`p2p` wire protocol is version 3** (`radix_testnet/p2p.py::PROTOCOL_VERSION`). A v3 node
+  refuses a v1/v2 peer and refuses a classical-only key exchange. There is no downgrade.
+- **The chain state file is schema version 3** (`radix_testnet/store.py::STATE_VERSION`). A
+  build can *read* an older database (migrations 1→2→3) but refuses a *newer* one, so a
+  code downgrade after a schema bump is a restore-from-backup operation, not a swap.
+- **`/api/send` exists only on a loopback bind** (PLAN A-2). On any other `--host` the node
+  starts, serves reads and mining, but refuses every spend with HTTP 403 and says so in status
+  and at startup. A "LAN-accessible node" can be read but not spent from; use a tunnel.
+
+**A note on the tree this was rehearsed against.** Other work was editing the node while this
+document was being written: `radix_testnet/rust_backend.py`, `cli.py` and `node.py` changed
+between 03:36 and 03:41 UTC on the rehearsal day, adding CLI read commands, a `--json` flag,
+the `rpc` status block and the A-2 send rule. Every procedure below was re-checked against the
+tree *after* those edits (last re-check ~03:48 UTC), including first start, a 104-block
+restart, phrase removal/restore, corrupt and newer-schema chain refusal, directory wipe,
+p2p v2/v3 handshake, allowlist refusal, peer-no-sync, and the A-2 rule. Line numbers are from
+that tree; if the checkout has moved again, re-run the R11 checklist before trusting them.
+
+> [!WARNING]
+> Research prototype. No value, no security claim, no authentication on the HTTP API, no
+> rate limiting. The shipped configuration binds loopback only. See [`../DEPLOY.md`](../DEPLOY.md) and
+> [`../SECURITY.md`](../SECURITY.md). This document assumes a **single node**; the shipped
+> node does not sync, discover peers, or reindex from the network (see R6 and
+> [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md)).
+
+---
+
+## Status legend
+
+| Mark | Meaning |
+|---|---|
+| **TESTED** | Executed on this machine; expected output below is observed output. |
+| **PARTLY TESTED** | The parts that can run on Windows were executed; the Linux/systemd part was not. |
+| **UNTESTED** | Not executed. The command is copied from `deploy/`, `DEPLOY.md` or the source and must be rehearsed before you rely on it. |
+
+Rehearsal environment: Windows 11, `python 3.12.10`, source checkout at `C:\Radix`, no
+systemd, no root, no second machine, no older release available, `git` deliberately not used.
+All rehearsal data directories were under `%TEMP%\radix-runbook-20261202-032922\`. Nothing in
+the repository was modified or deleted during the rehearsal.
+
+---
+
+## 0. Data directory: what you must not lose
+
+The node keeps everything in one directory. For the systemd deployment that is
+`/var/lib/radix`; on Windows it is `%LOCALAPPDATA%\RadixTestnet`; `--data-dir` overrides it.
+
+| File | Meaning | If lost |
+|---|---|---|
+| `wallet.mnemonic` | The recovery phrase. Secret. A fresh node writes **24** BIP-39 English words; `--restore` accepts 12/15/18/21/24-word BIP-39 phrases. Mode 0600 where POSIX modes apply. | **The wallet is lost** unless you have the phrase on paper elsewhere. The node **refuses to start** if it is missing while `chain.json` exists. |
+| `chain.json` | The whole chain: blocks, unspent outputs, spent tags, pool, mempool, supply accounting, schema version. The node never re-verifies it on load (it trusts its own file). | **The chain is lost.** There is no reachable re-sync (R6). Restore it from backup or start a new chain from genesis. |
+| `node.key` | This node's long-term Ed25519 peer identity (`p2p.identity` in `/api/status`). Secret (private half). | Not funds, but every peer's allowlist names the old public key; peers refuse the new one until it is added there. |
+| `config.json` | host/port/log level/auto-mine settings used by the desktop launcher. | Defaults; cosmetic. |
+| `addressbook.json`, `settings.json` | GUI conveniences. | Cosmetic. |
+| `node.log` | JSONL event log (same events also go to stderr, i.e. the journal under systemd). | Cosmetic. The recovery phrase is **never** written here. |
+
+Two safety rules for this prototype:
+
+1. **One process per data directory.** The node takes no lock file. Rehearsed: two node
+   processes started on the same directory both loaded and served height 104 simultaneously.
+   Each holds its own in-memory chain and writes the whole file on every mutation, so the last
+   writer wins — the two processes will overwrite each other's blocks. Do not do this.
+2. **The fresh install's wallet phrase is the repository-derived genesis phrase, not a secret
+   of yours.** On a fresh directory the node creates `wallet.mnemonic` from
+   `radix_testnet/params.py::genesis_wallet()`, which any reader of the repository can derive.
+   Rehearsed: the phrase file created on a brand-new directory is byte-for-byte
+   `params.genesis_phrase()`, fingerprint `4c55eb13` — the same on every fresh node. If you
+   want a wallet that is actually yours, install your own phrase with
+   `wallet --restore --force` (R7) and write it down; otherwise a wiped directory "comes back"
+   with the same wallet fingerprint and looks restored when it is not (R7.5).
+
+The recovery phrase is **not** in the journal, stdout, `node.log`, or any captured log.
+Rehearsed: the phrase prefix appears nowhere in the captured stdout/stderr/node.log of any
+start or restart below, and the installer is written not to go looking for it in the log.
+
+---
+
+## 1. First start
+
+### 1a. From source on this machine — TESTED
+
+Use a temporary/throwaway directory while rehearsing. Do not rehearse against
+`%LOCALAPPDATA%\RadixTestnet` or `/var/lib/radix`.
+
+```powershell
+$DATA = Join-Path $env:TEMP "radix-first-start"
+python -u -m radix_testnet.cli --data-dir $DATA --backend python `
+    node --host 127.0.0.1 --port 18745 --p2p-port -1
+```
+
+Notes: `--data-dir` and `--backend` are **top-level** options and must come **before** the
+`node` subcommand (the unit file says this too). `--p2p-port -1` disables the peer listener
+for a local rehearsal; `0` also disables it; omit it to listen on 8643. `--backend python` is
+the slow reference prover, and it is what `deploy/radix-node.service` currently uses. The
+source default is `--backend rust`, which refuses to start if the Rust binaries are missing.
+
+**Host binding rule (PLAN A-2), tested.** The `/api/send` route is served only when the socket
+is bound to a loopback address (`127.0.0.1`, `::1`, or a name that resolves to one). On a
+non-loopback bind (`0.0.0.0`, a LAN address, a Tailscale/WireGuard address) the node still
+starts but prints a warning and refuses spends. Observed with `--host 0.0.0.0`:
+
+```text
+WARNING: /api/send is DISABLED on this listener (/api/send is disabled because this node is
+bound to '0.0.0.0', which is not a loopback address. …)
+```
+
+`POST /api/send` then returns HTTP 403 with (observed, body):
+
+```json
+{"error": "/api/send is disabled because this node is bound to '0.0.0.0', which is not a loopback address. The route is unauthenticated and signs spends from this node's wallet, so serving it on a network address would let anyone who can reach the port spend the wallet. Run the node on 127.0.0.1 and use the local GUI or CLI, or reach it through an SSH or VPN tunnel."}
+```
+
+and `/api/status` reports it in the `rpc` block:
+`"rpc": {"bind": "0.0.0.0", "send": {"enabled": false, "refusal": "…"}}`. This is a policy,
+not a flag; there is no opt-in. It makes the old "bind 0.0.0.0 for LAN testing" advice in
+`DEPLOY.md` wrong — see [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md) DD-17.
+
+Expected stdout on the **first** start of an empty directory (observed):
+
+```text
+RADIX TESTNET -- NO VALUE, NO SECURITY CLAIM, NOT A CURRENCY. Local harness for exercising the Candidate-B proof.
+
+NEW WALLET - the recovery phrase is NOT printed here.
+It is stored <$DATA>\wallet.mnemonic (plain text, 0600 where the
+platform has POSIX modes) and is the only backup. Read that file directly.
+wallet fingerprint 4c55eb13
+radix testnet node on http://127.0.0.1:18745  (Ctrl+C to stop)
+TESTNET - NO VALUE - NO SECURITY CLAIM
+```
+
+Expected stderr (this is the journal under systemd; observed, with `<...>` abbreviating):
+
+```json
+{"data_dir": "<$DATA>", "event": "node.start", "persist": true, "ts": "<utc>"}
+{"event": "p2p.identity_created", "identity": "<64-hex>", "path": "<$DATA>\\node.key", "ts": "<utc>"}
+{"allowed_keys": 0, "event": "p2p.identity", "identity": "<64-hex>", "policy": "open-enrollment", "ts": "<utc>"}
+{"event": "chain.ready", "height": 0, "outputs": 1, "pool": 1025, "ts": "<utc>"}
+```
+
+First start took about 4 seconds from process launch to a serving node (genesis construction
+and wallet derivation dominate). Files created (observed sizes):
+
+```text
+chain.json       22635   (schema version 3)
+config.json        145
+node.key            92   (public/private identity, mode 0600 on POSIX)
+node.log           709
+wallet.mnemonic    154   (24 words, mode 0600 on POSIX; on Windows the directory ACL applies)
+```
+
+Verify:
+
+```powershell
+curl.exe -s http://127.0.0.1:18745/api/status
+python -m radix_testnet.cli --url http://127.0.0.1:18745 status
+```
+
+Observed `status` CLI output (current tree; `--json` prints the raw reply with a leading
+banner, for scripts):
+
+```text
+height        0
+tip           6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957
+mempool       0
+utxo          1
+ring pool     1025
+faucet        0 over 0 notes
+backend       python
+parameters    q = 4294966337, depth 2, ring 1024, k' 1
+send          enabled
+```
+
+The `send` line is the A-2 rule (above): `enabled` only on a loopback bind, otherwise
+`disabled` plus the reason. Newer CLI builds also have read-only commands that are useful
+during an incident — `blocks`, `mempool`, `accounts`, `history`, `addressbook`, `settings`,
+`tx` — but none of them change chain state.
+
+Observed `/api/status` fields that matter for the rest of this document:
+
+| Field | First start value | Meaning |
+|---|---|---|
+| `height` | `0` | Only the genesis block exists. |
+| `tip` | `6945c9d5…b957` | Current build's genesis block hash. A different tip at height 0 means a different genesis seed/version — a different chain. |
+| `wallet.fresh` | `true` | **This run created** the wallet file. It says nothing about whether a chain existed — a chain is created only when there is no `chain.json`, and the node refuses to create a wallet when `chain.json` is present. |
+| `wallet.fingerprint` | `4c55eb13` | The repo-derived genesis wallet, identical on every fresh node. |
+| `faucet.balance` | `0` | The genesis allocation is **burned**: no key can spend it. Coins enter only as block rewards — and see the next note. |
+| `p2p.protocol` | `2` | **Wrong.** The wire protocol is 3. This status field is hard-coded to `2` at `radix_testnet/node.py:960`; do not use it to decide what a peer speaks. See [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md). |
+| `rpc.bind`, `rpc.send.enabled` | `127.0.0.1`, `true` | The actual bind address and whether the A-2 rule allows this listener to sign spends. `false` on any non-loopback bind (R1a). |
+
+> [!CAUTION]
+> **A fresh node cannot produce its first block.** `POST /api/mine` goes to
+> `Chain.mine(allow_empty=False)`, which refuses on an empty mempool. Observed:
+> `python -m radix_testnet.cli mine` exits 1 with `refused: nothing to mine`, and the node
+> logs `{"event": "request.rejected", "reason": "nothing to mine", "route": "/api/mine"}`.
+> A fresh node has a zero balance, so it cannot create the transaction that would let it
+> mine. Blocks only arrive from a peer that already has a chain, or from a restored
+> `chain.json`. This is a real product gap, not a mistake in the procedure.
+
+### 1b. systemd on Ubuntu (`/opt/radix`, `/var/lib/radix`) — UNTESTED
+
+Not executable here: this machine has no systemd, no root, and is not Ubuntu. Commands are
+from [`../DEPLOY.md`](../DEPLOY.md) and [`../deploy/install-node.sh`](../deploy/install-node.sh);
+none were run.
+
+```bash
+# UNTESTED
+sudo apt-get install -y git
+git clone https://github.com/xhimnijx/Radix.git
+cd Radix
+sudo ./deploy/install-node.sh
+```
+
+`install-node.sh` creates the `radix` service user, rsyncs the tree to `/opt/radix`, builds
+`/opt/radix/.venv`, creates `/var/lib/radix` (mode 0700), installs
+`deploy/radix-node.service`, enables it and restarts it. Expected printed output ends with a
+line naming `$DATA/wallet.mnemonic`, and the script explicitly states the phrase is not in
+the journal. Verify with:
+
+```bash
+# UNTESTED
+curl -s http://127.0.0.1:8642/api/status
+sudo -u radix cat /var/lib/radix/wallet.mnemonic      # read it directly, on the machine
+sudo journalctl -u radix-node -n 50 --no-pager        # must contain no phrase
+sudo systemctl status radix-node
+```
+
+**UNTESTED, and possibly wrong:** `DEPLOY.md` says the installer "prints the recovery phrase
+once"; the current script does not print it at all (AUDIT-3 M-2 fix) and instead prints the
+file path. `DEPLOY.md` also says to write down "the 12 words"; the phrase is **24 words**.
+And the installer's hint "(read it, move it somewhere safe, then remove it)" is dangerous:
+removing `wallet.mnemonic` while `chain.json` exists makes the node refuse to start (R7.2).
+Copy the phrase; do not remove the file. See [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
+
+---
+
+## 2. Stop and start
+
+### 2a. Stop/start a rehearsal node — TESTED
+
+Stop the process; state is written after every mutation (`atomic_write` → temp file →
+`os.replace`), so no shutdown flush is needed. Killing the process is safe for the state.
+
+```powershell
+# find and stop the node process (or press Ctrl+C in the console that started it)
+Get-Process python | Where-Object { $_.Id -eq <PID> } | Stop-Process
+# verify nothing is listening
+curl.exe -s --max-time 2 http://127.0.0.1:18745/api/status
+```
+
+Observed after `Stop-Process -Id <pid> -Force`:
+
+```text
+port down
+```
+
+(the `curl`/`Invoke-WebRequest` connect fails; the node prints nothing because it was
+terminated, not interrupted). Observed once in the rehearsal, when an ordinary client
+disconnected a keep-alive socket: stderr received a `ConnectionResetError` traceback from the
+HTTP handler thread. It is noise, not corruption: see [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
+
+The only shutdown message the node has is the one Ctrl+C prints to stdout — `stopped` — and
+there is no signal handler for `SIGTERM`; systemd's default stop therefore kills the process
+the same way `Stop-Process` does. That is acceptable because nothing is buffered in memory
+that is not already on disk (each block/tx is persisted before the API returns), but it means
+**do not assume a graceful drain of in-flight HTTP requests**.
+
+Restart and verify (same directory):
+
+```powershell
+python -u -m radix_testnet.cli --data-dir $DATA --backend python `
+    node --host 127.0.0.1 --port 18745 --p2p-port -1
+```
+
+Observed difference from first start: **no** `NEW WALLET` block, and status shows
+`wallet.fresh: false`, the same `wallet.fingerprint`, the same `node.key` identity, and the
+same height/tip/balance as before the stop. Observed on the 104-block rehearsal chain:
+
+| Field | Before stop | After restart |
+|---|---|---|
+| `height` | 104 | 104 |
+| `tip` | `0000c625…3c32` | `0000c625…3c32` |
+| `faucet.balance` | 187200 | 187200 |
+| `wallet.fresh` | false | false |
+| `wallet.fingerprint` | `4c55eb13` | `4c55eb13` |
+| `p2p.identity` | `b447cbd6…4220` | `b447cbd6…4220` |
+| `node.log` `chain.ready` event | height 104 | height 104 |
+
+Loading the 1.4 MB, 104-block `chain.json` and becoming ready took 3.4 s from process launch
+(2 s of that is after `node.start` in the log). The node does not re-verify its own blocks on
+load.
+
+Also observed: a status poll against a stopped node fails, and the CLI prints
+
+```text
+no node at http://127.0.0.1:18745/api/status -- start one with: node
+```
+
+(exit code 1), while the HTTP request itself gets a connection failure. That is step 0 of
+every incident: check that the node is up before anything else.
+
+### 2b. systemd stop/start — UNTESTED
+
+```bash
+# UNTESTED
+sudo systemctl status radix-node
+sudo systemctl stop radix-node
+sudo systemctl start radix-node
+sudo systemctl restart radix-node
+sudo journalctl -u radix-node -f
+```
+
+`deploy/radix-node.service` has `Restart=on-failure`, `RestartSec=5`,
+`StartLimitBurst=5`/`StartLimitIntervalSec=120`: a crashed node restarts by itself (up to five
+times in two minutes), a `systemctl stop` does not. Remember that distinction in R8 — stopping
+is not the same as keeping it stopped.
+
+---
+
+## 3. Backup
+
+### 3a. Copy the whole stopped directory — TESTED (copy-based; `tar` variant UNTESTED)
+
+```powershell
+# stop the node first (R2), then copy the whole directory
+Copy-Item -Recurse $DATA "$DATA-backup-$(Get-Date -Format yyyyMMdd-HHmmss)"
+```
+
+The rehearsal backup was taken while stopped and contained:
+
+```text
+chain.json      1463933
+config.json         145
+node.key             92
+node.log           1607
+wallet.mnemonic     154
+```
+
+Verify the copy, and record the values you will need to prove a restore later:
+
+```powershell
+Get-FileHash "$DATA\chain.json", "$DATA\wallet.mnemonic" -Algorithm SHA256
+python -m radix_testnet.cli --url http://127.0.0.1:<port> status   # or record height/tip before stopping
+python -m radix_testnet.cli --data-dir $DATA --backend python wallet
+```
+
+The `wallet` output is (observed):
+
+```text
+fingerprint  4c55eb13
+file         <$DATA>\wallet.mnemonic
+accounts     4
+phrase       <$DATA>\wallet.mnemonic (never printed: stdout may be recorded)
+```
+
+Write down, on the backup medium itself, the **height**, **tip**, **wallet fingerprint** and
+**node key** (`p2p.identity`). Those four values are how R7 tells "restored" from "started
+fresh".
+
+The `tar`/`systemctl` version from `DEPLOY.md` was not run (no systemd here):
+
+```bash
+# UNTESTED
+sudo systemctl stop radix-node
+sudo tar czf radix-backup-$(date +%F).tar.gz -C /var/lib radix
+sudo systemctl start radix-node
+```
+
+The directory is 0700 and owned by the `radix` user; run the backup as root, and keep the
+archive off the machine (it contains the wallet phrase).
+
+---
+
+## 4. Upgrade (and the wire-change rule)
+
+### 4a. The rule
+
+An upgrade is a code swap **only when these versions do not move**:
+
+| Compatibility surface | Where | Consequence if it moves |
+|---|---|---|
+| p2p transport `PROTOCOL_VERSION` | `radix_testnet/p2p.py` (= **3**) | Breaking wire change. A mismatch is refused; there is no downgrade. **Both nodes must be upgraded together**, and no node may mine/relay across the window. |
+| block format `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `radix_testnet/chain.py` (= **1**/1) | A node refuses a block whose version it does not know, in either direction. **Same rule: every node upgrades together.** |
+| on-disk state `STATE_VERSION` | `radix_testnet/store.py` (= **3**) | New code can migrate an older database forward; **old code refuses a newer database**. A rollback after a schema bump needs the backup, not the old binary (R5). |
+| genesis `GENESIS_VERSION` / `RADIX_GENESIS_SEED` / allocation | `radix_testnet/params.py` | Different block zero = different chain. Not an "upgrade": a network change. Existing `chain.json` still loads, but two nodes with different genesis are separate chains (`sync_from` checks genesis, but sync is not reachable — R6). |
+
+`/api/status` cannot be used to check the peer protocol: it reports `p2p.protocol: 2` while the
+wire is version 3 (hard-coded at `radix_testnet/node.py:960`). While that bug is open, the only
+reliable evidence of a version mismatch is the refusal itself, which the refusing node writes
+to its log, for example (observed by sending a v2 handshake to a v3 node):
+
+```json
+{"event": "p2p.refused", "peer": "127.0.0.1:54389", "reason": "the peer speaks p2p protocol 2; this node speaks 3. There is no downgrade path: v1 and v2 (the classical X25519-only handshake) are refused; upgrade both nodes.", "ts": "..."}
+```
+
+and the client side raises the same text: `REFUSED: the peer refused the handshake: …`.
+
+Rehearsed evidence for the rule (all TESTED on this machine):
+
+- A v3 client handshake against a v3 node succeeded and returned
+  `{"genesis": "6945c9d5…b957", "height": 104, "tip": "0000c625…3c32", "type": "hello", "work": 11312843…}`.
+- A raw `p2p.client` frame with `"proto": 2` was refused with the message above.
+- A proto-3 hello offering only classical X25519 (`"kex": "x25519"`) was refused:
+  `"the peer offered key exchange 'x25519' … there is no downgrade path: a classical-only peer is refused rather than negotiated down, because a classical session key is not post-quantum."`
+- A retired shared-secret variable is now ignored loudly. Starting with
+  `RADIX_P2P_SECRET=old-shared-secret` logs
+  `{"event": "p2p.legacy_secret_ignored", "variable": "RADIX_P2P_SECRET", "reason": "shared-secret p2p authentication was retired (PLAN N-2); set RADIX_P2P_ALLOWED_KEYS to the peers' node keys instead"}`.
+  Any upgrade from a pre-N-2 deployment must translate the old shared secret into an
+  allowlist on **both** nodes (R9) before the old nodes are replaced.
+
+### 4b. Ubuntu upgrade from `DEPLOY.md` — UNTESTED (the upgrade runbook as a whole is PARTLY TESTED: §4a and §4c were rehearsed)
+
+Not executable here (no systemd/root/Ubuntu, no second release, and `git` was deliberately not
+run). The commands are the ones the repository prescribes; rehearse them before relying on
+them:
+
+```bash
+# UNTESTED — 4.1 update code
+cd Radix
+git pull
+git log -1 --oneline                     # record the commit you are upgrading TO
+
+# UNTESTED — 4.2 stop producing before the swap if the release bumps a protocol version
+sudo systemctl stop radix-node
+
+# UNTESTED — 4.3 install the new code over /opt/radix; /var/lib/radix is kept
+sudo ./deploy/install-node.sh
+
+# UNTESTED — 4.4 confirm it came back
+sudo systemctl is-active radix-node
+curl -s http://127.0.0.1:8642/api/status | head -c 400
+sudo journalctl -u radix-node -n 50 --no-pager
+```
+
+Every expected result for 4.2–4.4 is UNTESTED. The parts of an upgrade that *were* rehearsed
+on this machine:
+
+- **The data directory is independent of the application directory.** TESTED: the 104-block
+  data directory was started from a copied application tree (`%TEMP%\...\app-v2\` holding only
+  `radix_testnet/` + `radix_core/`, standing in for `/opt/radix`), stopped, and started again
+  from the original checkout. Both runs served `height 104`, same tip, `balance 187200`. This
+  validates the `rsync`-code / keep-data shape of `install-node.sh`, not any version change.
+- **Old data loads in new code.** The loader migrates schema v1→v2→v3 and refuses newer
+  (R5). A genuine old release was not available to rehearse a real migration.
+- **A protocol-breaking release is not peer-compatible.** TESTED from the receiving side: v2
+  and classical-only handshakes are refused with the exact messages above. There was no v2
+  build to test a mixed-version pair end to end, so "both nodes upgrade together" is policy
+  enforced by the refusals, not a rehearsed two-machine migration.
+
+### 4c. Verification after an upgrade (works on any platform)
+
+Use these **after** the node is back, whatever the platform:
+
+1. `wallet.fresh` must be `false` and the fingerprint must equal the value recorded at
+   backup. A `true` here means the upgrade lost `wallet.mnemonic` — stop and restore (R7)
+   before doing anything else.
+2. `height`, `tip` and `faucet.balance` must equal the values recorded at backup. A lower
+   height means the data directory was not the one you think (or a fresh chain was made).
+3. `p2p.identity` must equal the recorded node key. A new key means `node.key` was lost and
+   every peer's allowlist must be updated (R10).
+4. `node.log` must contain `node.start` then `p2p.identity` then `chain.ready` with the
+   expected height, and **no** `p2p.legacy_secret_ignored` unless you meant to retire it.
+5. If peers are configured, check their logs after the next block/transaction exchange: a
+   version mismatch appears as `p2p.refused` on the refusing side, not in `/api/status`.
+6. `rpc.send.enabled` must be `true` if this node is meant to sign spends. `false` means the
+   bind address is not loopback, so the GUI/CLI send will get HTTP 403 (R1a) — an upgrade
+   that changes the bind is a spend outage even though reads still work.
+
+---
+
+## 5. Rollback
+
+There are three different "rollbacks". Only the second and third can be rehearsed here; the
+first needs a previous release, which this machine does not have.
+
+### 5a. Roll the code back — UNTESTED
+
+```bash
+# UNTESTED
+cd Radix
+git checkout <the-commit-recorded-before-the-upgrade>
+sudo systemctl stop radix-node
+sudo ./deploy/install-node.sh          # reinstalls the old code over /opt/radix
+sudo systemctl start radix-node
+```
+
+**Do not roll the code back past a state-schema bump.** If the new release wrote
+`STATE_VERSION` 3 and the old release understands at most 2, the old build refuses to start
+with the message in 5b. Rolling back then requires restoring the pre-upgrade `chain.json` from
+the backup — and any block produced since the backup is lost, because there is no undo journal
+and no re-sync (R6). For a protocol-version bump the same applies to peers: old and new nodes
+cannot be mixed; the rollback is a network event, not one machine's event.
+
+### 5b. Refuse a newer database (safety property) — TESTED
+
+Changing `"version"` in `chain.json` to `4` simulates an old build meeting a newer database
+(the JSON was otherwise intact; this is a simulation of the version gate, not of a real
+schema). Observed startup output, exit code 1:
+
+```text
+radix_testnet.node.StateError: <$DATA>\chain.json could not be read (chain state is version 4
+but this build understands at most 3; this database was written by a newer node -- upgrade
+this one rather than deleting the file). Move it aside to start a new chain; the old file is
+left untouched.
+```
+
+This is the correct behaviour: the build refuses rather than silently loading a database it
+might misinterpret. It is also the reason a "just delete chain.json and restart" recovery is
+always wrong while a backup exists — it throws away history that might load under the next
+release.
+
+### 5c. Roll the state back from the backup — TESTED
+
+This is the only rollback that could be executed here, and it is the one that matters:
+
+```powershell
+# stop the node, put the failed/new state aside (never delete it), restore the backup
+Stop-Process -Id <pid>
+Move-Item "$DATA\chain.json" "$DATA\chain.json.failed-$(Get-Date -Format yyyyMMdd-HHmmss)"
+Copy-Item "<backup>\chain.json" "$DATA\chain.json"
+Copy-Item "<backup>\wallet.mnemonic" "$DATA\wallet.mnemonic"   # keep the matched pair
+Copy-Item "<backup>\node.key" "$DATA\node.key"                 # keep the peer identity
+# start and verify against R4c
+```
+
+Rehearsed (on a throwaway copy): corrupt `chain.json` → restore `chain.json` from the backup
+→ node started at `height 104`, `tip 0000c625…3c32`, `balance 187200`, `wallet.fresh: false`,
+fingerprint `4c55eb13`, node key unchanged. Note that **the wallet and the chain are a matched
+pair**: restoring a chain without its phrase, or vice versa, cannot be detected by the node —
+only by comparing balance/history with the backup record (R7.4).
+
+---
+
+## 6. Reindex from scratch
+
+**There is no reindex command, and there is no reachable re-sync.** This is the most
+important operational fact in this document after the restore section.
+
+Rehearsed and inspected:
+
+- `python -m radix_testnet.cli --help` lists no reindex, sync, resync or halt command. The
+  current tree's list is `{node,status,address,mine,send,blocks,mempool,accounts,history,
+  addressbook,settings,tx,wallet,gui}`; the `blocks`/`mempool`/`accounts`/`history`/
+  `addressbook`/`settings` commands are read/watch tools added by concurrent work, not a
+  repair path. `node --help` has only `--host --port --p2p-port --peer`.
+- `--peer HOST:PORT` is described in the help as "peer to sync from and push blocks to", but
+  in this revision nothing calls `Node.sync_from` or `Node.discover_all` in production
+  code — they are definitions used by tests only. Rehearsed: a fresh node started with
+  `--peer 127.0.0.1:18743` (whose peer was at height 104) **stayed at height 0 after 6–8
+  seconds**, logged no `chain.adopted`/`peers.discovered` event, and reported no sync state.
+  The peer layer relays transactions and pushes newly mined blocks; it does **not** pull a
+  chain on start or on a timer.
+- The data directory description in `DEPLOY.md` says the chain is the only copy. That is
+  true in practice.
+
+Therefore "reindex from scratch" has exactly one honest implementation in this revision:
+
+### 6a. Rebuild state from the backup — TESTED (same procedure as R5c)
+
+1. Stop the node (R2). Every mutation is already on disk; nothing is lost by stopping.
+2. Keep the failed state: `Move-Item "$DATA\chain.json" "$DATA\chain.json.failed-<timestamp>"`.
+3. Copy `chain.json` (and ideally `wallet.mnemonic` + `node.key`) from the newest verified
+   backup into the data directory.
+4. Start the node (R2) and verify height/tip/balance/fingerprint/node key against the backup
+   record (R4c).
+
+This is a **state rebuild**, not a revalidation: the node does not re-verify `chain.json` on
+load (documented in `radix_testnet/store.py`), so a restored file is trusted. That trust is
+why the backup must be taken from the machine itself and protected.
+
+### 6b. What "reindex from scratch" is not
+
+- **Not** "delete `chain.json` and restart". Rehearsed: with `wallet.mnemonic` present and
+  `chain.json` moved aside, the node starts a **fresh chain from genesis**: `height 0`,
+  `tip 6945c9d5…b957`, `balance 0`, `blocks 1`, and it logs `{"event": "chain.ready",
+  "height": 0, ...}`. The wallet is still loaded (`wallet.fresh: false`), so this looks
+  superficially healthier than it is. All history and all coins on the old chain are gone;
+  they cannot be pulled from a peer (above).
+- **Not** reachable from the network. If a future revision wires `sync_from` into startup,
+  this runbook must be rewritten and re-rehearsed — until then, do not promise an operator
+  that a peer will repopulate an empty node.
+- **Not** what the version guard is for. A newer-schema database must be migrated by the
+  newer build, restored from backup, or abandoned deliberately (R5b), never "reindexed" by
+  deleting it.
+
+Rehearsed version-mismatch evidence (schema): putting `"version": 4` in `chain.json` makes the
+current build refuse to start with the message quoted in R5b — i.e. the "reindex" reflex
+(delete and restart) is prevented for the one case where it would destroy a future-readable
+database.
+
+---
+
+## 7. Restore from the phrase (the procedure that matters most)
+
+Two failures look alike from the operator's chair and are not:
+
+- **Restored**: the wallet phrase is back on a machine, **and** the chain that this phrase's
+  keys own is back. Height, tip and balance match the backup.
+- **Started fresh**: the node is running with a valid wallet and a brand-new chain from
+  genesis. Height 0, balance 0, history empty. If the operator used a repo-derived wallet,
+  the fingerprint is **identical** to the lost one, so the wallet check passes while the
+  money is gone.
+
+The node has no command that says "restored". These procedures add the verification the node
+does not do.
+
+### 7.1 The phrase is 24 words, and the default one is not secret
+
+Observed on first start: `wallet.mnemonic` is 154 bytes = **24** BIP-39 words (not the "12
+words" `DEPLOY.md` describes; a restored phrase may have 12, 15, 18, 21 or 24 words — the
+checksum must be valid). Observed: the file created on a fresh directory equals
+`params.genesis_phrase()` exactly, and `params.genesis_wallet().fingerprint` is `4c55eb13`.
+Every fresh node therefore starts with the same wallet. An operator who has not replaced the
+phrase with their own has **no secret wallet at all**; anyone who can read the repository can
+derive it.
+
+To install a wallet of your own, generate a phrase elsewhere (or use another device) and
+restore it **before** there is any chain, or with `--force` when there is one (7.3). Write it
+down; the file is a convenience copy.
+
+### 7.2 When `wallet.mnemonic` is missing or invalid and a chain exists — TESTED
+
+Observed startup output (exit code 1, traceback on stderr; last line):
+
+```text
+radix_testnet.node.StateError: <$DATA>\wallet.mnemonic is missing but a chain exists. The
+chain's outputs belong to keys derived from that phrase; starting a new wallet would orphan
+them. Restore the phrase or remove the chain deliberately.
+```
+
+That is the refusal the design promises. **Do not "fix" it by deleting `chain.json`** unless
+you have accepted losing the chain (R6b). Restore the phrase:
+
+```powershell
+# 1. put the phrase back. --force is REQUIRED while chain.json exists:
+python -u -m radix_testnet.cli --data-dir $DATA --backend python wallet --restore "<24 words>" --force
+# observed: restored wallet <fingerprint> to <$DATA>\wallet.mnemonic
+
+# 2. start and run the R4c checks
+```
+
+Without `--force` the command refuses (observed, exit code 1):
+
+```text
+a chain exists here, so replacing the wallet would orphan its outputs; pass --force only if
+that is what you mean
+```
+
+Note what this means for `DEPLOY.md`'s troubleshooting row (`restore your written phrase with
+wallet --restore`): that exact command **does not work** when a chain exists. It needs
+`--force`. See [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
+
+A corrupt phrase file produces (observed):
+
+```text
+<$DATA>\wallet.mnemonic could not be read as a wallet phrase (a phrase must have 12, 15, 18,
+21 or 24 words). Move it aside only if you accept losing this wallet.
+```
+
+The checked BIP-39 checksum is what makes a mistyped word fail loudly instead of opening a
+silently different, empty wallet: a word count other than 12/15/18/21/24, an unknown word, or
+a bad checksum all refuse.
+
+### 7.3 Restoring onto a chain: the fingerprint is the check — TESTED, including the failure case
+
+Right way (rehearsed): stop, `wallet --restore "<phrase from the backup>" --force`, start,
+then check all four recorded values in R4c. Observed after restoring the correct phrase with
+`--force` onto the 104-block chain: `wallet.fresh: false`, fingerprint `4c55eb13` (matches
+backup), `height 104`, tip unchanged, `balance 187200`.
+
+Wrong way (rehearsed deliberately, on a throwaway copy): restore a **different valid 12-word
+phrase** with `--force` onto the same 104-block chain:
+
+```text
+restored wallet d4ff6a94 to <$DATA>\wallet.mnemonic
+```
+
+The node then **starts normally** with no warning at all: `height 104`, same tip,
+`wallet.fresh: false`, `balance 0`, fingerprint `d4ff6a94` instead of `4c55eb13`. Every output
+on that chain now belongs to keys nobody holds; the node cannot tell. **This is the silent
+failure the restore procedure exists to prevent.** It is caught only by comparing the
+fingerprint (and balance/history) against the value recorded at backup time.
+
+### 7.4 Phrase-only recovery on an empty machine — TESTED (and this is the trap)
+
+If the machine or data directory is gone and all you have is the phrase:
+
+```powershell
+# 1. restore the phrase into a directory with no chain yet (no --force needed)
+python -u -m radix_testnet.cli --data-dir $DATA_WIPED --backend python wallet --restore "<24 words>"
+# observed: restored wallet <fingerprint> to <$DATA_WIPED>\wallet.mnemonic
+
+# 2. start the node
+python -u -m radix_testnet.cli --data-dir $DATA_WIPED --backend python node --host 127.0.0.1 --port 18748 --p2p-port -1
+```
+
+Observed result on a wiped rehearsal directory holding the default phrase (values from
+`/api/status`; `wallet.fresh` shown as the boolean it is):
+
+```text
+height        0
+blocks        1
+tip           6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957
+wallet.fresh  false        <- the wallet file existed, so it was LOADED
+fingerprint   4c55eb13     <- identical to the lost wallet, because it is the repo default
+balance       0
+node key      43dfb21f…    <- new peer identity; the old one was in the wiped node.key
+```
+
+**The wallet was restored. The chain was not.** `wallet.fresh: false` here means only "the
+wallet file was loaded", not "the data is restored". With the default phrase the fingerprint
+cannot distinguish the two cases either. Only the chain fields can:
+
+- restored: `height` > 0 and `tip` equals the recorded backup tip, balance/history match;
+- started fresh: `height 0`, `tip` = the genesis hash above, `balance 0`, `blocks 1`.
+
+So: **phrase-only recovery restores the wallet, not the chain.** Coins that existed in block
+rewards (or change) on the old chain are gone unless the old `chain.json` is also recovered —
+there is no rescan that can rebuild a chain from a phrase (PLAN W-6 is open; `wallet.py` has no
+rescan against a peer). A phrase is necessary, not sufficient.
+
+### 7.5 Wiping the whole directory — TESTED; it looks restored and is not
+
+Rehearsed: delete every file in the data directory (a throwaway copy), then start. Observed:
+
+```text
+NEW WALLET - the recovery phrase is NOT printed here.
+...
+wallet fingerprint 4c55eb13
+```
+
+and in `/api/status`:
+
+| Field | Before wipe (backup record) | After wipe |
+|---|---|---|
+| `height` | 104 | **0** |
+| `tip` | `0000c625…3c32` | **`6945c9d5…b957`** (genesis) |
+| `blocks` | 105 | **1** |
+| `faucet.balance` | 187200 | **0** |
+| `wallet.fresh` | false | **true** |
+| `wallet.fingerprint` | `4c55eb13` | **`4c55eb13`** (same!) |
+| `p2p.identity` | `b447cbd6…4220` | **`37ecf0c9…`** (new) |
+
+For a wallet whose phrase is **not** the repo default (rehearsed with a custom 12-word
+phrase, fingerprint `807bb8de`), a wipe is visible in the wallet too: the node recreates the
+default wallet with fingerprint `4c55eb13`, which does not match the custom one. For the
+default wallet (the common case for this repository) the fingerprint is unchanged, so the
+wallet identity check gives false confidence. The mandatory checks are `height`, `tip` and
+`balance` against the backup record, plus the `node.key` identity change.
+
+### 7.6 Full restore from a backup — TESTED
+
+Procedure (all steps rehearsed):
+
+1. Stop the node (or confirm it is not running).
+2. Move the damaged directory aside — never delete it: `Move-Item $DATA "$DATA.damaged-<ts>"`.
+3. Copy the backup's `wallet.mnemonic`, `chain.json` and `node.key` into a new data directory
+   (same names). `config.json`/book stores are optional conveniences.
+4. Start the node and run the R4c checks.
+
+Observed at the end of the rehearsal:
+
+```text
+height        104
+tip           0000c625fc39cd57fb16f3e804e95829a330d453b920816790d3412c79723c32
+wallet.fresh  false
+fingerprint   4c55eb13
+balance       187200
+node key      b447cbd6…4220   (matches the backup record)
+```
+
+Partial restore also works, with consequences: with only `wallet.mnemonic` + `chain.json`
+(no `node.key`, no `config.json`) the node started at height 104 with balance 187200 but a
+**new** node key `3b2dc328…`; every peer allowlist must then be updated (R10). If you do not
+need to keep the peer identity, this is a valid restore.
+
+### 7.7 "Restored" vs "started fresh": the four checks
+
+Run all four; any failure means "not restored":
+
+| # | Check | Restored looks like | Started fresh looks like |
+|---|---|---|---|
+| 1 | `wallet.fresh` in `/api/status` | `false` — wallet file was loaded | `true` if the node had to create the phrase file; **`false` if only the chain was lost** (this check alone cannot prove chain recovery) |
+| 2 | `height` / `tip` vs the backup record | height > 0, tip equals the recorded tip | height 0, tip = recorded genesis hash |
+| 3 | `faucet.balance` and `/api/history` vs the backup record | balance equals the recorded balance; history shows the recorded transactions | balance 0; history empty |
+
+Note that `/api/history` lists **transaction payloads only** — block rewards (coinbase) are not
+history entries. A restored chain whose blocks were all empty has an empty history while
+`height` is high, so history is a weak check; `height`/`tip` are the strong ones.
+| 4 | `p2p.identity` vs the recorded node key | equal if `node.key` was restored; new if not | new key (identity did not survive the wipe) |
+
+Plus the wallet fingerprint against the value written on the backup medium. For the default
+(repo-derived) wallet, check 2/3/4 are the only ones that detect the loss. The node itself
+never warns about a wiped chain; it is a healthy node on a different chain.
+
+### 7.8 Corrupt/absent files: exact messages and the recovery move
+
+All observed on throwaway copies. The node's CLI prints the traceback and exits 1; the last
+line quoted here is what matters.
+
+| Damage | Message (last line) | Recovery |
+|---|---|---|
+| `chain.json` corrupt | `<chain.json> could not be read (Expecting value: line 1 column 1 (char 0)). Move it aside to start a new chain; the old file is left untouched.` | restore `chain.json` from backup (R5c); only if you accept the loss, move it aside and accept a fresh chain |
+| `chain.json` newer schema | `<chain.json> could not be read (chain state is version 4 but this build understands at most 3; this database was written by a newer node -- upgrade this one rather than deleting the file). Move it aside to start a new chain; the old file is left untouched.` | run the newer build; or restore the older backup (R5) |
+| `wallet.mnemonic` missing, chain present | `…wallet.mnemonic is missing but a chain exists. … Restore the phrase or remove the chain deliberately.` | `wallet --restore "<phrase>" --force` (7.2) |
+| `wallet.mnemonic` corrupt | `…wallet.mnemonic could not be read as a wallet phrase (…). Move it aside only if you accept losing this wallet.` | same restore with `--force` |
+| `node.key` corrupt | `…node.key could not be read as a node key (… expected 'radix-testnet-node-key/1' and one seed line). Move it aside only if you accept a new peer identity: peers' allowlists name the old key, so they will refuse this node until the new one is added.` | restore `node.key`, or move it aside and re-allowlist the new key on every peer (R10) |
+
+`chain.json` is the only file whose loss loses the ledger. `wallet.mnemonic` is the only file
+whose loss loses the wallet. Keep a backup of both, together, off the machine.
+
+---
+
+## 8. Chain halt / emergency stop
+
+There is **no halt switch** in the software: no `--halt`, no API route, no kill-switch config.
+The chain "halts" for an operator in one of two ways, and the response differs.
+
+### 8.1 You need to stop production now (a bad release, a suspected exploit, a wrong chain) — PARTLY TESTED (process method tested; systemd not)
+
+1. **Stop every node you operate** (the network is not yours to stop):
+   - rehearsal/local: stop the process (`Ctrl+C`, or `Stop-Process -Id <pid>`) — TESTED; the
+     HTTP port stops answering (observed: connect failure / "port down").
+   - systemd — UNTESTED here:
+     ```bash
+     # UNTESTED
+     sudo systemctl stop radix-node
+     sudo systemctl mask radix-node        # keep it down; stop alone does not mask
+     sudo systemctl status radix-node
+     ```
+     `Restart=on-failure` will restart a *crashed* node within ~5 s (up to 5 times in
+     120 s); `systemctl stop` does not trigger it, but `mask` is what guarantees nothing
+     else starts it. Rehearsable only on the Ubuntu host.
+2. **Preserve the data before touching anything.** Copy the whole data directory aside
+   (R3a — TESTED copy-based). Do not delete, do not "clean", do not restart with `--data-dir`
+   pointing somewhere else.
+3. **Do not upgrade or downgrade in a hurry.** A protocol bump makes a mixed network
+   inoperative (R4a); on a halted network that is acceptable, but write down what you are
+   doing and to which commit/tag.
+4. **Announce.** There is no status page, no node-facing switch, and no way to tell a
+   stranger's node to stop. Every operator must apply the stop independently.
+5. **Restart** only after the cause is understood, using R2, then R4c to prove the node came
+   back to the same chain (height/tip/fingerprint/node key).
+
+### 8.2 The chain stopped producing blocks by itself — what to check
+
+A single node produces blocks only when it has a mempool (`POST /api/mine` refuses
+`nothing to mine`), and in this revision it never pulls a chain from a peer (R6). So
+"height is not moving" is the normal state of an idle node, not evidence of a halt. Check, in
+order:
+
+1. `python -m radix_testnet.cli --url http://127.0.0.1:8642 status`: is the node up at all?
+   If the CLI says `no node at … -- start one with: node`, the node is stopped (R2).
+2. Is there anything to mine? `mempool` in status; `POST /api/mine` returns
+   `{"error": "nothing to mine"}` when the pool is empty. That is normal, not a halt.
+3. Is the wallet funded? `faucet.balance` 0 with a fresh install means no spend can be made
+   against it (R1 caution). An empty chain never starts producing blocks by itself.
+4. `node.log` / `journalctl -u radix-node -n 200`: look for the last `block.mined`, or for
+   `chain.ready`, `request.rejected`, `p2p.refused`, `block.rejected`. A consensus rule that
+   raises (for example the supply cap in `docs/CONSENSUS-SPEC.md` §5, enforced by
+   `Chain.check_supply`) appears as an exception in the process log, not as a status flag.
+   The shipped schedule is tuned to land exactly on the cap at block 1,000,104 (~3.8 years at
+   120 s blocks) so it should not raise in normal operation; if it does, that is a halt.
+5. If the state file is corrupt or a newer schema, startup refuses with the messages in 7.8 —
+   that is a halt in the sense that the node will not run, and the answer is restore (R5/R6),
+   not force.
+6. Emergency *isolation* short of stopping: start the node with `--p2p-port -1` (TESTED
+   throughout this document: the rehearsal nodes ran with no peer listener) so it cannot
+   exchange peer messages while you investigate. There is no firewall-level procedure
+   rehearsed here. UNTESTED: `sudo ufw deny 8643` or the WireGuard-equivalent on the Ubuntu
+   host.
+
+### 8.3 What stopping does and does not guarantee
+
+- TESTED: after an abrupt stop, a restart loads the same height/tip/balance/fingerprint/node
+  key (R2a). Each block and transaction was persisted before its API call returned.
+- TESTED: the stopped node's port closes (connect failure).
+- UNTESTED: systemd's restart/mask behaviour, journal retention, remote operators stopping
+  their own nodes.
+- Not provided at all: multi-node coordination, a signed halt message, a status page, or any
+  way to make a peer stop mining. `PLAN.md` O-7/O-8/X-7 cover those and are open.
+
+---
+
+## 9. Peer allowlist (the env var) — PARTLY TESTED (env var tested; systemd wiring UNTESTED)
+
+The peer layer authenticates every peer by an Ed25519 node key, and authorises by an
+allowlist. **The allowlist is an environment variable: `RADIX_P2P_ALLOWED_KEYS`**, a comma- or
+space-separated list of 32-byte public keys in hex. Empty/unset is *open enrollment* — every
+peer is authenticated, none is authorised — and the node says so in the log and in
+`/api/status` (`"policy": "open-enrollment"`). This is stated at
+`deploy/radix-node.service` lines 13–21 and implemented in `radix_testnet/p2p.py::TrustPolicy`.
+
+Rehearsed (local process):
+
+```powershell
+$env:RADIX_P2P_ALLOWED_KEYS = "<the peer's p2p.identity hex>"
+python -u -m radix_testnet.cli --data-dir $DATA --backend python node --host 127.0.0.1 --port 18753 --p2p-port 18743
+Remove-Item Env:RADIX_P2P_ALLOWED_KEYS   # do not leave it set in your shell by accident
+```
+
+Observed in `/api/status`: `"p2p": {"policy": "allowlist", "allowed_keys": 1,
+"identity": "<this node's key>"}`. Observed in the log:
+`{"allowed_keys": 1, "event": "p2p.identity", "identity": "<key>", "policy": "allowlist", ...}`.
+
+- A probe handshaking with the allowlisted key succeeded and got `type: hello`.
+- A probe with a key **not** on the list was refused (client side):
+  `REFUSED: the peer refused the handshake: refusing a handshake request from node key <hex>: it is not in this node's allowlist (RADIX_P2P_ALLOWED_KEYS). Add the key to both nodes' allowlists, or leave the allowlist empty for open enrollment.`
+  and the node logged `p2p.refused` with the same reason.
+- A malformed value refuses to start (it does not silently run open). Observed, exit code 1:
+  `ValueError: node key 'not-a-hex-key' is not hex` (traceback from node construction).
+- The retired shared secret `RADIX_P2P_SECRET` is ignored with a warning event (R4a), so an
+  old deployment that still sets it is visibly not protected by it.
+
+Operating rules:
+
+1. A node's public key is `p2p.identity` in `/api/status` (the private half is `node.key`).
+   A node with a non-empty allowlist refuses every peer key not on it. If only one node has a
+   list, connections still work only because the other node is still in open enrollment — the
+   listed node gains a boundary, the open one does not. Configure both sides deliberately.
+2. Losing/regenerating `node.key` (data wipe, corruption) changes the key; peers must add the
+   new one before they will talk (R10).
+3. Open enrollment is the default. If the node is reachable by anyone at all, this is a
+   network anyone can join — which is why `DEPLOY.md` says not to expose the port.
+4. On Ubuntu the variable belongs in a systemd drop-in — **UNTESTED here**:
+   ```bash
+   # UNTESTED
+   sudo systemctl edit radix-node.service
+   # in the drop-in:
+   # [Service]
+   # Environment=RADIX_P2P_ALLOWED_KEYS=<peer1-hex>,<peer2-hex>
+   sudo systemctl daemon-reload
+   sudo systemctl restart radix-node
+   sudo journalctl -u radix-node -n 20 --no-pager     # expect policy=allowlist
+   ```
+   The unit file ships the line commented out (`#Environment=RADIX_P2P_ALLOWED_KEYS=`) so an
+   unedited unit runs open enrollment by design.
+
+---
+
+## 10. Restore or replace the peer identity (`node.key`)
+
+`node.key` is a secret and is part of the backup. Its public half is the name peers put in
+their allowlists. Rehearsed:
+
+- Restore **without** `node.key`: node starts at the recorded height/balance but with a new
+  `p2p.identity` (`3b2dc328…` in the rehearsal). Peers that allowlisted the old key refuse
+  the new one with the message in R9 until it is added there.
+- Restore **with** `node.key`: node starts with the recorded identity (`b447cbd6…`), no peer
+  changes needed.
+- Corrupt `node.key`: startup refuses with the message in 7.8 rather than silently re-keying
+  (deliberate: a silent new identity would break every allowlist without telling anyone).
+- Never share `node.key` between two nodes: "two nodes that share this file are the same peer
+  to the transport" (`radix_testnet/p2p.py`).
+
+If you intentionally replace the identity, move the old `node.key` aside only after adding the
+new public key to every peer's `RADIX_P2P_ALLOWED_KEYS` (R9) — otherwise the network drops
+you and the error appears only in the peers' logs.
+
+---
+
+## 11. Rehearsal record
+
+Every claim above that is marked TESTED is backed by an execution on 2026-12-02 in
+`%TEMP%\radix-runbook-20261202-032922\` (throwaway directories only; the repository was not
+modified). The first pass ran against the tree as it stood at ~03:29–03:38 UTC; the node and
+CLI were edited concurrently at 03:36–03:41 UTC, so **every procedure below was re-executed
+against the final tree at ~03:46–03:48 UTC** — first start, the 104-block restart, phrase
+removal/restore, corrupt/newer chain, wipe, p2p v3/v2, peer-no-sync and A-2 — and the quoted
+output is from that pass. (The allowlist code is in `p2p.py`, which was not edited in that
+window; its rehearsal stands. Other modules edited concurrently were re-read for any effect.)
+Summary of what was actually run:
+
+| Runbook | What was executed | Result |
+|---|---|---|
+| R1 first start | empty dir → start, status, files, node.log, `mine` | TESTED: height 0, fresh wallet `4c55eb13`, genesis `6945c9d5…`, balance 0; `mine` → `refused: nothing to mine` |
+| R2 stop/start | start on 104-block chain, `Stop-Process -Force`, restart, status | TESTED: port closes; height/tip/balance/fingerprint/node key persist |
+| R2 two processes | two nodes on one data directory, different ports | TESTED: both started and served; **no lock**; last writer wins |
+| R3 backup | copy stopped directory, `wallet` inspect, record height/tip/fingerprint/node key | TESTED (copy); `Get-FileHash` is the verification step shown but not recorded here; `tar`/systemctl UNTESTED |
+| R4 upgrade | `git pull` + `install-node.sh` + systemctl; real version change | **UNTESTED** — no systemd, no older release, git not run |
+| R4 partial | code swap between two copies of the same build over one data dir | TESTED: height 104 preserved both directions |
+| R4 wire rule | v3 handshake; v2 raw frame; classical-only kex; legacy secret env | TESTED: v3 accepted; v2 and classical refused with exact reasons; legacy var warned and ignored |
+| R5 rollback | code rollback; schema-4 refusal; restore `chain.json` from backup | code rollback **UNTESTED**; version-4 refusal TESTED; state restore TESTED (height 104/tip/balance back) |
+| R6 reindex | CLI help; `--peer` against a 104-block peer for 8 s; missing-chain starts | TESTED: no reindex/sync command; peer node stayed at height 0; missing `chain.json` → fresh genesis |
+| R7 restore | remove `wallet.mnemonic` with chain present; restore with/without `--force`; wrong phrase with `--force`; phrase-only on wiped dir; wipe; full restore; partial restore; custom phrase | all TESTED; exact messages and values in R7 |
+| R8 emergency stop | kill process, port check, restart | process method TESTED; systemd `stop`/`mask` UNTESTED |
+| R9 allowlist | env var set/unset, allowlisted handshake, stranger refusal, malformed value, legacy secret | TESTED locally; systemd drop-in UNTESTED |
+| R10 peer identity | restore with/without `node.key`; corrupt `node.key` | TESTED |
+| A-2 send rule | `--host 0.0.0.0` start; status `rpc`; `POST /api/send`; loopback control | TESTED (latest pass): 403 with A-2 text on `0.0.0.0`; enabled on `127.0.0.1` |
+
+**What was not rehearsed, and is therefore not "done":** systemd lifecycle on Ubuntu, any
+second-machine/peer-networked procedure, a real release-to-release upgrade, a real
+downgrade, `tar` backup/restore, firewall isolation, and a rehearsal by a second person (the
+`PLAN.md` O-5 done-condition). The local executions were performed by one agent on one
+machine; that is stronger than prose, not as strong as a two-person drill.
+
+Known documentation/code drift found during this rehearsal is recorded in
+[`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md) — read it before trusting `DEPLOY.md` on phrase length,
+`wallet --restore`, the Rust default, or peer sync.
