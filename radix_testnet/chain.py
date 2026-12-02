@@ -46,6 +46,15 @@ TARGET_INTERVAL = 120
 BOOTSTRAP_BLOCKS = 4000
 BOOTSTRAP_STEP = 100
 LWMA_WINDOW = 90
+#: Per-solve clamp factor N (D13): the difficulty rule weights at most
+#: `SOLVE_CLAMP * TARGET_INTERVAL` seconds for one solve time, and that is the
+#: published-LWMA-1 value (6 x 120 s = a 12-minute ceiling). Together with the
+#: monotone timestamp sanitisation below it is what stops the repeated-forward-dating
+#: time-warp attack: sanitisation charges a forward jump once (as real elapsed time)
+#: instead of once per block, and the clamp bounds the single jump that is charged.
+#: `docs/LWMA-REVIEW.md` D1 and `docs/DECISIONS.md` D13 record the measured attack
+#: and the fix. Changing this number is a consensus change.
+SOLVE_CLAMP = 6
 MEDIAN_WINDOW = 11
 FUTURE_DRIFT = 7200
 
@@ -602,8 +611,31 @@ def payload_tags(payload: dict, p: SmileParameters = SMILE) -> tuple[bytes, ...]
 #: in EITHER direction: a newer block may carry rules this node would silently misapply, and an
 #: older one may be missing a rule this node depends on. Refusing is the only safe response, because
 #: a block that is misparsed is a consensus split.
-PROTOCOL_VERSION = 1
-MIN_PROTOCOL_VERSION = 1
+#:
+#: **2 (D13):** the difficulty rule now sanitises timestamps monotonically and clamps each solve
+#: time to `SOLVE_CLAMP * TARGET_INTERVAL` before weighting (`Chain.next_target`). Version 1 block
+#: hashes are not reproducible under version 2 for two independent reasons: the version field is
+#: the first bytes of the header, so every block hash changes on every chain, and the measured
+#: target differs on any chain whose difficulty window contained an out-of-order timestamp step or
+#: a solve time longer than 12 minutes. There is no migration, and version 1 is refused **by name**
+#: below rather than only by the numeric range, so an operator sees the reason and not just "older
+#: than the minimum". See `docs/DECISIONS.md` D13 and `docs/CONSENSUS-SPEC.md` section 15.
+PROTOCOL_VERSION = 2
+MIN_PROTOCOL_VERSION = 2
+#: Protocol versions this build refuses by name, with the reason. The numeric range check below
+#: would already refuse version 1; naming it is the difference between "upgrade" and "the reason".
+RETIRED_PROTOCOL_VERSIONS: dict[int, str] = {
+    1: (
+        "it predates the D13 difficulty fix: version 1 weights raw out-of-order timestamp "
+        "differences, so legal forward-dated timestamps collapse the target to MAX_TARGET "
+        f"(docs/LWMA-REVIEW.md D1). Version 2 sanitises timestamps monotonically and clamps each "
+        f"solve time to {SOLVE_CLAMP} * {TARGET_INTERVAL} s before weighting. The version field is "
+        "the first field of the block header, and the measured target also changes on any chain "
+        "whose difficulty window held an out-of-order step or a solve over 12 minutes, so version "
+        "1 block hashes are not reproducible under version 2. There is no migration: start a new "
+        "chain with a fresh data directory."
+    ),
+}
 
 #: Height-based activation. A feature listed here is inactive before its height and active from it.
 #:
@@ -924,11 +956,22 @@ def check_version(block: "Block") -> None:
     Both directions matter. A newer block may carry rules this node would silently misapply; an
     older one may predate a rule this node depends on. Either way the safe response is refusal: a
     block that is misparsed is a consensus split, and a split is worse than a stalled peer.
+
+    A version this build has explicitly retired is refused **by name**, before the numeric range
+    check, so the message carries the reason (D13) rather than only the two numbers. The numeric
+    check still covers every other old version, including a block with no version field at all
+    (`Block.from_wire` defaults it to 0).
     """
     if block.height == 0:
         # Genesis is the anchor everything else is compared against, so it is exempt: refusing it
         # would leave a node unable to start at all.
         return
+    retired = RETIRED_PROTOCOL_VERSIONS.get(block.version)
+    if retired is not None:
+        raise ChainError(
+            f"block declares protocol version {block.version}, which this build has retired: "
+            f"{retired}"
+        )
     if block.version > PROTOCOL_VERSION:
         raise ChainError(
             f"block declares protocol version {block.version}, newer than this node's "
@@ -2059,11 +2102,41 @@ class Chain:
         return max(MIN_TARGET, GENESIS_TARGET >> halvings)
 
     def next_target(self) -> int:
-        """LWMA over the last 90 solve times, clamped to a factor of two.
+        """LWMA over the last 90 solve times, sanitised, clamped, then bounded to a factor of two.
 
         `docs/CONSENSUS.md` section 3. Linear weighting means the newest solve time
         counts 90 times the oldest, which is what lets the chain absorb a hashrate
         change within the window instead of after it.
+
+        The two guards on the INPUT are the fix for the time-warp attack
+        (`docs/LWMA-REVIEW.md` D1, `docs/DECISIONS.md` D13). They are both required and
+        they are not interchangeable:
+
+        * **Monotone sanitisation.** A timestamp at or before its predecessor is replaced
+          by `predecessor + 1` BEFORE the interval is taken. A miner who forward-dates a
+          block (legal: `FUTURE_DRIFT` is 7200 s) and then timestamps the following blocks
+          backwards below the median (also legal) used to make every forward jump read as
+          a fresh ~7200 s solve. Under sanitisation the successor's timestamp is raised to
+          `previous + 1`, so the borrowed future is charged ONCE and subsequent blocks
+          advance by real elapsed time: five 1 s solves and one 720 s solve per six
+          blocks, which averages back to the target.
+        * **Per-solve clamp.** Sanitisation alone still lets that one charged jump be
+          ~7200 s and the newest solve carries weight 90, so a single borrowed jump would
+          still move the target by more than 2x-worth of weighted time on every block
+          until it slid out of the window. Clamping each solve to
+          `SOLVE_CLAMP * TARGET_INTERVAL` (720 s) bounds it: one lie is worth 1.11x, not
+          a collapse. The clamp alone is not enough either -- alternating a forward-dated
+          block with a median-time-past block repeats the borrow under the clamp.
+
+        Both guards only change the result for a history that contains an out-of-order
+        timestamp step or a solve time longer than `SOLVE_CLAMP * TARGET_INTERVAL`; on an
+        honest chain whose timestamps are monotone and whose blocks are at most 12 minutes
+        apart this function returns exactly what the pre-D13 rule returned.
+
+        What remains: the 2x per-block clamp (bounds the target, not the timestamp graph)
+        and the slow-start ceiling. `base` is still the tip target; the review measures the
+        instability that choice costs (`docs/LWMA-REVIEW.md` D2) and D13 records that the
+        base change is deliberately NOT part of this fix.
         """
         if len(self.blocks) < 2:
             return GENESIS_TARGET
@@ -2072,17 +2145,29 @@ class Chain:
         history = self._recent_blocks(window + 1)
         weighted = 0
         weights = 0
+        # The oldest block in the window is the sanitisation baseline: there is no earlier
+        # block whose timestamp could raise it, and raising it would change the first solve
+        # for no reason.
+        previous = history[0].timestamp
         for position in range(1, window + 1):
             # `position` counts solve times, so it must index the *earlier* block at
             # `position - 1`. Getting this off by one reverses every interval, which
             # clamps them all to 1 second and tightens the target by the maximum factor
             # on every block -- the chain becomes unmineable within about twenty.
-            previous = history[position - 1]
-            current = history[position]
-            # A zero or negative solve time is a timestamp lie, not a fast block.
-            solve = max(1, current.timestamp - previous.timestamp)
+            #
+            # MONOTONE SANITISATION (D13), in the published LWMA-1 form: a timestamp that
+            # is not strictly after its predecessor becomes `previous + 1`. Deriving the
+            # solve time from the sanitised sequence is what makes the DAA a function of
+            # real elapsed time rather than of where a miner chose to place timestamp lies.
+            current = max(history[position].timestamp, previous + 1)
+            # Solve times are bounded to [1, SOLVE_CLAMP * TARGET_INTERVAL]. The floor is
+            # redundant after sanitisation (the interval is at least 1 by construction)
+            # and is stated for a reader implementing from the specification; the ceiling
+            # is the per-solve clamp.
+            solve = min(SOLVE_CLAMP * TARGET_INTERVAL, current - previous)
             weighted += position * solve
             weights += position
+            previous = current
         base = self.tip.target
         # Blocks arriving faster than TARGET_INTERVAL mean the work per block must go
         # UP, which means the target goes DOWN. The ratio is average / interval, not

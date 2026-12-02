@@ -95,10 +95,29 @@ def test_a_newer_version_is_refused():
 
 
 def test_an_older_version_is_refused():
+    """Any block below MIN_PROTOCOL_VERSION that is not specifically retired is refused by range."""
     chain = fresh_chain()
-    block = next_block(chain, version=MIN_PROTOCOL_VERSION - 1)
+    block = next_block(chain, version=0)
     with pytest.raises(ChainError, match="older than the minimum"):
         chain.append(block)
+
+
+def test_the_retired_version_is_refused_by_name():
+    """D13: version 1 is not merely old, it follows a different difficulty rule.
+
+    Refusing it with the two numbers alone would leave an operator guessing why their old chain
+    no longer follows. The message must carry the reason, and the reason lives in one place
+    (`RETIRED_PROTOCOL_VERSIONS`) so it cannot drift from the spec note.
+    """
+    chain = fresh_chain()
+    block = next_block(chain, version=1)
+    with pytest.raises(ChainError) as caught:
+        chain.append(block)
+    message = str(caught.value)
+    assert "retired" in message
+    assert "D13" in message
+    assert "sanitise" in message.lower() or "sanitis" in message.lower()
+    assert "version 1" in message
 
 
 def test_a_block_with_no_version_is_treated_as_older_and_refused():

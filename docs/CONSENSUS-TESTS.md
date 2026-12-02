@@ -64,7 +64,7 @@ to a reader -- but the `could mask?` column is about the verifier.
 | `tests/test_testnet_consensus_work.py` | verifier | **No** | Cumulative-work arithmetic and wiring-by-inspection; the stub chain mines empty blocks only. |
 | `tests/test_testnet_conservation.py` | verifier | **No** | Accounting identity. The module states explicitly that a balanced forgery does NOT trip conservation (that is why P0-1 exists); real forgery coverage: `test_testnet_inflation_regression.py`. |
 | `tests/test_testnet_difficulty.py` | verifier | **No** | LWMA/target/clamp arithmetic only. |
-| `tests/test_testnet_difficulty_review.py` | verifier | **No** | Oscillation and clamp review; arithmetic only. |
+| `tests/test_testnet_difficulty_review.py` | verifier | **No** | Review pins after D13: equality against the fixed reference, honest-dynamics no-op/before-after, and the time-warp attack neutralised with guard attribution (sanitisation + solve clamp); arithmetic only. |
 | `tests/test_testnet_dos_hardening.py` | verifier+codec | **Narrow** | Queue bounds, per-peer CPU budgets, "a rejected peer block is never relayed". The refusal there is a fork, not a proof; the no-relay property is independent of *why* the block was refused. Real-proof refusal + non-adoption over the transport: T-1. |
 | `tests/test_testnet_finality.py` | verifier | **No** | Finality depth and conflict rules, height-based. |
 | `tests/test_testnet_fork_choice.py` | verifier | **No** | Work-based fork choice; empty blocks only. |

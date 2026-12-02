@@ -597,18 +597,31 @@ def test_pruning_is_one_way_but_a_more_aggressive_window_is_applied(tmp_path):
     assert profile["prune_depth"] < 99
 
 
-# ------------------------------------------------------------- state version 9
-def test_state_version_is_9_and_the_migrations_are_lossless_for_archival_data():
-    assert store.STATE_VERSION == 9
+# ------------------------------------------------------------- state version 10 (D13)
+def test_state_version_is_10_and_pre_d13_archives_are_refused_by_name():
+    """D13 moved the block protocol version, so a pre-D13 chain is not reproducible by this build.
+
+    The S-5 claim (a v7 archival file migrates losslessly through the storage-mode step) is pinned
+    on the shape that still migrates -- no chain -- because a real v7 file contains blocks whose
+    hashes this build cannot reproduce. A chainful v7 document is refused, by name, rather than
+    loaded as a silently different chain.
+    """
+    assert store.STATE_VERSION == 10
     assert (7, 8) in {(entry[0], entry[1]) for entry in store.MIGRATIONS}
     assert (8, 9) in {(entry[0], entry[1]) for entry in store.MIGRATIONS}
+    assert (9, 10) in {(entry[0], entry[1]) for entry in store.MIGRATIONS}
 
     fixture = Fixture(blocks=4)
     current = store.chain_to_dict(fixture.chain)
     v7 = copy.deepcopy(current)
     v7["version"] = 7
     del v7["storage"]
-    migrated = store.migrate(v7)
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.migrate(v7)
+
+    chainless = copy.deepcopy(v7)
+    chainless["blocks"] = []
+    migrated = store.migrate(chainless)
     assert migrated["version"] == store.STATE_VERSION
     assert migrated["storage"] == {
         "mode": store.ARCHIVAL,
@@ -616,31 +629,31 @@ def test_state_version_is_9_and_the_migrations_are_lossless_for_archival_data():
         "pruned_through": -1,
         "bodies_pruned": 0,
     }
-    assert migrated["blocks"] == current["blocks"], "no block record changed in the migration"
-    loaded = store.chain_from_dict(migrated, fixture.parameters, fixture.chain.verify)
-    assert [block.block_hash() for block in loaded.blocks] == [
-        block.block_hash() for block in fixture.chain.blocks
-    ]
-    assert _ledger_snapshot(loaded) == _ledger_snapshot(fixture.chain)
-    # Migrating is idempotent, because a crash between migrating and writing back re-runs it.
-    assert store.migrate(migrated) == migrated
+    assert store.migrate(migrated) == migrated, "the migration is not idempotent"
 
 
-def test_a_v7_file_is_migrated_to_the_current_database_on_load(tmp_path):
+def test_a_v7_file_is_migrated_to_the_current_database_on_load_only_without_a_chain(tmp_path):
+    """D13: a chainful v7 file is refused; a chainless one still exercises the JSON load path."""
     fixture = Fixture(blocks=3)
     v7 = store.chain_to_dict(fixture.chain)
     v7["version"] = 7
     del v7["storage"]
     original = json.dumps(v7, indent=1, sort_keys=True).encode("utf-8")
     (tmp_path / store.STATE_FILE).write_bytes(original)
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.load_chain(tmp_path, fixture.parameters, fixture.chain.verify)
+    assert (tmp_path / store.STATE_FILE).read_bytes() == original
+
+    chainless = copy.deepcopy(v7)
+    chainless["blocks"] = []
+    (tmp_path / store.STATE_FILE).write_text(
+        json.dumps(chainless, indent=1, sort_keys=True), encoding="utf-8"
+    )
     loaded = store.load_chain(tmp_path, fixture.parameters, fixture.chain.verify)
-    assert loaded.height == fixture.chain.height
+    assert loaded is not None and loaded.blocks == []
     info = store.state_info(tmp_path)
     assert info["format"] == "state-database-wal"
     assert info["schema_version"] == store.STATE_VERSION
-    # The v7 file itself is preserved as the migration backup, byte for byte.
-    backup = tmp_path / store.MIGRATION_BACKUP_FILE
-    assert backup.read_bytes() == original
 
 
 @pytest.mark.parametrize(

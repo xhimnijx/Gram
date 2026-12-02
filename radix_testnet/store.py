@@ -40,8 +40,9 @@ directory that cannot be found by the code that owns it.
 
 The JSON document shape survives as three things, all of which need it:
 
-* the **migration/export format** (`chain_to_dict` / `chain_from_dict`, versions 1-9), so an old
-  file can be read and an operator can get a portable snapshot;
+* the **migration/export format** (`chain_to_dict` / `chain_from_dict`, versions 1-10), so an old
+  file can be read (or refused with the reason it cannot) and an operator can get a portable
+  snapshot;
 * the input to `measure_storage` (PLAN S-5 still reports the archival-vs-pruned byte split in the
   document encoding it was measured in);
 * the "before" side of the S-1 measurement (`save_chain_document`), which has to reproduce the
@@ -175,7 +176,17 @@ CONFIG_FILE = "config.json"
 #: would feed a SQLite file to `json.load`), so the file must be refused by number rather than
 #: half-understood; a v9 build reads and migrates every older JSON file. The migrated database
 #: changes what the *store* writes, not what the *chain* says.
-STATE_VERSION = 9
+#: **10 (D13):** the difficulty rule sanitises timestamps monotonically and clamps each solve
+#: time, and the block protocol version moved 1 -> 2 (`radix_testnet/chain.py`). The version field
+#: is the first field of the block header, so **every block hash changes on every chain, genesis
+#: included**, and the measured target also changes on any chain whose difficulty window contained
+#: an out-of-order timestamp step or a solve time longer than 12 minutes. A v9 database therefore
+#: describes a chain this build cannot reproduce, and `_migrate_v9_to_v10` refuses it by name
+#: instead of loading a network that would fork off at once. There is no migration that preserves
+#: the old hashes: re-hashing from genesis is a new chain identity, not an upgrade (the same
+#: judgement as schema 7 / PLAN F-2). A v9 payload with **no blocks** carries forward, because
+#: there is no chain identity to invalidate and the migration registry's own fixtures use it.
+STATE_VERSION = 10
 #: The SQLite schema version, recorded in `PRAGMA user_version` and `meta.schema_version`.
 #:
 #: Kept equal to `STATE_VERSION` while the two evolve together: both are "the persisted format this
@@ -623,6 +634,46 @@ def _migrate_v8_to_v9(payload: dict) -> dict:
     return migrated
 
 
+def _migrate_v9_to_v10(payload: dict) -> dict:
+    """Refuse a state file written before D13, which changed the difficulty rule (and the header).
+
+    D13 fixed the time-warp attack in `Chain.next_target` by sanitising timestamps monotonically
+    and clamping each solve time, and bumped `PROTOCOL_VERSION` from 1 to 2. Two independent
+    things change every version 1 chain this build could be shown:
+
+    * the version field is the **first** field of the block header, so every block hash differs
+      under version 2 -- genesis included, because genesis is built with `version = PROTOCOL_VERSION`;
+    * the measured target differs on any chain whose difficulty window contained an out-of-order
+      timestamp step or a solve time longer than `SOLVE_CLAMP * TARGET_INTERVAL` (12 minutes).
+
+    There is no migration that preserves the old block hashes: the file would have to be re-hashed
+    and re-targeted from genesis, which is a new chain identity rather than an upgrade (the same
+    judgement as schema 7 / PLAN F-2). Refusal at load, by name, is the honest option: the
+    alternative is a node that starts, believes its chain is fine, and is on a network nobody else
+    is on.
+
+    A payload with **no blocks at all** carries forward: there is no chain identity to invalidate,
+    and the migration registry's own fixtures exercise the earlier steps through it. A real state
+    file always contains at least genesis.
+    """
+    from . import chain as C
+
+    if payload.get("blocks"):
+        raise StateVersionError(
+            "this state was written before D13, which fixed the difficulty rule and moved the "
+            f"block protocol version from 1 to {C.PROTOCOL_VERSION}: "
+            "it contains a chain of version 1 blocks. The block version is the first field of "
+            "the header, so every block hash (genesis included) changes under version 2, and the "
+            "difficulty target itself changes on any chain whose window held an out-of-order "
+            "timestamp step or a solve time longer than 12 minutes -- the defect D13 fixed. "
+            "There is no migration that preserves the old hashes: re-hashing from genesis is a "
+            "new chain identity, not an upgrade. Start a new chain with a fresh data directory."
+        )
+    migrated = dict(payload)
+    migrated["version"] = 10
+    return migrated
+
+
 #: Ordered migration steps: `(from_version, to_version, function)`.
 #:
 #: A dictionary would let a gap pass silently; a list applied in order means v1 reaches the
@@ -637,6 +688,7 @@ MIGRATIONS: tuple[tuple[int, int, object], ...] = (
     (6, 7, _migrate_v6_to_v7),
     (7, 8, _migrate_v7_to_v8),
     (8, 9, _migrate_v8_to_v9),
+    (9, 10, _migrate_v9_to_v10),
 )
 
 
@@ -1534,10 +1586,12 @@ def _validate_schema(meta: dict, path=None) -> None:
     if version < DB_SCHEMA_VERSION:
         raise StateVersionError(
             f"{where} is schema version {version}, older than this build's {DB_SCHEMA_VERSION}. "
-            "There is no database-to-database migration: PLAN S-1's first database schema is 9, "
-            "and every earlier data directory holds a JSON `chain.json` that this build migrates "
-            "automatically when the node starts against it. Restore that file (or a backup) "
-            "instead of pointing this build at a foreign database."
+            "There is no database-to-database migration, and the JSON migration path cannot help "
+            "either: D13 changed the difficulty rule and moved the block protocol version from 1 "
+            "to 2, so every earlier state file holds blocks whose hashes and (on some histories) "
+            "targets this build cannot reproduce. A rewrite from genesis would be a new chain "
+            "identity. Start a new chain with a fresh data directory; the old file is still on "
+            "disk for export."
         )
 
 
@@ -3104,12 +3158,14 @@ def load_chain(data_dir: Path, parameters, verify) -> Chain | None:
     """Load the chain, migrating an older database forward and writing the result back.
 
     The format is sniffed from the file's first bytes (`state_file_format`): a SQLite database is
-    opened and read, a v8-or-older `chain.json` is decoded, migrated to state version 9 (lossless
-    -- see `_migrate_v8_to_v9`), rewritten as the database and preserved as
-    `MIGRATION_BACKUP_FILE`. The write-back is crash-safe (`_migrate_json_file_to_database`): an
-    interrupted migration leaves the ORIGINAL file intact rather than a truncated one. If the
-    write-back fails for any reason the load still succeeds, because the migration is idempotent
-    and will be retried on the next start.
+    opened and read, a v8-or-older `chain.json` is decoded, migrated to the current state version
+    where the chain it describes is still reproducible, rewritten as the database and preserved as
+    `MIGRATION_BACKUP_FILE`. Since D13 a legacy document that contains a chain is **refused by
+    name** (its version-1 blocks are not reproducible under version 2), so the migration path now
+    only carries chainless/export documents forward. The write-back is crash-safe
+    (`_migrate_json_file_to_database`): an interrupted migration leaves the ORIGINAL file intact
+    rather than a truncated one. If the write-back fails for any reason the load still succeeds,
+    because the migration is idempotent and will be retried on the next start.
     """
     data_dir = Path(data_dir)
     path = data_dir / STATE_FILE

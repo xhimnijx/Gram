@@ -5,6 +5,16 @@ clause is now satisfied; there are findings, including **one that requires a dec
 launch**. No consensus code was changed by this review, and none should be changed without
 saying so: every fix below is a hard fork.
 
+> **Resolution (D13, 2026-12-02, after this review).** Finding **D1 is fixed**: the difficulty
+> rule now sanitises timestamps monotonically and clamps each solve time to `[1, 6·T]`, and the
+> block protocol version is 2 (version 1 retired by name). `docs/DECISIONS.md` D13 records the
+> decision, `docs/CONSENSUS-SPEC.md` §11 and §15 note W are normative for it, and §10 below records
+> the post-fix measurements against §4's pre-fix numbers. **D2 is deliberately not fixed** (the
+> tip base is unchanged) and **D3 is unchanged**; both remain launch-parameter decisions. §2's
+> equality claim was re-established against the fixed rule: 9,201 histories, still 0
+> disagreements. The findings and numbers in §1–§8 below are the **pre-fix** record and are kept
+> as written (that is what makes the diff measurable); §10 is the only section added after the fix.
+
 This document supersedes the 2026-12-01 version of the same file. That version was a
 self-review: the agent that wrote the algorithm also wrote the comparison. This one was written
 from a different context, and the reference implementation was written from the specification
@@ -367,8 +377,8 @@ known when they were written; both now have tests in
 
 | # | finding | where | severity |
 |---|---|---|---|
-| **D1** | **The time-warp attack works.** Legal forward-dated timestamps collapse the target to `MAX_TARGET` in 14 blocks; a 10% miner holds it there in a mixed chain (16,207x mean target, ~112x block rate over 2 h). The spec's claim that median-time-past stops this is false for these rules. Root cause: the DAA weights raw out-of-order timestamp differences, and `max(1, ·)` floors a negative interval at 1 s instead of sanitising the timestamp; there is no cumulative monotone replacement like published LWMA's `previous + 1`. Not fixed here. | rule `chain.py:2061-2113`; timestamp rules `chain.py:2500-2506`; spec §10, §11, `CONSENSUS.md` §3.4 | **decision needed before launch** |
-| **D2** | **The tip base is unstable under ordinary mining noise, not merely "oscillatory".** Constant hashrate, stochastic solves: 596x median spread over the last 120 of 360 blocks, worst run 273,477x (hits `MIN_TARGET`), 76.7% of blocks >2x from the ideal target. It never settles after a 2x hashrate change (+3.12 bits final error). Window-mean base and published LWMA-1 stay within 1.35x, 0.11 bits. | `base = self.tip.target`, `chain.py:2086`; spec §11 base choice | **high — launch parameter** |
+| **D1** | **The time-warp attack works.** Legal forward-dated timestamps collapse the target to `MAX_TARGET` in 14 blocks; a 10% miner holds it there in a mixed chain (16,207x mean target, ~112x block rate over 2 h). The spec's claim that median-time-past stops this is false for these rules. Root cause: the DAA weights raw out-of-order timestamp differences, and `max(1, ·)` floors a negative interval at 1 s instead of sanitising the timestamp; there is no cumulative monotone replacement like published LWMA's `previous + 1`. Not fixed in this review. **FIXED by D13 — see §10.** | rule `chain.py:2061-2113`; timestamp rules `chain.py:2500-2506`; spec §10, §11, `CONSENSUS.md` §3.4 | **decision needed before launch** (D13 recorded it) |
+| **D2** | **The tip base is unstable under ordinary mining noise, not merely "oscillatory".** Constant hashrate, stochastic solves: 596x median spread over the last 120 of 360 blocks, worst run 273,477x (hits `MIN_TARGET`), 76.7% of blocks >2x from the ideal target. It never settles after a 2x hashrate change (+3.12 bits final error). Window-mean base and published LWMA-1 stay within 1.35x, 0.11 bits. **D13 did NOT change the base; this remains open as a launch parameter — see §10.6.** | `base = self.tip.target`, `chain.py:2086`; spec §11 base choice | **high — launch parameter, OPEN** |
 | **D3** | **The slow-start schedule is a one-way tightening with no escape, and the doc's fairness claim is wrong.** Below the design rate (2^18 × the genesis-120 s rate) bootstrap stretches: 206 days at 2^12, 4.5 years at 2^9; from height 1,800 the measured rule is fully overridden at `MIN_TARGET`. No oscillation interaction found, and recovery after height 4,000 works. | `bootstrap_target`, `chain.py:2048-2059`; `CONSENSUS.md` §3.5 | **medium — document or add an escape** |
 | — | Defensible deviations: hard x2 per-block bound (bounds a single lie; published's solve clamp is tighter for one lie); integer-exact floor (better than the float spellings; pinned by vectors); slow start as an addition (intent is sound even if the schedule needs an escape). | | |
 | — | §2 finding: code == spec, exactly, on 9,201 histories and all ten constants. | `docs/CONSENSUS-SPEC.md` §11 | — |
@@ -376,7 +386,8 @@ known when they were written; both now have tests in
 Fixing D1 and D2 is consensus-breaking in the strict sense: two nodes disagreeing about any
 atom of the target split the chain permanently. **Do not apply these fixes after a chain has
 value.** The review deliberately did not edit consensus code; it edits only `experiments/`,
-`tests/` and this document.
+`tests/` and this document. D13 (2026-12-02) applied the D1 fix while nothing was launched; §10
+records the after state.
 
 ---
 
@@ -491,3 +502,108 @@ python -m pytest -q tests/test_testnet_difficulty.py tests/test_testnet_difficul
 The old self-review of 2026-12-01 is superseded by this file; its claim that it was not an
 independent review is resolved by this revision, and its remaining numerical claims are
 re-stated (or corrected) above.
+
+---
+
+## 10. Resolution after D13 (the fix this review's D1 required)
+
+Added after the review, by the D13 work. §1–§9 above are the **pre-fix** record and are not
+rewritten; this section measures the same harnesses again, after the fix, and says what the fork
+invalidates. Reproduce with the commands in §9 (they run the **fixed** code and the fixed reference;
+the pre-fix rule is kept as the `pre-fix` arm in `experiments/lwma_reference.py` /
+`experiments/lwma_dynamics.py`, explicitly labelled as a rule no node runs).
+
+### 10.1 What changed
+
+`Chain.next_target` (`docs/CONSENSUS-SPEC.md` §11, `docs/DECISIONS.md` D13): before weighting, the
+timestamp window is **sanitised monotonically** (`t_i := max(t_i, t_{i-1} + 1)`, left to right) and
+each solve time is **clamped to `[1, 6·T] = [1, 720]` seconds**. `PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION`
+are 2; version 1 is retired and refused by name. The base, the 2x per-block bound, the absolute
+target bounds, the slow start and the integer arithmetic are unchanged.
+
+### 10.2 The time-warp is neutralised (`experiments/lwma_dynamics.py`, 40-block window)
+
+| rule / strategy | max target (x genesis) | first block at MAX_TARGET |
+|---|---:|---:|
+| pre-fix, 1-in-6 | **16,384x** | **14** |
+| pre-fix, alternate | **16,384x** | **14** |
+| sanitise-only, 1-in-6 | **16,384x** | **15** |
+| clamp-only, 1-in-6 | 6.01x | never |
+| clamp-only, alternate | **16,384x** | **31** |
+| **shipped (both guards), 1-in-6** | **1.61x** | **never** |
+| **shipped (both guards), alternate** | **2.06x** | **never** |
+
+The guard attribution is the important row: **each guard alone leaves an attack**, and they stop
+different ones. Sanitisation without the clamp leaves the first 7200 s borrow charged once but
+weighted 90, so the target still doubles every block until it leaves the window; the clamp without
+sanitisation survives 1-in-6 but collapses when the borrow is repeated under alternate timestamps.
+The shipped pair is bounded on both, and the attacker's block rate *falls below honest*: over a
+300-block run at the honest hash rate the 1-in-6 miner gets **71 blocks per 10 h** against the honest
+**300**, with mean target 0.10x genesis -- the attack makes mining harder, not easier. The same
+sequence replayed through the shipped `Chain.next_target` (not the reference) gives 0 illegal
+timestamps, max 1.61x, first block at MAX_TARGET never, and matches the fixed reference block for
+block.
+
+### 10.3 The minority attack no longer pays (`mixed_attacker_report`, 2 h wall clock)
+
+| rule | attacker share | mean target | blocks in 2 h |
+|---|---:|---:|---:|
+| pre-fix | 10% | **16,207x** | **6,712** |
+| shipped | 10% | 0.68x | 30 (attacker's own: 3) |
+| mean-base candidate (not shipped) | 10% | 0.84x | 50 |
+| published LWMA-1 | 10% | 0.85x | 51 |
+
+The pre-fix row is §4.5's finding reproduced. The shipped row is not merely bounded: the target
+hardens, so the chain produces fewer blocks than an honest-only chain would (30 vs 60 over the two
+hours), and the attacker captures 3 of them. The cost is throughput under attack, not inflation --
+and it is the tip-base instability (D2), not the time-warp, that turns the attack into a slowdown.
+
+### 10.4 Honest dynamics did not get worse
+
+* **Where the guards cannot bind, the rule is bit-identical.** For a monotone history whose solves
+  are all at most 720 s (a 2x hashrate change gives 60 s blocks; a halving gives 240 s), the
+  pre-D13 and shipped traces are identical, block for block (pinned in
+  `tests/test_testnet_difficulty_review.py`). This is the fix's safety argument: it only sees
+  histories with an out-of-order step or a solve over 12 minutes.
+* **One lying 86,400 s block:** pre-fix 2.000x (the full 2x clamp), shipped **1.110x**, published
+  ~1.12x. The single-lie bound got tighter, not looser.
+* **Constant-hashrate stochastic noise (360 blocks, 12 seeds, last 120 measured):** pre-fix median
+  spread **595.6x** (worst 273,477x), shipped **105.0x** (worst 556.9x). The guards trim the tail --
+  an occasional >12-minute noisy solve no longer buys the whole 2x -- but D2 is not fixed, and the
+  mean-base candidate still shows 1.34x.
+* **2x hashrate change, deterministic:** identical (both sit in the 2.14x limit cycle; this is D2's
+  deterministic face, unchanged). **Stochastic:** doubling 5-seed median final error +3.12 bits
+  (spread 139.6x) pre-fix vs +1.62 bits (spread 72.2x) shipped; halving +2.29 bits (345.1x) vs
+  +2.55 bits (40.1x). The spread is better in both, the halving median final error is marginally
+  worse and the halving path still does not settle: D2, not D13. No metric is worse in a way the
+  input guards caused; the stochastic medians are different random paths on the same oscillation.
+* **A hash rate far above/below the chain:** reaching a clamp is unchanged upward (33 blocks at
+  2^20 too high) and slower downward (pre-fix hit MAX_TARGET in 15 blocks at 2^-20 too low; shipped
+  19), because the clamp stops one lie buying the whole 2x. The slow-start table (§4.6) is
+  bit-identical; the post-bootstrap **onset** of recovery at rate 2^12 is identical (both cross the
+  equilibrium band at the same block) and what happens after is D2's oscillation in both.
+
+### 10.5 The differential harness still means what it meant
+
+`experiments/lwma_reference.py` was re-transcribed from the amended §11, and
+`experiments/lwma_differential.py` reports **9,201 histories, 0 disagreements**, including the
+non-monotone and 86,400 s histories (which now exercise the sanitisation and the clamp). The
+slow-start boundary reading is the same (`next-height`). The pre-D13 rule is kept only as
+`spec_next_target_pre_d13`, so the before/after tables above are reproducible.
+
+### 10.6 What this review's other findings became
+
+* **D2 (tip base unstable): OPEN, deliberately.** Not a security fix and a bigger behavioural
+  change; D13 records the reasoning, and `experiments/lwma_dynamics.py` now carries a fixed-guards
+  `mean-base` arm as the candidate evidence (1.34x spread, settles in ~250 blocks after a 2x change,
+  within 1.5% under symmetric alternation). The decision belongs before launch, as its own change.
+* **D3 (slow start is a one-way tightening): OPEN.** Unchanged; D13 does not touch the schedule.
+  The review's §4.6 numbers stand.
+* **Invalidation, exactly.** Block protocol version 1 is retired by name, so **every block hash
+  changes on every chain, genesis included** (the version is the first header field, and genesis is
+  built with `version = PROTOCOL_VERSION`); the **target** additionally changes on any chain whose
+  difficulty window held an out-of-order step or a solve over 720 s, and is bit-identical on a chain
+  with monotone timestamps and solves ≤ 720 s even though its hashes are not; the persisted state
+  schema is 10 and pre-D13 state is refused at load; the consensus vectors are regenerated with a
+  new `difficulty_guards` section. `docs/DECISIONS.md` D13 states the obligation for any later change
+  to either guard.

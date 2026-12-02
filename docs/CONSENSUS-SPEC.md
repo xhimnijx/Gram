@@ -1,6 +1,6 @@
 # Radix testnet — normative consensus specification
 
-**Version:** 6. **Status:** normative for `radix_testnet/chain.py` and the chain-level rules of
+**Version:** 7. **Status:** normative for `radix_testnet/chain.py` and the chain-level rules of
 `radix_testnet/node.py` as they exist in this revision. **Authority:** where this document and the
 code disagree, **the code is correct** and this document has a bug. Section 15 records every
 code-versus-document disagreement found so far and the consensus changes made in this revision;
@@ -11,8 +11,31 @@ Executable vectors: [`docs/vectors/consensus-v1.json`](vectors/consensus-v1.json
 `experiments/consensus_vectors.py`, verified by `tests/test_consensus_vectors.py`. A second
 implementation is considered to match this specification when it reproduces every vector.
 
-> ## ⚠ CONSENSUS BREAK IN THIS REVISION (PLAN F-2)
+> ## ⚠ CONSENSUS BREAK IN THIS REVISION (D13)
 >
+> The **difficulty rule** now sanitises its timestamp input monotonically and clamps each solve time
+> to `[1, SOLVE_CLAMP · TARGET_INTERVAL] = [1, 720]` seconds before weighting (§11), fixing the
+> time-warp attack measured in `docs/LWMA-REVIEW.md` D1, and the **block protocol version is 2**.
+> Version 1 is **retired and refused by name** (§12 step 1, §15 note W).
+>
+> * **every block hash changes on every chain, genesis included** -- the protocol version is the
+>   first field of the header (§5), so the network identity changes even on a chain whose measured
+>   difficulty would not have differed;
+> * additionally, **the difficulty target changes** on any chain whose difficulty window contained
+>   an out-of-order timestamp step or a solve time longer than 12 minutes. On a chain whose
+>   timestamps are monotone and whose solves are all at most 720 s, the target values are
+>   bit-identical; its block hashes still change because of the version field;
+> * **pre-D13 state is invalid**: the persisted schema moved to 10 and a v9 `chain.json`/database is
+>   refused at load by name. There is no migration: re-hashing from genesis is a new chain identity.
+>
+> The **block validity rules did not change** (§10's two timestamp rules are still the whole
+> timestamp rule set; there is still no `timestamp > parent` requirement), the slow start, the 2x
+> per-block bound and the integer arithmetic are unchanged, and the base is still the tip target --
+> the review's separate D2 instability is deliberately **not** fixed by this revision
+> (`docs/DECISIONS.md` D13).
+>
+> ## ⚠ CONSENSUS BREAK IN THE PREVIOUS REVISION (PLAN F-2)
+> 
 > The transaction envelope is **version 5**, the **compact encoding**. The fields and their meaning
 > are the same as version 4; what changed is how every large value is spelled on the wire:
 > canonical unpadded base64url of raw bytes instead of hex or a decimal JSON array, ring references
@@ -22,8 +45,8 @@ implementation is considered to match this specification when it reproduces ever
 >
 > * **every transaction written before this revision is invalid**, and
 > * **every `chain.json` that contains one is invalid** (the state schema moved to 7 with this
->   change -- 8 at this HEAD, after PLAN S-5 added storage modes -- and a v6 file carrying a
->   version 4 transaction is refused at load by name).
+>   change -- 8 when PLAN S-5 added storage modes, and 10 at this HEAD after D13 -- and a v6 file
+>   carrying a version 4 transaction is refused at load by name).
 >
 > There is no migration that keeps the old block hashes: the envelope payload is what a transaction
 > id and a block's transaction root commit to, so re-encoding a version 4 transaction changes the
@@ -84,13 +107,15 @@ against the `constants` section of the vector file.
 | `k` (`matrix_rows`) | 4 | polynomials per key |
 | `depth` | 2 | ring-signature tree depth |
 | `k'` (`tag_rows`) | 1 | extra rows for the tag |
-| `PROTOCOL_VERSION` | 1 | newest block protocol version accepted |
-| `MIN_PROTOCOL_VERSION` | 1 | oldest block protocol version accepted |
+| `PROTOCOL_VERSION` | 2 | newest block protocol version accepted (D13) |
+| `MIN_PROTOCOL_VERSION` | 2 | oldest block protocol version accepted (D13) |
+| `RETIRED_PROTOCOL_VERSIONS` | `1` | refused **by name**: predates the D13 difficulty fix, so its blocks are not reproducible (§11, §15 note W) |
 | `GENESIS_TARGET` | `2^50` | target of block 0 |
 | `MIN_TARGET` | `2^32` | hardest target the chain will ask for |
 | `MAX_TARGET` | `2^64 − 1` | easiest target, and the width of the field |
 | `TARGET_INTERVAL` | 120 | seconds between blocks |
 | `LWMA_WINDOW` | 90 | difficulty averaging window |
+| `SOLVE_CLAMP` | `6` | per-solve clamp factor `N`: one solve time is weighted as at most `N · TARGET_INTERVAL = 720` s (§11) |
 | `MEDIAN_WINDOW` | 11 | median-time-past window |
 | `FUTURE_DRIFT` | 7200 | seconds a block may lead this node's clock |
 | `BOOTSTRAP_BLOCKS` | 4000 | slow-start length |
@@ -187,7 +212,7 @@ The header MUST be the concatenation, in this exact order, of:
 
 | Offset | Width | Field | Encoding |
 |---|---|---|---|
-| 0 | **2** | `version` | u16 little-endian; MUST be within `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` |
+| 0 | **2** | `version` | u16 little-endian; MUST be within `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` and MUST NOT be a retired version (§15 note W) |
 | 2 | 8 | `height` | u64 little-endian |
 | 10 | 32 | `previous` | block hash of the parent |
 | 42 | 32 | `anchor` | the chain anchor at mining time |
@@ -561,23 +586,65 @@ ledger snapshotted first and restored if the check fails.
 - There is no lower bound against the current time: a block may be timestamped in the past, subject
   to the median rule.
 
+**There is deliberately no `timestamp > parent.timestamp` rule.** A block MAY be timestamped below
+its parent as long as it is above the median. That was true before D13 and is still true: the fix
+for the time-warp attack is in the difficulty rule's *input* (§11), because the difficulty rule is
+what consumed the raw out-of-order differences. Adding a parent-monotonicity block rule would be a
+different consensus change with a different cost -- it would reject blocks these two rules accept,
+and it would couple block validity to the propagation of a legal `+FUTURE_DRIFT` block rather than
+to time itself -- and D13 does not do it. A chain MAY therefore contain timestamp steps that go
+backwards; §11 sanitises them monotonically before weighting.
+
 ## 11. Difficulty
 
-Let `base = tip.target`, and let `n = min(LWMA_WINDOW, len(blocks) − 1)`.
+Let `n = min(LWMA_WINDOW, len(blocks) − 1)`, and let `ts_0, …, ts_n` be the timestamps of the last
+`n + 1` blocks in chain order, oldest first (the tip is `ts_n`).
 
 ```
 if len(blocks) < 2:  return GENESIS_TARGET
 
-weighted = Σ_{i=1..n} i · max(1, ts_i − ts_{i−1})
-weights  = Σ_{i=1..n} i
-scaled   = (base · weighted) // (weights · TARGET_INTERVAL)   # integer arithmetic, floor
-clamped  = max(base // 2, min(base · 2, scaled))              # per-block factor of 2
+previous = ts_0                                  # sanitisation baseline: oldest block in window
+weighted = 0
+weights  = 0
+for i = 1..n:
+    sanitised = max(ts_i, previous + 1)          # MONOTONE SANITISATION (D13)
+    solve     = sanitised - previous             # >= 1 by construction
+    solve     = min(solve, SOLVE_CLAMP * TARGET_INTERVAL)   # PER-SOLVE CLAMP (D13)
+    weighted += i * solve
+    weights  += i
+    previous  = sanitised
+
+base     = tip.target
+scaled   = (base * weighted) // (weights * TARGET_INTERVAL)   # integer arithmetic, floor
+clamped  = max(base // 2, min(base * 2, scaled))              # per-block factor of 2
 result   = max(MIN_TARGET, min(MAX_TARGET, clamped))
 ```
 
-A zero or negative solve time MUST be floored to 1 second. The base is the **tip target**, not the
-window mean; `docs/LWMA-REVIEW.md` measures the consequence (≈2× oscillation) and recommends
-changing it before launch or not at all.
+The rule is normative in this order; two of these steps are D13's fix and both are required:
+
+1. **Solve times MUST be taken from the sanitised timestamp sequence, never from adjacent raw
+   timestamps.** The sanitisation is applied left to right over the window: each timestamp at or
+   before its predecessor is raised to `predecessor + 1`. Why: a legal forward-dated block (up to
+   `FUTURE_DRIFT`) followed by a legal lower timestamp otherwise reads as a fresh multi-hour solve
+   every time -- the time-warp in `docs/LWMA-REVIEW.md` §4.5 -- and `max(1, solve)` after the
+   subtraction is not a substitute for raising the timestamp before it. Sanitisation charges the
+   borrowed future once: after the jump, later blocks advance by real elapsed time.
+2. **Each solve time MUST be clamped to `[1, SOLVE_CLAMP · TARGET_INTERVAL]` = `[1, 720]`
+   seconds.** Why: sanitisation alone still permits one ~7200 s charged jump, and the newest solve
+   carries weight 90; one jump would move the target by more than a factor of two of weighted time
+   on every block until it left the window. The clamp bounds one lie to 1.11x. The lower bound is
+   implied by the sanitisation and is stated for completeness.
+3. **Neither guard alone is sufficient.** Measured in `experiments/lwma_dynamics.py`
+   (`guard_attribution`) and pinned by `tests/test_testnet_difficulty_review.py`: with
+   sanitisation and no clamp, the review's 1-in-6 sequence still reaches `MAX_TARGET` (the single
+   unclamped borrow is weighted 90); with the clamp and no sanitisation, alternating
+   forward/backward timestamps still reach `MAX_TARGET` (every other block is a fresh borrow under
+   the clamp). With both, neither strategy reaches `MAX_TARGET` and the target stays within 3x
+   genesis over the measured window.
+4. The **base is the tip target**, unchanged by D13. `docs/LWMA-REVIEW.md` D2 measures the
+   instability this choice costs under ordinary mining noise; `docs/DECISIONS.md` D13 records that
+   changing the base is a separate launch-parameter decision and is deliberately not part of this
+   fix.
 
 Slow start. For `height < BOOTSTRAP_BLOCKS`:
 
@@ -597,6 +664,13 @@ After `BOOTSTRAP_BLOCKS` there is no ceiling.
 > consensus, so a one-atom disagreement is a permanent split. This revision changes the rule from
 > floating point to integer-exact; `difficulty_rounding` in the vector file pins an input where the
 > old expression differs by one (section 15, note N).
+>
+> **D13 note (consensus).** The two input guards and `PROTOCOL_VERSION = 2` are a hard fork:
+> version 1 is retired by name (§12 step 1), every block hash changes on every chain because the
+> version is header field 0, and the target additionally differs on any chain whose window held an
+> out-of-order step or a solve over 720 s. There is no migration; the persisted schema is 10 and
+> pre-D13 state is refused at load. Section 15 note W states the invalidation precisely, and
+> `difficulty_guards` in the vector file pins both guards and the review's attack sequence.
 
 ## 12. Validation order
 
@@ -604,7 +678,9 @@ A block MUST be refused at the **first** failing check, in this order. Which err
 observable behaviour — the vectors in `refusals` pin both the message and the order.
 
 1. **Protocol version** (`check_version`): for `height != 0`, a `version` outside
-   `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` → refuse. Genesis is exempt.
+   `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` → refuse. A version listed in
+   `RETIRED_PROTOCOL_VERSIONS` (currently 1) → refuse **by name**, before the numeric range check,
+   with the reason (D13; §15 note W). Genesis is exempt.
 2. **Limits** (`check_limits`):
    1. `len(transactions) > MAX_TRANSACTIONS` → refuse.
    2. serialised size (header + canonical payloads) `> MAX_BLOCK_BYTES` → refuse.
@@ -794,7 +870,7 @@ chain (or checkpoint) is already wrong.
 Recorded because the project rule is that the code is authoritative and disagreements are reported,
 not smoothed over. Notes marked **resolved** describe an earlier disagreement that this revision
 fixed; they are kept so a reader of an older copy of this document knows it is superseded. Notes
-K–T record deliberate consensus changes, each naming the plan item that made it.
+K–W record deliberate consensus changes, each naming the plan item that made it.
 
 **A. Hash function for the block header.** `docs/HEADER-COMMITMENTS.md` §4 states the hash is
 `SHA3-256(header_bytes)`. The code is `SHA256` (`chain._hash`). The genesis hash differs, so this is
@@ -969,6 +1045,47 @@ from it, and `docs/S-5-PRUNING.md` records the protocol decision behind it (why 
 spent tags and the ring pool -- is **not** pruneable, and what a ring-window / note-expiry rule would
 cost).
 
+**W. The difficulty rule sanitises and clamps its input; the block protocol version is 2 (D13).**
+An independent review (`docs/LWMA-REVIEW.md` §4.5, finding D1) measured that legal timestamps --
+every sixth block at `now + FUTURE_DRIFT`, the other five at `median_time_past + 1` -- drove the
+target from `GENESIS_TARGET` to `MAX_TARGET` in **14 blocks**, and that a 10% miner could hold the
+target there in a mixed chain (16,207x mean target, ~112x block rate over two hours). The root cause
+was that §11 weighted raw timestamp differences and floored a negative interval at 1 s *after* the
+subtraction, so recurring legal forward jumps were charged in full every time. D13 changes the
+rule's input, not its base: §11's monotone sanitisation and per-solve clamp, both normative and both
+required (neither alone resists the attack family; §11 rule 3). Measured after the fix:
+`experiments/lwma_dynamics.py` and `tests/test_testnet_difficulty_review.py` -- the review's
+sequence never reaches `MAX_TARGET` (peak ~1.61x genesis, and the attacker's block rate falls below
+honest), a 10% mixed attacker leaves the target near equilibrium, and one 86,400 s lie now moves the
+target 1.11x instead of the full 2x.
+
+This is a **hard fork**, and it invalidates, precisely:
+
+* **the block protocol version**: `PROTOCOL_VERSION` and `MIN_PROTOCOL_VERSION` are 2 and version 1
+  is in `RETIRED_PROTOCOL_VERSIONS`, refused by name (§12 step 1). A version-1 block is not "old
+  but readable"; the rules it was produced under no longer exist.
+* **every block hash on every chain, genesis included.** The version is the **first** field of the
+  header (§5), and genesis is built with `version = PROTOCOL_VERSION`, so block zero and the network
+  identity change even for a chain the difficulty change would not have touched.
+* **the difficulty target additionally changes** on any chain whose difficulty window contained an
+  out-of-order timestamp step or a solve time longer than `SOLVE_CLAMP · TARGET_INTERVAL` (720 s).
+  On a chain whose timestamps are monotone and whose block times are all at most 12 minutes, the
+  target sequence is bit-identical to the pre-D13 rule; its block hashes still change because of the
+  version field. This is the "block hashes change for any chain whose difficulty would have
+  differed" statement, made exact in both directions.
+* **persisted state**: the schema is **10** and a v9 state file (JSON or database) is refused at
+  load, by name, in `radix_testnet/store.py`. There is no migration that preserves old hashes:
+  re-hashing from genesis is a new chain identity, not an upgrade (the same judgement as PLAN F-2's
+  schema 7).
+
+What did **not** change: §10's block timestamp rules (still no `timestamp > parent` requirement --
+D13 fixes the DAA's input instead, see §10), the slow start, the 2x per-block factor bound, the
+integer-exact arithmetic of note N, and the **base**, which is still the tip target. The review's
+separate finding **D2** (the tip base is unstable under ordinary mining noise) is deliberately not
+fixed here; `docs/DECISIONS.md` D13 records why, and `experiments/lwma_dynamics.py` keeps a
+`mean-base` arm measuring the deferred candidate. The `difficulty_guards` vectors pin both guards
+and the review's attack sequence, including the pre-D13 answer on the same inputs.
+
 ## 16. Node storage modes (outside consensus)
 
 A node MAY be **archival** (every block body stored) or **pruned** (every block header plus the
@@ -1000,7 +1117,9 @@ checked against the JSON without reading the generator. The file pins, among oth
 genesis state, headers with a full coinbase, the transaction envelope and id (including the
 `ring_key_hashes` field and the v5 base64url field encodings), the ring key-hash derivation and its
 wire truncation, the signed message, the state root of reward-paying blocks, `coinbase_output_id`,
-the integer difficulty rounding case, the refusal messages in validation order, and the
-transaction-envelope refusal messages. If a deliberate consensus change makes a vector fail,
+the integer difficulty rounding case, the two D13 difficulty input guards (`difficulty_guards`,
+including the review's legal attack sequence and the pre-D13 answer on the same inputs), the
+refusal messages in validation order, and the transaction-envelope refusal messages. If a deliberate
+consensus change makes a vector fail,
 regenerate the file **and** update this specification in the same commit; a stale vector file is a
 specification that is confidently wrong.

@@ -16,19 +16,19 @@ There are two implementations in this repository, but they do not both implement
 
 | Measure | Count |
 |---|---:|
-| Consensus rules registered | 68 |
+| Consensus rules registered | 69 |
 | Rules with a Rust cross-check (full) | 6 |
 | Rules with a partial Rust check (Rust enforces; Python derives) | 3 |
-| Rules with an independent spec implementation | 36 |
-| **Rules covered by at least one cross-implementation check** | **39** |
+| Rules with an independent spec implementation | 37 |
+| **Rules covered by at least one cross-implementation check** | **40** |
 | Rules whose spec coverage is behavioural (no independent reimplementation) | 18 |
 | Rules with no second implementation at all (behavioural or Python-only) | 29 |
-| Rules with no Rust implementation at all (with the reason in the matrix) | 59 |
+| Rules with no Rust implementation at all (with the reason in the matrix) | 60 |
 | **Python-only rules (no Rust and no independent spec)** | **12** |
 
 The Rust leg is small on purpose: it is the only part of consensus where two independently written implementations exist. Everything else is either an independent reimplementation of the pure functions from the spec (L1), a behavioural test against the spec text, or Python-only, and the matrix records why per rule.
 
-`cross_implementation = rust_engaged ∪ independent_spec`; a rule can be in both legs (9 rules engage Rust, 36 have an independent spec implementation, and 6 are in both).
+`cross_implementation = rust_engaged ∪ independent_spec`; a rule can be in both legs (9 rules engage Rust, 37 have an independent spec implementation, and 6 are in both).
 
 **Reading the Verdict column:** *Rust* means the Rust binary and Python produced the same verdict on the same proof/statement/message (L2); *independent spec* means a second implementation written from the normative text agreed byte for byte (L1); *partial* means Rust enforces the rule but the derivation under test is still Python; *Spec text (behavioural)* means the Python state machine was tested against the sentence of the spec with no second implementation to disagree with it; *Python-only* means neither, and the matrix records why.
 
@@ -79,7 +79,8 @@ The Rust leg is small on purpose: it is the only part of consensus where two ind
 | §9.state-root-required | 9 | Every block with height > 0 MUST carry the state root of the ledger it produces; an empty or mismatched root is refused after application (H). | radix_testnet/chain.py::Chain.append | — *no Rust implementation: No Rust Merkle tree, state root or ledger.* | spec: `test_rule_against_the_spec[§9.state-root-required]`; existing: tests/test_chaos.py; tests/test_testnet_state_root.py | **Spec text (behavioural)** |
 | §10.median-time-past | 10 | median_time_past = sorted(last <= 11 timestamps)[len // 2]. | radix_testnet/chain.py::Chain.median_time_past | — *no Rust implementation: No Rust chain: the Rust library has no timestamps or block history.* | spec: `test_rule_against_the_spec[§10.median-time-past]`; existing: tests/test_consensus_vectors.py::test_median_time_past_reproduces | **Independent spec** |
 | §10.timestamp-window | 10 | timestamp MUST be > median_time_past and <= now + FUTURE_DRIFT (7200 s); there is no lower bound against the clock. | radix_testnet/chain.py::Chain.append | — *no Rust implementation: No Rust chain: the Rust library has no timestamps or block history.* | spec: `test_rule_against_the_spec[§10.timestamp-window]`; existing: tests/test_testnet_timestamps_and_replay.py | **Spec text (behavioural)** |
-| §11.lwma-formula | 11 | LWMA over up to the last 90 solve times, weights i, base = tip target, exact integer floor base*weighted // (weights*120), zero/negative solve floored to 1. | radix_testnet/chain.py::Chain.next_target | — *no Rust implementation: No Rust chain: the Rust library has no difficulty rule.* | spec: `test_rule_against_the_spec[§11.lwma-formula]`; existing: tests/test_consensus_vectors.py::test_difficulty_reproduces; tests/test_testnet_difficulty.py | **Independent spec** |
+| §11.lwma-formula | 11 | LWMA over up to the last 90 solve times, weights i, base = tip target, exact integer floor base*weighted // (weights*120). D13: timestamps are sanitised monotonically (t := max(t, previous + 1)) before the interval is taken, and each solve is clamped to [1, 6*TARGET_INTERVAL] (720 s). | radix_testnet/chain.py::Chain.next_target | — *no Rust implementation: No Rust chain: the Rust library has no difficulty rule.* | spec: `test_rule_against_the_spec[§11.lwma-formula]`; existing: tests/test_consensus_vectors.py::test_difficulty_reproduces; tests/test_testnet_difficulty.py | **Independent spec** |
+| §11.input-guards | 11 | D13: solve times MUST be taken from a monotonically sanitised timestamp sequence (t := max(t, previous + 1)) and each solve MUST be clamped to [1, SOLVE_CLAMP * TARGET_INTERVAL] = [1, 720] s. Neither guard alone resists the review's time-warp attack family. | radix_testnet/chain.py::Chain.next_target | — *no Rust implementation: No Rust chain: the Rust library has no difficulty rule.* | spec: `test_rule_against_the_spec[§11.input-guards]`; existing: tests/test_testnet_difficulty_review.py; tests/test_consensus_vectors.py::test_the_review_time_warp_sequence_does_not_collapse_the_target | **Independent spec** |
 | §11.target-clamps | 11 | The target moves by at most 2x per block, then is clamped to [MIN_TARGET, MAX_TARGET]. | radix_testnet/chain.py::Chain.next_target | — *no Rust implementation: No Rust chain: the Rust library has no difficulty rule.* | spec: `test_rule_against_the_spec[§11.target-clamps]`; existing: tests/test_consensus_vectors.py; tests/test_testnet_difficulty_review.py | **Independent spec** |
 | §11.slow-start | 11 | For height < BOOTSTRAP_BLOCKS the result is capped by max(MIN_TARGET, GENESIS_TARGET >> (height // BOOTSTRAP_STEP)); the ceiling only tightens. | radix_testnet/chain.py::Chain.bootstrap_target, next_target | — *no Rust implementation: No Rust chain: the Rust library has no difficulty rule.* | spec: `test_rule_against_the_spec[§11.slow-start]`; existing: tests/test_consensus_vectors.py::test_the_slow_start_ceiling_binds_on_slow_blocks | **Independent spec** |
 | §11.integer-exactness | 11 | The adjustment is integer-exact, not either IEEE-754 spelling (N); a one-atom difference is a permanent split, and the rounding vector pins an input where they differ. | radix_testnet/chain.py::Chain.next_target | — *no Rust implementation: No Rust chain: the Rust library has no difficulty rule.* | spec: `test_rule_against_the_spec[§11.integer-exactness]`; existing: tests/test_consensus_vectors.py::test_the_difficulty_rounding_case_is_integer_exact | **Independent spec** |
@@ -113,7 +114,7 @@ Every rule whose Rust column says *no Rust implementation* names the reason in t
 * **6 rule(s):** The Rust library has no ledger, ring pool or block application; only the proof verification step is cross-checked (see §12.spend-proof).
 * **5 rule(s):** No Rust Merkle tree, state root or ledger.
 * **5 rule(s):** No Rust block header or block codec: proof_rust has no blocks.
-* **4 rule(s):** No Rust chain: the Rust library has no difficulty rule.
+* **5 rule(s):** No Rust chain: the Rust library has no difficulty rule.
 * **4 rule(s):** No Rust genesis code: proof_rust does not construct block zero or an allocation.
 * **3 rule(s):** No Rust header/proof-of-work code: the Rust library never sees a block hash.
 * **3 rule(s):** Rust verifies a caller-supplied message and statement; it does not build transactions or derive messages, so only the binding half of §8 is cross-checked (see §8.signed-message).

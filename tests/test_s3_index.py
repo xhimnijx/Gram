@@ -418,7 +418,12 @@ def test_the_persisted_pool_is_deduplicated(tmp_path):
 
 
 def test_a_v5_database_migrates_and_gains_pool_references():
-    """The migration is lossless: a v5 key list becomes a v6 {key, hash} entry (and onward)."""
+    """The migration is lossless: a v5 key list becomes a v6 {key, hash} entry (and onward).
+
+    D13 invalidates a *chainful* pre-10 state file (block hashes changed), so the refusal is
+    asserted first and the version-stamp/pool migration is exercised on the chainless shape that
+    can still be carried forward.
+    """
     chain, _keys = funded_chain(accounts=2)
     payload = store.chain_to_dict(chain)
     payload["version"] = 5
@@ -428,7 +433,13 @@ def test_a_v5_database_migrates_and_gains_pool_references():
     # A v5 file could carry the same key at two positions; migration writes it once.
     payload["extra_pool"].append(store.key_to_wire(chain.pool[chain.decoy_count]))
 
-    migrated = store.migrate(payload)
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.migrate(payload)
+
+    chainless = dict(payload)
+    chainless["blocks"] = []
+    chainless["outputs"] = []
+    migrated = store.migrate(chainless)
     assert migrated["version"] == store.STATE_VERSION
     assert all(set(entry) == {"key", "hash"} for entry in migrated["extra_pool"])
     # Two distinct tail keys, each written once even though the v5 file repeated one.

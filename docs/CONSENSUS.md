@@ -99,7 +99,9 @@ direction.**
 ### 3.2 Formula
 
 Let `t_i` be the timestamp of block `i` and `n = 90`. For the block at height `h`,
-using the most recent `n` solve times `s_i = t_i − t_{i−1}`:
+first **sanitise the timestamps monotonically** -- `u_i = max(t_i, u_{i−1} + 1)`, starting from
+the oldest timestamp in the window -- then take the sanitised solve times
+`s_i = min(u_i − u_{i−1}, 6·T)` (each in `[1, 720]` seconds):
 
 ```
 LWMA = Σ_{i=h−n+1}^{h} ( i − (h−n) ) · s_i  /  Σ_{i=h−n+1}^{h} ( i − (h−n) )
@@ -109,6 +111,16 @@ next_difficulty = previous_difficulty · T / LWMA,   clamped to [previous/2, pre
 
 The linear weighting means the newest solve time counts `n`× the oldest, which is what
 makes the adjustment respond within an hour of a hashrate change instead of a day.
+
+**Both input guards are consensus, and both are required (D13).** They were added after an
+independent review measured a time-warp: legal forward-dated timestamps, every sixth block at
+`now + 7200` and the rest at `median + 1`, drove the difficulty to the easiest target in 14 blocks
+(`docs/LWMA-REVIEW.md` §4.5). Sanitising first means a forward jump is charged once as real elapsed
+time instead of once per block; clamping each solve to 6·T bounds the one charged jump. Removing
+either guard resurrects an attack (the review and `tests/test_testnet_difficulty_review.py` measure
+which). The **base is still the previous difficulty** (the tip target); the review's separate
+finding that this base is unstable under ordinary mining noise (D2) is deliberately left open, and
+`docs/DECISIONS.md` D13 records that decision.
 
 ### 3.3 Why not the Bitcoin rule
 
@@ -128,7 +140,11 @@ Rule 1 is not optional: without it a miner can lie forwards, drag the LWMA up, a
 mine cheaply when difficulty collapses back. Rule 2 bounds the lie in the other
 direction.
 
-Honest limitation: **a majority of hashrate can still manipulate both.** No timestamp
+There is deliberately **no `t > parent.timestamp` rule**. A block may be timestamped below its
+parent while still above the median, and the difficulty rule (§3.2) absorbs that by sanitising its
+input rather than by rejecting the block. Until D13 the difficulty rule read the raw difference
+instead, which is exactly the time-warp the review found; the fix is in the DAA, not in the block
+rules. Honest limitation: **a majority of hashrate can still manipulate both.** No timestamp
 rule fixes that, and it belongs in `SECURITY-NOTES.md` rather than in a parameter.
 
 ### 3.5 The bootstrap problem

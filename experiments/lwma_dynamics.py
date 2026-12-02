@@ -3,12 +3,20 @@
 `lwma_differential.py` establishes that the shipped rule is exactly the rule written in
 `docs/CONSENSUS-SPEC.md` section 11.  This file answers the other, separate question: is that
 rule a good algorithm?  Equality with a nonstandard variant proves nothing about safety, so
-what follows is measured behaviour against three references:
+what follows is measured behaviour against four references:
 
-    custom       the shipped rule (identical to `spec_next_target`)
-    mean-base    the shipped rule with ONE change: base = mean of the window targets
+    shipped      the D13 rule: monotone timestamp sanitisation + per-solve clamp, tip-target base
+    pre-fix      the rule as specified before D13 (raw intervals floored at 1 s, no solve
+                 ceiling).  This is the "before" arm of every before/after table; no node runs it.
+    mean-base    the shipped D13 rule with ONE further change: base = mean of the window targets.
+                 This is the candidate fix for the review's D2, deliberately NOT shipped by D13.
     published    Zawy's published LWMA-1 (`zawy_next_target`): mean-difficulty base,
                  per-solve clamp to 6T, `L < N*N*T/20` floor, 99/100 factor, no 2x clamp
+
+The point of shipping `pre-fix` and `mean-base` in the same harness is that D13 is a security fix
+and only a security fix: the tables show the defect closing (pre-fix -> shipped) without claiming
+the D2 instability is fixed, and show the deferred candidate's numbers so that decision can be
+made on evidence rather than on the same simulation being re-derived.
 
 All simulations are of the *rule*, not of a real network.  The mining model is
 `solve_time = TARGET_INTERVAL * (GENESIS_TARGET / target) / hash_rate`, i.e. expected hashes
@@ -23,7 +31,8 @@ targets are not a valid bootstrap chain (the schedule would have forced harder t
 the seed's legality is irrelevant to what is measured, but it is not a chain -- it is a
 function-level experiment.  Section 6 is a real from-genesis simulation, slow start included.
 
-Numbers printed here are cited in `docs/LWMA-REVIEW.md`.
+Numbers printed here are cited in `docs/LWMA-REVIEW.md` (as the pre-fix measurement) and in the
+D13 resolution section added to that review after the fix.
 """
 
 from __future__ import annotations
@@ -54,12 +63,16 @@ SEED_TARGET = GENESIS
 DESIGN_RATE = 2.0**18  #: mines MIN_TARGET in 120 s, i.e. the slow-start schedule's assumption
 
 
-def rule_custom(timestamps: list[int], targets: list[int]) -> int:
+def rule_pre_fix(timestamps: list[int], targets: list[int]) -> int:
+    return R.spec_next_target_pre_d13(timestamps, targets[-1])
+
+
+def rule_shipped(timestamps: list[int], targets: list[int]) -> int:
     return R.spec_next_target(timestamps, targets[-1])
 
 
 def rule_mean_base(timestamps: list[int], targets: list[int]) -> int:
-    return R.mean_target_variant(timestamps, targets)
+    return R.mean_base_fixed_variant(timestamps, targets)
 
 
 def rule_published(timestamps: list[int], targets: list[int]) -> int:
@@ -67,7 +80,8 @@ def rule_published(timestamps: list[int], targets: list[int]) -> int:
 
 
 RULES = {
-    "custom": rule_custom,
+    "pre-fix": rule_pre_fix,
+    "shipped": rule_shipped,
     "mean-base": rule_mean_base,
     "published": rule_published,
 }
@@ -252,7 +266,7 @@ def ship_code_check(blocks: int = 240, seed: int = 1) -> dict:
         )
 
     solver = exponential_solver(random.Random(seed))
-    reference = simulate_feedback("custom", lambda _i: 1.0, exponential_solver(random.Random(seed)), blocks)
+    reference = simulate_feedback("shipped", lambda _i: 1.0, exponential_solver(random.Random(seed)), blocks)
     shipped_targets = []
     for _ in range(blocks):
         target = chain.next_target()
@@ -435,7 +449,7 @@ def fixed_time_blocks(rule: str, strategy: str, real_budget: int = 36_000) -> in
     return count
 
 
-def time_warp_audit(rule: str = "custom", blocks: int = 18) -> list[dict]:
+def time_warp_audit(rule: str = "shipped", blocks: int = 18) -> list[dict]:
     """The first blocks of the 1-in-6 time-warp attack, with the legality of each shown.
 
     Every row passes both timestamp rules the specification enforces.  If this sequence were
@@ -465,6 +479,164 @@ def time_warp_audit(rule: str = "custom", blocks: int = 18) -> list[dict]:
         timestamps.append(chosen)
         targets.append(target)
     return rows
+
+
+def _run_warp_strategy(law, strategy: str, blocks: int) -> dict:
+    """Run one legal timestamp strategy against one difficulty function.
+
+    The chain rules are enforced on every choice (`median < t <= real_now + FUTURE_DRIFT`) and the
+    call asserts it, so a collapse measured here is a collapse reachable with legal timestamps.
+    `law(timestamps, tip_target)` returns the next target.
+    """
+    timestamps, targets = seed_history()
+    real_now = timestamps[-1]
+    start = real_now
+    trace: list[int] = []
+    for index in range(blocks):
+        target = law(timestamps, targets[-1])
+        real_now = real_now + max(1, round(T * (GENESIS / target)))
+        median = R.median_time_past(timestamps)
+        if strategy == "warp-1-in-6":
+            chosen = real_now + FUTURE_DRIFT if index % 6 == 0 else median + 1
+        elif strategy == "warp-alternate":
+            chosen = real_now + FUTURE_DRIFT if index % 2 == 0 else median + 1
+        elif strategy == "honest":
+            chosen = real_now
+        else:
+            raise ValueError(strategy)
+        assert median < chosen <= real_now + FUTURE_DRIFT, (
+            f"the {strategy} strategy chose an illegal timestamp at block {index + 1}: "
+            f"{chosen} against median {median} and now+drift {real_now + FUTURE_DRIFT}"
+        )
+        trace.append(target)
+        timestamps.append(chosen)
+        targets.append(target)
+    first_max = next((index for index, target in enumerate(trace) if target >= MAX_TARGET), None)
+    return {
+        "blocks": blocks,
+        "max_target_over_genesis": max(trace) / GENESIS,
+        "min_target_over_genesis": min(trace) / GENESIS,
+        "final_target_over_genesis": trace[-1] / GENESIS,
+        "first_block_at_MAX_TARGET": first_max,
+        "real_hours": (real_now - start) / 3600.0,
+        "targets": trace,
+    }
+
+
+def guard_attribution(blocks: int = 40) -> dict:
+    """Which D13 guard stops which attack: the review's sequence, one guard at a time.
+
+    Two claims are measured here, because either guard alone looks sufficient for the *specific*
+    1-in-6 sequence and only the pair is sufficient for the family:
+
+    * `pre-fix` (neither guard) collapses to `MAX_TARGET` in 14 blocks -- the review's D1.
+    * `sanitise-only` still collapses under the same sequence: sanitisation charges the first
+      7200 s borrow once, but with no solve ceiling that one charge carries weight 90 and doubles
+      the target on every block until it leaves the window.
+    * `clamp-only` survives 1-in-6 (each forward jump is clamped to 720 s) but collapses under
+      `warp-alternate`, where a forward-dated block is followed by one at median+1: without
+      sanitisation every other block records a fresh ~7200 s solve, clamped to 720 s, and the
+      weighted average stays ~3x the interval.
+    * `shipped` (both guards) is bounded on both strategies: sanitisation makes the borrow a
+      one-off, the clamp bounds the one-off to 1.11x of weighted time, and neither sequence ever
+      reaches `MAX_TARGET`.
+
+    The numbers are from the same mining model as the rest of the file (real time per block is
+    proportional to the target the rule requires), not a network.
+    """
+
+    def pre_fix(ts, tip):
+        return R.spec_next_target_pre_d13(ts, tip)
+
+    def sanitise_only(ts, tip):
+        return R.spec_next_target_with_guards(ts, tip, sanitise=True, clamp=False)
+
+    def clamp_only(ts, tip):
+        return R.spec_next_target_with_guards(ts, tip, sanitise=False, clamp=True)
+
+    def shipped(ts, tip):
+        return R.spec_next_target(ts, tip)
+
+    laws = {
+        "pre-fix": pre_fix,
+        "sanitise-only": sanitise_only,
+        "clamp-only": clamp_only,
+        "shipped-both": shipped,
+    }
+    report = {}
+    for name, law in laws.items():
+        for strategy in ("warp-1-in-6", "warp-alternate"):
+            report[f"{name} {strategy}"] = _run_warp_strategy(law, strategy, blocks)
+    return report
+
+
+def shipped_code_warp(blocks: int = 40) -> dict:
+    """Replay the review's legal warp sequence through the SHIPPED `Chain.next_target`.
+
+    The whole point of the fix is what a node actually computes, not what a reference computes.
+    The blocks are appended directly (no proofs, no state roots) because the difficulty rule reads
+    only timestamps and targets; every chosen timestamp is checked against the two block rules
+    exactly as `Chain.append` checks them.
+    """
+    from radix_testnet import chain as C
+    from radix_testnet import params as P
+    from radix_testnet.chain import Block, Chain
+
+    parameters = P.parameters()
+    chain = Chain(parameters=parameters, depth=2, verify=lambda *a, **k: True)
+    key = tuple(tuple([i % 7] * 128) for i in range(4))
+    chain.genesis([(key, 1000)])
+    for index in range(SEED_BLOCKS - 1):
+        previous = chain.tip.block_hash()
+        chain.blocks.append(
+            Block(
+                height=len(chain.blocks),
+                previous=previous,
+                anchor=previous,
+                transactions=(),
+                nonce=0,
+                timestamp=R.GENESIS_TIME + T * (index + 1),
+                target=SEED_TARGET,
+            )
+        )
+
+    real_now = chain.tip.timestamp
+    start = real_now
+    trace: list[int] = []
+    illegal = 0
+    for index in range(blocks):
+        target = chain.next_target()
+        real_now = real_now + max(1, round(T * (GENESIS / target)))
+        median = chain.median_time_past()
+        chosen = real_now + FUTURE_DRIFT if index % 6 == 0 else median + 1
+        if not (median < chosen <= real_now + FUTURE_DRIFT):
+            illegal += 1
+        previous = chain.tip.block_hash()
+        chain.blocks.append(
+            Block(
+                height=len(chain.blocks),
+                previous=previous,
+                anchor=previous,
+                transactions=(),
+                nonce=0,
+                timestamp=chosen,
+                target=target,
+            )
+        )
+        trace.append(target)
+    first_max = next((index for index, target in enumerate(trace) if target >= MAX_TARGET), None)
+    reference = _run_warp_strategy(
+        lambda ts, tip: R.spec_next_target(ts, tip), "warp-1-in-6", blocks
+    )
+    return {
+        "blocks": blocks,
+        "illegal_timestamps": illegal,
+        "max_target_over_genesis": max(trace) / GENESIS,
+        "final_target_over_genesis": trace[-1] / GENESIS,
+        "first_block_at_MAX_TARGET": first_max,
+        "real_hours": (real_now - start) / 3600.0,
+        "matches_reference": trace == reference["targets"],
+    }
 
 
 def mixed_attacker_report(budget_seconds: int = 7200, fractions=(0.10, 0.25, 0.50)) -> dict:
@@ -553,13 +725,14 @@ def attacker_report() -> dict:
 
 # --- 6. Slow start ------------------------------------------------------------------------
 
-def from_genesis(rate: float, blocks: int = 4000) -> dict:
+def from_genesis(rate: float, blocks: int = 4000, law=None) -> dict:
     """A real from-genesis chain simulation under the shipped rule, slow start included."""
+    law = R.spec_next_target if law is None else law
     timestamps = [R.GENESIS_TIME]
     targets = [GENESIS]
     block_times: list[int] = []
     for _ in range(blocks):
-        target = R.spec_next_target(timestamps, targets[-1])  # next_height = len(timestamps)
+        target = law(timestamps, targets[-1])  # next_height = len(timestamps)
         solve = max(1, round(T * (GENESIS / target) / rate))
         timestamps.append(timestamps[-1] + solve)
         targets.append(target)
@@ -612,31 +785,45 @@ def recovery_after_bootstrap() -> dict:
     Rate 2^12 is below the design rate, so the schedule binds from height 1,200 and the absolute
     floor pins the target at MIN_TARGET from 1,800.  At height 4,000 the ceiling disappears and
     the measured rule must walk the target back to the equilibrium for that hash rate.
+
+    Measured for the pre-fix rule and the shipped rule, because the per-solve clamp *could* delay
+    this: at 2^12 the honest solve time at MIN_TARGET is 7,680 s, so the clamp records 720 s where
+    the pre-fix rule recorded 7,680 s.  What the table shows is that it does not delay the *onset*
+    of recovery: both rules double the target for the first blocks at height 4,000 (the 2x
+    per-block clamp is what binds, not the solve clamp) and first cross the equilibrium band at the
+    same block.  They then diverge, because the tip base (D2, deliberately not fixed by D13) does
+    not hold an equilibrium once it overshoots.  The fraction of the 400-block window that stays
+    inside +/-10% is reported so that the oscillation is visible rather than averaged away.
     """
     rate = 2.0**12
     equilibrium = GENESIS / rate
-    sim = from_genesis(rate, blocks=4200)
-    targets = sim["targets"]
-    block_times = sim["block_times"]
-    after = targets[4001:]
-    settle = None
-    for index in range(len(after)):
-        if all(abs(log2(target / equilibrium)) <= 0.152 for target in after[index:]):
-            settle = index
-            break
-    return {
-        "rate": "2^12",
-        "equilibrium_target_over_GENESIS": equilibrium / GENESIS,
-        "target_at_3999_over_GENESIS": targets[3999] / GENESIS,
-        "target_at_4000_over_GENESIS": targets[4000] / GENESIS,
-        "target_at_4001_over_GENESIS": targets[4001] / GENESIS,
-        "blocks_to_within_10pct_after_4000": settle,
-        "wall_seconds_to_within_10pct_after_4000": (
-            sum(block_times[4000:4001 + settle]) if settle is not None else None
-        ),
-        "block_time_at_4000": block_times[3999],
-        "block_time_at_4000_plus_settle": block_times[4000 + settle] if settle is not None else None,
-    }
+    blocks = 400  # how far past the boundary to look
+    report = {"rate": "2^12", "equilibrium_target_over_GENESIS": equilibrium / GENESIS,
+              "target_at_3999_over_GENESIS": None, "block_time_at_4000": None, "rules": {}}
+    for name, law in (("pre-fix", R.spec_next_target_pre_d13), ("shipped", R.spec_next_target)):
+        sim = from_genesis(rate, blocks=4000 + blocks, law=law)
+        targets = sim["targets"]
+        block_times = sim["block_times"]
+        window = targets[4001:]
+        first = next(
+            (index for index, target in enumerate(window) if abs(log2(target / equilibrium)) <= 0.152),
+            None,
+        )
+        inside = sum(1 for target in window if abs(log2(target / equilibrium)) <= 0.152)
+        report["rules"][name] = {
+            "blocks_to_first_within_10pct": first,
+            "wall_seconds_to_first_within_10pct": (
+                sum(block_times[4000:4001 + first]) if first is not None else None
+            ),
+            "fraction_of_next_400_blocks_within_10pct": inside / len(window),
+            "target_at_4000_over_GENESIS": targets[4000] / GENESIS,
+            "target_at_4001_over_GENESIS": targets[4001] / GENESIS,
+            "target_at_4400_over_GENESIS": targets[-1] / GENESIS,
+            "block_time_at_4000": block_times[3999],
+        }
+        report["target_at_3999_over_GENESIS"] = targets[3999] / GENESIS
+        report["block_time_at_4000"] = block_times[3999]
+    return report
 
 
 def main() -> None:
@@ -762,7 +949,7 @@ def main() -> None:
     print("=" * 108)
     alternation = alternation_post_bootstrap()
     out["alternation_post_bootstrap"] = alternation
-    print("-- post-bootstrap (the tip-base deviation on its own)")
+    print("-- post-bootstrap: pre-fix vs shipped vs the deferred mean-base candidate")
     print(f"{'rule / order':22s} {'after 60':>10s} {'after 200':>10s} {'max':>8s} {'min':>8s}")
     for key, row in alternation.items():
         print(f"{key:22s} {row['target_after_60_blocks']:>9.3f}x {row['target_after_200_blocks']:>9.3f}x "
@@ -792,13 +979,34 @@ def main() -> None:
     print()
     audit = time_warp_audit()
     out["time_warp_audit"] = audit
-    print("-- legality audit of the custom rule's first 18 time-warp blocks "
+    print("-- legality audit of the shipped rule's first 18 time-warp blocks "
           "(offset <= FUTURE_DRIFT, timestamp > median_time_past)")
     print(f"{'block':>5s} {'timestamp-real':>15s} {'above median':>13s} {'recorded interval':>18s} "
           f"{'target/genesis':>15s}")
     for row in audit[:18]:
         print(f"{row['block']:>5d} {row['offset']:>14d}s {row['above_median_by']:>12d}s "
               f"{row['recorded_interval']:>17d}s {row['target_over_genesis']:>14.4f}x")
+    print()
+
+    print("=" * 108)
+    print("5b. TIME-WARP GUARD ATTRIBUTION (the review's legal 1-in-6 sequence, D13)")
+    print("=" * 108)
+    guards = guard_attribution()
+    out["time_warp_guard_attribution"] = guards
+    print(f"{'rule / attack':34s} {'max tgt':>9s} {'1st @MAX':>9s} {'final tgt':>10s} {'real h':>7s}")
+    for key, row in guards.items():
+        print(f"{key:34s} {row['max_target_over_genesis']:>8.2f}x "
+              f"{str(row['first_block_at_MAX_TARGET']):>9s} "
+              f"{row['final_target_over_genesis']:>9.2f}x {row['real_hours']:>6.2f}")
+    print("  pre-fix and sanitise-only collapse on 1-in-6; clamp-only collapses on warp-alternate;")
+    print("  the shipped rule (both guards) is bounded on both and never reaches MAX_TARGET.")
+    code_warp = shipped_code_warp()
+    out["shipped_code_warp"] = code_warp
+    print(f"  SHIPPED Chain.next_target replay of the same 40-block sequence: illegal timestamps = "
+          f"{code_warp['illegal_timestamps']}, max target = "
+          f"{code_warp['max_target_over_genesis']:.2f}x genesis, first @MAX = "
+          f"{code_warp['first_block_at_MAX_TARGET']}, matches reference = "
+          f"{code_warp['matches_reference']}")
     print()
 
     mixed = mixed_attacker_report()
@@ -828,8 +1036,15 @@ def main() -> None:
     print("-- recovery after the ceiling is removed at height 4,000 (rate 2^12)")
     recovery = recovery_after_bootstrap()
     out["recovery"] = recovery
-    for key, value in recovery.items():
-        print(f"  {key}: {value}")
+    print(f"  equilibrium target = {recovery['equilibrium_target_over_GENESIS']:.3g} x genesis; "
+          f"block time at MIN = {recovery['block_time_at_4000']} s")
+    for name, row in recovery["rules"].items():
+        print(f"  {name:9s} first within 10% at block {str(row['blocks_to_first_within_10pct']):>4s} "
+              f"({row['target_at_4000_over_GENESIS']:.3g}x -> "
+              f"{row['target_at_4400_over_GENESIS']:.3g}x genesis), "
+              f"{row['fraction_of_next_400_blocks_within_10pct']:.0%} of the next 400 blocks "
+              f"inside the band")
+    print("  (the clamp does not delay the onset; the tip base does not hold the equilibrium -- D2)")
     print()
 
     results = ROOT / "experiments" / "lwma-results"

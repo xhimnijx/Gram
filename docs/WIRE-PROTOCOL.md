@@ -678,7 +678,7 @@ this), and fetch bodies only by height (§11.9) after the header chain is verifi
 
 | field | JSON type | wire encoding |
 |---|---|---|
-| `version` | integer | 0..65535 (u16); consensus rule is `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` = `[1,1]` for blocks |
+| `version` | integer | 0..65535 (u16); consensus rule is `[MIN_PROTOCOL_VERSION, PROTOCOL_VERSION]` = `[2,2]` for blocks, and a version in `RETIRED_PROTOCOL_VERSIONS` (1 since D13) is refused by name |
 | `height` | integer | 0..2^64−1 (u64) |
 | `previous` | string | 32-byte block hash, 64 hex |
 | `anchor` | string | 32-byte chain anchor, 64 hex |

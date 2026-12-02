@@ -170,7 +170,8 @@ status call:
 **Why it matters:** "check `/api/status` on both nodes" is the obvious operator verification
 for the wire-change rule (R4a) and it cannot detect a mismatch — both a v2 and a v3 node would
 have reported 2 before the change, and a v3 node still reports 2 now. The version the operator
-needs is `p2p.PROTOCOL_VERSION`, not `chain.PROTOCOL_VERSION` (which legitimately is 1).
+needs is `p2p.PROTOCOL_VERSION`, not `chain.PROTOCOL_VERSION` (which legitimately was 1 when this
+finding was written; D13 later moved the block protocol version to 2 and retired 1).
 Today the only reliable mismatch signal is a refusal in the peer's log
 (`p2p.refused`, exact text in `RUNBOOKS.md` §4a).
 
@@ -283,7 +284,11 @@ p2p `PROTOCOL_VERSION` (3), block `PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION` (1/1
 `chain.py:99-100`), on-disk `STATE_VERSION` (3, `store.py:39`), and genesis
 (`GENESIS_VERSION`/`RADIX_GENESIS_SEED`). A p2p or block protocol bump **requires every node
 to upgrade together** and cannot be rolled back by mixing versions (there is no downgrade
-path; rehearsed refusals in `RUNBOOKS.md` §4a). `DEPLOY.md` never states this.
+path; rehearsed refusals in `RUNBOOKS.md` §4a). `DEPLOY.md` never states this. (Numbers are the
+ones when this finding was written; D13 later made the block protocol 2/2 with version 1 retired
+and the state schema 10. The property being stated is unchanged and is the reason D13 was a fork.) (Numbers are the
+ones when this finding was written; D13 later made the block protocol 2/2 with version 1 retired
+and the state schema 10. The property being stated is unchanged and is the reason D13 was a fork.)
 
 **Fix:** add the version table and the "both nodes together" rule to `DEPLOY.md`'s upgrade
 section (or link `RUNBOOKS.md` §4). Docs owner.

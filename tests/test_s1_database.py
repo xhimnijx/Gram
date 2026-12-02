@@ -182,37 +182,34 @@ def test_the_state_root_is_hash_for_hash_unchanged(tmp_path):
     assert replayed.state_root() == before["state_root"]
 
 
-def test_the_migrated_json_document_is_the_same_ledger(tmp_path):
-    """A v8 JSON document and the database it migrates to describe one ledger, root included.
+def test_a_pre_d13_json_document_is_refused_and_the_database_round_trips_one_ledger(tmp_path):
+    """D13 invalidated pre-D13 state files; the S-1 round-trip claim is re-pinned on the database.
 
-    The document is the v8/v9 migration and export format; the database is the canonical store. The
-    comparison is exact: the re-exported document (with the version field reconciled) is byte-equal
-    as a Python value, which pins every field, every output id and every pool reference.
+    A v8 JSON document written by a pre-D13 build describes blocks that this build cannot reproduce
+    (the block protocol version is in the header, so every hash changes; the difficulty target can
+    change too). It is refused at load by name. The property S-1 actually promises -- one ledger,
+    root included, through the canonical store -- is checked on a current database instead.
+
+    The comparison is exact: `_ledger` covers the tip, every block hash, the state root, every
+    output id, the spent tags, the pool and the accounting fields.
     """
     fixture = FundedChain(blocks=3)
     chain = fixture.chain
-    data_dir = tmp_path / "legacy"
-    _write_legacy(data_dir, chain, version=8)
-    original_document = json.loads((data_dir / store.STATE_FILE).read_text(encoding="utf-8"))
 
-    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    legacy_dir = tmp_path / "legacy"
+    legacy_path = _write_legacy(legacy_dir, chain, version=8)
+    original = legacy_path.read_bytes()
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.load_chain(legacy_dir, fixture.parameters, VERIFY)
+    assert legacy_path.read_bytes() == original, "a refused document was modified"
 
+    live = tmp_path / "live"
+    store.save_chain(chain, live)
+    loaded = store.load_chain(live, fixture.parameters, VERIFY)
     assert loaded is not None
     assert loaded.state_root() == chain.state_root()
     assert loaded.tip.block_hash() == chain.tip.block_hash()
-    migrated_document = store.chain_to_dict(loaded)
-    assert migrated_document["version"] == store.STATE_VERSION == 9
-    # Compare through a JSON round trip, because that is what the v8 document *is* (its treasury
-    # and immature maps serialise their integer keys as strings).
-    exported = json.loads(json.dumps(_document(loaded, version=8), sort_keys=True))
-    assert exported == original_document, (
-        "the migrated ledger does not re-export to the document it came from"
-    )
-    # The original bytes are kept beside the database, because an operator must be able to get the
-    # pre-migration file back.
-    backup = data_dir / store.MIGRATION_BACKUP_FILE
-    assert backup.exists()
-    assert json.loads(backup.read_text(encoding="utf-8"))["version"] == 8
+    assert _ledger(loaded) == _ledger(chain), "the database did not round-trip the ledger"
 
 
 # =====================================================================================
@@ -480,15 +477,23 @@ def test_restoring_the_migration_backup_is_refused_by_name(tmp_path):
     refuses and names the deliberate escape hatch (remove the marker) and the proper tool
     (`chain_tool restore`). The refusal is a `ValueError`, so node startup reports it as
     "could not be read" and leaves the file untouched.
+
+    The document here is a current-format export, because since D13 a *pre-D13* backup is refused
+    earlier, by name, as unreproducible -- so the rollback guard has to be exercised with a
+    document the build could otherwise load.
     """
     fixture = FundedChain(blocks=2)
     data_dir = tmp_path / "node"
-    _write_legacy(data_dir, fixture.chain, version=8)
-    migrated = store.load_chain(data_dir, fixture.parameters, VERIFY)
-    assert migrated is not None
-    assert (data_dir / store.DB_MARKER_FILE).exists()
+    store.save_chain(fixture.chain, data_dir)
+    (data_dir / store.DB_MARKER_FILE).exists() or pytest.fail("the database marker is missing")
 
+    legacy_dir = tmp_path / "export"
+    _write_legacy(legacy_dir, fixture.chain, version=store.STATE_VERSION)
     backup = data_dir / store.MIGRATION_BACKUP_FILE
+    backup.write_bytes((legacy_dir / store.STATE_FILE).read_bytes())
+    assert backup.exists()
+
+    # Put the backup where the live state was -- the rollback an operator must not get silently.
     (data_dir / store.STATE_FILE).write_bytes(backup.read_bytes())
 
     with pytest.raises(store.StateVersionError) as caught:
@@ -504,7 +509,7 @@ def test_restoring_the_migration_backup_is_refused_by_name(tmp_path):
         Node(data_dir=data_dir, persist=True, peers=[])
 
     # The documented recovery for an intentional rollback: remove the marker deliberately, then
-    # the next start migrates the JSON again and re-creates both the database and the marker.
+    # the next start loads the JSON export and re-creates both the database and the marker.
     (data_dir / store.DB_MARKER_FILE).unlink()
     recovered = store.load_chain(data_dir, fixture.parameters, VERIFY)
     assert recovered is not None
@@ -613,13 +618,16 @@ def test_a_snapshot_of_a_json_era_directory_restores_and_migrates(tmp_path):
     """Backup/restore is format-aware: a JSON-era snapshot verifies, installs and migrates.
 
     S-6's tool promised a verified backup and a restore that verifies before touching live data.
-    That must survive the format change in both directions: a snapshot taken from a legacy JSON
-    directory is still a valid snapshot, `install_snapshot` clears the database marker so the
-    restored JSON can be migrated, and the chain the node ends up with is the snapshot's chain.
+    That must survive the format change in both directions: a snapshot taken from a JSON directory
+    is still a valid snapshot, `install_snapshot` clears the database marker so the restored JSON
+    can be loaded, and the chain the node ends up with is the snapshot's chain.
+
+    Since D13 a *pre-D13* JSON snapshot is refused (its blocks are unreproducible), so this uses a
+    JSON export in the current format -- the shape the snapshot machinery must still accept.
     """
     fixture = FundedChain(blocks=2)
     legacy_dir = tmp_path / "legacy"
-    _write_legacy(legacy_dir, fixture.chain, version=8)
+    _write_legacy(legacy_dir, fixture.chain, version=store.STATE_VERSION)
     snapshot = tmp_path / "snapshot.json"
     result = store.backup_state(legacy_dir, snapshot)
     assert result["format"] == "legacy-json-document"

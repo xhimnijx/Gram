@@ -1,11 +1,32 @@
 """Independent reference implementations for the Radix difficulty rule (PLAN L-4).
 
-Provenance.  The **spec reference** (`spec_next_target`) was written from the normative PROSE
-only -- `docs/CONSENSUS-SPEC.md` sections 3 (Parameters), 10 (Timestamps) and 11 (Difficulty),
-plus `docs/CONSENSUS.md` section 3.  `radix_testnet/chain.py` was **not** opened before the
-first version of this file was written; writing the reference before reading the code is the
-whole point of L-4, because a reference re-typed from the implementation agrees with the
-implementation by construction and proves nothing.
+Provenance.  The **spec reference** (`spec_next_target`) was first written from the normative
+PROSE only -- `docs/CONSENSUS-SPEC.md` sections 3 (Parameters), 10 (Timestamps) and 11
+(Difficulty), plus `docs/CONSENSUS.md` section 3.  `radix_testnet/chain.py` was **not** opened
+before that first version was written; writing the reference before reading the code is the whole
+point of L-4, because a reference re-typed from the implementation agrees with the implementation
+by construction and proves nothing.
+
+**D13 revision.**  An independent review (`docs/LWMA-REVIEW.md` D1) found that the rule which was
+specified before this revision can be collapsed to `MAX_TARGET` with timestamps that break no
+rule.  The specification was amended: the DAA now (a) **sanitises timestamps monotonically** --
+each timestamp at or before its predecessor is replaced by `previous + 1` before the interval is
+taken -- and (b) **clamps each solve time to `[1, SOLVE_CLAMP * TARGET_INTERVAL]`**.  This module
+was re-transcribed from the amended §11 prose.  It is still a transcription written separately
+from `radix_testnet/chain.py`, but it is no longer "written before the implementation was read"
+for the fixed rule; the honest claim is that it is an independent spelling of the amended text,
+checked against the code over 9,201 histories (`lwma_differential.py`).
+
+Three claims live in this module and they are not interchangeable:
+
+1. `spec_next_target` -- the custom algorithm **as specified after D13**.  Disagreement means the
+   code is not the documented consensus rule.
+2. `spec_next_target_pre_d13` -- the rule **as specified before D13**, kept so the review's
+   defect measurement is reproducible and the fix is visible as a diff.  It is not the rule any
+   node runs.
+3. `zawy_next_target` -- the published LWMA-1 the custom rule is a variant of.  Disagreement
+   means the spec is a variation on LWMA; whether that is defensible is argued from the dynamics
+   in `lwma_dynamics.py`, not from equality.  (Is the spec a good algorithm?)
 
 The **published reference** (`zawy_next_target`) is transcribed from Zawy's published LWMA-1
 source, `test_DAs.cpp` in https://github.com/zawy12/difficulty-algorithms (MIT licence), not
@@ -38,16 +59,6 @@ Three things to know about it:
 The constants below are deliberately re-defined here rather than imported from
 `radix_testnet.chain`: sharing them would hide a drifted constant.  `lwma_differential.py`
 compares the two constant sets and reports any disagreement as a finding.
-
-Two different claims live in this module and they are not interchangeable:
-
-1. `spec_next_target` -- the custom algorithm *as specified*.  Disagreement means the code is
-   not the documented consensus rule.  (Does the code match the spec?)
-2. `zawy_next_target` -- the published LWMA the custom rule is a variant of.  Disagreement
-   means the spec is a variation on LWMA; whether that is defensible is argued from the
-   dynamics in `lwma_dynamics.py`, not from equality.  (Is the spec a good algorithm?)
-
-An offline equality check can establish the first claim and cannot establish the second.
 """
 
 from __future__ import annotations
@@ -61,6 +72,9 @@ MIN_TARGET = 1 << 32
 MAX_TARGET = (1 << 64) - 1
 TARGET_INTERVAL = 120
 LWMA_WINDOW = 90
+#: D13: per-solve clamp factor N; a solve time is bounded to [1, N*TARGET_INTERVAL].
+SOLVE_CLAMP = 6
+MAX_SOLVE_TIME = SOLVE_CLAMP * TARGET_INTERVAL
 MEDIAN_WINDOW = 11
 FUTURE_DRIFT = 7200
 BOOTSTRAP_BLOCKS = 4000
@@ -86,12 +100,49 @@ def _weighted_solves(solve_times: Sequence[int], floor: int = 1, ceiling: int | 
     return weighted, weights
 
 
+def sanitised_solve_times(
+    timestamps: Sequence[int],
+    n: int | None = None,
+    *,
+    sanitise: bool = True,
+    clamp: bool = True,
+) -> list[int]:
+    """The DAA's solve-time input from a timestamp window, oldest first.
+
+    §11 after D13.  `timestamps` is the whole history; the window is the last `n + 1` blocks and
+    `n` defaults to `min(LWMA_WINDOW, len(timestamps) - 1)`.
+
+    * `sanitise=True` applies the monotone replacement `t_i := max(t_i, t_{i-1} + 1)` to the
+      *timestamp sequence* before the interval is taken.  The first timestamp in the window is
+      the baseline and cannot be raised (there is no earlier block in the window to raise it).
+    * `clamp=True` bounds each resulting solve time to `[1, SOLVE_CLAMP * TARGET_INTERVAL]`.
+
+    The two switches exist so the dynamics harness and the tests can attribute an effect to one
+    guard: the shipped rule is `sanitise=True, clamp=True`.
+    """
+    if n is None:
+        n = min(LWMA_WINDOW, len(timestamps) - 1)
+    window = list(timestamps[-(n + 1):])
+    previous = window[0]
+    solves: list[int] = []
+    for raw in window[1:]:
+        current = max(raw, previous + 1) if sanitise else raw
+        solve = current - previous
+        if clamp:
+            solve = max(1, min(MAX_SOLVE_TIME, solve))
+        elif solve < 1:
+            solve = 1
+        solves.append(solve)
+        previous = current
+    return solves
+
+
 def spec_next_target(
     timestamps: Sequence[int],
     tip_target: int,
     next_height: int | None = None,
 ) -> int:
-    """The difficulty rule of `docs/CONSENSUS-SPEC.md` section 11, transcribed literally.
+    """The difficulty rule of `docs/CONSENSUS-SPEC.md` section 11 after D13, transcribed literally.
 
     `timestamps` is every block timestamp from genesis (inclusive) to the tip (inclusive);
     `tip_target` is the target of the tip block; `next_height` is the height of the block whose
@@ -108,9 +159,8 @@ def spec_next_target(
         return GENESIS_TARGET
 
     n = min(LWMA_WINDOW, len(timestamps) - 1)
-    window = timestamps[-(n + 1):]
-    solve_times = [window[i] - window[i - 1] for i in range(1, len(window))]
-    weighted, weights = _weighted_solves(solve_times, floor=1)
+    solve_times = sanitised_solve_times(timestamps, n)
+    weighted, weights = _weighted_solves(solve_times)
 
     base = tip_target
     # Spec, verbatim:  scaled = (base * weighted) // (weights * TARGET_INTERVAL)
@@ -118,6 +168,67 @@ def spec_next_target(
     clamped = max(base // 2, min(base * 2, scaled))
     result = max(MIN_TARGET, min(MAX_TARGET, clamped))
 
+    if next_height is None:
+        next_height = len(timestamps)
+    if next_height < BOOTSTRAP_BLOCKS:
+        schedule = max(MIN_TARGET, GENESIS_TARGET >> (next_height // BOOTSTRAP_STEP))
+        result = min(result, schedule)
+    return result
+
+
+def spec_next_target_with_guards(
+    timestamps: Sequence[int],
+    tip_target: int,
+    next_height: int | None = None,
+    *,
+    sanitise: bool = True,
+    clamp: bool = True,
+) -> int:
+    """§11's arithmetic with either input guard switched off (for attribution only).
+
+    `sanitise=False, clamp=True` reproduces the published rule's per-solve clamp on top of the
+    pre-D13 floor; `sanitise=True, clamp=False` applies only the monotone replacement.  Neither
+    is a shipped rule; the dynamics harness and `tests/test_testnet_difficulty_review.py` use them
+    to show **which** guard stops which attack.
+    """
+    if len(timestamps) < 2:
+        return GENESIS_TARGET
+    n = min(LWMA_WINDOW, len(timestamps) - 1)
+    solve_times = sanitised_solve_times(timestamps, n, sanitise=sanitise, clamp=clamp)
+    weighted, weights = _weighted_solves(solve_times)
+    base = tip_target
+    scaled = (base * weighted) // (weights * TARGET_INTERVAL)
+    clamped = max(base // 2, min(base * 2, scaled))
+    result = max(MIN_TARGET, min(MAX_TARGET, clamped))
+    if next_height is None:
+        next_height = len(timestamps)
+    if next_height < BOOTSTRAP_BLOCKS:
+        schedule = max(MIN_TARGET, GENESIS_TARGET >> (next_height // BOOTSTRAP_STEP))
+        result = min(result, schedule)
+    return result
+
+
+def spec_next_target_pre_d13(
+    timestamps: Sequence[int],
+    tip_target: int,
+    next_height: int | None = None,
+) -> int:
+    """The rule **as specified before D13**: raw intervals floored at 1 s, no solve ceiling.
+
+    Kept deliberately: it is the vulnerable rule the independent review measured, and the
+    differential/dynamics harnesses use it as the "before" arm of the before/after comparison.
+    It is not a rule any node runs.  See `spec_next_target` for the shipped rule.
+    """
+    if len(timestamps) < 2:
+        return GENESIS_TARGET
+    n = min(LWMA_WINDOW, len(timestamps) - 1)
+    window = timestamps[-(n + 1):]
+    solve_times = [window[i] - window[i - 1] for i in range(1, len(window))]
+    weighted, weights = _weighted_solves(solve_times, floor=1)
+    base = tip_target
+    scaled = (base * weighted) // (weights * TARGET_INTERVAL)
+    clamped = max(base // 2, min(base * 2, scaled))
+    result = max(MIN_TARGET, min(MAX_TARGET, clamped))
     if next_height is None:
         next_height = len(timestamps)
     if next_height < BOOTSTRAP_BLOCKS:
@@ -211,13 +322,12 @@ def mean_target_variant(
     target_interval: int = TARGET_INTERVAL,
     window: int = LWMA_WINDOW,
 ) -> int:
-    """The custom rule's structure with ONE change: base = arithmetic mean of window targets.
+    """The **pre-D13** rule with ONE change: base = arithmetic mean of window targets.
 
-    This isolates the material deviation from the custom rule from the cosmetic ones (the
-    per-solve clamp and the 2x factor bound, both of which the custom rule has its own version
-    of).  It is not the published rule: no solve-time ceiling, floor at 1 s, 2x per-block
-    clamp.  Comparing custom -> this -> published separates *which* difference moves the
-    dynamics.
+    This is what the review called the "mean-base variant": it isolates the base choice from the
+    pre-D13 input handling.  It is kept because `docs/LWMA-REVIEW.md` D2 measured it, and because
+    the review concluded a base change is not a substitute for the D13 input fix.  It is not a
+    shipped rule and it is not the published rule.
     """
     if len(timestamps) < 2:
         return GENESIS_TARGET
@@ -225,6 +335,32 @@ def mean_target_variant(
     window_ts = timestamps[-(n + 1):]
     solve_times = [window_ts[i] - window_ts[i - 1] for i in range(1, len(window_ts))]
     weighted, weights = _weighted_solves(solve_times, floor=1)
+    base = sum(targets[-n:]) // n
+    scaled = (base * weighted) // (weights * target_interval)
+    clamped = max(base // 2, min(base * 2, scaled))
+    return max(MIN_TARGET, min(MAX_TARGET, clamped))
+
+
+def mean_base_fixed_variant(
+    timestamps: Sequence[int],
+    targets: Sequence[int],
+    target_interval: int = TARGET_INTERVAL,
+    window: int = LWMA_WINDOW,
+) -> int:
+    """The shipped D13 rule (sanitised + clamped input) with ONE further change: mean base.
+
+    This is the candidate fix for the review's D2 (the tip base is unstable under ordinary
+    mining noise).  It is measured in `lwma_dynamics.py` and named in D13 as the follow-up
+    decision that was deliberately **not** combined with the security fix: a base change moves
+    the target on every block of every history, needs its own launch-parameter decision and its
+    own re-baselining of the slow-start interaction, whereas the input guards are a no-op on an
+    honest, monotone, at-most-12-minute-block chain.  No node runs this rule.
+    """
+    if len(timestamps) < 2:
+        return GENESIS_TARGET
+    n = min(window, len(timestamps) - 1, len(targets))
+    solve_times = sanitised_solve_times(timestamps, n)
+    weighted, weights = _weighted_solves(solve_times)
     base = sum(targets[-n:]) // n
     scaled = (base * weighted) // (weights * target_interval)
     clamped = max(base // 2, min(base * 2, scaled))
@@ -265,6 +401,7 @@ if __name__ == "__main__":
     # Smoke test: the references are callable and agree on a steady 120 s history.
     stamps = [GENESIS_TIME + TARGET_INTERVAL * i for i in range(10)]
     targets = [GENESIS_TARGET] * 10
-    print("spec     ", spec_next_target(stamps, GENESIS_TARGET))
-    print("zawy     ", zawy_next_target(stamps, targets))
-    print("mean-var ", mean_target_variant(stamps, targets))
+    print("spec (fixed)   ", spec_next_target(stamps, GENESIS_TARGET))
+    print("spec (pre-D13) ", spec_next_target_pre_d13(stamps, GENESIS_TARGET))
+    print("zawy           ", zawy_next_target(stamps, targets))
+    print("mean-base+fix  ", mean_base_fixed_variant(stamps, targets))

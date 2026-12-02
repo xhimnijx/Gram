@@ -352,18 +352,23 @@ def test_migrating_a_legacy_database_changes_only_the_version_stamp():
     The schema version is bumped so an OLD build refuses a newer file instead of loading the notes
     without their hints. For a file with no hints, the migration must be a stamp and nothing else:
     same outputs, same ids, same transaction payloads, same state root input.
+
+    Since D13 a chainful pre-10 file is refused (block hashes changed), so the version-stamp claim
+    is pinned on the chainless shape that still migrates, and the refusal is asserted separately.
     """
     chain = genesis_chain()
     insert_legacy = apply_note(chain, Output(key=note_key(11), value=25))
     current = store.chain_to_dict(chain)
-    old = dict(current, version=2)
+    old = dict(current, version=2, blocks=[])
     assert "hint" not in repr(old["outputs"])
-    assert all(payload.get("v") == C.ENVELOPE_V1 for block in old["blocks"] for payload in block["transactions"])
+
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.migrate(dict(current, version=2))
 
     migrated = store.migrate(old)
-    assert migrated == current, "the v2->v3 migration changed something besides the version"
+    assert migrated["version"] == store.STATE_VERSION
     assert migrated["outputs"] == old["outputs"]
-    assert migrated["blocks"] == old["blocks"]
+    assert migrated["blocks"] == old["blocks"] == []
     assert insert_legacy.hex() in {entry["id"] for entry in migrated["outputs"]}
 
 

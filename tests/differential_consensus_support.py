@@ -752,11 +752,24 @@ RULES: tuple[Rule, ...] = (
         rule_id="§11.lwma-formula",
         section="11",
         requirement="LWMA over up to the last 90 solve times, weights i, base = tip target, exact integer floor "
-        "base*weighted // (weights*120), zero/negative solve floored to 1.",
+        "base*weighted // (weights*120). D13: timestamps are sanitised monotonically "
+        "(t := max(t, previous + 1)) before the interval is taken, and each solve is clamped to "
+        "[1, 6*TARGET_INTERVAL] (720 s).",
         python="radix_testnet/chain.py::Chain.next_target",
         spec="independent",
         existing="tests/test_consensus_vectors.py::test_difficulty_reproduces; "
         "tests/test_testnet_difficulty.py",
+    ),
+    _rule(
+        rule_id="§11.input-guards",
+        section="11",
+        requirement="D13: solve times MUST be taken from a monotonically sanitised timestamp sequence "
+        "(t := max(t, previous + 1)) and each solve MUST be clamped to [1, SOLVE_CLAMP * TARGET_INTERVAL] "
+        "= [1, 720] s. Neither guard alone resists the review's time-warp attack family.",
+        python="radix_testnet/chain.py::Chain.next_target",
+        spec="independent",
+        existing="tests/test_testnet_difficulty_review.py; "
+        "tests/test_consensus_vectors.py::test_the_review_time_warp_sequence_does_not_collapse_the_target",
     ),
     _rule(
         rule_id="§11.target-clamps",
@@ -1416,22 +1429,41 @@ def spec_median_time_past(timestamps) -> int:
     return ordered[len(ordered) // 2]
 
 
-def spec_next_target(blocks, height: int) -> int:
-    """§11, exactly, including zero/negative solve flooring and integer arithmetic."""
-    if len(blocks) < 2:
+def spec_next_target_raw(timestamps, tip_target) -> int:
+    """§11 after D13, on a raw timestamp list and the tip target: sanitise, clamp, weight.
+
+    Separate from `spec_next_target` so a caller holding only timestamps (the difficulty guard
+    vectors store those, not blocks) can still run the independent rule.
+    """
+    if len(timestamps) < 2:
         return C.GENESIS_TARGET
-    window = min(C.LWMA_WINDOW, len(blocks) - 1)
-    history = blocks[-(window + 1):]
+    window = min(C.LWMA_WINDOW, len(timestamps) - 1)
+    history = timestamps[-(window + 1):]
     weighted = 0
     weights = 0
+    previous = history[0]
     for position in range(1, window + 1):
-        solve = max(1, history[position].timestamp - history[position - 1].timestamp)
+        current = max(history[position], previous + 1)
+        solve = min(C.SOLVE_CLAMP * C.TARGET_INTERVAL, current - previous)
         weighted += position * solve
         weights += position
-    base = blocks[-1].target
-    scaled = base * weighted // (weights * C.TARGET_INTERVAL) if weights else base // 2
-    clamped = max(base // 2, min(base * 2, scaled))
-    result = max(C.MIN_TARGET, min(C.MAX_TARGET, clamped))
+        previous = current
+    scaled = tip_target * weighted // (weights * C.TARGET_INTERVAL) if weights else tip_target // 2
+    clamped = max(tip_target // 2, min(tip_target * 2, scaled))
+    return max(C.MIN_TARGET, min(C.MAX_TARGET, clamped))
+
+
+def spec_next_target(blocks, height: int) -> int:
+    """§11 after D13: monotone sanitisation, solve clamp, exact integer arithmetic.
+
+    The two input guards are transcribed from the amended spec prose: each timestamp is first
+    replaced by `max(t, previous_sanitised + 1)`, the solve time is taken from the sanitised
+    sequence, and each solve time is bounded to `[1, SOLVE_CLAMP * TARGET_INTERVAL]` before the
+    weighted sum.  The base is the tip target and the 2x bound is unchanged.
+    """
+    if len(blocks) < 2:
+        return C.GENESIS_TARGET
+    result = spec_next_target_raw([block.timestamp for block in blocks], blocks[-1].target)
     if height < C.BOOTSTRAP_BLOCKS:
         schedule = max(C.MIN_TARGET, C.GENESIS_TARGET >> (height // C.BOOTSTRAP_STEP))
         result = min(result, schedule)

@@ -110,9 +110,11 @@ in input order. Thread count and scheduling change only how long the call takes.
 `--stats` output is the only non-deterministic output and it goes to stderr; the verdict stream on
 stdout is identical at every thread count (§7 asserts it in two separate processes).
 
-**No wire-format change.** `PROTOCOL_VERSION` is untouched, no block or transaction byte changed,
-and the batch request is an internal process boundary — not a consensus object. Nothing is
-invalidated by this change. (The batch program's own format is versioned by its magic string, and
+**No wire-format change.** `PROTOCOL_VERSION` is untouched (at the revision this change landed;
+D13 later moved the *block* protocol version to 2 and retired 1 — that is the difficulty fix, not
+this batch change), no block or transaction byte changed, and the batch request is an internal
+process boundary — not a consensus object. Nothing is invalidated by this change. (The batch
+program's own format is versioned by its magic string, and
 `tests/test_f3_batch_verify.py` pins the encoder's exact bytes against the reference encoders.)
 
 ## 4. Throughput scales with cores

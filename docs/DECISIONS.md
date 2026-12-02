@@ -102,6 +102,10 @@ amounts as private, whatever a document says.
 
 ## D3 — Consensus is PoW as designed, with the security budget stated
 
+> **Amended by D13 (2026-12-02).** The difficulty rule's input is now sanitised monotonically and
+> clamped per solve, and the block protocol version is 2. The PoW choice, the window, the slow
+> start and the fork-choice rule are unchanged; see D13 for what the fix invalidates.
+
 **Decision.** Proof of work as implemented: LWMA-90 difficulty with 2× clamps, a slow start over
 the first 4,000 blocks, median-time-past for timestamps, and fork choice by cumulative work
 (`Σ 2^256 / target`, fixed to stop it being the block count).
@@ -447,3 +451,107 @@ that note expiry is technically impossible — only that it is a different curre
 promise, and that nobody has signed up for expiring money here. The state schema moved to 8
 (`docs/CONSENSUS-SPEC.md` §15 note V, §16); **no consensus rule, transaction, block hash, proof,
 state root or genesis block changed**, and the consensus vectors are unchanged.
+
+## D13 — The difficulty rule's timestamp input is sanitised and clamped; the block protocol version is 2
+
+**Decided 2026-12-02, as the security fix for finding D1 of the independent review
+(`docs/LWMA-REVIEW.md`). The implementation is complete and measured; the owner's signature is still
+required for it to be a ratified protocol commitment, exactly as D7/D11/D12 distinguish a proposal
+from a signed decision.**
+
+An independent review measured that the difficulty rule could be collapsed with timestamps that
+break no rule: every sixth block at `real_now + FUTURE_DRIFT`, the other five at
+`median_time_past + 1`. Both timestamp rules pass, yet the target went from genesis to
+`MAX_TARGET` in **14 blocks**; a solo miner reached the 20,000-block simulation cap in 10 hours, and
+a 10 % miner in a mixed chain held the target at `MAX_TARGET` (16,207x mean target, roughly 112x the
+honest block rate over two hours). The root cause is precise: the rule weighted **raw** timestamp
+differences and floored a negative interval at 1 s *after* the subtraction, so each recurring legal
+forward jump was charged in full, every time. The published LWMA-1 resists the same sequence
+(max 1.12x) because it (a) sanitises timestamps monotonically before weighting and (b) clamps each
+solve time to `6T`.
+
+**The decision: implement exactly those two guards in `Chain.next_target`, and retire protocol
+version 1.** The rule is now (§11 of `docs/CONSENSUS-SPEC.md`):
+
+1. **monotone sanitisation.** Each timestamp in the 90-block window is replaced, left to right, by
+   `max(t_i, previous_sanitised + 1)`, starting from the oldest timestamp in the window; the solve
+   time is taken from the sanitised sequence, never from adjacent raw timestamps;
+2. **per-solve clamp.** Each solve time is bounded to `[1, SOLVE_CLAMP * TARGET_INTERVAL]` with
+   `SOLVE_CLAMP = 6`, i.e. `[1, 720]` seconds -- the published-LWMA-1 value. The floor is implied by
+   (1) and is stated for implementers.
+
+**Why both, and why N = 6.** They stop different halves of the attack and either one alone fails on
+a sequence the review's family includes. Measured (`experiments/lwma_dynamics.py`,
+`guard_attribution`, and `tests/test_testnet_difficulty_review.py`):
+sanitisation-only still reaches `MAX_TARGET` on the review's 1-in-6 sequence, because the single
+unclamped ~7200 s borrow carries weight 90 and doubles the target on every block until it leaves the
+window; clamp-only survives 1-in-6 but collapses under alternating forward/backward timestamps,
+because every other block becomes a fresh ~7200 s borrow under the clamp. With both, neither
+strategy reaches `MAX_TARGET` (peak ~1.61x and ~2.06x genesis respectively over the measured window),
+the attacker's block rate falls *below* honest (the clamped borrow makes the average look too fast,
+so the target hardens), and a 10 % mixed attacker leaves the target near equilibrium instead of at
+16,207x. `N = 6` is chosen because it is the published, measured-against value: it bounds one lie to
+1.110x (measured, and pinned in `difficulty_guards`) while changing nothing at all on a chain whose
+blocks are at most 12 minutes apart. A smaller N would bound a lie tighter but would also change
+ordinary slow-block dynamics (a hashrate halving is 240 s blocks; a 2x change is 60 s), and D13 is a
+security fix, not a dynamics redesign.
+
+**What is deliberately NOT changed.**
+
+* **The base stays the tip target.** The same review's finding **D2** is real and still open: with a
+  constant hash rate, exponential mining noise, the tip-base rule shows a ~105x spread in the
+  measured tail (595x before the fix; the guards happen to trim the tail, they do not fix the
+  rule), and it never settles after a 2x hashrate change. Changing the base to a window mean is a
+  candidate fix -- the mean-base arm in `experiments/lwma_dynamics.py` measures 1.34x spread and
+  settles in ~250 blocks -- but it is a **bigger behavioural change than a security fix**: it moves
+  the target on every block of every history, on honest chains included, and needs its own
+  launch-parameter decision and its own re-baselining of the slow-start interaction. The security fix
+  is measurable as a no-op where it cannot bind (`tests/test_testnet_difficulty_review.py` shows
+  bit-identical traces for monotone histories with solves at most 720 s), which is exactly the
+  property a consensus fix of this kind should have. **There is no launched chain, so sequencing the
+  two costs nothing: D2 can be decided before launch as its own change.** Combining them would double
+  the surface of a consensus-critical change and make the security evidence harder to attribute.
+* **No `timestamp > parent.timestamp` block rule.** The review suggested one of the two mechanisms;
+  D13 chooses the DAA input guard, because the defect is that the difficulty rule read raw
+  out-of-order differences, and a block rule would additionally reject blocks the timestamp rules in
+  §10 accept and couple validity to propagation of a legal future-dated block. The DAA now behaves
+  correctly for every timestamp sequence the block rules admit. This is stated normatively in §10 so
+  a third party does not add the rule by guess.
+* **The slow start, the 2x per-block bound, the absolute clamps and the integer-exact arithmetic are
+  unchanged.** The review's D3 (slow-start ceiling with no escape) remains a documented launch
+  assumption, not a code change.
+
+**What this invalidates, exactly.**
+
+* **Block protocol version 1 is retired and refused by name** (`RETIRED_PROTOCOL_VERSIONS`); the
+  accepted range is `[2, 2]`. A version-1 block is not old-but-readable: its rules no longer exist.
+* **Every block hash changes on every chain, genesis included.** The protocol version is the first
+  field of the block header, and genesis is built with `version = PROTOCOL_VERSION`, so block zero,
+  the genesis hash and the network identity all change even for a chain the difficulty change would
+  not have touched.
+* **The target additionally changes on any chain whose difficulty window contained an out-of-order
+  timestamp step or a solve time longer than 720 s.** On a chain whose timestamps are monotone and
+  whose block times are all at most 12 minutes, the target sequence is bit-identical to the pre-D13
+  rule; its block hashes still change because of the version field. That is the exact meaning of
+  "block hashes change for any chain whose difficulty would have differed": every chain's hashes
+  change, and the *difficulty values* change only on the histories the guards can see.
+* **Persisted state**: `STATE_VERSION` is **10**. A v9 `chain.json` or database is refused at load,
+  by name, with the reason (`radix_testnet/store.py` `_migrate_v9_to_v10` and `_validate_schema`).
+  There is no migration; re-hashing from genesis is a new chain identity. An empty (chainless) state
+  fixture still migrates, which keeps the migration registry testable.
+* **The consensus vectors are regenerated** (`docs/vectors/consensus-v1.json`): `protocol_version`
+  is 2, genesis/header/hash vectors change, and a new `difficulty_guards` section pins the two guards,
+  the single-lie bound and the review's attack sequence. **`docs/CONSENSUS-SPEC.md` §3, §5, §10, §11,
+  §12 and §15 note W are normative for this change**, and `docs/CONSENSUS.md` §3.2/§3.4 is updated to
+  match.
+* **The reference is updated to the fixed rule** (`experiments/lwma_reference.py`), so the
+  differential harness means the same thing it did before: 9,201 adversarial histories, atom for
+  atom, zero disagreements (`experiments/lwma_differential.py`). The pre-D13 rule is kept in the
+  reference as `spec_next_target_pre_d13`, explicitly labelled as not a rule any node runs, so the
+  before/after evidence is reproducible rather than a claim.
+
+**What this obliges.** Any later change to `SOLVE_CLAMP`, to the sanitisation step, or to
+`PROTOCOL_VERSION` is a consensus change with the same procedure: vectors regenerated, the
+differential reference and the `lwma_dynamics.py` pre-fix arm updated, the store schema bumped, and a
+decision recorded. The two guards must not be separated "for simplicity": the measurement above is
+that either one alone reopens an attack.

@@ -196,6 +196,10 @@ def check_parameters():
             f"§3 table says {name} = {table[name]!r} but the code uses {actual!r}"
         )
     assert len(table) > 40, "§3 table parsing lost rows"
+    # D13's two additions are part of the parameter table a reimplementation reads.
+    assert table["SOLVE_CLAMP"] == C.SOLVE_CLAMP, "§3's SOLVE_CLAMP is not the code's"
+    assert table["RETIRED_PROTOCOL_VERSIONS"] == 1, "§3 must name version 1 as retired"
+    assert 1 in C.RETIRED_PROTOCOL_VERSIONS
 
 
 def check_genesis_burned_key():
@@ -377,7 +381,11 @@ def check_protocol_version():
     )
     for version in (0, C.MIN_PROTOCOL_VERSION - 1):
         message = D.refusal(C.check_version, replace(base, version=version))
-        assert "older than the minimum" in message
+        if version in C.RETIRED_PROTOCOL_VERSIONS:
+            # D13: a retired version is refused by name, with the reason, before the range check.
+            assert "retired" in message and "D13" in message
+        else:
+            assert "older than the minimum" in message
     for version in (C.PROTOCOL_VERSION + 1, 99):
         message = D.refusal(C.check_version, replace(base, version=version))
         assert "newer than this node's" in message
@@ -1251,6 +1259,41 @@ def check_integer_exactness():
     )
 
 
+def check_difficulty_input_guards():
+    """§11 after D13: monotone sanitisation and the per-solve clamp, from the guard vectors."""
+    guards = D.vectors()["difficulty_guards"]
+    tip = guards["single_lie"]["tip_target"]
+    genesis = D.vectors()["constants"]["genesis_target"]
+
+    def timestamps(entry) -> list[int]:
+        stamps = [C.GENESIS_TIME]
+        stamp = C.GENESIS_TIME
+        for _ in range(entry["filler_blocks"]):
+            stamp += C.TARGET_INTERVAL
+            stamps.append(stamp)
+        for interval in entry["intervals"]:
+            stamp += interval
+            stamps.append(stamp)
+        return stamps
+
+    single = guards["single_lie"]
+    single_stamps = timestamps(single)
+    assert D.spec_next_target_raw(single_stamps, tip) == single["next_target"], (
+        "the independent §11 transcription does not reproduce the single-lie vector"
+    )
+    assert single["next_target"] < 2 * tip, "the per-solve clamp did not bind on one 86,400 s solve"
+
+    out_of_order = guards["out_of_order"]
+    assert D.spec_next_target_raw(timestamps(out_of_order), tip) == out_of_order["next_target"]
+
+    warp = guards["time_warp_1_in_6"]
+    warp_stamps = [C.GENESIS_TIME + C.TARGET_INTERVAL * index for index in range(warp["seed_blocks"])]
+    warp_stamps += warp["timestamps"]
+    assert D.spec_next_target_raw(warp_stamps, warp["targets"][-1]) == warp["next_target"]
+    assert max(warp["targets"]) < 2 * genesis, "the review's attack still collapses the fixed rule"
+    assert max(warp["targets"]) >= genesis, "the vector's target sequence is not the attack's"
+
+
 def check_validation_order():
     """§12: the FIRST failing check in the normative order is the error that fires."""
     chain = D.fresh_chain()
@@ -1482,6 +1525,7 @@ SPEC_CHECKS = {
     "§10.median-time-past": check_median_time_past,
     "§10.timestamp-window": check_timestamp_window,
     "§11.lwma-formula": check_lwma_formula,
+    "§11.input-guards": check_difficulty_input_guards,
     "§11.target-clamps": check_target_clamps,
     "§11.slow-start": check_slow_start,
     "§11.integer-exactness": check_integer_exactness,

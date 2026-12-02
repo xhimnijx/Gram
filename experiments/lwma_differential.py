@@ -16,10 +16,12 @@ WHAT THIS RUNS
 
 WHAT THIS PROVES, AND WHAT IT DOES NOT
     Proves: over the histories below, the shipped rule is the documented rule -- same window,
-    same weights, same base, same integer formula, same clamps, same slow-start boundary.
+    same weights, same base, same integer formula, same monotone timestamp sanitisation, same
+    per-solve clamp, same 2x bound, same slow-start boundary (D13).
     Does NOT prove: that the documented rule is a good algorithm.  Equality with a spec that
     is itself a nonstandard LWMA variant is agreement about a *definition*, not about safety.
-    That second question is measured in `lwma_dynamics.py`.
+    That second question is measured in `lwma_dynamics.py`, where the same corpus of histories is
+    also where the pre-D13 rule is shown to collapse and the fixed one is not.
 
     It also cannot prove the reference is correct in an absolute sense: both could be wrong
     the same way if the spec prose were misread.  The independent check on that is the
@@ -308,6 +310,7 @@ def check_constants() -> list[str]:
         "MAX_TARGET": (R.MAX_TARGET, C.MAX_TARGET),
         "TARGET_INTERVAL": (R.TARGET_INTERVAL, C.TARGET_INTERVAL),
         "LWMA_WINDOW": (R.LWMA_WINDOW, C.LWMA_WINDOW),
+        "SOLVE_CLAMP": (R.SOLVE_CLAMP, C.SOLVE_CLAMP),
         "MEDIAN_WINDOW": (R.MEDIAN_WINDOW, C.MEDIAN_WINDOW),
         "FUTURE_DRIFT": (R.FUTURE_DRIFT, C.FUTURE_DRIFT),
         "BOOTSTRAP_BLOCKS": (R.BOOTSTRAP_BLOCKS, C.BOOTSTRAP_BLOCKS),
@@ -354,7 +357,7 @@ def main() -> int:
         for finding in constant_findings:
             print(f"  MISMATCH {finding}")
     else:
-        print("  all 10 compared constants agree")
+        print("  all 11 compared constants agree (D13 added SOLVE_CLAMP to the ten the review compared)")
     print()
 
     all_mismatches: list[dict] = []
@@ -386,9 +389,10 @@ def main() -> int:
         print("RESULT: the shipped rule is NOT the documented rule on these histories.")
         return 1
     print("RESULT: 0 disagreements. On every history above, the shipped rule equals the")
-    print("independent transcription of docs/CONSENSUS-SPEC.md section 11, atom for atom.")
-    print("This is evidence that the code matches the spec. It is not evidence that the spec")
-    print("is a good algorithm; see lwma_dynamics.py for that question.")
+    print("independent transcription of docs/CONSENSUS-SPEC.md section 11 (as amended by D13:")
+    print("monotone timestamp sanitisation, per-solve clamp to [1, 6*T], 2x bound, tip base),")
+    print("atom for atom. This is evidence that the code matches the spec. It is not evidence")
+    print("that the spec is a good algorithm; see lwma_dynamics.py for that question.")
     return 0 if not constant_findings and boundary["matches"] != "neither" else 1
 
 

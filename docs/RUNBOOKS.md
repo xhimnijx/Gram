@@ -13,11 +13,13 @@ The three numbers to know before reading anything else:
   from 4 for the headers-first sync redesign -- the transport frames are unchanged, every
   refusal is by version number, and there is no downgrade). A v5 node refuses a v1-v4 peer and
   refuses a classical-only key exchange.
-- **The chain state file is schema version 7** (`radix_testnet/store.py::STATE_VERSION`). A
-  build can *read* an older database (migrations 1→…→7) but refuses a *newer* one, so a
-  code downgrade after a schema bump is a restore-from-backup operation, not a swap. A v6 or
-  older file that carries a pre-F-2 (envelope version 4) transaction is refused at load: the
-  compact envelope changes the transaction ids and block hashes, so there is nothing to migrate.
+- **The chain state file is schema version 10** (`radix_testnet/store.py::STATE_VERSION`). A
+  build can *read* an older database only where the chain it describes is still reproducible
+  (migrations 1→…→10, and since D13 a chainful pre-10 file is refused by name because the block
+  protocol version changed every hash) and refuses a *newer* one, so a code downgrade after a
+  schema bump is a restore-from-backup operation, not a swap. A v6 or older file that carries a
+  pre-F-2 (envelope version 4) transaction is refused at load: the compact envelope changes the
+  transaction ids and block hashes, so there is nothing to migrate.
 - **`/api/send` exists only on a loopback bind** (PLAN A-2). On any other `--host` the node
   starts, serves reads and mining, but refuses every spend with HTTP 403 and says so in status
   and at startup. A "LAN-accessible node" can be read but not spent from; use a tunnel.
@@ -213,7 +215,7 @@ banner, for scripts):
 
 ```text
 height        0
-tip           6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957
+tip           f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb
 mempool       0
 utxo          1
 ring pool     1025
@@ -461,9 +463,9 @@ An upgrade is a code swap **only when these versions do not move**:
 | Compatibility surface | Where | Consequence if it moves |
 |---|---|---|
 | p2p transport `PROTOCOL_VERSION` | `radix_testnet/p2p.py` (= **5**) | Breaking wire change. A mismatch is refused; there is no downgrade. **Both nodes must be upgraded together**, and no node may mine/relay across the window. |
-| block format `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `radix_testnet/chain.py` (= **1**/1) | A node refuses a block whose version it does not know, in either direction. **Same rule: every node upgrades together.** |
-| on-disk state `STATE_VERSION` | `radix_testnet/store.py` (= **7**) | New code can migrate an older database forward; **old code refuses a newer database**. A rollback after a schema bump needs the backup, not the old binary (R5). |
-| genesis `GENESIS_VERSION` / `RADIX_GENESIS_SEED` / allocation | `radix_testnet/params.py` | Different block zero = different chain. Not an "upgrade": a network change. Existing `chain.json` still loads, but two nodes with different genesis are separate chains (`sync_from` checks genesis, but sync is not reachable — R6). |
+| block format `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `radix_testnet/chain.py` (= **2**/2); version **1 is retired and refused by name** (D13) | A node refuses a block whose version it does not know, in either direction, and names a retired version instead of only the range. **Same rule: every node upgrades together.** |
+| on-disk state `STATE_VERSION` | `radix_testnet/store.py` (= **10**) | New code can migrate an older database forward only where the chain is still reproducible; since D13 a pre-10 state that contains a chain is refused by name. **Old code refuses a newer database.** A rollback after a schema bump needs the backup, not the old binary (R5). |
+| genesis `GENESIS_VERSION` / `RADIX_GENESIS_SEED` / allocation | `radix_testnet/params.py` | Different block zero = different chain. Not an "upgrade": a network change. Since D13 the block protocol version is part of the header, so genesis (and every block hash) already changes when the protocol version does; two nodes with different genesis are separate chains (`sync_from` checks genesis, but sync is not reachable — R6). |
 
 **Update (N-10):** the `/api/status` `p2p.protocol` field no longer lies -- it reads
 `p2p.PROTOCOL_VERSION` directly (currently **5**), so it CAN be used to check the peer protocol
@@ -846,7 +848,7 @@ Observed result on a wiped rehearsal directory holding the default phrase (value
 ```text
 height        0
 blocks        1
-tip           6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957
+tip           f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb
 wallet.fresh  false        <- the wallet file existed, so it was LOADED
 fingerprint   4c55eb13     <- identical to the lost wallet, because it is the repo default
 balance       0
