@@ -445,13 +445,17 @@ def check_envelope_version():
     for version in (1, 2):
         message = D.decode_error({**payload, "v": version}, chain)
         assert "retired" in message and "position" in message, message
-    for version in (5, "4", None):
+    # A number the schema does not list is an UNKNOWN version; a non-integer is a TYPE error. The two are
+    # refused for different reasons now, and saying which is more useful than one generic message.
+    message = D.decode_error({**payload, "v": 5}, chain)
+    assert "unknown transaction envelope version" in message, message
+    for version in ("4", None, 4.0, True):
         message = D.decode_error({**payload, "v": version}, chain)
-        assert "unknown transaction envelope version" in message, (version, message)
-    # FINDING F2 reaches the version rule too: JSON `4.0` compares equal to the integer 4, so
-    # the float spelling of the current version is accepted as version 4. A strict decoder
-    # would refuse it; the same "one canonical encoding" problem as §7.1's integer fields.
-    assert "proof must be" in D.decode_error({**payload, "v": 4.0}, chain)
+        assert "must be a JSON integer" in message, (version, message)
+    # FIXED (was F2): a JSON `4.0` compares equal to the integer 4, so the float spelling of the current
+    # version used to be accepted as version 4 -- the same one-canonical-encoding problem as the integer
+    # fields. The decoder now requires an exact JSON integer, so this is refused for its TYPE.
+    assert "must be a JSON integer" in D.decode_error({**payload, "v": 4.0}, chain)
     # Version 4 gets past the version rule and fails later (on the deliberately fake proof).
     assert "proof must be" in D.decode_error(payload, chain)
 
@@ -1580,18 +1584,16 @@ def test_rule_against_the_spec(rule_id):
 
 
 def test_the_decoder_accepts_json_type_coercions_against_the_spec():
-    """FINDING F2: the decoder coerces JSON types the §7.1 table does not allow.
+    """FIXED (was F2): the decoder refuses JSON types the §7.1 table does not allow.
 
-    The spec types input_values and output values as integers and requires one canonical
-    encoding per transaction (§7.3's rationale). `int(...)` in `spend_from_wire` and
-    `_output_from_wire` accepts `"1"`, `1.0`, `1.5` and `true` where `1` is meant, and the
-    coerced payload decodes to the SAME spend -- so the same signature verifies while the
-    canonical bytes, and therefore the transaction id, differ. A strict second implementation
-    would refuse a block this node accepts.
+    The spec types the envelope version, input_values and the fee as integers and requires one canonical
+    encoding per transaction. `int(...)` used to accept `"1"`, `1.0`, `1.5` and `true` where `1` was meant,
+    and a JSON `4.0` compared equal to version 4 -- so the coerced payload decoded to the SAME spend, the
+    same signature verified, and the transaction id DIFFERED. That is transaction-id malleability: two ids
+    for one spend, one tag, and a mempool that can hold two entries which can never both be mined.
 
-    This is a recorded defect, not a fix (T-4 is read-only outside tests/docs/experiments).
-    WHEN THE DECODER BECOMES STRICT, INVERT THIS TEST: these payloads must be refused with a
-    "not an integer" ChainError, and the finding deleted from docs/DIFFERENTIAL.md.
+    The decoder now requires `type(value) is int` (not `isinstance`, because `bool` subclasses `int`). The
+    test is inverted as its own instructions required: every coercion must now be REFUSED.
     """
     chain = D.fresh_chain()
     good = D.dummy_proof().encode().hex()
@@ -1613,26 +1615,13 @@ def test_the_decoder_accepts_json_type_coercions_against_the_spec():
         "output float": coerced_outputs,
         "fee string": coerced_fee,
     }
-    decoded = {}
-    for name, payload in candidates.items():
-        spend, _ = C.spend_from_wire(payload, chain.pool, P.DEPTH, chain.rows)
-        decoded[name] = spend
-        # The payload as written is not what the specification types.
-        assert type(payload["input_values"][0]) is not int or type(
-            payload["outputs"][0]["value"]
-        ) is not int or type(payload["fee"]) is not int
-
-    # F2 in one line: the same signature verifies over two different canonical byte strings.
-    baseline = C.spend_from_wire(reference, chain.pool, P.DEPTH, chain.rows)[0]
-    for name, spend in decoded.items():
-        assert spend.input_values == baseline.input_values
-        assert spend.outputs[0].value == baseline.outputs[0].value
-        assert spend.fee == baseline.fee
-        assert reference["signatures"] == candidates[name]["signatures"]
-        assert spend == baseline, f"{name}: the node decoded a different spend"
+    # The honest payload still decodes, so the refusals below are about the TYPE and nothing else.
+    spend, _ = C.spend_from_wire(reference, chain.pool, P.DEPTH, chain.rows)
+    assert spend.fee == reference["fee"]
 
     for name, payload in candidates.items():
-        assert C.transaction_id(payload) != C.transaction_id(reference), name
+        with pytest.raises(C.ChainError, match="must be a JSON integer"):
+            C.spend_from_wire(payload, chain.pool, P.DEPTH, chain.rows)
 
 
 def test_the_note_frame_endianness_is_big_endian_though_section_9_says_little():

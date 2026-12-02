@@ -1942,10 +1942,9 @@ def _output_from_wire(note: dict) -> Output:
         raise ChainError("an output hint is not valid hex") from None
     if hint.hex() != hint_text:
         raise ChainError("an output hint is not canonical lowercase hex")
-    try:
-        value = int(note["value"])
-    except (KeyError, TypeError, ValueError):
-        raise ChainError("an output value is not an integer") from None
+    # T-4 finding F2: an output value must be a JSON INTEGER. `int()` would accept "1", 1.0, 1.5 and True,
+    # which decode to the same output while giving the transaction a different id.
+    value = _wire_integer(note.get("value"), "an output value")
     # PLAN P0-1: refuse at the decoder anything the value binding cannot be sound about. The
     # chain also checks this after a spend is rebuilt; doing it here means a hostile payload is
     # rejected before it reaches the ring lookup.
@@ -2020,6 +2019,26 @@ def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
     }
 
 
+
+def _wire_integer(value, name: str) -> int:
+    """An integer from the wire, refusing every JSON value that merely coerces to one.
+
+    T-4 finding F2. `int()` accepts `"1"`, `1.0`, `1.5` and `True`, and a JSON `4.0` compares equal to a
+    version `4`, so a payload could be re-spelled into a different transaction id while decoding to the
+    same spend. A transaction id must be a function of the transaction, not of its JSON spelling.
+
+    `type(value) is int` rather than `isinstance`, because `bool` is a subclass of `int` and `True` would
+    otherwise pass as 1.
+    """
+    if type(value) is not int:
+        raise ChainError(
+            f"{name} must be a JSON integer, not {type(value).__name__} ({value!r}); a wire number that "
+            "merely coerces to an integer would let one spend be written two ways with two different "
+            "transaction ids"
+        )
+    return value
+
+
 def spend_from_wire(
     payload: dict, pool: list, depth: int, rows: int
 ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
@@ -2033,7 +2052,7 @@ def spend_from_wire(
     """
     sm = SMILE
     try:
-        version = payload.get("v")
+        version = _wire_integer(payload.get("v"), "the envelope version")
         if version in RETIRED_ENVELOPES:
             if version == ENVELOPE_V3:
                 raise ChainError(
@@ -2062,7 +2081,9 @@ def spend_from_wire(
                 "the transaction envelope has no ring_key_hashes list; a transaction written "
                 "before version 3 is invalid and must be rebuilt"
             )
-        input_values = tuple(int(value) for value in payload["input_values"])
+        input_values = tuple(
+            _wire_integer(value, "an input value") for value in payload["input_values"]
+        )
         for value in input_values:
             if not 0 < value < MAX_ATOM:
                 raise ChainError(
@@ -2097,7 +2118,7 @@ def spend_from_wire(
             input_values=input_values,
             rings=rings,
             outputs=outputs,
-            fee=int(payload["fee"]),
+            fee=_wire_integer(payload["fee"], "the fee"),
             signatures=signatures,
             tags=tags,
         )
