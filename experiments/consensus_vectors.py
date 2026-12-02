@@ -8,6 +8,12 @@ specification.
 The vectors are deliberately *self-describing*: each carries the inputs needed to recompute its
 output, so a second implementation can be checked against the JSON without reading this file.
 
+D13 (the difficulty time-warp fix) added `difficulty_guards`: the two input guards -- monotone
+timestamp sanitisation and the per-solve clamp -- are pinned as executable vectors, including the
+independent review's legal attack sequence and the exact difference from the pre-D13 rule that the
+hard fork invalidates. The `constants` section records `solve_clamp`, `protocol_version = 2` and
+the retired version 1.
+
     python experiments/consensus_vectors.py            # rewrite the JSON
     python experiments/consensus_vectors.py --check    # fail if the JSON is stale
 """
@@ -115,6 +121,14 @@ def constants() -> dict:
         "genesis_allocation_atoms": P.GENESIS_VALUE * P.GENESIS_NOTES,
         "protocol_version": C.PROTOCOL_VERSION,
         "min_protocol_version": C.MIN_PROTOCOL_VERSION,
+        "retired_protocol_versions": sorted(C.RETIRED_PROTOCOL_VERSIONS),
+        # D13: the input guards of the difficulty rule. One solve time is weighted as at most
+        # `solve_clamp * target_interval` seconds, and timestamps are sanitised monotonically
+        # before the solve is taken; a second implementation that omits either computes a
+        # different target on any adversarial history (and every history with a solve over
+        # `solve_time_ceiling_seconds`, or an out-of-order timestamp step).
+        "solve_clamp": C.SOLVE_CLAMP,
+        "solve_time_ceiling_seconds": C.SOLVE_CLAMP * C.TARGET_INTERVAL,
         "finality_depth": C.FINALITY_DEPTH,
         "network_magic": hexed(SP.NETWORK_MAGIC),
         "spend_tag": hexed(SP.SPEND_TAG),
@@ -565,6 +579,128 @@ def difficulty_rounding_vectors() -> list:
     ]
 
 
+def _pre_d13_target(timestamps: list[int], tip_target: int) -> int:
+    """The difficulty rule **as specified before D13**, for the invalidation record only.
+
+    It is *not* a rule this build implements. It is computed here so each guard vector can carry
+    "what the old rule would have returned on the same inputs", which is what a chain that has to
+    be re-hashed would differ by. The formula is quoted in `docs/LWMA-REVIEW.md` and kept out of
+    the consensus path deliberately.
+    """
+    n = min(C.LWMA_WINDOW, len(timestamps) - 1)
+    window = timestamps[-(n + 1):]
+    solve_times = [max(1, window[i] - window[i - 1]) for i in range(1, len(window))]
+    weighted = sum((i + 1) * solve for i, solve in enumerate(solve_times))
+    weights = sum(range(1, n + 1))
+    scaled = tip_target * weighted // (weights * C.TARGET_INTERVAL) if weights else tip_target // 2
+    clamped = max(tip_target // 2, min(tip_target * 2, scaled))
+    return max(C.MIN_TARGET, min(C.MAX_TARGET, clamped))
+
+
+def difficulty_guard_vectors() -> dict:
+    """D13's two input guards, pinned as executable vectors.
+
+    A second implementation can reproduce every vector from the inputs stored beside it:
+
+    * `single_lie` -- one 86,400 s solve in a warm steady history. The per-solve clamp bounds it:
+      the target eases 1.1099x, not the full 2x, and the vector records both numbers. The clamp
+      changes the result only here and for solves longer than 12 minutes.
+    * `out_of_order` -- timestamps that go backwards, so the monotone sanitisation is what makes
+      the solve times positive. The old rule floored the negative interval at 1 s AFTER taking it;
+      the fixed rule raises the timestamp to `previous + 1` first, so the vector pins the exact
+      difference between the two readings.
+    * `time_warp_1_in_6` -- the independent review's legal attack sequence, replayed through the
+      SHIPPED rule. Seed, timestamps and targets are all stored, and `next_target` is the target
+      the next block must carry. The old rule collapses to `MAX_TARGET` on its own trajectory
+      (`docs/LWMA-REVIEW.md` section 4.5); the fixed rule never leaves ~1.61x genesis over this
+      sequence. `legacy_pre_d13_next_target` records what the old rule would compute on the fixed
+      trajectory, which is the size of the invalidation for a chain that contained the attack.
+    """
+    warm = 4000
+
+    single = _synthetic_difficulty_chain(
+        C.GENESIS_TARGET, [C.TARGET_INTERVAL] * 89 + [86_400], warm
+    )
+    single_timestamps = [block.timestamp for block in single.blocks]
+    out_of_order = _synthetic_difficulty_chain(
+        C.GENESIS_TARGET,
+        [C.TARGET_INTERVAL] * 80 + [0, -1, -7200, 1, 5000, 120, 0, -30, 86_400, 120],
+        warm,
+    )
+    out_of_order_timestamps = [block.timestamp for block in out_of_order.blocks]
+
+    # The review's attack sequence, replayed through the shipped rule. The seed is 4,004 blocks
+    # at 120 s / GENESIS_TARGET; every subsequent timestamp is legal under section 10 (the
+    # `assert` below is the point of the case), and real time advances by the honest expected
+    # solve time at the target the rule requires.
+    chain = fresh_chain()
+    genesis = chain.tip
+    previous = genesis.block_hash()
+    blocks = [genesis]
+    stamp = C.GENESIS_TIME
+    for _ in range(warm):
+        stamp += C.TARGET_INTERVAL
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=stamp, target=C.GENESIS_TARGET,
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    chain.blocks = blocks
+    real_now = stamp
+    warp_timestamps: list[int] = []
+    warp_targets: list[int] = []
+    warp_real_nows: list[int] = []
+    for index in range(18):
+        target = chain.next_target()
+        real_now += max(1, round(C.TARGET_INTERVAL * (C.GENESIS_TARGET / target)))
+        median = chain.median_time_past()
+        chosen = real_now + C.FUTURE_DRIFT if index % 6 == 0 else median + 1
+        assert median < chosen <= real_now + C.FUTURE_DRIFT, "the vector's attack must be legal"
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=chosen, target=target,
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+        warp_timestamps.append(chosen)
+        warp_targets.append(target)
+        warp_real_nows.append(real_now)
+    warp_timestamps_all = [block.timestamp for block in chain.blocks]
+    return {
+        "note": (
+            "D13 input guards. Every value is the shipped implementation's; "
+            "`legacy_pre_d13_*` is the pre-D13 rule on the same inputs, kept only to record what "
+            "the hard fork invalidates."
+        ),
+        "single_lie": {
+            "filler_blocks": warm,
+            "tip_target": C.GENESIS_TARGET,
+            "intervals": [C.TARGET_INTERVAL] * 89 + [86_400],
+            "next_target": single.next_target(),
+            "legacy_pre_d13_target": _pre_d13_target(single_timestamps, C.GENESIS_TARGET),
+        },
+        "out_of_order": {
+            "filler_blocks": warm,
+            "tip_target": C.GENESIS_TARGET,
+            "intervals": [C.TARGET_INTERVAL] * 80 + [0, -1, -7200, 1, 5000, 120, 0, -30, 86_400, 120],
+            "next_target": out_of_order.next_target(),
+            "legacy_pre_d13_target": _pre_d13_target(out_of_order_timestamps, C.GENESIS_TARGET),
+        },
+        "time_warp_1_in_6": {
+            "seed_blocks": warm + 1,
+            "seed_interval": C.TARGET_INTERVAL,
+            "seed_target": C.GENESIS_TARGET,
+            "timestamps": warp_timestamps,
+            "real_now": warp_real_nows,
+            "targets": warp_targets,
+            "next_target": chain.next_target(),
+            "max_target_over_genesis": max(warp_targets) / C.GENESIS_TARGET,
+            "legacy_pre_d13_next_target": _pre_d13_target(warp_timestamps_all, warp_targets[-1]),
+        },
+    }
+
+
 def coinbase_output_id_vectors() -> list:
     """Reward identity is scoped by height, so two equal rewards stay distinct (W-2)."""
     cases = [
@@ -744,6 +880,7 @@ def build() -> dict:
         "median": median_vectors(),
         "difficulty": difficulty_vectors(),
         "difficulty_rounding": difficulty_rounding_vectors(),
+        "difficulty_guards": difficulty_guard_vectors(),
         "work": work_vectors(),
         "refusals": refusal_vectors(),
         "transaction_refusals": transaction_refusal_vectors(),
