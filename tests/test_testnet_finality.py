@@ -125,15 +125,25 @@ def test_a_chain_agreeing_below_finality_passes_the_guard():
     longer = fabricated_chain(FINALITY_DEPTH + 40)      # shares every block with `node.chain`
     node.check_finality(longer.blocks)                  # must not raise
 
-    # And a short chain never reaches the guard at all.
+    # A SHORT chain that is a prefix of ours also passes: it conflicts nowhere. (A short chain that
+    # is *not* a prefix is refused -- see the test below and AUDIT-2 M-1.)
     node.check_finality(fabricated_chain(3).blocks)
 
 
-def test_a_brief_chain_cannot_be_refused_by_the_guard():
-    """Below the depth there is nothing final to conflict with, so no refusal is possible."""
+def test_a_short_conflicting_chain_is_refused():
+    """AUDIT-2 M-1: a chain shorter than the finalized height is not thereby exempt.
+
+    The old guard returned without comparing anything whenever `len(blocks) <= finalized_height`,
+    so a three-block chain that shares only the genesis with a 120-block node bypassed the rule.
+    A short chain that is not a prefix of ours conflicts below finality by definition.
+    """
+    from radix_testnet import p2p
+
     node = Node(data_dir=pathlib.Path(tempfile.mkdtemp()), persist=True, peers=[])
-    node.chain = fabricated_chain(20)
-    node.check_finality(fabricated_chain(20, salt=77).blocks)   # must not raise
+    node.chain = fabricated_chain(FINALITY_DEPTH + 20)
+
+    with pytest.raises(p2p.PeerError, match="below the finality depth"):
+        node.check_finality(fabricated_chain(3, salt=77).blocks)
 
 
 def _node_for(chain):

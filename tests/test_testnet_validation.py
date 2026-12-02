@@ -4,9 +4,10 @@ Five rules, each of which refuses a block for its own reason and says which:
 
 1. **Duplicate transaction ids.** The same spend twice in one block is a double spend attempt or a
    malformed block; either way it must not be applied twice.
-2. **Coinbase bounds.** Genesis carries no recipient, and a coinbase key must be a whole number of
-   polynomials — an unaligned key cannot be decoded and would fail later, in a place that reads as
-   corruption rather than as a bad block.
+2. **Coinbase bounds.** Genesis carries no recipient, and a coinbase key must be empty or exactly
+   one encoded key (`k * d * 4 = 2048` bytes). A key that is merely a whole number of polynomials
+   (e.g. 512 bytes) cannot be decoded and used to be refused only after every transaction proof in
+   the block had been verified (AUDIT-2 M-2); it is refused cheaply now.
 3. **Transaction count.** Covered by `check_limits` (L-1); the boundary is asserted here too.
 4. **Timestamp bounds.** Median-time-past and future drift, both already enforced, both with a
    negative test here.
@@ -97,17 +98,31 @@ def test_genesis_must_not_carry_a_coinbase_recipient():
 
 
 def test_a_misaligned_coinbase_key_is_refused():
-    """A key that is not a whole number of polynomials cannot be decoded."""
+    """A key that is not exactly one encoded key cannot be decoded."""
     chain = fresh_chain()
-    block = next_block(chain, coinbase=b"\x01" * 7)      # 7 bytes: not a multiple of 512
-    with pytest.raises(ChainError, match="whole number of polynomials"):
+    block = next_block(chain, coinbase=b"\x01" * 7)      # 7 bytes: not any valid length
+    with pytest.raises(ChainError, match="coinbase key must be empty"):
         C.check_limits(block)
 
 
-def test_an_aligned_coinbase_key_is_accepted():
+def test_a_one_polynomial_coinbase_is_refused():
+    """A 512-byte coinbase is a multiple of 512 but not a key: it used to pass `check_limits`.
+
+    This test replaces `test_an_aligned_coinbase_key_is_accepted`, which asserted the partial
+    behaviour: 512 bytes is one polynomial, not one key, so it could never be decoded. Accepting it
+    in the limits step made the refusal expensive instead of cheap (AUDIT-2 M-2).
+    """
     chain = fresh_chain()
-    aligned = b"\x01" * (SMILE.ring_degree * 4)
-    C.check_limits(next_block(chain, coinbase=aligned))
+    one_polynomial = b"\x01" * (SMILE.ring_degree * 4)
+    with pytest.raises(ChainError, match="coinbase key must be empty"):
+        C.check_limits(next_block(chain, coinbase=one_polynomial))
+
+
+def test_a_full_coinbase_key_is_accepted():
+    """The one well-formed non-empty length must still pass the limits step."""
+    chain = fresh_chain()
+    full = b"\x01" * (SMILE.matrix_rows * SMILE.ring_degree * 4)
+    C.check_limits(next_block(chain, coinbase=full))
 
 
 # ------------------------------------------------------------------ 3. tx count

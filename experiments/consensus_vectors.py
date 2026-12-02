@@ -47,8 +47,17 @@ def note_polys(count: int, fill: int) -> list:
     return [[fill] * SMILE.ring_degree for _ in range(count)]
 
 
+def note_key(fill: int):
+    """A deterministic key as it appears in a vector: nested lists of integers."""
+    return tuple(tuple(poly) for poly in note_polys(SMILE.matrix_rows, fill))
+
+
+def key_to_vector(key) -> list:
+    return [list(poly) for poly in key]
+
+
 def make_note(value: int, fill: int) -> Output:
-    return Output(key=tuple(tuple(poly) for poly in note_polys(SMILE.matrix_rows, fill)), value=value)
+    return Output(key=note_key(fill), value=value)
 
 
 def refusal(callable_, *args, **kwargs) -> str:
@@ -99,6 +108,13 @@ def constants() -> dict:
         "decimals": units.DECIMALS,
         "genesis_time": C.GENESIS_TIME,
         "genesis_previous": hexed(C.GENESIS_PREVIOUS),
+        "genesis_version": P.GENESIS_VERSION,
+        "genesis_notes": P.GENESIS_NOTES,
+        "genesis_value_atoms": P.GENESIS_VALUE,
+        "genesis_allocation_atoms": P.GENESIS_VALUE * P.GENESIS_NOTES,
+        "protocol_version": C.PROTOCOL_VERSION,
+        "min_protocol_version": C.MIN_PROTOCOL_VERSION,
+        "finality_depth": C.FINALITY_DEPTH,
         "network_magic": hexed(SP.NETWORK_MAGIC),
         "spend_tag": hexed(SP.SPEND_TAG),
         "hash_function": "sha256",
@@ -119,7 +135,7 @@ def header_vectors() -> list:
         nonce=7,
         timestamp=1_700_000_120,
         target=C.GENESIS_TARGET,
-        coinbase=b"\x33" * (SMILE.ring_degree * 4),
+        coinbase=b"\x33" * (SMILE.matrix_rows * SMILE.ring_degree * 4),
         state_root=b"\x44" * 32,
     )
     payloads = [
@@ -275,6 +291,112 @@ def work_vectors() -> list:
     return [{"target": t, "work": str(C.block_work(t))} for t in targets]
 
 
+def _synthetic_difficulty_chain(tip_target: int, intervals: list,
+                                filler_blocks: int) -> C.Chain:
+    """A chain whose last `len(intervals)` solve times are the ones the rule reads.
+
+    Built by appending blocks directly: the difficulty rule reads only timestamps and the tip
+    target, so hashing 4,000 blocks would prove nothing and cost minutes.
+    """
+    chain = fresh_chain()
+    genesis = chain.tip
+    previous = genesis.block_hash()
+    blocks = [genesis]
+    stamp = C.GENESIS_TIME
+    for _ in range(filler_blocks):
+        stamp += C.TARGET_INTERVAL
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=stamp, target=tip_target,
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    for interval in intervals:
+        stamp += interval
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=stamp, target=tip_target,
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    chain.blocks = blocks
+    return chain
+
+
+#: The audit's exact rounding case (AUDIT-2 M-5). The old float expression
+#: `int(base * (average / 120))` gave 334292013510565; exact integer arithmetic gives
+#: 334292013510564. Target equality is consensus, so a one-atom disagreement is a hard split.
+DIFFICULTY_ROUNDING_CASE = {
+    "filler_blocks": 4000,
+    "tip_target": 271819901179624,
+    "intervals": [
+        167, 229, 166, 200, 110, 90, 128, 211, 222, 239, 200, 148, 60, 216, 113, 125, 232, 104,
+        115, 66, 132, 64, 142, 137, 76, 195, 175, 232, 240, 117, 151, 219, 103, 197, 135, 167,
+        113, 80, 103, 78, 97, 175, 232, 183, 210, 105, 168, 104, 183, 72, 83, 81, 185, 181, 237,
+        231, 130, 124, 168, 154, 86, 103, 239, 107, 216, 100, 155, 185, 219, 74, 194, 81, 178,
+        117, 159, 104, 83, 188, 126, 85, 147, 142, 126, 191, 237, 169, 66, 197, 67, 226,
+    ],
+}
+
+
+def difficulty_rounding_vectors() -> list:
+    """The exact-rounding case the old float formula got wrong by one target atom."""
+    case = DIFFICULTY_ROUNDING_CASE
+    intervals = case["intervals"]
+    chain = _synthetic_difficulty_chain(
+        case["tip_target"], intervals, case["filler_blocks"]
+    )
+    weights = sum(range(1, len(intervals) + 1))
+    weighted = sum((position + 1) * solve for position, solve in enumerate(intervals))
+    average = weighted / weights
+    return [
+        {
+            "name": "integer_rounding",
+            "filler_blocks": case["filler_blocks"],
+            "tip_target": case["tip_target"],
+            "intervals": list(intervals),
+            "next_target": chain.next_target(),
+            # Kept deliberately: a reimplementation that uses the old float spelling produces this
+            # different target on the same chain, which is exactly the split this vector prevents.
+            "legacy_float_target": int(case["tip_target"] * (average / C.TARGET_INTERVAL)),
+            "integer_target": case["tip_target"] * weighted // (weights * C.TARGET_INTERVAL),
+        }
+    ]
+
+
+def coinbase_output_id_vectors() -> list:
+    """Reward identity is scoped by height, so two equal rewards stay distinct (W-2)."""
+    cases = [
+        ("height_one", 5, 1000, 1),
+        ("height_two", 5, 1000, 2),
+        ("different_value", 5, 2000, 1),
+        ("different_key", 6, 1000, 1),
+    ]
+    return [
+        {
+            "name": name,
+            "key": key_to_vector(make_note(value, fill).key),
+            "value": value,
+            "height": height,
+            "id": hexed(C.coinbase_output_id(make_note(value, fill), height)),
+        }
+        for name, fill, value, height in cases
+    ]
+
+
+def _reward_chain(blocks: int, allocation_fill: int, miner_fill: int) -> C.Chain:
+    """A chain that really pays `blocks` rewards to one key, for the reward state-root vectors."""
+    parameters = P.parameters()
+    chain = C.Chain(parameters=parameters, depth=P.DEPTH, verify=lambda *a, **k: True)
+    chain.genesis([(note_key(allocation_fill), P.GENESIS_VALUE * P.GENESIS_NOTES)])
+    chain.miner_key = note_key(miner_fill)
+    stamp = C.GENESIS_TIME
+    for _ in range(blocks):
+        stamp += C.TARGET_INTERVAL
+        chain.mine(timestamp=stamp, allow_empty=True)
+    return chain
+
+
 def genesis_vectors() -> list:
     chain = fresh_chain()
     return {
@@ -310,14 +432,42 @@ def merkle_vectors() -> list:
 
 
 def state_root_vectors() -> list:
-    chain = fresh_chain()
-    return [
+    """Genesis, and — the part the old vectors missed — blocks that pay a reward.
+
+    The only state-root vector used to be genesis, i.e. an empty ledger, so nothing pinned the
+    reward identity (`coinbase_output_id`, scoped by height) that every reward-paying block commits
+    to. A spec-built node that used plain `output_id` for rewards would produce a different state
+    root on the first paid block and be refused (AUDIT-2 M-6).
+    """
+    genesis = fresh_chain()
+    out = [
         {
             "name": "genesis",
+            "kind": "genesis",
             "blocks": 0,
-            "state_root": hexed(chain.state_root()),
+            "state_root": hexed(genesis.state_root()),
         }
     ]
+    for name, blocks, allocation_fill, miner_fill in (
+        ("one_reward", 1, 1, 5),
+        ("two_identical_rewards_to_one_key", 2, 1, 5),
+        ("rewards_after_distinct_keys", 3, 3, 7),
+    ):
+        chain = _reward_chain(blocks, allocation_fill, miner_fill)
+        out.append(
+            {
+                "name": name,
+                "kind": "reward_chain",
+                "blocks": blocks,
+                "allocation": [
+                    {"key": key_to_vector(key), "value": value}
+                    for key, value in chain.genesis_allocations
+                ],
+                "miner_key": key_to_vector(chain.miner_key),
+                "state_root": hexed(chain.state_root()),
+            }
+        )
+    return out
 
 
 def refusal_vectors() -> list:
@@ -347,6 +497,10 @@ def refusal_vectors() -> list:
         ("duplicate_transactions", {**base, "transactions": ({"v": 1}, {"v": 1})}, C.check_limits),
         ("genesis_with_coinbase", {**base, "height": 0, "coinbase": b"\x00" * 16}, C.check_limits),
         ("misaligned_coinbase", {**base, "coinbase": b"\x00" * 7}, C.check_limits),
+        # A 512-byte coinbase is a whole polynomial, not a key: it passed the old
+        # multiple-of-512 test and was refused only after transaction verification (AUDIT-2 M-2).
+        ("one_polynomial_coinbase", {**base, "coinbase": b"\x00" * 512}, C.check_limits),
+        ("overlong_coinbase", {**base, "coinbase": b"\x00" * 4096}, C.check_limits),
         ("wrong_height", {**base, "height": 5}, chain.append),
         ("wrong_previous", {**base, "previous": b"\xff" * 32}, chain.append),
         ("wrong_target", {**base, "target": C.GENESIS_TARGET * 2}, chain.append),
@@ -381,10 +535,12 @@ def build() -> dict:
         "signed_messages": message_vectors(),
         "merkle": merkle_vectors(),
         "state_root": state_root_vectors(),
+        "coinbase_output_ids": coinbase_output_id_vectors(),
         "emission": emission_vectors(),
         "rewards": reward_vectors(),
         "median": median_vectors(),
         "difficulty": difficulty_vectors(),
+        "difficulty_rounding": difficulty_rounding_vectors(),
         "work": work_vectors(),
         "refusals": refusal_vectors(),
     }

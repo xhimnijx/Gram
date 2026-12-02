@@ -491,18 +491,34 @@ class Node:
         branch always wins -- including one that rewrites history this node already treated as
         settled. Extracted from `sync_from` so it can be tested without valid proof of work:
         fabricating a hundred valid blocks costs minutes, and this rule is about height.
+
+        The comparison is over the whole common prefix, not one height. The old version returned
+        without comparing anything when the peer's chain was shorter than our finalized height, so
+        a short chain that shares only the genesis bypassed the rule entirely -- it conflicts below
+        finality by definition, because it is not a prefix of our chain (AUDIT-2 M-1). A shorter
+        chain that *is* a prefix conflicts nowhere and is allowed through to the ordinary
+        work-based fork choice.
         """
         from . import p2p as p2p_module_default
 
         p2p = p2p_module or p2p_module_default
         settled = self.chain.finalized_height()
-        if not settled or len(blocks) <= settled:
+        if not settled:
+            # Genesis is the only final block and `hello` has already compared it.
             return
-        if blocks[settled].block_hash() != self.chain.blocks[settled].block_hash():
-            raise p2p.PeerError(
-                f"that chain conflicts with ours at height {settled}, which is below the "
-                f"finality depth of {C.FINALITY_DEPTH} blocks; refusing to reorg past it"
-            )
+        for height in range(min(len(blocks), settled + 1)):
+            ours = self.chain.blocks[height]
+            if ours is None:
+                raise p2p.PeerError(
+                    "cannot check finality: this node has no block history below its tip (it was "
+                    "restored from a state-only checkpoint), so it cannot tell a competing chain "
+                    "from a prefix of its own"
+                )
+            if blocks[height].block_hash() != ours.block_hash():
+                raise p2p.PeerError(
+                    f"that chain conflicts with ours at height {height}, which is below the "
+                    f"finality depth of {C.FINALITY_DEPTH} blocks; refusing to reorg past it"
+                )
 
     def sync_from(self, peer_text: str) -> dict:
         """Adopt a peer's chain if it has strictly more work than ours."""

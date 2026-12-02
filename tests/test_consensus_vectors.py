@@ -69,6 +69,13 @@ def test_the_constants_are_the_ones_the_code_uses(vectors):
         "treasury_bps": C.TREASURY_BPS,
         "supply_cap_atoms": C.SUPPLY_CAP_ATOMS,
         "genesis_time": C.GENESIS_TIME,
+        "genesis_version": P.GENESIS_VERSION,
+        "genesis_notes": P.GENESIS_NOTES,
+        "genesis_value_atoms": P.GENESIS_VALUE,
+        "genesis_allocation_atoms": P.GENESIS_VALUE * P.GENESIS_NOTES,
+        "protocol_version": C.PROTOCOL_VERSION,
+        "min_protocol_version": C.MIN_PROTOCOL_VERSION,
+        "finality_depth": C.FINALITY_DEPTH,
     }
     for name, expected in table.items():
         assert constants[name] == expected, f"{name} changed from {expected} to {constants[name]}"
@@ -186,6 +193,66 @@ def test_the_genesis_block_reproduces(vectors):
     assert [(key, value) for key, value in chain.genesis_allocations] == recorded
 
 
+# ------------------------------------------------------------------- state root
+
+
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
+def test_the_state_root_reproduces(vectors, index):
+    """Genesis, and reward-paying blocks -- the part the old vectors did not cover.
+
+    A reward is stored under `coinbase_output_id(note, height)`, not `output_id(note)`, so a node
+    that followed the old spec produced a different state root on the first paid block
+    (AUDIT-2 M-6).
+    """
+    vector = vectors["state_root"][index]
+    chain = C.Chain(parameters=P.parameters(), depth=P.DEPTH, verify=lambda *a, **k: True)
+    if vector["kind"] == "genesis":
+        chain.genesis(P.genesis_allocations(P.parameters()))
+    else:
+        allocation = [
+            (tuple(tuple(poly) for poly in entry["key"]), entry["value"])
+            for entry in vector["allocation"]
+        ]
+        chain.genesis(allocation)
+        chain.miner_key = tuple(tuple(poly) for poly in vector["miner_key"])
+        stamp = C.GENESIS_TIME
+        for _ in range(vector["blocks"]):
+            stamp += C.TARGET_INTERVAL
+            chain.mine(timestamp=stamp, allow_empty=True)
+
+    assert chain.state_root().hex() == vector["state_root"]
+
+
+def test_reward_state_roots_commit_to_the_scoped_reward_identity(vectors):
+    """Two rewards to one key for the same amount must not collapse to one state root entry."""
+    names = {vector["name"]: vector for vector in vectors["state_root"]}
+    one = names["one_reward"]["state_root"]
+    two = names["two_identical_rewards_to_one_key"]["state_root"]
+    assert one != two, (
+        "the second identical reward produced the same root as one reward, so the rewards are "
+        "still colliding on identity"
+    )
+
+
+# --------------------------------------------------------- coinbase output ids
+
+
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
+def test_the_coinbase_output_id_reproduces(vectors, index):
+    vector = vectors["coinbase_output_ids"][index]
+    note = Output(
+        key=tuple(tuple(poly) for poly in vector["key"]), value=vector["value"]
+    )
+    assert C.coinbase_output_id(note, vector["height"]).hex() == vector["id"]
+
+
+def test_a_reward_id_is_scoped_to_its_height(vectors):
+    table = {vector["name"]: vector for vector in vectors["coinbase_output_ids"]}
+    assert table["height_one"]["id"] != table["height_two"]["id"]
+    assert table["height_one"]["id"] != table["different_value"]["id"]
+    assert table["height_one"]["id"] != table["different_key"]["id"]
+
+
 # -------------------------------------------------------------------- emission
 
 
@@ -287,6 +354,55 @@ def test_a_fast_block_is_clamped_to_double_difficulty(vectors):
     assert fast["targets"][1] == fast["targets"][0] // 2
 
 
+# --------------------------------------------------------- difficulty rounding
+
+
+def _rebuild_synthetic_difficulty_chain(vector) -> C.Chain:
+    """The synthetic chain the rounding vector stores the inputs for."""
+    chain = C.Chain(parameters=P.parameters(), depth=P.DEPTH, verify=lambda *a, **k: True)
+    chain.genesis(P.genesis_allocations(P.parameters()))
+    genesis = chain.tip
+    previous = genesis.block_hash()
+    blocks = [genesis]
+    stamp = C.GENESIS_TIME
+    for _ in range(vector["filler_blocks"]):
+        stamp += C.TARGET_INTERVAL
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=stamp, target=vector["tip_target"],
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    for interval in vector["intervals"]:
+        stamp += interval
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=stamp, target=vector["tip_target"],
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    chain.blocks = blocks
+    return chain
+
+
+def test_the_difficulty_rounding_case_is_integer_exact(vectors):
+    """The audit's M-5 case: exact integer arithmetic, not either float spelling.
+
+    The old code computed `int(base * (average / 120))` and the specification said
+    `int(base * average / 120)`; on this chain those are 334292013510565 and 334292013510564, while
+    the exact integer value is 334292013510564. Target equality is consensus, so the two spellings
+    split the network at this height.
+    """
+    vector = vectors["difficulty_rounding"][0]
+    chain = _rebuild_synthetic_difficulty_chain(vector)
+
+    assert chain.next_target() == vector["next_target"] == vector["integer_target"]
+    assert vector["legacy_float_target"] != vector["next_target"], (
+        "the vector's own inputs do not distinguish the legacy float expression from exact "
+        "arithmetic, so it would not catch the defect"
+    )
+
+
 # ------------------------------------------------------------------------ work
 
 
@@ -304,7 +420,7 @@ def test_work_is_the_full_256_bit_hash_space(vectors):
 # ------------------------------------------------------------------- refusals
 
 
-@pytest.mark.parametrize("index", [0, 1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize("index", [0, 1, 2, 3, 4, 5, 6, 7, 8])
 def test_the_refusal_message_reproduces(vectors, index):
     """The message AND the order: which check fires first is observable behaviour."""
     vector = vectors["refusals"][index]
@@ -319,6 +435,8 @@ def test_the_refusal_message_reproduces(vectors, index):
             "duplicate_transactions",
             "genesis_with_coinbase",
             "misaligned_coinbase",
+            "one_polynomial_coinbase",
+            "overlong_coinbase",
         ):
             C.check_limits(block)
         else:
@@ -333,15 +451,18 @@ def test_the_refusal_message_reproduces(vectors, index):
 def test_the_header_sizes_the_spec_states_are_true(vectors):
     """`docs/CONSENSUS-SPEC.md` §5 gives exact header sizes; they must stay true.
 
-    A genesis header is 128 bytes because its `state_root` is empty; the vector headers use a
-    512-byte coinbase and are 672; a mined header with a full 2048-byte coinbase is 2208.
+    A genesis header is 130 bytes because its `state_root` is empty; a header with the one
+    well-formed 2048-byte coinbase is 2210 bytes. The vector headers use a full coinbase, not the
+    old 512-byte partial one, so a vector block is at least header-serialisable as a valid block
+    (AUDIT-2 M-6: §5 and §12.1 disagreed on coinbase length).
     """
     # 162, not 160: the protocol version is a 2-byte field at offset 0 (L-9).
     fixed_with_roots = 162
     assert vectors["genesis"]["genesis_header_bytes"] == fixed_with_roots - 32
+    full_coinbase = SMILE.matrix_rows * SMILE.ring_degree * 4
     for vector in vectors["header"]:
-        assert vector["header_bytes"] == fixed_with_roots + 512
-    assert fixed_with_roots + SMILE.matrix_rows * SMILE.ring_degree * 4 == 2210
+        assert vector["header_bytes"] == fixed_with_roots + full_coinbase
+    assert fixed_with_roots + full_coinbase == 2210
 
 
 def test_the_coinbase_is_the_only_variable_length_field(vectors):

@@ -362,9 +362,16 @@ def check_limits(block: "Block") -> None:
     if block.height == 0 and block.coinbase:
         raise ChainError("the genesis block must not carry a coinbase recipient")
     if block.coinbase:
-        chunk = SMILE.ring_degree * 4
-        if len(block.coinbase) % chunk:
-            raise ChainError("the coinbase key is not a whole number of polynomials")
+        # A coinbase is either empty or exactly one encoded key -- not a whole number of
+        # polynomials, one key. A 512-byte (one-polynomial) coinbase is a multiple of 512, so the
+        # old `% (ring_degree * 4)` test passed it and `_decode_key` refused it after `_apply` had
+        # verified every transaction in the block: a cheap refusal made expensive (AUDIT-2 M-2).
+        expected = SMILE.matrix_rows * SMILE.ring_degree * 4
+        if len(block.coinbase) != expected:
+            raise ChainError(
+                f"the coinbase key must be empty or {expected} bytes (one encoded key), not "
+                f"{len(block.coinbase)}"
+            )
 
     for index, payload in enumerate(block.transactions):
         proof = transaction_proof_bytes(payload)
@@ -592,18 +599,76 @@ class Chain:
     def height(self) -> int:
         return len(self.blocks) - 1
 
+    def _first_pool_positions(self) -> dict:
+        """The first pool position of every distinct key, keyed by the key.
+
+        An index is *canonical* when it is the first position holding its key. Canonical indices
+        are what binds an index tuple to the ring it names: the resolved key sequence determines
+        the indices, so a relay cannot re-index a valid transaction into a different id while the
+        proof -- which binds the *keys*, not the positions (AUDIT-2 M-4) -- stays valid.
+        """
+        first: dict = {}
+        for position, key in enumerate(self.pool):
+            first.setdefault(key, position)
+        return first
+
+    def _immature_keys(self) -> set:
+        """The keys of block rewards that cannot be spent yet.
+
+        Maturity is a property of the KEY, not merely of the reward note's identity. A ring hides
+        which member is real, so a key that has any immature reward must not be in the ring pool at
+        all; keying maturity on the reward note let an ordinary output paying that key put it in
+        the pool immediately and bypass the 100-block rule (AUDIT-2 M-3).
+        """
+        return {
+            note.key
+            for identifier in self.immature
+            if (note := self.outputs.get(identifier)) is not None
+        }
+
+    def _freeze_immature_keys(self) -> None:
+        """Remove every key with an immature reward from the ring pool.
+
+        The deterministic decoys are never removed: no key material for them is known to an
+        attacker, and dropping one could take the pool below `DECOYS`.
+        """
+        blocked = self._immature_keys()
+        if not blocked:
+            return
+        self.pool = [
+            *self.pool[: self.decoy_count],
+            *(key for key in self.pool[self.decoy_count:] if key not in blocked),
+        ]
+
     def ring_for(self, key: tuple[Poly, ...], rng: random.Random) -> tuple[int, ...]:
-        """1024 distinct pool indices, including the one that holds `key`."""
+        """1024 distinct, *canonical* pool indices including the one that holds `key`.
+
+        Canonical means each index is the first position holding its key; see
+        `_first_pool_positions`. A key with an immature reward is not eligible at all (AUDIT-2
+        M-3), so asking for it here is an error rather than a ring a validator would refuse.
+        """
+        first = self._first_pool_positions()
         try:
-            mine = self.pool.index(key)
-        except ValueError:
+            mine = first[key]
+        except KeyError:
             raise ChainError("the key is not in the ring pool") from None
-        others = [index for index in range(len(self.pool)) if index != mine]
-        rng.shuffle(others)
+        blocked = self._immature_keys()
+        if key in blocked:
+            raise ChainError(
+                "the key's block reward is still immature, so it is not in the ring pool"
+            )
+        candidates = [
+            position
+            for candidate, position in first.items()
+            if position != mine and candidate not in blocked
+        ]
+        if len(candidates) < DECOYS - 1:
+            raise ChainError("the ring pool does not contain enough eligible decoys")
+        rng.shuffle(candidates)
         # Shuffle the SPENDER in too. The first version returned `[mine, *decoys]`, so the real key
         # sat at position 0 of every ring ever built -- which defeats the point of having decoys,
         # whatever the proof itself hides. Found by asserting the property rather than assuming it.
-        ring = [mine, *others[: DECOYS - 1]]
+        ring = [mine, *candidates[: DECOYS - 1]]
         rng.shuffle(ring)
         return tuple(ring)
 
@@ -654,9 +719,44 @@ class Chain:
             raise ChainError("the spend is anchored to a different block")
         if not spend.balanced:
             raise ChainError("the spend does not balance")
-        for ring_ in indices:
-            if len(set(ring_)) != DECOYS:
-                raise ChainError("a ring must be 1024 distinct keys")
+        if len(indices) != len(spend.rings):
+            raise ChainError("the spend's ring indices and rings disagree in number")
+        first = self._first_pool_positions()
+        blocked = self._immature_keys()
+        for ring_, ring_keys in zip(indices, spend.rings):
+            if len(ring_) != DECOYS:
+                raise ChainError(f"a ring must have exactly {DECOYS} indices")
+            # Bounds before resolution. Negative indices used to resolve through Python's
+            # wraparound indexing, so an all-negative re-index of a valid ring named the same keys
+            # and kept the proof valid while changing the transaction id (AUDIT-2 M-4).
+            for position in ring_:
+                if position < 0 or position >= len(self.pool):
+                    raise ChainError(
+                        f"ring index {position} is outside the ring pool of {len(self.pool)} keys"
+                    )
+            resolved = tuple(self.pool[position] for position in ring_)
+            # Distinctness is a property of the KEYS, not of the index integers: 1024 distinct
+            # indices can resolve to 512 keys if the pool holds a key twice, and the soundness and
+            # anonymity arguments both assume a set (AUDIT-2 M-4).
+            if len(set(resolved)) != DECOYS:
+                raise ChainError(
+                    "a ring must contain 1024 distinct keys, not merely 1024 distinct indices"
+                )
+            # Maturity is enforced on the KEY (AUDIT-2 M-3), explicitly and not only by the pool's
+            # derivation, so a legacy or restored pool cannot restore the bypass.
+            if any(key in blocked for key in resolved):
+                raise ChainError(
+                    "a ring contains a key whose block reward is still immature"
+                )
+            for position, key in zip(ring_, resolved):
+                if first[key] != position:
+                    raise ChainError(
+                        "ring indices are not canonical: every index must be the first pool "
+                        "position holding its key, or the transaction could be re-indexed without "
+                        "invalidating its proof"
+                    )
+            if resolved != tuple(ring_keys):
+                raise ChainError("the spend's ring does not match its ring indices")
         if not bool(self.verify(self.parameters, spend)):
             raise ChainError("the ring signature does not verify")
 
@@ -776,14 +876,22 @@ class Chain:
             solve = max(1, current.timestamp - previous.timestamp)
             weighted += position * solve
             weights += position
-        average = weighted / weights
-
         base = self.tip.target
         # Blocks arriving faster than TARGET_INTERVAL mean the work per block must go
         # UP, which means the target goes DOWN. The ratio is average / interval, not
         # the other way round -- getting this backwards makes a rush of blocks make
         # the chain easier, which is the opposite of a difficulty adjustment.
-        scaled = int(base * (average / TARGET_INTERVAL)) if average else base // 2
+        #
+        # INTEGER arithmetic, deliberately. The spec's formula is `int(base * average / 120)`
+        # while the code used `int(base * (average / 120))`; IEEE-754 rounds those two
+        # expressions differently, and on ~35% of realistic inputs they produce targets one
+        # atom apart. Target equality is consensus, so two implementations that followed the
+        # two spellings would refuse each other's blocks permanently (AUDIT-2 M-5). Computing
+        # `floor(base * weighted / (weights * interval))` with integers is the exact value of
+        # the spec's formula with no floating-point path at all.
+        scaled = (
+            base * weighted // (weights * TARGET_INTERVAL) if weights else base // 2
+        )
         # A single block may move the target by at most 2x, so one bad timestamp
         # cannot collapse the difficulty.
         clamped = max(base // 2, min(base * 2, scaled))
@@ -1166,6 +1274,11 @@ class Chain:
         # The transactions are applied first so the block's fees are known before the
         # coinbase is built: the miner is paid for the block AND for the transactions it
         # chose to include.
+        #
+        # A key with an already-immature reward is not eligible for the pool, so a transaction
+        # output paying it must not insert it: otherwise the reward's key becomes ring-eligible
+        # before its 100 blocks (AUDIT-2 M-3). The key is added back when it matures.
+        immature_keys = self._immature_keys()
         total_fees = 0
         for payload in block.transactions:
             spend, indices = spend_from_wire(payload, self.pool, self.depth, self.rows)
@@ -1178,7 +1291,11 @@ class Chain:
             for note in spend.outputs:
                 self.outputs[output_id(note)] = note
                 self.created_atoms += note.value
-                self.pool = [*self.pool, note.key]
+                # Preserve the historical pool derivation (a repeated output key appends a second
+                # position, which is non-canonical and therefore unreferencable by a valid ring),
+                # except for keys the maturity rule freezes.
+                if note.key not in immature_keys:
+                    self.pool = [*self.pool, note.key]
             for tag in spend.tag_bytes():
                 self.spent_tags.add(tag)
             # `pending_tags` is deliberately NOT touched here. Applying a block answers a question
@@ -1215,6 +1332,11 @@ class Chain:
                 self.immature[identifier] = block.height
 
         self.blocks.append(block)
+        # A reward freezes its key: every pool position holding it is removed, however it got
+        # there, so a key with any immature reward cannot be named by a ring (AUDIT-2 M-3). Then
+        # rewards that are now deep enough mature and re-admit their keys if nothing is still
+        # immature for them.
+        self._freeze_immature_keys()
         self._mature_coinbase()
         # The ledger must balance after every block. Cheap at this scale; S-1 makes it O(1).
         self.assert_conservation()
@@ -1231,10 +1353,11 @@ class Chain:
     def _mature_coinbase(self) -> None:
         """Move coinbase outputs into the ring pool once they are deep enough.
 
-        Maturity is enforced structurally rather than by a check: an immature key is
-        not in `pool`, and a ring can only reference the pool. A ring proof hides which
-        member is real, so checking a specific output's age is not possible -- making
-        every member eligible is what makes the rule sound.
+        Maturity is a property of the KEY, not just of the reward note. An immature key is kept
+        out of `pool`, and a ring can only reference the pool (and `_check_spend` refuses an
+        immature key explicitly, so a legacy pool cannot restore the bypass). A ring proof hides
+        which member is real, so per-output age checks are impossible; a key re-enters the pool
+        only when *none* of the rewards paid to it is immature (AUDIT-2 M-3).
         """
         tip = self.height
         ready = [
@@ -1243,10 +1366,12 @@ class Chain:
             if tip - created >= COINBASE_MATURITY
         ]
         for identifier in ready:
-            note = self.outputs[identifier]
-            if note.key not in self.pool:
-                self.pool = [*self.pool, note.key]
             del self.immature[identifier]
+        still_immature = self._immature_keys()
+        for identifier in ready:
+            note = self.outputs[identifier]
+            if note.key not in still_immature and note.key not in self.pool:
+                self.pool = [*self.pool, note.key]
 
 
 #: Signature codec, as a pair of callables so tests can substitute a stub.
@@ -1298,6 +1423,16 @@ def spend_from_wire(
     sm = SMILE
     try:
         indices = tuple(tuple(int(index) for index in ring_) for ring_ in payload["ring_indices"])
+        # Validate every index before it is used to index the pool. Python's negative indexing
+        # silently aliases `-L` to `0`, so an unvalidated index is an unauthenticated way to rename
+        # a ring member -- and an out-of-range one used to raise IndexError, which is not a
+        # ChainError and escaped some handlers (AUDIT-2 M-4).
+        for ring_ in indices:
+            for index in ring_:
+                if index < 0 or index >= len(pool):
+                    raise ChainError(
+                        f"ring index {index} is outside the ring pool of {len(pool)} keys"
+                    )
         rings = tuple(tuple(pool[index] for index in ring_) for ring_ in indices)
         outputs = tuple(
             Output(

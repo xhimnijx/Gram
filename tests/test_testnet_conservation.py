@@ -33,6 +33,13 @@ from radix_testnet.chain import TARGET_INTERVAL, Chain, ChainError
 from radix_testnet.wallet import Wallet, address_of
 
 
+#: A miner key distinct from the spending key. Maturity is a property of the KEY (AUDIT-2 M-3),
+#: so a reward paid to the faucet's spending key would freeze that key -- including its mature
+#: genesis note -- until the reward matured. That is the intended consensus rule; these tests are
+#: about the accounting identity, so they must not accidentally exercise the freeze.
+MINER = tuple(tuple([123] * 128) for _ in range(4))
+
+
 def world():
     parameters = P.parameters()
     faucet = Wallet(seed=P.faucet_seed(), parameters=parameters)
@@ -40,7 +47,7 @@ def world():
     chain = Chain(parameters=parameters, depth=2, verify=lambda *a, **k: True)
     chain.genesis([(faucet.accounts[0].public, 4000)])
     faucet.scan(chain)
-    chain.miner_key = faucet.accounts[0].public
+    chain.miner_key = MINER
     return parameters, faucet, recipient, chain
 
 
