@@ -181,3 +181,35 @@ unlinkability that one-time addressing provides for free.
 **Not decided here.** D6 requires the go/no-go gate in `PLAN.md` §G to be signed by **named
 owners**, and naming people is not something this record can do. It stays open until the owner
 assigns names to the eight gate items.
+
+
+## D7 — The transaction size budget is set by the construction, not by Monero
+
+**Decided 2026-12-02, by the owner.**
+
+`docs/PROOF-BUDGET.md` measured the proof against a budget derived from this chain's own parameters
+and cross-checked against Monero: 8.3 KB per transaction. The measured cost is 23,040 B for the
+tagged proof and 112,166 B on the wire for a 2-in/2-out spend. Commitments and responses are **92% of
+a proof** and do not shrink under any parameter change that preserves the security claim; the full
+stack of size levers lands at ~16–18 KB per input, and SMILE's own paper floor is 24–30 KB for a full
+transaction.
+
+**Decision: keep the construction and state a budget it can actually meet**, rather than weaken the
+privacy or the security claim to chase a number borrowed from a different scheme.
+
+| | value |
+|---|---|
+| wire size per 2-in/2-out spend | **≤ 120 KB** (≤ 60 KB binary when the wire is moved off hex-in-JSON) |
+| verification, phone-class | **≤ 200 ms per input** |
+| throughput | **0.07–0.15 tx/s** (6,000–13,000 tx/day) |
+
+This is a real cost and it is not hidden: at these numbers this chain is **not** a point-of-sale
+currency and will not feel like Monero. It is a settlement layer for a network that values proofs
+over throughput. Writing that down is more useful than a budget the scheme cannot reach.
+
+**What is NOT accepted as a consequence:** the 8.3 KB figure is withdrawn as a target, not reframed as
+met. Any future claim that this chain is "Monero-class" in size must be false or must come with a new
+construction.
+
+**Follow-on work:** the free verification fix (slot-domain set matrix, measured 3.63x, zero security
+cost) and a binary wire format (−52%) are both scheduled. Neither changes the proof or its guarantees.
