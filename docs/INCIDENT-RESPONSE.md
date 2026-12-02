@@ -66,8 +66,10 @@ unrecoverable mistake in incident comms, which is being confidently wrong.
 ## Bug bounty
 
 **None exists, and that is a decision rather than an oversight.** A bounty on unaudited prototype software
-attracts researchers to a system whose main finding — that value binding is unsolved (P0-1) — is already
-published. A bounty becomes meaningful after C-3 and after C-1 closes. Until then the disclosure policy
+attracts researchers to a system whose main findings — that amounts are public and that the proof system
+has had no independent audit (C-3) — are already published. The inflation defect (P0-1) that used to head
+that list is now refused by the real verifier in both backends, but C-1's amount-confidentiality half is
+still open. A bounty becomes meaningful after C-3 and after C-1 closes. Until then the disclosure policy
 above is the whole commitment, and claiming otherwise would be worse than having none.
 
 ## Drill — run 2026-12-02, timed

@@ -58,7 +58,7 @@ The question the item exists for. Measured by making every write fail with `ENOS
 |---|---|
 | `save_chain` raises | **OSError, errno 28** |
 | the original state file after the failure | **byte-for-byte intact** |
-| the node can still read it | **yes** (version 3, parses) |
+| the node can still read it | **yes** (current schema version, parses) |
 
 This is the property that matters and it comes free from the way `store.atomic_write` works: it writes a
 temp file and replaces, so a write that cannot complete never touches the live ledger. A node that hits a

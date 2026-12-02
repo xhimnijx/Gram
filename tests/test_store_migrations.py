@@ -268,3 +268,30 @@ def test_a_v3_database_with_no_retired_transactions_migrates():
     migrated = store.migrate(payload)
     assert migrated["version"] == store.STATE_VERSION
 
+
+def test_a_pre_p0_1_database_is_refused_at_load():
+    """A v4 database carrying a version 3 envelope must refuse, naming P0-1.
+
+    PLAN P0-1 changed no envelope field but changed what a spend proof is checked against, so a
+    pre-P0-1 transaction cannot verify. Loading the file would start a node that cannot accept a
+    successor -- the same failure mode the S-4 migration exists to prevent, one revision later.
+    """
+    from radix_testnet import chain as C, params as P
+
+    base = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    base["version"] = 4
+    base["blocks"] = [{"height": 0, "transactions": [{"v": C.ENVELOPE_V3}]}]
+    with pytest.raises(store.StateVersionError, match="P0-1"):
+        store.migrate(base)
+
+
+def test_a_v4_database_with_no_transactions_migrates():
+    """An empty pre-P0-1 database has nothing that could fail to verify, so it carries forward."""
+    from radix_testnet import chain as C, params as P
+
+    payload = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    payload["version"] = 4
+    payload["blocks"] = []
+    migrated = store.migrate(payload)
+    assert migrated["version"] == store.STATE_VERSION
+

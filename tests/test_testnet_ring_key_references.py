@@ -29,10 +29,11 @@ WHAT REPLACED THE POSITION RULES
   and the proof cannot name different rings;
 * distinctness, maturity and pool membership are stated on keys, where soundness lives.
 
-This is a wire-format break: envelope version 3. Every transaction written before it, and every
-`chain.json` containing one, is invalid. The **signed message and the proof format are unchanged**:
-the proof still binds the resolved ring keys, and only the way the wire *names* those keys moved,
-so the Rust implementation needs no change. That is checked here by
+This is a wire-format break: envelope version 3 (now 4, because P0-1 added the value binding; the
+reference form is unchanged and only the version constant moved). Every transaction written before
+it, and every `chain.json` containing one, is invalid. The **signed message and the proof format are
+unchanged**: the proof still binds the resolved ring keys, and only the way the wire *names* those
+keys moved, so the Rust implementation needs no change. That is checked here by
 `test_the_signed_message_is_unchanged_by_the_new_reference_form`.
 """
 
@@ -70,6 +71,18 @@ def key(fill: int) -> tuple:
 #: the allocation, so both chains have the SAME block zero; only the pool order differs.
 ORDER_A = [(key(1), 4000), (key(2), 1000), (key(3), 1000), (key(4), 1000)]
 ORDER_B = [(key(4), 1000), (key(2), 1000), (key(1), 4000), (key(3), 1000)]
+
+
+def statement_rings(spend, chain):
+    """The value-adjusted rings the chain verifies a spend against (PLAN P0-1).
+
+    The verifier hook in `_check_spend` is handed `tagged.value_bound(spend, note_values)`, not
+    the spend as built, so a stub that reproduces the chain's ring binding must compare against
+    the same statement.
+    """
+    from radix_testnet.tagged import value_bound
+
+    return value_bound(spend, chain.note_values()).rings
 
 
 def chain_with(allocations, *, verify=None):
@@ -134,7 +147,8 @@ def test_the_reproduction_a_pool_reordering_no_longer_invalidates_a_valid_proof(
     )
     assert rebuilt.message() == spend.message()
 
-    ring_binding = lambda parameters, candidate: candidate.rings == spend.rings
+    expected = statement_rings(spend, chain_b)
+    ring_binding = lambda parameters, candidate: candidate.rings == expected
     chain_a.verify = ring_binding
     chain_b.verify = ring_binding
     identifier_b = chain_b.submit(rebuilt, rebuilt_positions)
@@ -154,7 +168,8 @@ def test_a_block_mined_on_one_pool_order_is_accepted_by_the_other(codes):
     chain_a.next_target = lambda: C.MAX_TARGET
     chain_b.next_target = lambda: C.MAX_TARGET
     spend, positions, _payload = wire_spend(chain_a)
-    ring_binding = lambda parameters, candidate: candidate.rings == spend.rings
+    expected = statement_rings(spend, chain_b)
+    ring_binding = lambda parameters, candidate: candidate.rings == expected
     chain_a.verify = ring_binding
     chain_b.verify = ring_binding
 
@@ -172,7 +187,7 @@ def test_the_wire_names_keys_and_carries_no_positions(codes):
     chain = chain_with(ORDER_A)
     spend, _positions, payload = wire_spend(chain)
 
-    assert payload["v"] == C.ENVELOPE_V3
+    assert payload["v"] == C.ENVELOPE_VERSION
     assert "ring_indices" not in payload
     references = payload["ring_key_hashes"]
     assert len(references) == 1 and len(references[0]) == C.DECOYS
@@ -234,7 +249,8 @@ def test_the_reference_order_is_the_proofs_key_order(codes):
     rebuilt, _ = C.spend_from_wire(payload, chain.pool, chain.depth, chain.rows)
     assert rebuilt.rings == (tuple(reversed(spend.rings[0])),)
     assert rebuilt.rings != spend.rings
-    chain.verify = lambda parameters, candidate: candidate.rings == spend.rings
+    expected = statement_rings(spend, chain)
+    chain.verify = lambda parameters, candidate: candidate.rings == expected
     with pytest.raises(C.ChainError, match="does not verify"):
         chain._check_spend(rebuilt)
 
@@ -353,6 +369,10 @@ def test_a_real_proof_survives_the_pool_reordering():
         fee=10,
         anchor=chain_a.anchor,
         rng=random.Random(7),
+        # PLAN P0-1: the proof binds the value-adjusted ring, derived from the anchor state's
+        # value classes. Both chains hold the same notes (different pool order), so both derive
+        # the same adjusted ring.
+        note_values=chain_a.note_values(),
     )
     payload = C.spend_to_wire(spend, (positions,))
 
@@ -377,6 +397,10 @@ def test_a_real_proof_survives_the_pool_reordering():
         "does not demonstrate the defect"
     )
 
-    assert verify_tagged_spend(parameters, rebuilt) is True
+    # A spend decoded from the wire carries no statement rings (that is derived state, and the
+    # chain never trusts a peer for it), so verification applies the ledger's value classes.
+    from radix_testnet.tagged import value_bound
+
+    assert verify_tagged_spend(parameters, value_bound(rebuilt, chain_b.note_values())) is True
     identifier = chain_b.submit(rebuilt, rebuilt_positions)
     assert identifier == C.transaction_id(payload)

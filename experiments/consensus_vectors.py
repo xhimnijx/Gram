@@ -24,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from radix_core.candidate_b.lattice import spend as SP  # noqa: E402
+from radix_core.candidate_b.lattice import value_binding as VB  # noqa: E402
 from radix_core.candidate_b.lattice.params import SMILE  # noqa: E402
 from radix_core.candidate_b.lattice.spend import Output  # noqa: E402
 from radix_testnet import chain as C  # noqa: E402
@@ -120,10 +121,17 @@ def constants() -> dict:
         "hash_function": "sha256",
         "merkle_hash_function": "sha3-256",
         # PLAN S-4: transaction envelope version, and the domain-separated ring key reference.
+        # PLAN P0-1: version 4 keeps the same fields and changes the verification statement, so
+        # the constant moving is the only wire-visible mark of the change.
         "envelope_version": C.ENVELOPE_VERSION,
         "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
         "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
         "hash_bytes": C.HASH_BYTES,
+        # PLAN P0-1: the value binding's public constant and its bound. Both are consensus: a
+        # second implementation that derives a different shift, or allows a different maximum
+        # atom, derives a different statement or accepts a value that must be refused.
+        "max_atom": C.MAX_ATOM,
+        "value_shift_domain": VB.VALUE_SHIFT_TAG.decode("ascii"),
     }
 
 
@@ -181,14 +189,14 @@ def header_vectors() -> list:
 def transaction_vectors() -> list:
     vectors = []
     payloads = [
-        {"v": 3, "anchor": "00" * 32, "input_values": [1000], "fee": 10},
-        {"v": 3, "fee": 10, "input_values": [1000], "anchor": "00" * 32},   # same, different order
-        {"v": 3, "inputs": [], "fee": 0, "tags": [], "outputs": []},
+        {"v": 4, "anchor": "00" * 32, "input_values": [1000], "fee": 10},
+        {"v": 4, "fee": 10, "input_values": [1000], "anchor": "00" * 32},   # same, different order
+        {"v": 4, "inputs": [], "fee": 0, "tags": [], "outputs": []},
         # The S-4 envelope field: one ordered tuple of 32-byte key hashes per input. This vector
         # pins the field name and its encoding into the canonical payload (and therefore the id);
         # the hash function itself is pinned by the `ring_references` section.
         {
-            "v": 3,
+            "v": 4,
             "anchor": "00" * 32,
             "input_values": [1000],
             "fee": 10,
@@ -235,6 +243,53 @@ def ring_reference_vectors() -> dict:
     }
 
 
+def value_binding_vectors() -> dict:
+    """The value-adjusted ring statement (PLAN P0-1).
+
+    Three things must agree between implementations, and each is pinned separately:
+
+    * the **shift vector** `g` -- derived from a SHAKE-256 stream over the domain and the
+      parameters, so there is no setup and no trapdoor;
+    * the **adjustment rule** -- a member the ledger records a note for at the declared value is
+      unchanged, any other member is shifted by `-g*V`;
+    * the **bound** -- `MAX_ATOM`, below which the integer value class test and the field
+      arithmetic cannot be confused (`V` and `V + q`).
+
+    The cases use explicit note-value sets so the vectors are self-describing: a second
+    implementation reconstructs the key and the note values, applies the rule, and compares.
+    """
+    shift = VB.shift()
+    subject = note_key(3)
+    other = note_key(9)
+    cases = []
+    for name, note_values, declared in (
+        ("matching_value", [4000], 4000),
+        ("different_value", [4000], 1000),
+        ("no_note_of_value", [500], 4000),
+        ("one_matching_of_two", [4000, 500], 500),
+    ):
+        classes = VB.value_classes([(subject, value) for value in note_values])
+        adjusted = VB.adjust_ring((subject,), declared, classes)
+        cases.append(
+            {
+                "name": name,
+                "subject": key_to_vector(subject),
+                "other": key_to_vector(other),
+                "note_values": list(note_values),
+                "declared": declared,
+                "matches": declared in note_values,
+                "adjusted": key_to_vector(adjusted[0]),
+            }
+        )
+    return {
+        "domain": VB.VALUE_SHIFT_TAG.decode("ascii"),
+        "max_atom": VB.MAX_ATOM,
+        "ring_rows": SMILE.matrix_rows,
+        "shift": key_to_vector(shift),
+        "cases": cases,
+    }
+
+
 def transaction_refusal_vectors() -> list:
     """Refusals of the transaction envelope, in the order `spend_from_wire` applies them.
 
@@ -257,11 +312,19 @@ def transaction_refusal_vectors() -> list:
     cases = [
         ("retired_version_1", dict(base, v=1)),
         ("retired_version_2", dict(base, v=2)),
+        # PLAN P0-1: version 3 has the same fields as version 4 but its signatures were made
+        # over the unadjusted ring statement, so a v3 payload is refused by name rather than
+        # verified against a statement its signer never saw.
+        ("retired_version_3", dict(base, v=3)),
         ("unknown_version", dict(base, v=9)),
         ("missing_ring_key_hashes", {k: v for k, v in base.items() if k != "ring_key_hashes"}),
         ("reference_not_hex", dict(base, ring_key_hashes=[["zz" * 32]])),
         ("reference_short", dict(base, ring_key_hashes=[["aa" * 16]])),
         ("reference_not_in_pool", dict(base, ring_key_hashes=[["00" * 31 + "01"]])),
+        # PLAN P0-1: the declared value is part of what the proof must bind, so a payload whose
+        # claim is outside the range the binding is sound in is refused at the decoder.
+        ("input_value_zero", dict(base, input_values=[0])),
+        ("input_value_too_large", dict(base, input_values=[C.MAX_ATOM])),
     ]
     return [
         {
@@ -613,6 +676,7 @@ def build() -> dict:
         "header": header_vectors(),
         "transactions": transaction_vectors(),
         "ring_references": ring_reference_vectors(),
+        "value_binding": value_binding_vectors(),
         "signed_messages": message_vectors(),
         "merkle": merkle_vectors(),
         "state_root": state_root_vectors(),

@@ -227,7 +227,10 @@ def test_relabelling_a_ring_reference_changes_the_id_and_the_proofs_ring():
     rebuilt, _ = spend_from_wire(tampered, chain.pool, chain.depth, chain.rows)
     assert rebuilt.rings != spend.rings, "the relabelled reference resolved to the same ring"
 
-    chain.verify = lambda parameters, candidate: candidate.rings == spend.rings
+    from radix_testnet.tagged import value_bound
+
+    expected = value_bound(spend, chain.note_values()).rings
+    chain.verify = lambda parameters, candidate: candidate.rings == expected
     with pytest.raises(ChainError, match="does not verify"):
         chain._check_spend(rebuilt)
 

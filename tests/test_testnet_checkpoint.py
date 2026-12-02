@@ -107,3 +107,25 @@ def test_an_unsupported_version_is_refused():
         assert "version" in str(error)
     else:
         raise AssertionError("an unsupported checkpoint version was accepted")
+
+def test_a_checkpoint_carrying_a_pre_p0_1_transaction_is_refused():
+    """PLAN P0-1: a stale checkpoint is a stale chain, and `replay_from` would only validate the suffix.
+
+    Every version 3 transaction is invalid under the value binding, so a checkpoint whose stored
+    blocks record one cannot be a trust anchor for this node -- restoring it would silently adopt
+    history this build would refuse from a peer.
+    """
+    import dataclasses
+
+    import pytest
+
+    chain, parameters = build_chain(blocks=1)
+    stale_tip = dataclasses.replace(chain.tip, transactions=({"v": 3, "anchor": "00" * 32},))
+    state = dict(
+        checkpoint.snapshot(chain),
+        tip=stale_tip.to_wire(),
+        block_hash=stale_tip.block_hash().hex(),
+    )
+    with pytest.raises(checkpoint.CheckpointError, match="P0-1"):
+        checkpoint.restore(state, parameters=parameters, depth=2,
+                           verify=lambda *a, **k: True)

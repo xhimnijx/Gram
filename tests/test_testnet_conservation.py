@@ -17,8 +17,13 @@ and the very first run after wiring the check failed with `spent 3600` against a
 value. Such a spend is *internally* balanced — it declares one billion in, pays out one billion
 less a fee, and both sides of this identity move by the same lie. `test_the_forgery_does_not_trip_this`
 asserts exactly that, so nobody can read a green conservation test as evidence that the currency
-cannot inflate. It cannot: that needs value binding (P0-1), and until then this invariant is an
-accounting check, not a soundness one.
+cannot inflate.
+
+PLAN P0-1 closed the hole **in the verifier**, not here: the spend proof is now checked against a
+value-adjusted ring statement, so the forged spend never reaches the ledger and this invariant is
+never tempted. It still cannot catch a balanced lie if one is smuggled past the verifier, which is
+why the test below remains — a green accounting run is an accounting fact, not a soundness claim.
+The real-crypto rejection is `tests/test_testnet_inflation_regression.py` (slow, both backends).
 """
 
 import pathlib
@@ -117,7 +122,9 @@ def test_the_forgery_does_NOT_trip_this_invariant():
 
     A spend that declares a billion-atom input against a four-thousand-atom note is internally
     balanced, so both sides of the conservation identity move by the same lie and the check
-    passes. Catching it needs value binding (P0-1).
+    passes. PLAN P0-1 now refuses that spend inside the verifier — this chain has the verifier
+    stubbed, so the test still travels the lie through the ledger and pins the boundary: the
+    accounting identity can never be the thing that stops it.
     """
     from radix_core.candidate_b.lattice.spend import Output
     from radix_testnet import tagged as T

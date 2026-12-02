@@ -1,6 +1,6 @@
 # Radix testnet — normative consensus specification
 
-**Version:** 3. **Status:** normative for `radix_testnet/chain.py` and the chain-level rules of
+**Version:** 4. **Status:** normative for `radix_testnet/chain.py` and the chain-level rules of
 `radix_testnet/node.py` as they exist in this revision. **Authority:** where this document and the
 code disagree, **the code is correct** and this document has a bug. Section 15 records every
 code-versus-document disagreement found so far and the consensus changes made in this revision.
@@ -9,25 +9,29 @@ Executable vectors: [`docs/vectors/consensus-v1.json`](vectors/consensus-v1.json
 `experiments/consensus_vectors.py`, verified by `tests/test_consensus_vectors.py`. A second
 implementation is considered to match this specification when it reproduces every vector.
 
-> ## ⚠ WIRE-FORMAT BREAK IN THIS REVISION (PLAN S-4)
+> ## ⚠ CONSENSUS BREAK IN THIS REVISION (PLAN P0-1)
 >
-> The transaction envelope is now **version 3**: a spend names each ring member by a
-> **key hash** instead of by its **position in the ring pool** (§7.3). Transaction payloads
-> changed, so:
+> The transaction envelope is **version 4**. Its fields are byte-identical to version 3; what
+> changed is what a spend *proves*. Each input signature is now verified against a
+> **value-adjusted ring statement** derived from the anchor state (§8.2), so a spend's declared
+> input values are bound to notes that really hold those values. A version 3 transaction's
+> signatures were made over the unadjusted ring statement and therefore cannot verify.
 >
 > * **every transaction written before this revision is invalid**, and
-> * **every `chain.json` that contains one is invalid**.
+> * **every `chain.json` that contains one is invalid** (the state schema is now 5, and a v4 file
+>   carrying a version 3 transaction is refused at load by name).
 >
-> There is no migration. A version 1 or 2 payload does not name the keys, only positions in the
-> pool that existed when it was built, and recovering the keys would require that exact pool order
-> -- the dependence this revision removes. A node refuses such a payload by name
-> (`transaction envelope version N is retired`).
+> There is no migration: a signature cannot be repaired into a signature over another statement.
+> A node refuses a version 3 payload by name (`transaction envelope version 3 is retired`).
 >
-> The **signed message and the proof format did NOT change** (§8): the proof already binds the
-> resolved ring keys, and this revision only changes how the wire names those keys. The Rust
-> implementation of the proof is therefore unaffected, and no proof bytes move. The change is
-> confined to the transaction envelope, the transaction id, the transaction root and the stored
-> transaction payloads.
+> The **signed message and the proof format did NOT change** (§8): the value binding is applied to
+> the statement the verifier derives, and both proof implementations verify a statement as given,
+> so the Rust implementation of the proof is unaffected. The change is confined to the transaction
+> validation rules, the transaction envelope version, and the stored database version.
+>
+> > **Historical note — S-4 (version 3).** The previous revision replaced position-referenced rings
+> > with `ring_key_hashes` and retired versions 1 and 2. That change is preserved: version 3 now
+> > joins 1 and 2 as retired, for the separate reason above.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -101,10 +105,12 @@ against the `constants` section of the vector file.
 | `MAX_PROOF_BYTES` | 65 536 | per transaction |
 | `GENESIS_TIME` | 1 700 000 000 | block 0 timestamp |
 | `NETWORK_MAGIC` | `b"radix-testnet-v1"` | network identity in the signed message |
-| `ENVELOPE_VERSION` | 3 | current transaction envelope version (§7.1) |
-| `RETIRED_ENVELOPES` | `1`, `2` | refused by name, because ring references are positions (§7.1) |
+| `ENVELOPE_VERSION` | 4 | current transaction envelope version (§7.1) |
+| `RETIRED_ENVELOPES` | `1`, `2`, `3` | refused by name: 1/2 name ring positions, 3 predates value binding (§7.1) |
 | `RING_KEY_HASH_DOMAIN` | `b"radix/ring-key/v1"` | domain prefix of a ring member's key hash (§7.3) |
 | `HASH_BYTES` | 32 | length of a ring reference (and of most identifiers in this protocol) |
+| `MAX_ATOM` | `q // 2` = 2 147 483 168 | largest note value, input value or fee; the bound the value binding is sound below (§8.2) |
+| `VALUE_SHIFT_TAG` | `b"radix/b/value-shift/v1"` | domain prefix of the public value shift `g` (§8.2) |
 
 ## 4. Genesis
 
@@ -236,21 +242,22 @@ irrelevant:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `v` | int | envelope version; MUST be `3` in this revision |
+| `v` | int | envelope version; MUST be `4` in this revision |
 | `anchor` | hex string (32 bytes) | block hash the spend is anchored to |
-| `input_values` | list[int] | declared value of each input |
+| `input_values` | list[int] | declared value of each input; each MUST be in `(0, MAX_ATOM)` and MUST be bound to a note of that value by the proof (§8.2) |
 | `ring_key_hashes` | list[list[hex string (32 bytes)]] | one **ordered** tuple of `DECOYS` ring-member key hashes per input; see section 7.3 |
-| `outputs` | list[{key, value[, hint]}] | `key` is `k × d` integers, `value` an int, optional C-8 `hint` |
-| `fee` | int | atoms paid to the miner |
-| `signatures` | list[hex string] | one encoded proof per input |
-| `tags` | list[list[list[int]]] | one tag per input |
+| `outputs` | list[{key, value[, hint]}] | `key` is `k × d` integers, `value` an int in `[0, MAX_ATOM)`, optional C-8 `hint` |
+| `fee` | int | atoms paid to the miner, in `[0, MAX_ATOM)` |
+| `signatures` | list[hex string] | one encoded proof per input, each over the value-adjusted ring (§8.2) |
+| `tags` | list[list[list[int]]] | one tag per input; the tags within one transaction MUST be distinct |
 | `params` | object | `{"ring_degree": 128}` |
 
-**Version rule.** `v` MUST be `3`. Versions `1` (pre-C-8) and `2` (C-8 with an output hint)
-referenced ring members by **position in the ring pool**; they are retired and a node MUST refuse
-them by name (section 15, note P). Any other value MUST be refused as unknown. Their field
-`ring_indices` MUST NOT be consulted: a version 1 or 2 payload is invalid as a whole, not
-reinterpreted. There is no migration -- see the notice at the top of this document.
+**Version rule.** `v` MUST be `4`. Version `3` is retired **although its fields were the same**:
+its signatures were made over the unadjusted ring statement, so no version 3 transaction can
+prove what it spends under this rule (§8.2, section 15 note Q). Versions `1` (pre-C-8) and `2`
+(C-8 with an output hint) referenced ring members by **position in the ring pool**; they were
+retired by S-4 (section 15 note P). A node MUST refuse any retired version by name and any other
+value as unknown. There is no migration -- see the notice at the top of this document.
 
 **References, not positions.** `ring_key_hashes` carries one list per input, in input order. The
 `i`-th entry of an input's list is the reference to the `i`-th key of the ring that input's proof
@@ -318,6 +325,13 @@ against roughly 4 000 characters for the retired position tuple. The proof itsel
 (hex-encoded, ~45 000 characters), so this is a real wire-size regression, accepted for
 correctness and still bounded by `MAX_BLOCK_BYTES`.
 
+**References name raw pool keys; the proof binds value-adjusted ones (P0-1).** A reference is a
+hash of the key as it appears in the pool. The statement the signature is checked against is
+derived from those keys, the declared `input_values` and the anchor state (§8.2); none of that
+derived data is on the wire, and the verifier MUST derive it itself rather than accept it from the
+transaction. Two consequences: the wire format did not change in P0-1 (only the envelope version),
+and a relay cannot choose the statement its signature is checked against.
+
 ## 8. The signed message
 
 Each input signature signs the same message, which MUST be:
@@ -372,12 +386,67 @@ a privacy break dressed as an availability problem -- so it MUST be committed.
 **An empty hint MUST reproduce the old frame byte-for-byte.** That is what keeps every pre-C-8
 vector, genesis commit and stored chain valid; `docs/vectors/consensus-v1.json` pins it.
 
-The wire envelope has a single current version, `v=3`. Versions 1 and 2 are retired and MUST be
+The wire envelope has a single current version, `v=4`. Versions 1, 2 and 3 are retired and MUST be
 refused (section 7.1). A hint is **content**, not a version selector: it is committed inside
 `Output.encode()`, so the proof and the transaction id bind it; with one supported version there is
 no alternative label a relay could choose, which is what the old "v=2 iff a hint" rule protected
 against. The feature is gated by `ACTIVATIONS["stealth-output"]`, checked both when a spend is
 admitted and unconditionally when a block is applied.
+
+### 8.2 The value-adjusted ring statement (P0-1)
+
+> This is the rule that binds a declared input value to a note. It changes no signed byte and no
+> proof byte; it changes the **statement** the verifier derives and checks the signature against.
+> `docs/VALUE-BINDING.md` is the design note and the soundness argument; this section is normative.
+
+**The shift.** `g` is a public vector of `k = 4` polynomials:
+
+```
+material = b"radix/b/value-shift/v1" || u64le(q) || u32le(d) || u32le(k)
+g        = SHAKE256(material).digest(k · d · 4), read as little-endian u32 words reduced mod q
+```
+
+`adjusted(key, delta) = key + delta · g`, coefficient by coefficient (scalar multiplication of each
+polynomial by the constant `delta mod q`). `MAX_ATOM = q // 2`.
+
+**The value classes.** For each key the anchor state's ledger records the set of values of the notes
+ever paid to it. Write `has_note_value(key, V)` for membership. This is derived state: it MUST be
+computed from the outputs of the state the block is applied to, **before** the block's first
+transaction, so every transaction in a block is judged against the same anchor
+(`Chain._apply` snapshots it). A spend cannot rely on an output of an earlier transaction in the
+same block.
+
+**The statement.** For each input with declared value `V` and referenced ring `(P_1, …, P_n)`, the
+verifier checks that input's signature against
+
+```
+K_j = P_j                  if has_note_value(P_j, V)
+K_j = P_j - g · V          otherwise
+```
+
+with the tag block unchanged: the statement is the ordered `(K_j, tag)` sequence, exactly where the
+referenced `(P_j, tag)` sequence used to be. The verifier MUST derive the `K_j` itself from the raw
+references and the anchor state; it MUST NOT accept a statement, a `proof_rings` field or any
+other derived ring data from the transaction.
+
+**Amount bounds, which this rule depends on.** Every `input_values` entry MUST be in `(0, MAX_ATOM)`;
+every output `value` MUST be in `[0, MAX_ATOM)`; the `fee` MUST be in `[0, MAX_ATOM)`. Zero is
+forbidden for an input because at `V = 0` the shift is the identity and *any* key would open; values
+at or above `q/2` are forbidden because `V` and `V + q` would be indistinguishable in the field.
+The supply cap (§13.5) is far below the bound, so no honest note is affected.
+
+**Tags within one transaction MUST be distinct.** Two inputs with the same key publish one tag; the
+verifier MUST refuse the transaction. Otherwise one key's value could be claimed twice while the
+spent-tag set — being a set — recorded it once.
+
+**What it proves.** The adjusted member for a value the real note does not hold has no obtainable
+short preimage, so the declared value must be the value of the note that is being opened. The
+security assumptions and the remaining gap (amount commitments, range proofs, balance as a proven
+relation) are stated in `docs/VALUE-BINDING.md` §§4–5.
+
+**Invalidation.** The statement for a version 3 transaction was derived without the shift, so no
+version 3 signature verifies under this rule. That is the whole reason the envelope version moved
+even though no field changed.
 
 ## 9. The state root
 
@@ -503,24 +572,31 @@ before any proof is decoded or verified.
 
 Applied in this order, and the order matters because fees must be known before the coinbase is built:
 
-1. For each transaction, in order:
+1. Before the first transaction, snapshot the anchor state's **value classes** (§8.2): every
+   transaction in this block is judged against this snapshot, not against its predecessors'
+   outputs.
+2. For each transaction, in order:
    1. decode it against the current ring pool: refuse a retired or unknown envelope version, then
       resolve every `ring_key_hashes` entry (section 7.3 rules 1–2: canonical lowercase hex of 32
       bytes, and every reference MUST name a key the pool holds). Resolution MUST read only the
-      pool's contents, never its order. Then decode the outputs, signatures and tags;
+      pool's contents, never its order. Refuse an `input_values` entry outside `(0, MAX_ATOM)`.
+      Then decode the outputs, signatures and tags; refuse an output `value` outside `[0, MAX_ATOM)`.
    2. if the block is being verified, check the proof, the tags, the anchor and the balance, and
       enforce section 7.3 rules 3–4: the resolved ring MUST contain 1024 distinct keys and MUST NOT
-      name a key with an immature reward. Decoding produces the ring from its references, so there
-      is no separate "declared ring equals resolved ring" comparison: the references are the only
-      naming of the ring on the wire;
+      name a key with an immature reward. The tags within the transaction MUST be distinct, the
+      `fee` MUST be in `[0, MAX_ATOM)`, and the signatures MUST be checked against the
+      **value-adjusted ring statement** derived from the snapshot in step 1 (§8.2). Decoding
+      produces the referenced ring from its references, so there is no separate "declared ring
+      equals resolved ring" comparison: the references are the only naming of the ring on the wire,
+      and the adjusted statement is derived from them by the verifier;
    3. refuse if any of its tags is already in `spent_tags`;
    4. add each output to the ledger; add each output key to the ring pool **unless** that key has an
       immature reward (step 5);
    5. add each tag to `spent_tags`;
    6. accumulate its fee.
-2. If `height > 0`, the coinbase is empty and fees were collected, add the fees to `burned_atoms`
+3. If `height > 0`, the coinbase is empty and fees were collected, add the fees to `burned_atoms`
    (they are destroyed; see section 13.3).
-3. If `height > 0` and a coinbase is present:
+4. If `height > 0` and a coinbase is present:
    1. `total = emission(height)`; `treasury = total · TREASURY_BPS // 10000`;
       `miner = total − treasury + fees`;
    2. `minted += emission(height)`, then enforce the supply cap — refuse if
@@ -528,13 +604,13 @@ Applied in this order, and the order matters because fees must be known before t
    3. credit the treasury at this height;
    4. create the miner's output under `coinbase_output_id(note, height)` (section 9) and mark it
       immature.
-4. Append the block.
-5. **Maturity is a property of the key.** (a) Remove every key that has an immature reward from the
+5. Append the block.
+6. **Maturity is a property of the key.** (a) Remove every key that has an immature reward from the
    ring pool — however it got there, including from a transaction output in any earlier block.
    (b) Mature rewards whose age is `≥ COINBASE_MATURITY` by deleting their immaturity entries; a
    matured reward's key re-enters the pool only when **none** of the rewards paid to it is still
    immature. The deterministic decoys are never removed.
-6. Assert the conservation identity (section 13.4).
+7. Assert the conservation identity (section 13.4).
 
 Maturity is enforced structurally through the pool, and explicitly in the spend rule: a ring MAY NOT
 name an immature key. A ring signature hides which member is real, so a specific output's age cannot
@@ -597,7 +673,12 @@ map; block rewards are height-scoped (section 9) and so do not collide. The coun
 accounting honest in both cases.
 
 This identity is an **accounting** check, not a soundness one: a spend that fabricates its input value
-is internally balanced and moves both sides by the same lie. Catching that needs value binding.
+is internally balanced and moves both sides by the same lie, so the identity would hold even if such
+a spend got in. Since PLAN P0-1, such a spend is refused by the value binding (§8.2) before it
+reaches the ledger — the identity is not what stops it, and a green identity is not a soundness
+claim. `tests/test_testnet_conservation.py::test_the_forgery_does_NOT_trip_this_invariant` keeps
+that boundary visible, and `tests/test_testnet_inflation_regression.py` (both backends) shows the
+real verifier refusing the forgery.
 
 ### 13.5 Supply cap
 
@@ -740,6 +821,40 @@ Rust implementation needs no change -- which is why this could be done without a
 backend. Cost, measured: 32 bytes per member, 32 KiB raw (about 67 KB of JSON) per input, against
 about 4 KB of JSON for the retired position tuple; a real wire-size regression, accepted for
 correctness and still bounded by `MAX_BLOCK_BYTES`.
+
+**Q. The transaction envelope is version 4, and the payload is unchanged (PLAN P0-1).** The
+envelope version moved without a single field moving. P0-1 gives the verifier a value-adjusted ring
+statement (§8.2) derived from the anchor state, so a spend's declared input values are bound to
+notes that really hold them. A version 3 transaction's signatures were made against the unadjusted
+statement and cannot verify under the new rule, so version 3 joins 1 and 2 as retired and is
+refused by name. **Every transaction written before this revision, and every chain.json containing
+one, is invalid**; the state schema is now 5 and a v4 database carrying a version 3 transaction is
+refused at load with P0-1 named, and a pre-P0-1 signed checkpoint whose stored tip (or supplied
+history) records one is refused at restore. There is no migration, because a signature cannot be
+repaired into a signature over a different statement. The **signed message (§8) and every proof
+byte are unchanged**: the value binding lives in the statement the verifier derives, and both proof
+implementations verify a statement as given, so the Rust implementation of the proof needs no
+change. The genesis block, the genesis allocation and block zero are also unchanged.
+
+**R. Value rules are new (PLAN P0-1).** Three checks join the spend rules: input values MUST be in
+`(0, MAX_ATOM)`; output values and the fee MUST be in `[0, MAX_ATOM)`; and the tags within one
+transaction MUST be distinct. The first two keep the value shift from wrapping modulo `q` (at
+`V = 0` or `V` a multiple of `q` the shift is the identity, which would let any key open); the
+third closes spending one key twice in one transaction, where a per-tag set would otherwise record
+the key once and the accounting lie would still balance. `value_binding` in the vector file pins
+the shift, the adjustment rule and the bound; the `transaction_refusals` vectors pin the four
+decoder-level refusals (retired version 3, zero-valued input, over-bound input, and the reference
+rules that pre-date this revision).
+
+**S. Known malleability from the value adjustment, recorded rather than smoothed over.** The
+adjusted statement is not injective in the raw ring: if `P2 = P1 + g·V`, `P1` holds `V` and `P2`
+does not, both adjust to `P1`. A relay can therefore re-spell one ring reference so the statement
+(and hence the signature) stays valid while the transaction id changes. It cannot change the
+declared values, the outputs, the tags or the ledger state, and the spent tag still prevents a
+second spend, so this is a transaction-identity malleability rather than a soundness break. It
+exists because S-4 deliberately keeps ring references out of the signed message; binding them
+would close it at the price of another signed-format change, and is recorded as follow-up rather
+than done here.
 
 ## 16. Using the vectors
 
