@@ -30,6 +30,7 @@ from . import faucet as F
 from . import mnemonic as M
 from . import params as P
 from . import prover, store
+from . import webhooks as WH
 from .log import Log
 from .chain import Chain, ChainError
 from .tagged import SpendError
@@ -549,6 +550,40 @@ CHECKPOINT_THRESHOLD_ENV = "RADIX_CHECKPOINT_THRESHOLD"
 #: per-peer serving burst; the sync paces itself rather than treating a throttle as an error.
 SYNC_THROTTLE_RETRIES = 60
 SYNC_THROTTLE_BACKOFF = 0.25
+
+# ------------------------------------ the checkpoint's memory bound (PLAN N-11)
+#
+# A checkpoint is the only object this node builds that is the WHOLE ledger: `CP.snapshot`
+# returns every output, spent tag and pool key as JSON-able rows (measured at ~17.7 KB per
+# one-transaction block), and the old refresh then serialised it three more times (signing
+# digest, store write, and a second `json.dumps` just to log its length). That is a
+# self-inflicted O(ledger) allocation, but PLAN N-11 bounds it instead of only measuring it:
+#
+# * a snapshot is only taken when an UPPER-BOUND estimate of its encoded size fits
+#   `p2p.CHECKPOINT_MAX_BYTES` -- the same 8 MiB cap that decides whether a peer can be served
+#   the snapshot at all. A chain past that size keeps its last snapshot (it still accelerates
+#   a replay up to that height) and logs why it stopped;
+# * the file is written by a STREAMING encoder, so the save path never holds the document;
+# * a checkpoint file larger than the cap is not loaded (it could never be served, and holding
+#   a whole-ledger snapshot that no peer can receive is exactly the memory cost being removed).
+#
+# The result is a hard bound on the checkpoint slot: at most 8 MiB of encoded state resident,
+# and about 3x that transiently while a snapshot is refreshed. It is a policy trade, stated
+# rather than hidden: a big-chain node syncs from its last transferable checkpoint, not from
+# the tip, so N-10's replay saving shrinks as the chain grows. A chunked snapshot format is
+# what would remove the trade, and that needs S-1's incremental state -- see
+# `docs/N-11-MEMORY.md`.
+
+#: Per-entry upper bounds on the compact-JSON bytes a ledger row adds to a checkpoint snapshot.
+#: A row is `[id-hex, encoded-key-hex, value(, hint-hex)]`: 64 + 4,096 + <=19 + <=64 characters
+#: plus separators. The values are deliberately above the measured sizes (`_encode_key` is
+#: 4,096 hex characters for a 2,048-byte key) so the estimate can only be too HIGH.
+CHECKPOINT_OUTPUT_ROW_BYTES = 4_400
+CHECKPOINT_TAG_ROW_BYTES = 72
+CHECKPOINT_POOL_ROW_BYTES = 4_100
+CHECKPOINT_SMALL_ROW_BYTES = 96
+#: The tip block, the genesis allocation list and the signature/counter fields, with room.
+CHECKPOINT_FIXED_BYTES = 256 * 1024
 
 
 class _BoundedSet:
@@ -1185,6 +1220,14 @@ class Node:
         #: once (PLAN N-5). Seeded below from this chain's own tip region, so a restarted or
         #: chain-synced node does not re-fetch blocks it already has.
         self.seen_blocks: _BoundedSet = _BoundedSet(SEEN_BLOCKS_MAX)
+        #: PLAN N-11: `hello` reports the chain's cumulative work, and `Chain.cumulative_work`
+        #: walks (and slices) every block. That was O(chain) CPU **and an O(chain) list
+        #: allocation per peer message** -- a peer could ask `hello` at the message-rate limit
+        #: and make a long-chain node sum its whole chain dozens of times a second. The answer
+        #: only changes when the tip changes, so it is cached under ``(height, tip hash)``:
+        #: no chain reference is held, no invalidation hook is needed, and a reorg to a
+        #: different tip for the same height misses the cache.
+        self._cumulative_work_cache: tuple[int, bytes, int] | None = None
         #: Node-wide budget over serving inventory (`getdata`), in BYTES over a window whose
         #: burst/interval ratio is the byte rate (PLAN N-8): 8 MiB burst, 2 MiB/s refill.
         self.peer_data_budget = _TokenBucket(
@@ -1242,7 +1285,18 @@ class Node:
         #: PLAN N-10: the snapshot is signed with this node's p2p key when the key is in the
         #: configured checkpoint signer set, and persisted beside the chain, so a peer can be
         #: served a verifiable checkpoint and a restarted node does not lose its accelerator.
+        #:
+        #: PLAN N-11: this is the one whole-ledger object the node keeps in memory, so it is
+        #: bounded by `p2p.CHECKPOINT_MAX_BYTES` -- the same bound that decides whether a peer
+        #: can be served it at all. A snapshot above that bound is not taken (the previous one
+        #: stays), and a larger file on disk is not loaded. `_checkpoint_bytes` is the encoded
+        #: size, learned while streaming the file to disk, so neither the serving path nor the
+        #: log path has to materialise the document to measure it.
         self._checkpoint: dict | None = None
+        self._checkpoint_bytes: int | None = None
+        #: Why the last refresh was skipped, when it was: reported in `status()` so an operator
+        #: can see that a big ledger keeps an older checkpoint on purpose (N-11).
+        self._checkpoint_skip_reason: str | None = None
         #: PLAN N-10 / S-7: the policy that makes a snapshotted state adoptable. A configured
         #: signer set means "a snapshot must be signed by these keys"; unset means "a peer's
         #: snapshot is never adopted" (an unsigned snapshot is a claim this node cannot check).
@@ -1305,6 +1359,28 @@ class Node:
                 network=F.current_network(),
                 policy=self.testnet_faucet.config.describe(),
                 warning="TESTNET ONLY - a faucet is a chain-funding primitive",
+            )
+        # PLAN A-7: the merchant indexer and webhooks, if and only if `webhooks.json` turns them
+        # on. Built after the chain and wallet because a watched wallet account needs its viewing
+        # key, and a refused configuration (no signature, a broken watch key, a corrupt outbox) is
+        # a startup refusal for the same reason the faucet's is: an indexer with half its policy
+        # is invisible from the outside until a deposit is missed.
+        self.webhooks: WH.Webhooks | None = None
+        try:
+            self.webhooks = WH.for_node(self)
+        except WH.WebhookError as error:
+            raise StateError(f"the webhook indexer is misconfigured: {error}") from None
+        if self.webhooks is not None:
+            self.log.event(
+                "webhooks.enabled",
+                consumer=self.webhooks.config.describe()["consumer"],
+                watched=len(self.webhooks.watched),
+                finality_depth=C.FINALITY_DEPTH,
+                warning=(
+                    "TESTNET ONLY. Events are signed with the configured secret; 'final' is "
+                    "weak subjectivity after FINALITY_DEPTH blocks, not proof-of-work finality, "
+                    "and amounts are public on chain (docs/WEBHOOKS.md)."
+                ),
             )
 
     def _wallet_password(self, *, confirm: bool, action: str) -> bytes:
@@ -1573,6 +1649,27 @@ class Node:
         """Whether this node has already accepted/announced the block (bounded window)."""
         return block_hash_hex in self.seen_blocks
 
+    def _cumulative_work(self) -> int:
+        """The chain's cumulative work, cached by ``(height, tip hash)`` (PLAN N-11).
+
+        `hello` is a **peer-triggerable, tiny message**, and `Chain.cumulative_work()` sums
+        every block and slices the whole block list to do it: at one year of chain that is an
+        O(chain) allocation and hundreds of thousands of big-integer divisions per message.
+        The answer is a pure function of the chain's tip, so caching it removes the leverage a
+        peer had without changing the value. The cache holds no chain reference and needs no
+        invalidation: both key components move on any append, and a same-height reorg moves
+        the tip hash. `sync_from` still measures the delivered work itself.
+        """
+        chain = self.chain
+        tip = chain.tip.block_hash()
+        key = (chain.height, tip)
+        cached = self._cumulative_work_cache
+        if cached is not None and cached[0] == key[0] and cached[1] == key[1]:
+            return cached[2]
+        work = chain.cumulative_work()
+        self._cumulative_work_cache = (chain.height, tip, work)
+        return work
+
     def _knows_tx(self, txid: bytes) -> bool:
         """Whether this node already has this transaction pending or has seen it recently."""
         return txid in self.chain.mempool or txid.hex() in self.seen_txs
@@ -1679,10 +1776,10 @@ class Node:
         heights it cannot fit are named `missing` so the requester asks for them in the next
         round rather than being silently dropped. (`GETDATA_MAX_BYTES` is measured on the
         decoded size; the JSON wire can be up to ~2x that for an empty block because the 2,048-
-        byte coinbase key is hex, so a reply is at most ~8 MiB -- still an order of magnitude
-        below `MAX_MESSAGE` and bounded regardless of chain length.) Heights beyond this chain
-        are `missing` too: a peer cannot tell "this node is behind" from "the chain ended"
-        except by the height.
+        byte coinbase key is hex, so a reply is at most ~8 MiB -- half of PLAN N-11's 16 MiB
+        per-session-frame bound, which is where every outbound message is capped, and bounded
+        regardless of chain length.) Heights beyond this chain are `missing` too: a peer cannot
+        tell "this node is behind" from "the chain ended" except by the height.
 
         Being a pull this node did not initiate, it is still charged to the SAME serving budget
         as any other inventory (that is what stops a peer using a pull to skip the queue), and
@@ -1840,6 +1937,10 @@ class Node:
                     return {"type": "ok", "height": self.chain.height, "known": True}
                 self.chain.append(block, verify_transactions=True)
                 self._remember_block(block)
+                # PLAN A-7: a peer block this node ACCEPTED is a block the indexer must see, in
+                # apply order. Inside the lock, after the append: the scan is cheap local work,
+                # and the webhook POST is on another thread.
+                self._index_block_for_webhooks(block)
             self._persist()
         except (C.ChainError, KeyError, TypeError, ValueError) as error:
             self.log.event("block.rejected", reason=str(error), peer=peer_label)
@@ -2049,7 +2150,9 @@ class Node:
             return {
                 "type": "hello",
                 "height": self.chain.height,
-                "work": self.chain.cumulative_work(),
+                # PLAN N-11: cached -- this is a tiny peer-triggerable message and
+                # `cumulative_work()` walks the whole chain (`_cumulative_work`).
+                "work": self._cumulative_work(),
                 "tip": self.chain.tip.block_hash().hex(),
                 "genesis": self.chain.blocks[0].block_hash().hex(),
             }
@@ -2061,31 +2164,41 @@ class Node:
             # refuses by name beyond the bound, naming `getheaders`; whole-chain catch-up no
             # longer exists. Blocks and wire bytes are both bounded before serialising far past
             # the cap, so a request costs a fixed amount of work.
+            #
+            # PLAN N-11: the copy is bounded too. `list(self.chain.blocks)` copied the WHOLE
+            # chain (8 bytes of pointer per block, before any check) on every request, so a
+            # peer could make a long-chain node allocate O(chain) per `getchain` -- and the
+            # copy was thrown away by the height refusal below. Only the blocks a bounded
+            # reply could possibly carry are copied now, and each block is sized before its
+            # wire form is built (the old order built the whole wire dict and then refused
+            # it against the byte cap).
             with self.lock:
-                snapshot = list(self.chain.blocks)
                 height = self.chain.height
+                snapshot = list(self.chain.blocks[: p2p.GETCHAIN_MAX_BLOCKS + 1])
+            if height > p2p.GETCHAIN_MAX_BLOCKS:
+                raise p2p.PeerError(
+                    f"this node's chain is {height} blocks, over the getchain bound "
+                    f"of {p2p.GETCHAIN_MAX_BLOCKS}; use getheaders for a bounded catch-up"
+                )
             if any(block is None for block in snapshot):
                 raise p2p.PeerError(
                     "this node has no block history below its tip (it was restored from a "
                     "state-only checkpoint), so it cannot serve getchain"
                 )
-            if len(snapshot) - 1 > p2p.GETCHAIN_MAX_BLOCKS:
-                raise p2p.PeerError(
-                    f"this node's chain is {len(snapshot) - 1} blocks, over the getchain bound "
-                    f"of {p2p.GETCHAIN_MAX_BLOCKS}; use getheaders for a bounded catch-up"
-                )
             wire: list[dict] = []
             total = 0
             for block in snapshot:
-                payload = block.to_wire()
-                size = len(C.canonical_payload(payload))
+                # The decoded size is what `GETCHAIN_MAX_BYTES` is expressed in and what
+                # `block_byte_size` measures; computing it before `to_wire()` means an
+                # oversized chain is refused without building the reply it will not send.
+                size = C.block_byte_size(block)
                 total += size
                 if total > p2p.GETCHAIN_MAX_BYTES:
                     raise p2p.PeerError(
                         f"this node's chain is larger than the getchain byte bound of "
                         f"{p2p.GETCHAIN_MAX_BYTES}; use getheaders for a bounded catch-up"
                     )
-                wire.append(payload)
+                wire.append(block.to_wire())
             return {"type": "chain", "blocks": wire, "height": height}
 
         if kind == "getheaders":
@@ -2122,6 +2235,14 @@ class Node:
             # inventory: the reply is bounded by `CHECKPOINT_MAX_BYTES` and by the budget, and
             # a state too large to serve is refused by name (the requester then syncs without
             # it). A peer that cannot verify it simply does not use it.
+            #
+            # PLAN N-11: the size is cached, not measured by `json.dumps`. The old code
+            # serialised the WHOLE ledger snapshot -- two full copies, string and bytes --
+            # only to compare the length against the bound, so a peer's `getcheckpoint` cost
+            # the node an O(ledger) allocation even when the answer was going to be "no".
+            # `refresh_checkpoint` learns the size while streaming the snapshot to disk; a
+            # checkpoint set outside that path (a test, a future caller) is measured with the
+            # streaming encoder here, which is also bounded by the cap it is checking.
             state = self._checkpoint
             if not state:
                 return {
@@ -2129,15 +2250,14 @@ class Node:
                     "height": self.chain.height,
                     "reason": "this node has no checkpoint yet",
                 }
-            encoded = json.dumps(state, separators=(",", ":"))
-            size = len(encoded.encode("utf-8"))
-            if size > p2p.CHECKPOINT_MAX_BYTES:
+            size = self._encoded_checkpoint_size(state)
+            if size is None:
                 return {
                     "type": "checkpoint", "checkpoint": None,
                     "height": self.chain.height,
                     "reason": (
-                        f"this node's checkpoint is {size} bytes, over the per-message bound of "
-                        f"{p2p.CHECKPOINT_MAX_BYTES}; sync without a checkpoint"
+                        f"this node's checkpoint is over the per-message bound of "
+                        f"{p2p.CHECKPOINT_MAX_BYTES} bytes; sync without a checkpoint"
                     ),
                 }
             ledger = self.peer_budgets.get(peer_label)
@@ -2494,6 +2614,10 @@ class Node:
             from_checkpoint = rebuilt is not None
         if rebuilt is not None:
             self.chain = rebuilt
+            # PLAN A-7: a reorg is an ADOPTION, not an append. The indexer compares its tracked
+            # payments against this chain and emits compensating events for the ones whose block
+            # is gone -- the done-when of the item.
+            self._reconcile_webhooks()
             # PLAN N-5: the adopted tip region counts as seen, so a peer announcement of a
             # block this node just pulled is answered "known" instead of re-fetched.
             self._note_chain_tail()
@@ -2517,6 +2641,9 @@ class Node:
             raise p2p.PeerError(f"the peer's chain does not validate: {error}") from None
 
         self.chain = rebuilt
+        # PLAN A-7: the same reorg handling as the checkpoint path above; this is the full-replay
+        # adoption, and both paths replace the chain, so both must tell the indexer.
+        self._reconcile_webhooks()
         # PLAN N-5: seed the dedup window from the chain we just adopted (see the
         # checkpoint path above for why).
         self._note_chain_tail()
@@ -2599,11 +2726,16 @@ class Node:
             )
             return None
         try:
-            encoded = json.dumps(state, separators=(",", ":"))
-            if len(encoded) > p2p.CHECKPOINT_MAX_BYTES:
+            # PLAN N-11: measure a peer-chosen document with the STREAMING encoder, not
+            # `json.dumps`. The old form materialised the whole peer checkpoint as a string
+            # only to compare its length against the cap; the peer controls that length up to
+            # the session frame bound, so the cap was a bound on the peer's data and not on
+            # this node's memory. `json_encoded_size_within` stops at the cap.
+            size = p2p.json_encoded_size_within(state, p2p.CHECKPOINT_MAX_BYTES)
+            if size is None:
                 raise CP.CheckpointError(
-                    f"the peer's checkpoint is {len(encoded)} bytes, over the per-message limit "
-                    f"of {p2p.CHECKPOINT_MAX_BYTES}; sync without it"
+                    f"the peer's checkpoint is over the per-message limit of "
+                    f"{p2p.CHECKPOINT_MAX_BYTES} bytes; sync without it"
                 )
             CP.verify_signatures(state, self.checkpoint_signers, self.checkpoint_threshold)
         except (CP.CheckpointError, TypeError, ValueError) as error:
@@ -2612,7 +2744,7 @@ class Node:
         stats["checkpoint"] = {
             "height": state.get("height"),
             "signatures": len(state["signatures"]),
-            "bytes": len(encoded),
+            "bytes": size,
         }
         return state
 
@@ -3201,13 +3333,36 @@ class Node:
         The file is read/written here rather than through `store`: it is a N-10 sync
         accelerator with its own (tiny) schema, not part of the chain the store owns, and a
         storage change should not be able to make a node unable to start over an accelerator.
+
+        PLAN N-11: a file over `p2p.CHECKPOINT_MAX_BYTES` is not loaded at all. It could never
+        be served to a peer (the transfer bound is the same number), and an accelerator that no
+        peer can receive is not worth a whole-ledger object in memory on every start. The file
+        is left on disk, so an operator can still inspect or move it.
         """
         if not self.persist:
             return None
         from . import checkpoint as CP
+        from . import p2p
 
         path = self.data_dir / CHECKPOINT_FILE
         if not path.exists():
+            return None
+        try:
+            file_bytes = path.stat().st_size
+        except OSError as error:
+            self.log.event("checkpoint.unreadable", level="warn", path=str(path),
+                           reason=str(error))
+            return None
+        if file_bytes > p2p.CHECKPOINT_MAX_BYTES:
+            self.log.event(
+                "checkpoint.discarded", level="warn", path=str(path),
+                reason=(
+                    f"the stored checkpoint is {file_bytes} bytes, over the per-message bound "
+                    f"of {p2p.CHECKPOINT_MAX_BYTES} bytes it could be served at; it is not "
+                    "loaded (a whole-ledger object no peer can receive is not worth its "
+                    "memory), so sync will use a full replay"
+                ),
+            )
             return None
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
@@ -3258,18 +3413,92 @@ class Node:
             except CP.CheckpointError as error:
                 self.log.event("checkpoint.discarded", level="warn", reason=str(error))
                 return None
+        # The file is the compact encoding this node writes (and `_encode_body`-style JSON with
+        # no whitespace), so its byte size IS the encoded size the serving path must compare
+        # against the protocol cap. Learned here, not re-serialised in `getcheckpoint`.
+        self._checkpoint_bytes = file_bytes
         return state
 
-    def _save_checkpoint(self) -> None:
-        """Persist the in-memory checkpoint atomically. Best effort: an accelerator, not state."""
-        if not self.persist or not self._checkpoint:
-            return
+    def _encoded_checkpoint_size(self, state: dict | None = None) -> int | None:
+        """The compact-JSON size of a checkpoint, or None when it is over the protocol cap.
+
+        PLAN N-11: normally O(1) -- the size is learned while the snapshot is STREAMED to disk
+        (`refresh_checkpoint`) or from the file's own size (`_load_checkpoint`). The fallback
+        (a checkpoint set outside those paths) streams the encoder with the cap as a stop, so
+        neither path ever materialises the whole document just to measure it.
+        """
+        from . import p2p
+
+        if state is None:
+            state = self._checkpoint
+        if state is None:
+            return None
+        cached = self._checkpoint_bytes
+        if cached is not None and state is self._checkpoint:
+            return cached if cached <= p2p.CHECKPOINT_MAX_BYTES else None
+        return p2p.json_encoded_size_within(state, p2p.CHECKPOINT_MAX_BYTES)
+
+    def _checkpoint_estimate_bytes(self) -> int:
+        """An upper bound on the encoded size of the snapshot this chain would produce.
+
+        PLAN N-11: `CP.snapshot` walks the whole ledger, so the decision to take a snapshot has
+        to be made BEFORE it runs, from the ledger's shape. Every term is a deliberate
+        over-estimate (the per-row constants are above the measured sizes), because the cost of
+        being wrong high is one snapshot skipped early while being wrong low is a multi-GB
+        allocation. A one-transaction block adds two rows (an output and a pool key), which is
+        the measured ~17.7 KB per block.
+        """
+        from . import checkpoint as CP
+
+        chain = self.chain
+        tip_bytes = C.block_byte_size(chain.tip) if chain.blocks else 0
+        return (
+            CHECKPOINT_FIXED_BYTES
+            + CHECKPOINT_OUTPUT_ROW_BYTES * len(chain.outputs)
+            + CHECKPOINT_TAG_ROW_BYTES * len(chain.spent_tags)
+            + CHECKPOINT_POOL_ROW_BYTES * max(0, len(chain.pool) - CP.DECOYS)
+            + CHECKPOINT_SMALL_ROW_BYTES * (len(chain.treasury) + len(chain.immature))
+            + 2 * tip_bytes
+        )
+
+    def _save_checkpoint(self, state: dict, *, limit: int | None = None) -> int:
+        """Persist a snapshot atomically, STREAMED; return its encoded size in bytes (0 on failure).
+
+        PLAN N-11: the old form was `temporary.write_text(json.dumps(state))`, which built the
+        whole document as a string and then encoded it again -- two full copies of the ledger
+        on the save path, on top of the dict `CP.snapshot` had already built. `iterencode`
+        yields the same bytes one value at a time, so the peak here is one encoded string.
+
+        ``limit`` (bytes) makes the write refuse a document that turned out larger than the
+        checkpoint protocol bound: the temporary file is discarded and **the previous
+        checkpoint file is left in place**, so a wrong estimate can never replace a servable
+        snapshot with an unservable one. Best effort by design: the checkpoint is a sync
+        accelerator, not state.
+        """
+        if not self.persist or not state:
+            return 0
         path = self.data_dir / CHECKPOINT_FILE
         temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+        encoder = json.JSONEncoder(separators=(",", ":"))
+        size = 0
         try:
-            temporary.write_text(
-                json.dumps(self._checkpoint, separators=(",", ":")), encoding="utf-8"
-            )
+            # `newline=""` keeps the bytes identical to `json.dumps(...).encode()` on every
+            # platform: the compact document contains no literal newlines, but a future value
+            # must not be silently re-encoded by Windows text translation.
+            with temporary.open("w", encoding="utf-8", newline="") as handle:
+                for chunk in encoder.iterencode(state):
+                    handle.write(chunk)
+                    size += len(chunk)
+            if limit is not None and size > limit:
+                self.log.event(
+                    "checkpoint.save_refused", level="warn", bytes=size, limit=limit,
+                    reason=(
+                        "the streamed snapshot came out over the checkpoint protocol bound; "
+                        "the previous checkpoint file is kept"
+                    ),
+                )
+                temporary.unlink()
+                return 0
             os.replace(temporary, path)
         except OSError as error:
             self.log.event("checkpoint.save_failed", level="warn", reason=str(error))
@@ -3277,6 +3506,8 @@ class Node:
                 temporary.unlink()
             except OSError:
                 pass
+            return 0
+        return size
 
     def refresh_checkpoint(self) -> bool:
         """Snapshot the current state, sign it when configured, and persist it.
@@ -3285,11 +3516,31 @@ class Node:
         would describe a state that never existed). It is signed with this node's p2p key when
         that key is in the configured signer set -- the same Ed25519 primitive S-7 defined --
         and written beside the chain so it survives a restart.
+
+        PLAN N-11: the whole-state cost is bounded before it is paid. The encoded size is
+        estimated from the ledger's shape and the snapshot is **skipped** when it would exceed
+        the protocol bound a peer could be served (`p2p.CHECKPOINT_MAX_BYTES`); the previous
+        snapshot stays in place and in memory, and the reason is logged and reported in
+        `status()`. The save is streamed, and the size it learns is the one `getcheckpoint`
+        compares against the cap, so nothing here re-serialises the document to measure it.
         """
         from . import checkpoint as CP
         from . import p2p
 
         if self.chain.height < CHECKPOINT_INTERVAL:
+            return False
+        estimate = self._checkpoint_estimate_bytes()
+        if estimate > p2p.CHECKPOINT_MAX_BYTES:
+            self._checkpoint_skip_reason = (
+                f"the ledger would encode to roughly {estimate} bytes of snapshot, over the "
+                f"{p2p.CHECKPOINT_MAX_BYTES}-byte bound a checkpoint can be served at; the "
+                "previous snapshot is kept and no new one is taken (PLAN N-11)"
+            )
+            self.log.event(
+                "checkpoint.skipped", level="debug", height=self.chain.height,
+                estimate_bytes=estimate, bound=p2p.CHECKPOINT_MAX_BYTES,
+                reason=self._checkpoint_skip_reason,
+            )
             return False
         with self.lock:
             state = CP.snapshot(self.chain)
@@ -3297,11 +3548,43 @@ class Node:
         signer = self._checkpoint_signer_key()
         if signer is not None:
             state = CP.sign(state, signer)
+        size = self._save_checkpoint(state, limit=p2p.CHECKPOINT_MAX_BYTES) if self.persist else 0
+        if not size:
+            # Not persisted (an in-memory node, a test) or the write failed: measure with the
+            # streaming encoder, bounded by the same cap the serving path checks.
+            measured = p2p.json_encoded_size_within(state, p2p.CHECKPOINT_MAX_BYTES)
+            if measured is None:
+                self._checkpoint = None
+                self._checkpoint_bytes = None
+                self._checkpoint_skip_reason = (
+                    "the snapshot exceeded the checkpoint protocol bound while being measured; "
+                    "it is not kept in memory (PLAN N-11)"
+                )
+                self.log.event(
+                    "checkpoint.skipped", level="warn", height=height,
+                    bound=p2p.CHECKPOINT_MAX_BYTES, reason=self._checkpoint_skip_reason,
+                )
+                return False
+            size = measured
+        if size > p2p.CHECKPOINT_MAX_BYTES:
+            # The estimate is an upper bound, so this is defensive: drop rather than keep state
+            # over the bound in memory.
+            self._checkpoint = None
+            self._checkpoint_bytes = None
+            self._checkpoint_skip_reason = (
+                f"the encoded snapshot is {size} bytes, over the per-message bound of "
+                f"{p2p.CHECKPOINT_MAX_BYTES}; it is not kept in memory (PLAN N-11)"
+            )
+            self.log.event(
+                "checkpoint.skipped", level="warn", height=height, encoded_bytes=size,
+                bound=p2p.CHECKPOINT_MAX_BYTES, reason=self._checkpoint_skip_reason,
+            )
+            return False
         self._checkpoint = state
-        self._save_checkpoint()
+        self._checkpoint_bytes = size
+        self._checkpoint_skip_reason = None
         self.log.event(
-            "checkpoint.refreshed", height=height, signed=signer is not None,
-            bytes=len(json.dumps(state, separators=(",", ":"))),
+            "checkpoint.refreshed", height=height, signed=signer is not None, bytes=size,
         )
         return True
 
@@ -3767,6 +4050,12 @@ class Node:
                 "height": (
                     self._checkpoint.get("height") if self._checkpoint else None
                 ),
+                # PLAN N-11: the snapshot is a whole-ledger object, so its encoded size and the
+                # reason a refresh was skipped (a ledger past the transferable bound keeps its
+                # previous snapshot on purpose) are operator-visible rather than silent.
+                "bytes": self._checkpoint_bytes,
+                "max_bytes": p2p.CHECKPOINT_MAX_BYTES,
+                "refresh_skipped": self._checkpoint_skip_reason,
                 "file": CHECKPOINT_FILE,
                 "interval_blocks": CHECKPOINT_INTERVAL,
             },
@@ -3859,6 +4148,9 @@ class Node:
                 "role": "node wallet (historical name; not a disbursement service)",
             },
             "testnet_faucet": self._faucet_status(),
+            # PLAN A-7: the merchant indexer's state, including the delivery limit it is honest
+            # about (a bounded outbox) and the fact that "final" is weak subjectivity.
+            "webhooks": self._webhooks_status(),
             "backend": prover.BACKEND.value,
             "parameters": {
                 "q": 4294966337,
@@ -3889,6 +4181,71 @@ class Node:
             return self.testnet_faucet.status()
         except F.FaucetRefused as error:
             return {"enabled": False, "route": F.FAUCET_ROUTE, "why": str(error), "code": error.code}
+
+    # --------------------------------------------------- webhook indexer (PLAN A-7)
+    def _index_block_for_webhooks(self, block) -> None:
+        """Hand one applied block to the indexer. Must never raise into block processing.
+
+        Called under `self.lock` from every path that applies a block -- mining, a verified peer
+        block, and (via `_reconcile_webhooks`) a chain adoption -- so the indexer sees the same
+        chain, in the same order, that the ledger does. The scan is bounded work on one block's
+        outputs; the HTTP delivery is on the indexer's worker thread, so a slow consumer cannot
+        stall this call (PLAN N-8's rule, applied to webhooks).
+        """
+        indexer = self.webhooks
+        if indexer is None:
+            return
+        try:
+            indexer.observe_block(block)
+        except Exception as error:  # noqa: BLE001 - a webhook bug must not stop a block
+            self.log.event(
+                "webhooks.index_failed",
+                level="error",
+                reason=str(error),
+                height=getattr(block, "height", None),
+            )
+            # The index may now lag the chain; re-derive it from the chain this node holds rather
+            # than stall silently. `reconcile` is idempotent, so already-queued events are not
+            # duplicated (their ids are remembered).
+            try:
+                indexer.reconcile(self.chain)
+            except Exception as reconcile_error:  # noqa: BLE001
+                self.log.event(
+                    "webhooks.reconcile_failed",
+                    level="error",
+                    reason=str(reconcile_error),
+                )
+
+    def _reconcile_webhooks(self) -> None:
+        """Re-derive the index after a chain adoption. Never raises into the sync path."""
+        indexer = self.webhooks
+        if indexer is None:
+            return
+        try:
+            indexer.reconcile(self.chain)
+        except Exception as error:  # noqa: BLE001 - a webhook bug must not fail a sync
+            self.log.event("webhooks.reconcile_failed", level="error", reason=str(error))
+
+    def _webhooks_status(self) -> dict:
+        """The indexer's status for `/api/status`, never an exception.
+
+        `/api/status` is the node's health route; a disabled or broken indexer is reported there,
+        not raised. The indexer also reports the delivery guarantee's limits, so an operator sees
+        the outbox bound and the "not exactly-once" rule without reading the document.
+        """
+        indexer = getattr(self, "webhooks", None)
+        if indexer is None:
+            return {
+                "enabled": False,
+                "why": (
+                    f'no {WH.WEBHOOK_CONFIG_FILE} with "enabled": true in the data directory; '
+                    "see docs/WEBHOOKS.md"
+                ),
+            }
+        try:
+            return indexer.status()
+        except Exception as error:  # noqa: BLE001 - status must not fail
+            return {"enabled": False, "why": f"the webhook indexer reported an error: {error}"}
 
     def blocks(self) -> list[dict]:
         return [
@@ -4011,6 +4368,9 @@ class Node:
             if self.chain.miner_key is None:
                 self.chain.miner_key = self.faucet.accounts[0].public
             block = self.chain.mine()
+            # PLAN A-7: index the block while the lock still guarantees it is the next one; the
+            # webhook delivery itself happens on the indexer's worker, never here.
+            self._index_block_for_webhooks(block)
             self.faucet.scan(self.chain)
             self._persist()
             self.log.event(
@@ -4200,6 +4560,7 @@ class Node:
         the one-peer share (otherwise a one-peer 64-transaction resync is capped at 0.4 tx/s);
         the sender still cannot make this node pull anything without answering a `getdata`.
         """
+        from . import chain as C
         from . import p2p
 
         key = self.transaction_key(payload)
@@ -4215,12 +4576,24 @@ class Node:
                 if refusal is not None:
                     self._peer_refusal(peer_label, "transaction verification budget exhausted")
                     return refusal
+                # PLAN N-11: charge the queue by the size of what the job actually RETAINS, not
+                # by a constant. The payload is a decoded Python graph, held by the job (and by
+                # `_pending_txs`) until the single verification worker finishes it, and a peer
+                # can fill that payload with fields this node will reject only after queueing.
+                # A constant `TX_QUEUE_ACCOUNTED_BYTES` therefore let one such item occupy a
+                # queue slot charged as 512 KiB while holding up to the transport's whole frame
+                # budget, so the 16 MiB queue bound stopped bounding peer memory. The canonical
+                # encoding is the same one `transaction_key` hashes; it is bounded by the frame
+                # cap and is freed as soon as the job is built.
+                job_bytes = max(
+                    TX_QUEUE_ACCOUNTED_BYTES, len(C.canonical_payload(payload))
+                )
                 job = p2p.Job(
                     "tx",
                     label=key[:16],
                     peer=peer_label,
                     units=1.0,
-                    size=TX_QUEUE_ACCOUNTED_BYTES,
+                    size=job_bytes,
                     data={"payload": payload},
                     on_complete=lambda done: self._drop_pending(
                         self._pending_txs, key, done, self._pending_lock

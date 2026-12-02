@@ -213,6 +213,16 @@ reply), so a peer cannot make this node wait for a body it never sends. Serving 
 metered by the node (a token bucket for `getdata`, bounded seen-sets for dedup); the exact
 bounds live in `radix_testnet/node.py` and `docs/GOSSIP.md`.
 
+The **transport itself** is bounded too (PLAN N-11). `MAX_MESSAGE` is the protocol-5 framing
+ceiling, but no protocol-5 message can legitimately be near it: `Session.receive` refuses any
+frame over `MAX_SESSION_MESSAGE` (16 MiB) at its length prefix, before one payload byte is
+allocated, and refuses a message whose JSON structure would decode to more than
+`MAX_DECODE_TOKENS` values before `json.loads` builds the object graph. One peer message
+therefore cannot make this node allocate more than `MAX_MESSAGE_MEMORY_BOUND` (measured, not
+assumed -- see `docs/N-11-MEMORY.md` and `experiments/n11_memory.py`). The 64 MiB single-message
+path that `getchain` used before N-10 is gone twice: the whole chain is no longer a message, and
+a frame that size is now refused by the receiver.
+
 Chain sync, protocol 5 (PLAN N-10)
 ----------------------------------
 The old way to catch up was one `getchain` message carrying the whole chain. A chain is capped
@@ -316,6 +326,13 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 #: A frame is a 4-byte big-endian length followed by that many bytes. In protocol 5 those
 #: bytes are UTF-8 JSON for a handshake frame and ``sequence || AEAD ciphertext`` for a
 #: post-handshake ``Session`` frame.
+#:
+#: `MAX_MESSAGE` is the **protocol 5 framing ceiling** and is part of the v5 wire contract
+#: (`docs/vectors/wire-v5.json`); a length prefix above it is refused before any payload is
+#: read. It is not the bound a node applies to its own memory: PLAN N-11 added
+#: `MAX_SESSION_MESSAGE` (16 MiB), which `Session.receive` uses because no protocol 5 message
+#: can legitimately be larger than roughly 8 MiB. See the "one session frame's memory"
+#: section below.
 HEADER = struct.Struct(">I")
 MAX_MESSAGE = 64 * 1024 * 1024
 
@@ -453,6 +470,87 @@ CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
 #: The checkpoint state's signature field covers the checkpoint digest, so a `checkpoint`
 #: message is the same JSON object the checkpoint file holds. That is why the cap above is
 #: compared against the encoded size BEFORE the reply is sent.
+#
+#: PLAN N-11 also uses it as the **memory** bound for the node's own checkpoint: a snapshot
+#: larger than this can never be served to a peer, so the node refuses to take one (the
+#: snapshot path is a whole-ledger serialisation) and never holds more than this much encoded
+#: state in the checkpoint slot. See `radix_testnet/node.py` and `docs/N-11-MEMORY.md`.
+
+# --------------------------------------- one session frame's memory (PLAN N-11)
+#
+# `MAX_MESSAGE` above is the protocol-5 **framing** ceiling: a length prefix above it is
+# refused before any payload is read. It is not a bound on what one message costs in memory,
+# and no protocol-5 message can legitimately be anywhere near it. The three constants below
+# are the receiver's memory bounds -- policy, not a wire change, exactly like the N-8 budgets:
+# a peer that sends a conforming message never sees them, and a peer that sends something no
+# v5 message shape can be is refused by name before the memory is allocated.
+
+#: The largest frame this node will read or write after the handshake.
+#:
+#: Derived, not guessed: the two largest legal messages are a `checkpoint`
+#: (`CHECKPOINT_MAX_BYTES` = 8 MiB, the whole ledger state in one message) and a `data` body
+#: reply (`GETDATA_MAX_BYTES` = 4 MiB of decoded bodies, up to ~2x that on the wire because a
+#: block's 2,048-byte coinbase key is hex). **16 MiB is 2x the largest frame the protocol can
+#: actually produce.** The measured largest legitimate frame in N-11 was a full `data` reply at
+#: 3.96 MiB of wire on a real one-transaction-per-block chain.
+#:
+#: A peer that announces a bigger frame is refused at the length prefix, before one byte of
+#: payload is read -- so the historical 64 MiB `MAX_MESSAGE` path now costs a node **nothing**
+#: to refuse (N-11's done-when). The framing constant is unchanged because it is part of the
+#: v5 wire contract (`docs/vectors/wire-v5.json`); this is the tighter limit the receiver
+#: applies to frames, and it refuses no honest v5 peer.
+MAX_SESSION_MESSAGE = 16 * 1024 * 1024
+
+#: The most JSON structural bytes one message may contain, checked **before** `json.loads`.
+#:
+#: This is the bound that makes a maximum-size message safe. `json.loads` builds a Python
+#: object graph whose size is bounded by the number of JSON *values*, not by the number of
+#: bytes: N-11 measured a 64 MiB message of `{"a":1},` tokens decoding to **1,539 MiB** of
+#: Python objects (25x), and a 16 MiB one to 400 MiB (25x). A peer could trigger that with one
+#: frame. A cheap pre-scan counts the four characters that can introduce a value (`:`, `,`,
+#: `[`, `{`) with C-speed `count` passes and refuses the message before the graph exists.
+#: Each counted character bounds at most one list entry or object entry, whose worst-case
+#: Python cost is about 112 bytes, so an accepted message's graph is bounded by roughly
+#: `MAX_DECODE_TOKENS x 112` bytes whatever its wire bytes say.
+#:
+#: Set from the largest legitimate message: a full `GETDATA_MAX_BYTES` body reply measured
+#: 79,628 structural bytes on a real chain (3.96 MiB of wire), so this is 3.1x that. A message
+#: over it is refused by name; it is not truncated.
+MAX_DECODE_TOKENS = 250_000
+
+#: The largest `recv` this transport asks the socket for at once.
+#:
+#: CPython allocates the full requested size of `recv(n)` before the kernel fills it, so
+#: `recv(64 MiB)` on a peer that then stalls would pin that much process memory for one
+#: connection with nothing received. Reading in `READ_CHUNK` steps means a stalled peer can
+#: pin only the bytes it actually sent, while a completed frame is still one contiguous buffer.
+READ_CHUNK = 256 * 1024
+
+#: The four JSON characters that can each introduce at most one value / list entry / object entry.
+_STRUCTURAL_BYTES = (b",", b":", b"[", b"{")
+
+#: The most memory **one received message** can make this node allocate, as a stated bound.
+#:
+#: This is what PLAN N-11's done-when is asserted against, by measuring a node's RSS around a
+#: hostile request rather than by reading the code
+#: (`tests/test_n11_memory_bounds.py::test_a_peer_cannot_make_the_node_allocate_over_the_bound`).
+#: It bounds the three stages, none of which are live at the same time for the same bytes:
+#:
+#: * the received frame and its decrypted plaintext: at most ``2 * MAX_SESSION_MESSAGE``.
+#:   N-11's `Session.receive` drops the frame before the UTF-8 text exists;
+#: * the decoded Python object graph: at most ``MAX_DECODE_TOKENS`` values, worst case about
+#:   112 bytes each (a one-key dict measured 184 bytes for the dict plus its slot, ~64-96 bytes
+#:   per counted structural character);
+#: * one copy of the JSON text the parser reads: at most ``MAX_SESSION_MESSAGE``;
+#: * one re-encoding of an accepted body by the node's own code (`Block.from_wire` /
+#:   `transaction_key` / the queue's byte accounting), bounded by the frame it came from.
+#:
+#: ``2*16 + 16 + 16 = 64 MiB`` is above the sum of the stages that can overlap, and **43.6 MiB
+#: is the measured worst** (a hostile `tx` body that reaches the verification queue, in
+#: `experiments/n11-results/memory.json`). The statement is deliberately above the measurement
+#: so the test asserts a bound rather than a regression pin that has to be edited whenever an
+#: allocator changes.
+MAX_MESSAGE_MEMORY_BOUND = 64 * 1024 * 1024
 
 #: How long the client side waits on one *inventory* request (announce, mempool ids, body
 #: fetch) before treating the peer as gone. The replies are cheap -- id lists and serialised
@@ -745,11 +843,74 @@ def _encode_body(message: dict, limit: int) -> bytes:
     return payload
 
 
-def _decode_body(payload: bytes) -> dict:
-    """Decode one JSON message body, translating every peer-input failure into PeerError."""
+def json_encoded_size_within(value, limit: int) -> int | None:
+    """The compact-JSON encoded size of `value`, or None when it exceeds `limit`.
+
+    Streams `json.JSONEncoder.iterencode`: a document that is too large is **measured and
+    refused as it is encoded** instead of being materialised first. N-11 uses this where a
+    whole state document used to be `json.dumps`-ed only to compare its length against a
+    protocol cap -- `dumps` allocates the whole string before the comparison can refuse it,
+    which made the cap a bound on the peer's data rather than on the node's memory.
+
+    The chunks are yielded per value (the encoder's `ensure_ascii=True` default means a
+    chunk's character length is its UTF-8 byte length), so the largest temporary is one
+    encoded string, never the document. The comparison is `> limit`, the same rule the
+    `json.dumps` + `len` sites used, so a value that used to be accepted at the cap is still
+    accepted.
+    """
+    encoder = json.JSONEncoder(separators=(",", ":"))
+    total = 0
+    for chunk in encoder.iterencode(value):
+        total += len(chunk)
+        if total > limit:
+            return None
+    return total
+
+
+def _structural_tokens(payload) -> int:
+    """How many JSON structural bytes one message carries -- without parsing it.
+
+    A cheap pre-scan, not a validator: `json.loads` still does the real work. It counts the
+    four characters that can each introduce a value, a list entry or an object entry, so the
+    result is an upper bound on the number of entries in the decoded graph. Each `count` is a
+    C memchr pass (~0.5 GiB/s measured), so the scan is not a CPU lever a peer can turn.
+
+    `str` is accepted because the encrypted path decodes UTF-8 before parsing (so it can free
+    the frame first) and still wants the bound checked on the text.
+    """
+    if isinstance(payload, str):
+        return (
+            payload.count(",")
+            + payload.count(":")
+            + payload.count("[")
+            + payload.count("{")
+        )
+    if isinstance(payload, memoryview):
+        payload = payload.tobytes()
+    return sum(payload.count(char) for char in _STRUCTURAL_BYTES)
+
+
+def _check_decode_budget(payload) -> None:
+    """Refuse a message whose decoded graph could be much larger than its wire bytes.
+
+    Checked BEFORE `json.loads`, because after it runs the graph already exists -- this is the
+    one place the allocation can be stopped rather than measured. See `MAX_DECODE_TOKENS` for
+    the measured 25x amplification and why an over-limit message is refused by name.
+    """
+    tokens = _structural_tokens(payload)
+    if tokens > MAX_DECODE_TOKENS:
+        raise PeerError(
+            f"peer sent a JSON message with {tokens} structural tokens, over this node's "
+            f"maximum of {MAX_DECODE_TOKENS} per message. A message is bounded by what it "
+            "decodes to, not only by its byte length; send it in more messages"
+        )
+
+
+def _parse_json_body(text: str) -> dict:
+    """Decode one JSON text body, translating every peer-input failure into PeerError."""
     try:
-        message = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        message = json.loads(text)
+    except json.JSONDecodeError as error:
         raise PeerError(f"peer sent malformed JSON: {error}") from None
     except RecursionError:
         # Shape-valid but deeply nested. `json.loads` recurses, so this is peer input reaching the
@@ -765,6 +926,26 @@ def _decode_body(payload: bytes) -> dict:
     if not isinstance(message, dict) or not isinstance(message.get("type"), str):
         raise PeerError("peer sent a message with no type")
     return message
+
+
+def _decode_body(payload) -> dict:
+    """Decode one JSON message body, translating every peer-input failure into PeerError.
+
+    The decode budget is charged **before** `json.loads`: see `_check_decode_budget`. The input
+    may be `bytes`, `bytearray`, `memoryview` or `str`; the encrypted path uses the `str` form
+    so it can drop its last frame buffer before the object graph is built.
+    """
+    _check_decode_budget(payload)
+    if isinstance(payload, str):
+        return _parse_json_body(payload)
+    if isinstance(payload, memoryview):
+        payload = payload.tobytes()
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise PeerError(f"peer sent malformed JSON: {error}") from None
+    return _parse_json_body(text)
+
 
 
 def decode_inventory(message: dict, field: str, limit: int) -> list[bytes]:
@@ -1057,12 +1238,20 @@ def encode_frame(message: dict, limit: int = MAX_MESSAGE) -> bytes:
     return HEADER.pack(len(payload)) + payload
 
 
-def _read_payload(connection: socket.socket, limit: int) -> bytes:
-    """Read the length prefix and exactly that many payload bytes, refusing an absurd claim."""
+def _read_payload(connection: socket.socket, limit: int) -> bytearray:
+    """Read the length prefix and exactly that many payload bytes, refusing an absurd claim.
+
+    The limit is checked on the **declared** length, so a claim above it costs one 4-byte
+    header read and no payload allocation at all. That is what makes the old 64 MiB single
+    message path free to refuse (PLAN N-11).
+    """
     header = _read_exactly(connection, HEADER.size)
     (length,) = HEADER.unpack(header)
     if length > limit:
-        raise PeerError(f"peer announced an absurd message: {length} bytes")
+        raise PeerError(
+            f"peer announced an absurd message: {length} bytes, over this node's limit of "
+            f"{limit} bytes per message"
+        )
     return _read_exactly(connection, length)
 
 
@@ -1071,12 +1260,20 @@ def read_frame(connection: socket.socket, limit: int = MAX_MESSAGE) -> dict:
     return _decode_body(_read_payload(connection, limit))
 
 
-def _read_exactly(connection: socket.socket, count: int) -> bytes:
-    chunks = []
+def _read_exactly(connection: socket.socket, count: int) -> bytearray:
+    """Read exactly `count` bytes into one buffer, a bounded chunk at a time.
+
+    A `bytearray` rather than a list of chunks plus `b"".join` (PLAN N-11): the join is a
+    second full copy of the frame held at the same moment as the first, and the encrypted
+    inbound path needs a bytes-like it can hand to AES-GCM without another copy. `recv` is
+    requested in `READ_CHUNK` steps for the reason given there, so a peer that announces a
+    large frame and then stops sending pins only the bytes it actually sent.
+    """
+    buffer = bytearray()
     remaining = count
     while remaining:
         try:
-            chunk = connection.recv(remaining)
+            chunk = connection.recv(min(remaining, READ_CHUNK))
         except OSError as error:
             # A reset mid-frame is a peer failure, not a caller bug: keep it in the one
             # exception type callers already handle (Windows raises ConnectionAborted
@@ -1084,9 +1281,9 @@ def _read_exactly(connection: socket.socket, count: int) -> bytes:
             raise PeerError(f"the peer connection failed: {error}") from None
         if not chunk:
             raise PeerGone("peer closed the connection")
-        chunks.append(chunk)
+        buffer.extend(chunk)
         remaining -= len(chunk)
-    return b"".join(chunks)
+    return buffer
 
 
 def _send_exactly(connection: socket.socket, data: bytes) -> None:
@@ -1316,21 +1513,27 @@ def _seal_frame(key: bytes, transcript: bytes, sequence: int, message) -> bytes:
     with a string ``type``; keeping that check at the session boundary lets a test seal a
     valid ciphertext that decrypts to a badly shaped body and prove the receiver still
     refuses it.
+
+    PLAN N-11: the outbound bound is `MAX_SESSION_MESSAGE`, not the 64 MiB framing ceiling --
+    a reply that big is a bug in the node, not a message a peer should have to receive. The
+    plaintext is dropped before the framed copy is built, so the peak is two copies of the
+    message (plaintext + ciphertext, then ciphertext + frame) rather than three.
     """
-    plaintext = _encode_body(message, MAX_MESSAGE - FRAME_OVERHEAD)
+    plaintext = _encode_body(message, MAX_SESSION_MESSAGE - FRAME_OVERHEAD)
     ciphertext = AESGCM(key).encrypt(
         _frame_nonce(sequence), plaintext, _frame_aad(transcript, sequence)
     )
+    del plaintext
     payload = SEQUENCE.pack(sequence) + ciphertext
     return HEADER.pack(len(payload)) + payload
 
 
-def _open_frame(key: bytes, transcript: bytes, sequence: int, ciphertext: bytes) -> dict:
-    """Verify and decrypt one session frame body (the cleartext sequence already stripped)."""
+def _decrypt_frame(key: bytes, transcript: bytes, sequence: int, ciphertext) -> bytes:
+    """Verify and decrypt one session frame body; return the plaintext bytes."""
     if len(ciphertext) < AEAD_TAG_BYTES:
         raise PeerError("the peer sent a session frame shorter than the AES-GCM tag")
     try:
-        plaintext = AESGCM(key).decrypt(
+        return AESGCM(key).decrypt(
             _frame_nonce(sequence), ciphertext, _frame_aad(transcript, sequence)
         )
     except InvalidTag:
@@ -1339,7 +1542,12 @@ def _open_frame(key: bytes, transcript: bytes, sequence: int, ciphertext: bytes)
             "session's peer (a replay from another session or direction, a forgery, or a "
             "v3 plaintext frame)"
         ) from None
-    return _decode_body(plaintext)
+
+
+def _open_frame(key: bytes, transcript: bytes, sequence: int, ciphertext) -> dict:
+    """Verify and decrypt one session frame body (the cleartext sequence already stripped)."""
+    return _decode_body(_decrypt_frame(key, transcript, sequence, ciphertext))
+
 
 
 # ------------------------------------------------------------------ session frames
@@ -1359,11 +1567,13 @@ class Session:
     else is transmitted. The plaintext is the JSON body -- the whole body, including its
     ``type``.
 
-    `receive` refuses, in order: a frame too short to be an encrypted frame, a sequence
+    `receive` refuses, in order: a declared frame length over `MAX_SESSION_MESSAGE` (before
+    one payload byte is read), a frame too short to be an encrypted frame, a sequence
     number that is not exactly the next one (before any decryption -- the same-session
     replay defence), a tag that does not verify (another session's frame, a forgery, or an
-    old plaintext frame), a refusal frame (raised, never returned as an answer), a
-    handshake frame on an established session, and a body with no string type.
+    old plaintext frame), a JSON body over `MAX_DECODE_TOKENS` structural tokens (before the
+    object graph exists), a refusal frame (raised, never returned as an answer), a handshake
+    frame on an established session, and a body with no string type.
     """
 
     def __init__(
@@ -1423,7 +1633,7 @@ class Session:
     # ------------------------------------------------------------------- incoming
 
     def receive(self) -> dict:
-        payload = _read_payload(self._connection, MAX_MESSAGE)
+        payload = _read_payload(self._connection, MAX_SESSION_MESSAGE)
         if len(payload) < FRAME_OVERHEAD:
             raise PeerError(
                 f"the peer sent a {len(payload)}-byte frame: a protocol v5 session frame "
@@ -1449,9 +1659,27 @@ class Session:
                 f"refusing a replayed or reordered frame: sequence {sequence} arrived "
                 f"where {expected} was expected"
             )
-        frame = _open_frame(
-            self._receive_key, self._transcript, sequence, payload[SEQUENCE_BYTES:]
+        # PLAN N-11: the memory order below is deliberate. Decrypt from a memoryview of the
+        # received buffer (no second copy of the ciphertext), then drop the received frame
+        # before the UTF-8 text exists, and drop the plaintext before `json.loads` builds the
+        # object graph. Peak memory is therefore one copy of the frame plus the graph, not
+        # the frame, a ciphertext slice, a plaintext, a text and the graph at once.
+        plaintext = _decrypt_frame(
+            self._receive_key,
+            self._transcript,
+            sequence,
+            memoryview(payload)[SEQUENCE_BYTES:],
         )
+        del payload
+        try:
+            text = plaintext.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise PeerError(f"peer sent malformed JSON: {error}") from None
+        del plaintext
+        frame = _decode_body(text)
+        # The decode budget and `json.loads` both ran on `text`; the frame owns its own
+        # strings now, so the text buffer can go before the caller uses the message.
+        del text
         kind = frame["type"]
         if kind == "p2p.refused":
             # A refusal is a transport-level answer. It is raised, never returned to
