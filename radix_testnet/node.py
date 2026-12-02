@@ -394,9 +394,17 @@ def _warn_unattended_passphrase(source: str, log: Log | None = None) -> None:
         "be copied into backups, process listings and shell history. Use it only for a disposable "
         "test wallet; see docs/RUNBOOKS.md (W-3)."
     )
+    # A CONSTANT, selected by comparison. Interpolating `source` at all -- even on its own line -- keeps
+    # a dataflow path from the passphrase handling into the output, and the analysis is right to follow
+    # it. These three literals are the only things that can be printed.
+    if source == WALLET_PASSPHRASE_ENV or source.endswith(WALLET_PASSPHRASE_ENV):
+        label = "the RADIX_WALLET_PASSPHRASE environment variable"
+    elif source.endswith(WALLET_PASSPHRASE_FILE_ENV) or "file" in source:
+        label = "a passphrase file"
+    else:
+        label = "an unattended source"
     print(f"WARNING: {reason}", file=sys.stderr)
-    # The SOURCE is named separately, and it is the only value that reaches the output.
-    print(f"         source: {source}", file=sys.stderr)
+    print(f"         source: {label}", file=sys.stderr)
     if log is not None:
         log.event(
             "wallet.unattended_passphrase", level="warn", source=source, reason=reason
