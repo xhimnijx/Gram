@@ -92,6 +92,55 @@ def _hash(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
 
+#: Domain separation for a ring member's key hash (PLAN S-4).
+#:
+#: A spend references each ring member by `SHA256(RING_KEY_HASH_DOMAIN || encode(key))`, never by
+#: its position in `Chain.pool`. A position is a property of a *mutable list*, not of the key: two
+#: nodes can hold the same key set in different orders while agreeing on every block -- the genesis
+#: anchor is a digest in canonical sorted order, but the pool is built by appending in caller order
+#: -- and a positional reference then resolves to a different key set and invalidates a proof that
+#: was valid when it was made. The hash depends on the key alone, so pool order cannot enter into
+#: validation. A second 32-byte hash in this protocol (tag, output id, transaction id, block hash)
+#: means the domain is not optional: without it a key hash could be confused with one of those.
+RING_KEY_HASH_DOMAIN = b"radix/ring-key/v1"
+
+
+def encode_key(key: tuple[Poly, ...], p: SmileParameters = SMILE) -> bytes:
+    """One ring key as the bytes a reference is taken over: `k · d · 4 = 2048` bytes."""
+    return b"".join(ring.encode(poly, p) for poly in key)
+
+
+def ring_key_hash(key: tuple[Poly, ...], p: SmileParameters = SMILE) -> bytes:
+    """The stable, order-independent reference to one ring member (PLAN S-4).
+
+    This is what a transaction carries for every ring member. Two nodes that hold the same key
+    in their ring pools derive the same reference no matter where in the pool it sits, which is
+    the property a positional index lacks.
+    """
+    return _hash(RING_KEY_HASH_DOMAIN + encode_key(key, p))
+
+
+def pool_key_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]:
+    """Resolve a ring reference to the key it names, for every key the pool holds.
+
+    Only the *contents* of the pool are read, never their order, so this map is the same for two
+    nodes whose pools hold the same keys in different orders. Two distinct keys with the same
+    reference would make resolution ambiguous, so that is refused rather than resolved
+    arbitrarily; 256-bit collision resistance makes the branch unreachable, which is why it is
+    cheap insurance rather than a security control of its own.
+    """
+    index: dict[bytes, tuple] = {}
+    for key in pool:
+        digest = ring_key_hash(key, p)
+        previous = index.get(digest)
+        if previous is not None and previous != key:
+            raise ChainError(
+                "two distinct ring keys share one key hash, so a ring reference is ambiguous"
+            )
+        index[digest] = key
+    return index
+
+
 #: The protocol version a block declares. A node refuses a block whose version it does not know,
 #: in EITHER direction: a newer block may carry rules this node would silently misapply, and an
 #: older one may be missing a rule this node depends on. Refusing is the only safe response, because
@@ -146,8 +195,8 @@ class Block:
         then publish a different one with the same hash and the same work, and every peer would
         accept it as the same block. Found by an independent review, 2026-11-10.
 
-        Candidates include their ring indices and the pool they were built against, so a root
-        commits to *which* notes were spent, not merely how many.
+        Candidates reference every ring member by key hash, so a root commits to *which* notes
+        were spent, not merely how many.
         """
         return merkle.root_of_payloads(
             [
@@ -610,10 +659,13 @@ class Chain:
     def _first_pool_positions(self) -> dict:
         """The first pool position of every distinct key, keyed by the key.
 
-        An index is *canonical* when it is the first position holding its key. Canonical indices
-        are what binds an index tuple to the ring it names: the resolved key sequence determines
-        the indices, so a relay cannot re-index a valid transaction into a different id while the
-        proof -- which binds the *keys*, not the positions (AUDIT-2 M-4) -- stays valid.
+        A *local* convenience only. Positions are how this node indexes its own list while it
+        builds a ring; they are never transmitted, and no rule in this file validates them
+        (PLAN S-4). Before S-4 a spend carried them and a validator had to require that each be
+        the first position of its key, because the proof binds the resolved *keys*: two position
+        tuples resolving to one key sequence let a relay change the transaction id without
+        invalidating the proof. The wire now carries a key hash per member, so there is nothing to
+        canonicalise and nothing that pool order can change.
         """
         first: dict = {}
         for position, key in enumerate(self.pool):
@@ -869,8 +921,16 @@ class Chain:
         return window
 
     def median_time_past(self) -> int:
-        """Median of the last 11 timestamps; the floor for a new block's time."""
+        """Median of the last 11 timestamps; the floor for a new block's time.
+
+        A chain with no blocks has no history to constrain it, so there is no floor. Returning 0
+        rather than raising matters because the FIRST block of a chain is mined through this path:
+        `mine()` calls here before constructing the block, and an IndexError on an empty list made
+        `Chain.mine(allow_empty=True)` unusable on a fresh chain -- the one case a new node is in.
+        """
         recent = [block.timestamp for block in self._recent_blocks(MEDIAN_WINDOW)]
+        if not recent:
+            return 0
         ordered = sorted(recent)
         return ordered[len(ordered) // 2]
 
