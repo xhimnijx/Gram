@@ -11,9 +11,8 @@ a test file. `docs/FORMAL-ARITHMETIC.md` maps every check to the algebraic fact 
 discharges and to whether the check is complete or only adversarial sampling.
 
 D1 is the one known defect these checks found (`balance.build` on a balanced
-spend). It is a strict xfail: it stays red if the defect is fixed, so the fix has
-to flip this marker as part of its own change. It is outside the ring core and
-outside the files T-11 is allowed to edit, so it is reported, not repaired.
+spend). It WAS a strict xfail so the fix had to flip it; the fix landed and the marker is gone. It was
+outside the ring core and outside the files T-11 could edit, so it was reported rather than repaired.
 """
 
 from __future__ import annotations
@@ -44,16 +43,15 @@ def test_arithmetic_identity(identifier: str, claim: str, function) -> None:
     assert evidence, f"{identifier} recorded no evidence"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "DEFECT D1: balance.build raises SubringError on every balanced spend -- it passes "
-        "a 128-coefficient carry vector to subring.from_constants, which needs 32 (one per "
-        "slot). Found by experiments/formal_arith/checks.py; reported in "
-        "docs/FORMAL-ARITHMETIC.md section 9. Flip this marker when the call site is fixed."
-    ),
-)
 def test_known_defect_balance_build_balanced_spend() -> None:
+    """FIXED (was D1). `balance.build` used to raise `SubringError` on EVERY balanced spend.
+
+    It passed a 128-coefficient carry vector to `subring.from_constants`, which requires exactly one entry per
+    slot -- 32. The module's own tests only exercised the refusal paths, so the success path had never run: a
+    module tested only on its error cases looks covered.
+
+    The marker was strict, so the fix had to flip it. It did, in the same change.
+    """
     for identifier, _claim, _fast, function in checks.CHECKS:
         if identifier.split()[0] == "D1":
             function()
