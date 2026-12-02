@@ -479,13 +479,14 @@ def _handshake_server_table():
         # v3 is the immediately previous wire format (authenticated, unencrypted frames), so it
         # is refused by name exactly like v1 and v2 -- that is the N-3 version bump.
         ("protocol 3", _json_frame(_valid_hello(proto=3)), p2p.OPEN, "refuse", "protocol"),
-        ("protocol 5", _json_frame(_valid_hello(proto=5)), p2p.OPEN, "refuse", "protocol"),
+        ("future protocol", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 1)), p2p.OPEN, "refuse", "protocol"),
         ("protocol is a string", _json_frame(_valid_hello(proto=str(p2p.PROTOCOL_VERSION))), p2p.OPEN, "refuse", "protocol"),
         ("protocol is null", _json_frame(_valid_hello(proto=None)), p2p.OPEN, "refuse", "protocol"),
         ("protocol is a bool", _json_frame(_valid_hello(proto=True)), p2p.OPEN, "refuse", "protocol"),
-        # Numeric equality means the JSON number 4.0 passes the version comparison. No field is
-        # used as an int afterwards, so this is lenient, not exploitable; pinned so it is visible.
-        ("protocol 4.0 is numerically equal", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 0.0)), p2p.OPEN, "welcome", None),
+        # Numeric equality means the JSON number <current>.0 passes the version comparison. No
+        # field is used as an int afterwards, so this is lenient, not exploitable; pinned so it
+        # is visible.
+        ("<current>.0 is numerically equal", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 0.0)), p2p.OPEN, "welcome", None),
         ("classical-only kex", _json_frame(_valid_hello(kex="x25519")), p2p.OPEN, "refuse", "key exchange"),
         ("empty kex", _json_frame(_valid_hello(kex="")), p2p.OPEN, "refuse", "key exchange"),
         ("missing kex", _json_frame(_hello_minus("kex")), p2p.OPEN, "refuse", "key exchange"),
@@ -751,18 +752,19 @@ def _sealed(
     key: bytes = _RECEIVE_KEY,
     transcript: bytes = _TRANSCRIPT,
 ) -> bytes:
-    """One real protocol-4 session frame; ``message`` may be any JSON-serialisable value."""
+    """One real protocol-5 session frame; ``message`` may be any JSON-serialisable value."""
     return p2p._seal_frame(key, transcript, seq, message)
 
 
 def _session_receive_table():
     """Post-handshake probes: (label, bytes, outcome, message fragment).
 
-    The wire format changed in protocol 4 (PLAN N-3): a session frame is no longer JSON with a
-    MAC, it is a cleartext sequence number plus AES-256-GCM ciphertext. Every row below is the
-    same *property* the v3 table asserted -- only a correctly authenticated, in-order frame is
-    accepted, and a refusal is raised rather than returned -- expressed against the encrypted
-    frame, plus the new confidentiality boundary: cleartext (v3-shaped) frames are refused.
+    The wire format changed in protocol 4 (PLAN N-3) and the version number was bumped to 5 by
+    PLAN N-10: a session frame is no longer JSON with a MAC, it is a cleartext sequence number
+    plus AES-256-GCM ciphertext. Every row below is the same *property* the v3 table asserted --
+    only a correctly authenticated, in-order frame is accepted, and a refusal is raised rather
+    than returned -- expressed against the encrypted frame, plus the new confidentiality
+    boundary: cleartext (v1-v3 shaped) frames are refused.
     """
     valid = _sealed({"type": "hello"})
     tampered_tag = valid[:-1] + bytes([valid[-1] ^ 0x01])
@@ -770,16 +772,16 @@ def _session_receive_table():
     rows = [
         ("empty stream", b"", "gone", None),
         ("two-byte header", b"\x00\x00", "gone", None),
-        ("too short to be an encrypted frame", _frame(b"hello"), "refuse", "v4 session frame"),
+        ("too short to be an encrypted frame", _frame(b"hello"), "refuse", "v5 session frame"),
         (
             "cleartext refusal frame is refused, never returned",
-            _json_frame({"type": "p2p.refused", "reason": "stop"}),
+            _json_frame({"type": "p2p.refused", "reason": "a cleartext v3 shape"}),
             "refuse",
             "cleartext",
         ),
         (
             "cleartext business frame is refused",
-            _json_frame({"type": "hello"}),
+            _json_frame({"type": "hello", "note": "a cleartext v3 shape"}),
             "refuse",
             "cleartext",
         ),
