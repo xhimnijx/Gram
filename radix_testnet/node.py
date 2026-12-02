@@ -1936,6 +1936,13 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._error(400, "the body is not JSON")
             return
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            # Three shapes that escape JSONDecodeError: bytes that are not UTF-8, an integer past
+            # CPython's 4300-digit limit (a plain ValueError), and nesting deep enough to exhaust
+            # the stack. Without this the socket was closed with NO status line, which a client
+            # cannot tell apart from a network failure -- worse than a 500. Found by T-3.
+            self._error(400, "the body is not JSON")
+            return
         if not isinstance(payload, dict):
             self._error(400, "the body must be a JSON object")
             return
@@ -1966,7 +1973,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"settings": self.node.settings})
             else:
                 self._error(404, "no such route")
-        except (ChainError, SpendError, WalletError, KeyError, ValueError) as error:
+        # TypeError belongs here: int(payload["amount"]) on a JSON array or object raises it, and a
+        # client typing its own request wrongly is a 400, not a server fault. Without this clause the
+        # broad handler below answered 500 -- which docs/RPC.md defines as a bug. Found by T-3.
+        except (ChainError, SpendError, WalletError, KeyError, TypeError, ValueError) as error:
             self.node.log.event("request.rejected", level="warn", route=path, reason=str(error))
             self._error(400, str(error))
         except Exception as error:  # noqa: BLE001
@@ -2802,7 +2812,11 @@ def rpc_page_params(params: dict, route: dict) -> tuple[int, str | None]:
     limit = RPC_DEFAULT_LIMIT
     if "limit" in params:
         text = params["limit"][0].strip()
-        if not text.isdigit():
+        # `isdigit()` is true for a 5000-digit string, and `int()` then raises a plain ValueError
+        # over CPython's 4300-digit conversion limit -- outside the typed error, so the GET was
+        # dropped with no status at all. Bound the length BEFORE converting: a value that long can
+        # never be a legal limit, so the answer is the documented 400, not a connection close.
+        if not text.isdigit() or len(text) > 9:
             raise RpcRequestError(
                 400,
                 "bad_request",
@@ -3225,6 +3239,10 @@ def rpc_read_json_body(handler):
         payload = json.loads(raw or b"{}")
     except json.JSONDecodeError:
         return None, (400, "bad_request", "the body is not JSON")
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        # See the note in the v1 body reader: these escape JSONDecodeError and used to drop the
+        # connection with no status at all. Found by T-3.
+        return None, (400, "bad_request", "the body is not JSON")
     if not isinstance(payload, dict):
         return None, (400, "bad_request", "the body must be a JSON object")
     return payload, None
@@ -3301,7 +3319,7 @@ def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
                 headers,
             )
             return
-    except (ChainError, SpendError, WalletError, KeyError, ValueError) as error:
+    except (ChainError, SpendError, WalletError, KeyError, TypeError, ValueError) as error:
         node.log.event(
             "request.rejected",
             level="warn",

@@ -811,6 +811,11 @@ class Wallet:
         If the recipient is a plain address, the output pays it directly and change cycles to the
         next account, exactly as before C-8. That path is retained for compatibility -- existing
         addresses and funds must keep working -- and it is linkable by construction.
+
+        The returned second value is this node's local pool positions for the ring: it is how the
+        wallet reaches the keys to sign over and it never crosses the wire. The transaction that
+        results references each member by key hash (PLAN S-4), so a peer whose pool holds the same
+        keys in a different order accepts it.
         """
         if amount <= 0:
             raise WalletError("the amount must be positive")
@@ -850,6 +855,8 @@ class Wallet:
         # The zero-knowledge masks come from this generator. A predictable mask reveals
         # the secret it was meant to hide, so the default must be cryptographic.
         generator = rng or csprng.fresh()
+        # Positions are local: `ring_for` samples this node's pool and the keys are resolved here,
+        # but the transaction references the keys by hash, never by these positions (PLAN S-4).
         indices = chain.ring_for(note.key, generator)
         ring_keys = tuple(chain.pool[index] for index in indices)
         spend = T.build_tagged_spend(

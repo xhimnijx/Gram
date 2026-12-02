@@ -1,0 +1,279 @@
+{
+  "description": "Seed corpus for tests/test_io_fuzz.py (PLAN.md T-3): the p2p wire parser and the HTTP RPC. Every entry is a small, hand-described probe, not a generated file; the mutator in the test expands this set deterministically at run time. Entries whose expect is 'defect' assert behaviour that is currently WRONG and is pinned by a dedicated test so a fix shows up as a diff (see the defect note). Nothing here is produced by wall-clock time or unseeded randomness.",
+  "seed": "0x103f0229",
+  "p2p": {
+    "note": "Framed protocol-v3 bytes (4-byte big-endian length then JSON), exactly the shape radix_testnet/p2p.py reads. 'surface: frame' means read_frame(); 'surface: handshake' means handshake_server(); 'surface: session' means Session.receive() on an established session.",
+    "frame_seed": "valid_business_frame.bin",
+    "entries": [
+      {
+        "file": "p2p/valid_business_frame.bin",
+        "bytes": 20,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "accept"}],
+        "note": "smallest well-formed business frame: the frame mutator's seed and the accept control"
+      },
+      {
+        "file": "p2p/valid_refusal_frame.bin",
+        "bytes": 40,
+        "uses": [
+          {"surface": "frame", "limit": "message", "expect": "accept"},
+          {"surface": "session", "expect": "refuse"}
+        ],
+        "note": "an unsigned refusal is a valid frame at the parser layer but Session.receive must raise it, never hand it to business code as an answer"
+      },
+      {
+        "file": "p2p/truncated_header.bin",
+        "bytes": 2,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "gone"}],
+        "note": "two bytes of the four-byte length prefix, then EOF"
+      },
+      {
+        "file": "p2p/header_only.bin",
+        "bytes": 4,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "gone"}],
+        "note": "a length prefix announcing 100 bytes with no payload at all"
+      },
+      {
+        "file": "p2p/absurd_length.bin",
+        "bytes": 4,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "refuse"}],
+        "note": "4-byte length prefix claiming 2^32-1: refused from the prefix alone, with no payload read"
+      },
+      {
+        "file": "p2p/zero_length.bin",
+        "bytes": 4,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "refuse"}],
+        "note": "a zero-length payload is not a JSON message"
+      },
+      {
+        "file": "p2p/bad_json.bin",
+        "bytes": 13,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "refuse"}],
+        "note": "well-framed garbage: the JSON itself is malformed"
+      },
+      {
+        "file": "p2p/no_type.bin",
+        "bytes": 15,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "refuse"}],
+        "note": "valid JSON object with no 'type' field"
+      },
+      {
+        "file": "p2p/type_not_string.bin",
+        "bytes": 14,
+        "uses": [{"surface": "frame", "limit": "message", "expect": "refuse"}],
+        "note": "'type' present but not a string"
+      },
+      {
+        "file": "p2p/duplicate_type.bin",
+        "bytes": 40,
+        "uses": [
+          {"surface": "frame", "limit": "message", "expect": "accept"},
+          {"surface": "handshake", "expect": "refuse"}
+        ],
+        "note": "duplicate 'type' keys: Python's json keeps the LAST value, so the parser accepts it as type 'hello' and the handshake layer refuses it as the first frame. Pinned so a future parser change (rejecting duplicate keys) is a visible diff, and so both readers are shown to agree on the last value."
+      },
+      {
+        "file": "p2p/wrong_stage_type.bin",
+        "bytes": 168,
+        "uses": [
+          {"surface": "frame", "limit": "message", "expect": "accept"},
+          {"surface": "handshake", "expect": "refuse"}
+        ],
+        "note": "a well-formed frame that claims to be a p2p.finish: acceptable as JSON, refused as the first handshake frame ('expected a p2p.client handshake')"
+      },
+      {
+        "file": "p2p/oversized_handshake_claim.bin",
+        "bytes": 4,
+        "uses": [{"surface": "frame", "limit": "handshake", "expect": "refuse"}],
+        "note": "the 8 KiB pre-authentication handshake cap: HANDSHAKE_MAX + 1 is refused from the prefix, before any body is read"
+      },
+      {
+        "file": "p2p/deep_nesting.bin",
+        "bytes": 8021,
+        "uses": [{"surface": "frame", "limit": "handshake", "expect": "defect"}],
+        "defect": "RecursionError",
+        "note": "DEFECT: 4,000 nested arrays inside a dict. json.loads raises RecursionError, which read_frame does not catch (it catches UnicodeDecodeError/json.JSONDecodeError only), so a pre-authentication frame escapes the parser's PeerError contract and escapes handshake_client/Node.sync_from callers that only catch p2p.PeerError. Properly a PeerError; asserted as-is."
+      },
+      {
+        "file": "p2p/huge_integer.bin",
+        "bytes": 4921,
+        "uses": [{"surface": "frame", "limit": "handshake", "expect": "defect"}],
+        "defect": "ValueError",
+        "note": "DEFECT: a JSON integer literal over CPython's 4,300-digit int-conversion limit makes json.loads raise a plain ValueError (not JSONDecodeError). read_frame catches only UnicodeDecodeError and JSONDecodeError, so a well-formed 4.9 KB frame escapes as ValueError. Properly a PeerError; asserted as-is."
+      }
+    ]
+  },
+  "rpc": {
+    "note": "'surface: body' is a request body posted to 'path'; 'surface: query' is a query string appended to 'path'. Status expectations are the documented ones from docs/RPC.md section 4 (the /rpc/v1 surface); the legacy /api surface is exercised by the body mutator in the test. 'drop' means no HTTP reply at all, which is a defect.",
+    "body_seed": "valid_settings.json",
+    "entries": [
+      {
+        "file": "rpc/valid_settings.json",
+        "bytes": 79,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "status",
+        "status": 200,
+        "note": "a benign settings object: the body mutator's seed and the accept control"
+      },
+      {
+        "file": "rpc/empty_object.json",
+        "bytes": 2,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "status",
+        "status": 200,
+        "note": "an empty object is explicitly legal (docs/RPC.md: an empty body means {})"
+      },
+      {
+        "file": "rpc/malformed_json.bin",
+        "bytes": 17,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "truncated JSON at the object level: documented 400 bad_request"
+      },
+      {
+        "file": "rpc/invalid_utf8.bin",
+        "bytes": 14,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "drop",
+        "defect": "one invalid UTF-8 byte makes json.loads raise UnicodeDecodeError, which rpc_read_json_body does not catch (it catches only JSONDecodeError); the handler thread dies and the client gets no HTTP status",
+        "note": "DEFECT: a body that is not UTF-8. Found by the body mutator: ordinary random bytes reach it, so this is not exotic. Documented behaviour is 400 bad_request. Asserted as-is."
+      },
+      {
+        "file": "rpc/not_an_object.json",
+        "bytes": 9,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "valid JSON, but not an object: documented 400 bad_request ('non-object body')"
+      },
+      {
+        "file": "rpc/duplicate_keys.json",
+        "bytes": 35,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "status",
+        "status": 200,
+        "settings_after": {"theme": "dark"},
+        "note": "duplicate JSON keys: last value wins (Python json), accepted. RFC 8259 says names SHOULD be unique but does not forbid duplicates; this pins that the server does not reject them, so introducing a strict parser would be a visible change rather than a silent one."
+      },
+      {
+        "file": "rpc/lone_surrogate.json",
+        "bytes": 18,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "status",
+        "status": 200,
+        "note": "a JSON \\uD800 escape decodes to a lone surrogate. The body parser accepts it and the response re-encodes with ensure_ascii, so it is a 200, not a UnicodeEncodeError. Pinned because any future non-ASCII response encoder would turn this into a 500."
+      },
+      {
+        "file": "rpc/deep_nesting.json",
+        "bytes": 10000,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "drop",
+        "defect": "RecursionError in json.loads escapes rpc_read_json_body, which catches only JSONDecodeError; the handler thread dies and the client gets no HTTP status",
+        "note": "DEFECT: 5,000 nested arrays. Should be 400 bad_request; currently the connection is dropped with a traceback on stderr. Asserted as-is."
+      },
+      {
+        "file": "rpc/huge_integer.json",
+        "bytes": 5007,
+        "surface": "body",
+        "method": "POST",
+        "path": "/rpc/v1/settings",
+        "expect": "drop",
+        "defect": "a plain ValueError from json.loads (4,300-digit int limit) escapes the JSONDecodeError-only catch; no HTTP status is sent",
+        "note": "DEFECT: a well-formed JSON object whose integer literal is over CPython's 4,300-digit conversion limit. 500 would be documented as a bug and a dropped connection is not documented at all. Asserted as-is."
+      },
+      {
+        "file": "rpc/query_limit_ok.txt",
+        "bytes": 7,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "status",
+        "status": 200,
+        "note": "the accept control for pagination: limit=1 on a paginated route"
+      },
+      {
+        "file": "rpc/query_traversal.txt",
+        "bytes": 28,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "a path-traversal string in limit: it is not a decimal integer, so the documented answer is 400 bad_request (not a 500, not a silent default)"
+      },
+      {
+        "file": "rpc/query_absurd_limit.txt",
+        "bytes": 5006,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "drop",
+        "defect": "rpc_page_params calls text.isdigit() then int(text); a >4,300-digit limit raises ValueError (isdigit is True) that is not an RpcRequestError, so the GET is dropped with no status",
+        "note": "DEFECT: an absurd limit value (exactly the class docs/RPC.md section 7 promises a 400 for). Currently the connection is closed with no reply. Asserted as-is."
+      },
+      {
+        "file": "rpc/query_token_in_url.txt",
+        "bytes": 9,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "status",
+        "status": 400,
+        "code": "token_in_url",
+        "note": "a credential in the query string: documented 400 token_in_url"
+      },
+      {
+        "file": "rpc/query_unknown_parameter.txt",
+        "bytes": 8,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "status",
+        "status": 400,
+        "code": "unknown_parameter",
+        "note": "a parameter the route does not define: documented 400 unknown_parameter"
+      },
+      {
+        "file": "rpc/query_duplicate_limit.txt",
+        "bytes": 15,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "the same parameter twice: refused rather than last-wins, so a second value cannot slip past validation"
+      },
+      {
+        "file": "rpc/query_garbage_cursor.txt",
+        "bytes": 11,
+        "surface": "query",
+        "method": "GET",
+        "path": "/rpc/v1/blocks?",
+        "expect": "status",
+        "status": 400,
+        "code": "invalid_cursor",
+        "note": "a cursor that is not URL-safe base64: documented 400 invalid_cursor"
+      }
+    ]
+  }
+}

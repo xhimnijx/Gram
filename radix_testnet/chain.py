@@ -92,6 +92,55 @@ def _hash(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
 
+#: Domain separation for a ring member's key hash (PLAN S-4).
+#:
+#: A spend references each ring member by `SHA256(RING_KEY_HASH_DOMAIN || encode(key))`, never by
+#: its position in `Chain.pool`. A position is a property of a *mutable list*, not of the key: two
+#: nodes can hold the same key set in different orders while agreeing on every block -- the genesis
+#: anchor is a digest in canonical sorted order, but the pool is built by appending in caller order
+#: -- and a positional reference then resolves to a different key set and invalidates a proof that
+#: was valid when it was made. The hash depends on the key alone, so pool order cannot enter into
+#: validation. A second 32-byte hash in this protocol (tag, output id, transaction id, block hash)
+#: means the domain is not optional: without it a key hash could be confused with one of those.
+RING_KEY_HASH_DOMAIN = b"radix/ring-key/v1"
+
+
+def encode_key(key: tuple[Poly, ...], p: SmileParameters = SMILE) -> bytes:
+    """One ring key as the bytes a reference is taken over: `k · d · 4 = 2048` bytes."""
+    return b"".join(ring.encode(poly, p) for poly in key)
+
+
+def ring_key_hash(key: tuple[Poly, ...], p: SmileParameters = SMILE) -> bytes:
+    """The stable, order-independent reference to one ring member (PLAN S-4).
+
+    This is what a transaction carries for every ring member. Two nodes that hold the same key
+    in their ring pools derive the same reference no matter where in the pool it sits, which is
+    the property a positional index lacks.
+    """
+    return _hash(RING_KEY_HASH_DOMAIN + encode_key(key, p))
+
+
+def pool_key_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]:
+    """Resolve a ring reference to the key it names, for every key the pool holds.
+
+    Only the *contents* of the pool are read, never their order, so this map is the same for two
+    nodes whose pools hold the same keys in different orders. Two distinct keys with the same
+    reference would make resolution ambiguous, so that is refused rather than resolved
+    arbitrarily; 256-bit collision resistance makes the branch unreachable, which is why it is
+    cheap insurance rather than a security control of its own.
+    """
+    index: dict[bytes, tuple] = {}
+    for key in pool:
+        digest = ring_key_hash(key, p)
+        previous = index.get(digest)
+        if previous is not None and previous != key:
+            raise ChainError(
+                "two distinct ring keys share one key hash, so a ring reference is ambiguous"
+            )
+        index[digest] = key
+    return index
+
+
 #: The protocol version a block declares. A node refuses a block whose version it does not know,
 #: in EITHER direction: a newer block may carry rules this node would silently misapply, and an
 #: older one may be missing a rule this node depends on. Refusing is the only safe response, because
@@ -146,8 +195,8 @@ class Block:
         then publish a different one with the same hash and the same work, and every peer would
         accept it as the same block. Found by an independent review, 2026-11-10.
 
-        Candidates include their ring indices and the pool they were built against, so a root
-        commits to *which* notes were spent, not merely how many.
+        Candidates reference every ring member by key hash, so a root commits to *which* notes
+        were spent, not merely how many.
         """
         return merkle.root_of_payloads(
             [
@@ -610,10 +659,13 @@ class Chain:
     def _first_pool_positions(self) -> dict:
         """The first pool position of every distinct key, keyed by the key.
 
-        An index is *canonical* when it is the first position holding its key. Canonical indices
-        are what binds an index tuple to the ring it names: the resolved key sequence determines
-        the indices, so a relay cannot re-index a valid transaction into a different id while the
-        proof -- which binds the *keys*, not the positions (AUDIT-2 M-4) -- stays valid.
+        A *local* convenience only. Positions are how this node indexes its own list while it
+        builds a ring; they are never transmitted, and no rule in this file validates them
+        (PLAN S-4). Before S-4 a spend carried them and a validator had to require that each be
+        the first position of its key, because the proof binds the resolved *keys*: two position
+        tuples resolving to one key sequence let a relay change the transaction id without
+        invalidating the proof. The wire now carries a key hash per member, so there is nothing to
+        canonicalise and nothing that pool order can change.
         """
         first: dict = {}
         for position, key in enumerate(self.pool):
@@ -649,11 +701,16 @@ class Chain:
         ]
 
     def ring_for(self, key: tuple[Poly, ...], rng: random.Random) -> tuple[int, ...]:
-        """1024 distinct, *canonical* pool indices including the one that holds `key`.
+        """1024 distinct *pool positions* whose keys form a ring including `key`.
 
-        Canonical means each index is the first position holding its key; see
-        `_first_pool_positions`. A key with an immature reward is not eligible at all (AUDIT-2
-        M-3), so asking for it here is an error rather than a ring a validator would refuse.
+        Positions are local to this node and never leave it (PLAN S-4): the returned tuple is how
+        the caller resolves the keys to sign over, and the transaction that results references
+        them by key hash. It is not consensus data and a validator does not see it. Ties are
+        broken by taking the first position of a key so a duplicate pool entry cannot make this
+        node sample the same key twice.
+
+        A key with an immature reward is not eligible at all (AUDIT-2 M-3), so asking for it here
+        is an error rather than a ring a validator would refuse.
         """
         first = self._first_pool_positions()
         try:
@@ -681,7 +738,7 @@ class Chain:
         return tuple(ring)
 
     # ---------------------------------------------------------------- mempool
-    def submit(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> bytes:
+    def submit(self, spend: T.TaggedSpend, indices=None) -> bytes:
         """Validate and admit a transaction. Returns its id.
 
         This is the only place where this node's own queue is consensus-relevant: holding a
@@ -689,6 +746,10 @@ class Chain:
         different question, and `_check_spend` answers it against the ledger alone -- conflating
         the two made a node refuse the peer block that confirmed its own relayed transaction
         (AUDIT-2 C-1).
+
+        `indices` is the caller's local pool-position tuple and is non-consensus: `spend_to_wire`
+        ignores it and derives the wire references from the ring the proof actually binds, so a
+        transaction's payload cannot disagree with its proof (PLAN S-4).
         """
         self._check_admission(spend, indices)
         payload = spend_to_wire(spend, indices)
@@ -703,8 +764,7 @@ class Chain:
         self._sync_pending_tags()
         return identifier
 
-    def _check_admission(self, spend: T.TaggedSpend,
-                         indices: tuple[tuple[int, ...], ...]) -> None:
+    def _check_admission(self, spend: T.TaggedSpend, indices=None) -> None:
         """Mempool admission: the ledger rules, plus no conflict with what is already pending."""
         for tag in spend.tag_bytes():
             if tag in self.pending_tags:
@@ -713,7 +773,7 @@ class Chain:
         # height the activation rule is asked about.
         self._check_spend(spend, indices, height=self.height + 1)
 
-    def _check_spend(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...],
+    def _check_spend(self, spend: T.TaggedSpend, indices=None,
                      *, height: int | None = None) -> None:
         """The ledger's rules for one spend, independent of this node's mempool.
 
@@ -724,6 +784,16 @@ class Chain:
         `height` is the height the spend would be applied at, when the caller knows it. It is what
         the one-time-addressing activation rule needs: before the scheduled height a note carrying
         a hint is refused by name rather than by a confusing state-root mismatch.
+
+        `indices` is the caller's local pool-position tuple. It is accepted for call compatibility
+        and **deliberately ignored**: positions are not consensus data any more (PLAN S-4). The
+        rules that used to be stated over positions -- bounds, canonicalisation, "resolved equals
+        the declared ring" -- have no meaning once a spend references its ring members by key hash,
+        and validating them would reintroduce exactly the pool-order dependence S-4 removes.
+
+        What replaces them is membership: every key a ring names MUST be in this node's ring pool,
+        because that is the set a peer resolves references against. That is a property of the pool's
+        *contents*, so two nodes with the same keys in different orders agree on it.
         """
         if height is not None:
             self._check_output_activation(spend, height)
@@ -736,44 +806,29 @@ class Chain:
             raise ChainError("the spend is anchored to a different block")
         if not spend.balanced:
             raise ChainError("the spend does not balance")
-        if len(indices) != len(spend.rings):
-            raise ChainError("the spend's ring indices and rings disagree in number")
-        first = self._first_pool_positions()
+        available = pool_key_index(self.pool)
         blocked = self._immature_keys()
-        for ring_, ring_keys in zip(indices, spend.rings):
-            if len(ring_) != DECOYS:
-                raise ChainError(f"a ring must have exactly {DECOYS} indices")
-            # Bounds before resolution. Negative indices used to resolve through Python's
-            # wraparound indexing, so an all-negative re-index of a valid ring named the same keys
-            # and kept the proof valid while changing the transaction id (AUDIT-2 M-4).
-            for position in ring_:
-                if position < 0 or position >= len(self.pool):
-                    raise ChainError(
-                        f"ring index {position} is outside the ring pool of {len(self.pool)} keys"
-                    )
-            resolved = tuple(self.pool[position] for position in ring_)
-            # Distinctness is a property of the KEYS, not of the index integers: 1024 distinct
-            # indices can resolve to 512 keys if the pool holds a key twice, and the soundness and
-            # anonymity arguments both assume a set (AUDIT-2 M-4).
-            if len(set(resolved)) != DECOYS:
-                raise ChainError(
-                    "a ring must contain 1024 distinct keys, not merely 1024 distinct indices"
-                )
+        for ring_keys in spend.rings:
+            if len(ring_keys) != DECOYS:
+                raise ChainError(f"a ring must have exactly {DECOYS} keys")
+            # Distinctness is a property of the KEYS, and both the soundness and the anonymity
+            # arguments assume a set. Duplicate REFERENCES are also caught here: if two names
+            # resolved to one key the ring would be short a member (AUDIT-2 M-4's rule, restated
+            # on keys now that positions are gone).
+            if len(set(ring_keys)) != DECOYS:
+                raise ChainError("a ring must contain 1024 distinct keys")
             # Maturity is enforced on the KEY (AUDIT-2 M-3), explicitly and not only by the pool's
-            # derivation, so a legacy or restored pool cannot restore the bypass.
-            if any(key in blocked for key in resolved):
+            # derivation, so a legacy or restored pool cannot restore the bypass. Checked before
+            # membership so an immature key gets the specific refusal rather than a generic one.
+            if any(key in blocked for key in ring_keys):
                 raise ChainError(
                     "a ring contains a key whose block reward is still immature"
                 )
-            for position, key in zip(ring_, resolved):
-                if first[key] != position:
+            for key in ring_keys:
+                if ring_key_hash(key) not in available:
                     raise ChainError(
-                        "ring indices are not canonical: every index must be the first pool "
-                        "position holding its key, or the transaction could be re-indexed without "
-                        "invalidating its proof"
+                        "a ring references a key that is not in the ring pool"
                     )
-            if resolved != tuple(ring_keys):
-                raise ChainError("the spend's ring does not match its ring indices")
         if not bool(self.verify(self.parameters, spend)):
             raise ChainError("the ring signature does not verify")
 
@@ -869,8 +924,16 @@ class Chain:
         return window
 
     def median_time_past(self) -> int:
-        """Median of the last 11 timestamps; the floor for a new block's time."""
+        """Median of the last 11 timestamps; the floor for a new block's time.
+
+        A chain with no blocks has no history to constrain it, so there is no floor. Returning 0
+        rather than raising matters because the FIRST block of a chain is mined through this path:
+        `mine()` calls here before constructing the block, and an IndexError on an empty list made
+        `Chain.mine(allow_empty=True)` unusable on a fresh chain -- the one case a new node is in.
+        """
         recent = [block.timestamp for block in self._recent_blocks(MEDIAN_WINDOW)]
+        if not recent:
+            return 0
         ordered = sorted(recent)
         return ordered[len(ordered) // 2]
 
@@ -1437,22 +1500,31 @@ def _decode_signature(blob: bytes, depth: int, rows: int):
 
 #: The transaction envelope versions this node reads.
 #:
-#: Version 1 is the pre-C-8 envelope: outputs are `(key, value)` only. Version 2 is the
-#: one-time-addressing envelope (C-8): at least one output carries a hint, sealed to the
-#: recipient's view key. The version is not decoration -- it is part of the canonical payload and
-#: therefore of the transaction id, and `spend_from_wire` refuses a payload whose version and
-#: outputs disagree. That is what stops a relay from relabelling a hinted transaction as v1 (or
-#: the reverse) and changing its id without invalidating the proof.
-ENVELOPE_V1 = 1
-ENVELOPE_V2 = 2
-SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2})
+#: Version 1 is the pre-C-8 envelope and version 2 added the C-8 one-time-addressing hint; both
+#: referenced ring members **by their position in the validator's ring pool**. A position is a
+#: function of the order of a mutable list, so two nodes that agreed on every block could resolve
+#: one transaction to different ring keys and refuse a proof that nothing had invalidated
+#: (PLAN S-4). Version 3 references each member by `ring_key_hash` and is the only version this
+#: node accepts.
+#:
+#: **This is a wire-format break.** Every transaction payload written before version 3 is invalid,
+#: and therefore every `chain.json` that contains one. There is no translation: the old form names
+#: positions, not keys, so recovering the keys needs the exact pool order the transaction was built
+#: against -- the very dependence being removed. A node that loads such a chain keeps it as local
+#: state but can neither relay its transactions nor accept a successor from a peer.
+ENVELOPE_V1 = 1  # retired: position-referenced rings, no output hints
+ENVELOPE_V2 = 2  # retired: position-referenced rings, one-time-addressing hints
+ENVELOPE_V3 = 3  # key-hash-referenced rings, one-time-addressing hints (PLAN S-4)
+ENVELOPE_VERSION = ENVELOPE_V3
+SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V3})
+RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2})
 
 
 def _output_to_wire(note: Output) -> dict:
     """One output as wire data.
 
-    The `hint` key is emitted only when there is a hint, so a transaction with no one-time
-    addressing produces exactly the pre-C-8 payload and therefore exactly the same transaction id.
+    The `hint` key is emitted only when there is a hint, so a transaction that does not use
+    one-time addressing carries no bytes for it.
     """
     payload = {"key": [list(poly) for poly in note.key], "value": note.value}
     if note.hint:
@@ -1483,17 +1555,55 @@ def _output_from_wire(note: dict) -> Output:
     )
 
 
-def spend_to_wire(spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> dict:
+def _ring_reference_key(reference, index: dict, p: SmileParameters = SMILE) -> tuple:
+    """Resolve one wire ring reference to the key it names.
 
+    The reference is strict canonical lowercase hex of a 32-byte key hash. Strict for the same
+    reason the C-8 hint is strict: `bytes.fromhex` accepts whitespace and upper case, so a second
+    spelling of one reference would give one spend two transaction ids and defeat relay dedupe.
+    """
+    if not isinstance(reference, str):
+        raise ChainError("a ring reference must be hex text")
+    try:
+        digest = bytes.fromhex(reference)
+    except ValueError:
+        raise ChainError("a ring reference is not valid hex") from None
+    if len(digest) != HASH_BYTES:
+        raise ChainError(f"a ring reference must be {HASH_BYTES} bytes")
+    if digest.hex() != reference:
+        raise ChainError("a ring reference is not canonical lowercase hex")
+    try:
+        return index[digest]
+    except KeyError:
+        raise ChainError(
+            "a ring references a key that is not in the ring pool (it may be frozen by an "
+            "immature block reward, or the transaction may have been built against a pool with "
+            "a different key set)"
+        ) from None
+
+
+def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
+    """One transaction as wire data, with each ring member referenced by key hash.
+
+    `indices` is the caller's local pool-position tuple. It is accepted for call compatibility and
+    **deliberately ignored**: the payload is derived from `spend.rings`, the keys the proof binds,
+    so the wire and the proof cannot name different rings and the payload cannot depend on pool
+    order. Two nodes holding the same key set in different orders therefore serialise one spend to
+    byte-identical wire data -- the same transaction id and the same transaction root (PLAN S-4).
+
+    Like every envelope field, `ring_key_hashes` is part of the canonical payload and therefore of
+    the transaction id. It is not part of the **signed message** (section 8): the proof binds the
+    resolved ring keys, and resolution now goes through a hash of the key instead of a pool
+    position, so the proof format and the signed bytes are unchanged.
+    """
     sm = SMILE
-    # The envelope version is chosen by what the outputs need, so it is a function of the
-    # transaction rather than a caller's claim: v2 iff some output carries a hint.
-    version = ENVELOPE_V2 if any(note.hint for note in spend.outputs) else ENVELOPE_V1
     return {
-        "v": version,
+        "v": ENVELOPE_VERSION,
         "anchor": spend.anchor.hex(),
         "input_values": list(spend.input_values),
-        "ring_indices": [list(ring_) for ring_ in indices],
+        "ring_key_hashes": [
+            [ring_key_hash(key, sm).hex() for key in ring_keys] for ring_keys in spend.rings
+        ],
         "outputs": [_output_to_wire(note) for note in spend.outputs],
         "fee": spend.fee,
         "signatures": [_encode_signature(signature).hex() for signature in spend.signatures],
@@ -1507,34 +1617,52 @@ def spend_to_wire(spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) ->
 def spend_from_wire(
     payload: dict, pool: list, depth: int, rows: int
 ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
+    """Rebuild a spend from wire data, resolving its ring references against `pool`.
+
+    Resolution reads only the pool's **contents**. Its order is not consumed anywhere, which is the
+    property PLAN S-4 exists for: a pool rebuilt or held in a different order still resolves the
+    same names to the same keys. The returned `indices` are this node's local canonical positions,
+    for callers that want them; they are derived state and are never written back into the
+    transaction.
+    """
     sm = SMILE
     try:
         version = payload.get("v")
+        if version in RETIRED_ENVELOPES:
+            raise ChainError(
+                f"transaction envelope version {version} is retired: it references ring members "
+                f"by their position in the ring pool, and a position depends on pool order; "
+                f"version {ENVELOPE_VERSION} references them by key hash instead (PLAN S-4). Every "
+                f"transaction written before version {ENVELOPE_VERSION}, and every chain.json "
+                f"containing one, is invalid"
+            )
         if version not in SUPPORTED_ENVELOPES:
             raise ChainError(
                 f"unknown transaction envelope version {version!r}; this node reads versions "
                 f"{sorted(SUPPORTED_ENVELOPES)}"
             )
-        indices = tuple(tuple(int(index) for index in ring_) for ring_ in payload["ring_indices"])
-        # Validate every index before it is used to index the pool. Python's negative indexing
-        # silently aliases `-L` to `0`, so an unvalidated index is an unauthenticated way to rename
-        # a ring member -- and an out-of-range one used to raise IndexError, which is not a
-        # ChainError and escaped some handlers (AUDIT-2 M-4).
-        for ring_ in indices:
-            for index in ring_:
-                if index < 0 or index >= len(pool):
-                    raise ChainError(
-                        f"ring index {index} is outside the ring pool of {len(pool)} keys"
-                    )
-        rings = tuple(tuple(pool[index] for index in ring_) for ring_ in indices)
-        outputs = tuple(_output_from_wire(note) for note in payload["outputs"])
-        # Canonical envelope: v2 iff some output carries a hint. Without this, the same outputs
-        # could be labelled v1 or v2 and produce two transaction ids for one spend.
-        if any(note.hint for note in outputs) is not (version == ENVELOPE_V2):
+        references = payload.get("ring_key_hashes")
+        if not isinstance(references, list):
             raise ChainError(
-                "the transaction envelope version does not match whether its outputs carry "
-                "one-time-addressing hints"
+                "the transaction envelope has no ring_key_hashes list; a transaction written "
+                "before version 3 is invalid and must be rebuilt"
             )
+        index = pool_key_index(pool, sm)
+        rings = []
+        for ring_references in references:
+            if not isinstance(ring_references, list):
+                raise ChainError("each ring in ring_key_hashes must be a list of key hashes")
+            rings.append(
+                tuple(_ring_reference_key(reference, index, sm) for reference in ring_references)
+            )
+        rings = tuple(rings)
+        # Local pool positions for the keys just resolved. Non-consensus: a convenience for the
+        # caller, never re-derived into a transaction.
+        first: dict = {}
+        for position, key in enumerate(pool):
+            first.setdefault(key, position)
+        indices = tuple(tuple(first[key] for key in ring_keys) for ring_keys in rings)
+        outputs = tuple(_output_from_wire(note) for note in payload["outputs"])
         signatures = tuple(
             _decode_signature(bytes.fromhex(blob), depth, rows)
             for blob in payload["signatures"]

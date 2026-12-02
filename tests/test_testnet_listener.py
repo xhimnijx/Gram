@@ -104,7 +104,7 @@ def test_relayed_transactions_pass_authentication():
         assert "allowlist" not in str(reply).lower(), (
             f"the relayed message was refused as an unknown identity: {reply}"
         )
-        assert "ring_indices" in str(reply) or "error" in str(reply).lower(), (
+        assert "retired" in str(reply).lower() or "error" in str(reply).lower(), (
             f"the peer produced neither a payload error nor an auth error: {reply}"
         )
     finally:

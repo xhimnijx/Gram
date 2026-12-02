@@ -11,7 +11,11 @@ fix-list numbering, so both are given):
 
 * M-1 (audit M-4): ring distinctness was counted on index integers, and indices were not bound to
   the transaction: 1024 distinct INTEGERS could resolve to 512 distinct KEYS, and replacing every
-  index with its negative alias kept the proof valid while changing the transaction id.
+  index with its negative alias kept the proof valid while changing the transaction id. PLAN S-4
+  then removed positions from the wire entirely -- every ring member is now named by a key hash --
+  so the canonical-position rule these tests used to pin does not exist any more. What is pinned
+  here is the property that replaced it: references name keys, a relabelled reference changes both
+  the id and the ring the verifier is handed, and a retired positional envelope is refused by name.
 * M-2 (audit M-3): coinbase maturity was keyed on the reward note's identity; an ordinary output
   paying the reward key put it in the ring pool immediately, bypassing the 100-block rule.
 * M-3 (audit M-2): a 512-byte coinbase passed `check_limits` (it is a multiple of 512) and was
@@ -22,6 +26,7 @@ fix-list numbering, so both are given):
   shorter than the finalized height, so a short conflicting chain bypassed the rule.
 """
 
+import copy
 import dataclasses
 import random
 
@@ -38,6 +43,7 @@ from radix_testnet.chain import (
     Block,
     Chain,
     ChainError,
+    spend_from_wire,
 )
 from radix_testnet.node import Node
 from radix_testnet.tagged import TaggedSpend
@@ -109,117 +115,131 @@ def mine_nonce(block):
 # --------------------------------------------------------------------------- M-1
 
 
-def test_ring_distinctness_is_counted_on_keys_not_on_index_integers():
-    """The audit's 1024-integers / 512-keys ring: distinct indices, duplicate keys.
-
-    A pool that contains the same key twice (which the pre-fix code happily built from transaction
-    outputs) let a signer choose 1024 distinct positive indices whose resolved ring has only 512
-    distinct members. The soundness and anonymity claims both assume a set, so this must be
-    refused on the keys.
-    """
-    chain = funded_chain()
-    # Simulate a pool the old insertion rule could produce: every key twice, 512 distinct keys.
-    chain.pool = [chain.pool[index] for index in range(512) for _ in range(2)]
-    indices = tuple(range(C.DECOYS))
-    assert len(set(indices)) == C.DECOYS
-    assert len({chain.pool[index] for index in indices}) == 512
-
-    spend = spend_over(chain, (indices,))
-    with pytest.raises(ChainError, match="distinct keys"):
-        chain._check_spend(spend, (indices,))
-
-
-def test_negative_ring_indices_are_refused_before_they_alias_the_pool():
-    """A negative index used to resolve through Python's wraparound indexing.
-
-    `[0..511] + [-L..-L+511]` is 1024 distinct integers resolving to 512 keys in a clean pool, and
-    the all-negative re-index of a valid ring resolved to exactly the same key sequence -- so the
-    proof stayed valid while the transaction id changed. Indices must be non-negative.
-    """
-    chain = funded_chain()
-    good = list(chain.ring_for(SOURCE, random.Random(11)))
-    length = len(chain.pool)
-    aliased = tuple(good[:512] + [index - length for index in good[:512]])
-    assert len(set(aliased)) == C.DECOYS
-    assert len({chain.pool[index] for index in aliased}) == 512
-
-    spend = spend_over(chain, (aliased,))
-    with pytest.raises(ChainError, match="outside the ring pool"):
-        chain._check_spend(spend, (aliased,))
-
-
-def test_ring_indices_must_be_the_canonical_pool_position_of_their_key():
-    """Binding indices to identity: only one index tuple may resolve to a given key sequence.
-
-    The proof binds the *resolved keys in order*, not the indices. If two index tuples resolve to
-    the same key sequence, a relay can swap one for the other without invalidating the proof --
-    changing the transaction id while leaving the transaction valid. The rule that closes that is
-    canonicalisation: each index must be the first pool position holding its key, which makes the
-    index tuple a function of the ring. Here a pool with one legacy duplicate key proves the alias
-    is refused while the canonical ring is accepted.
-    """
-    chain = funded_chain()
-    first = {}
-    for position, key in enumerate(chain.pool):
-        first.setdefault(key, position)
-    canonical = tuple(list(first.values())[:1023] + [first[SOURCE]])
-    assert len(set(canonical)) == C.DECOYS
-
-    duplicate_position = len(chain.pool)
-    chain.pool = [*chain.pool, SOURCE]           # a legacy second position for the same key
-    aliased = tuple(list(canonical[:-1]) + [duplicate_position])
-    assert len(set(aliased)) == C.DECOYS
-    assert {chain.pool[index] for index in canonical} == {
-        chain.pool[index] for index in aliased
-    }, "the alias must resolve to exactly the same key sequence, or this proves nothing"
-
-    canonical_spend = spend_over(chain, (canonical,), tag_fill=2)
-    aliased_spend = spend_over(chain, (aliased,), tag_fill=2)
-
-    chain._check_spend(canonical_spend, (canonical,))        # the canonical form is valid
-
-    with pytest.raises(ChainError, match="canonical"):
-        chain._check_spend(aliased_spend, (aliased,))
-
-
-def test_re_indexing_changes_the_transaction_id_and_the_alias_is_invalid():
-    """The two halves of the audit's malleability claim, after the fix.
-
-    The id still changes when the indices change (indices are in the canonical payload, which is
-    the id), but the re-indexed transaction is now invalid because its indices are not canonical.
-    """
-    chain = funded_chain()
-    good = tuple(chain.ring_for(SOURCE, random.Random(11)))
-    first = {}
-    for position, key in enumerate(chain.pool):
-        first.setdefault(key, position)
-    # Re-index by moving one member to a later duplicate position.
-    duplicate_position = len(chain.pool)
-    chain.pool = [*chain.pool, chain.pool[good[0]]]
-    aliased = tuple([duplicate_position, *good[1:]])
-    assert {chain.pool[index] for index in good} == {chain.pool[index] for index in aliased}
-
-    good_payload = C.spend_to_wire(spend_over(chain, (good,)), (good,))
-    alias_payload = C.spend_to_wire(spend_over(chain, (aliased,)), (aliased,))
-    assert C.transaction_id(good_payload) != C.transaction_id(alias_payload), (
-        "the indices are already part of the transaction identity"
+def spend_naming(chain, ring_keys, *, tag_fill=1, value_in=1000, fee=10, output_key=DEST):
+    """A balanced spend whose ring is exactly `ring_keys`: the keys a proof would bind."""
+    return TaggedSpend(
+        anchor=chain.anchor,
+        input_values=(value_in,),
+        rings=(tuple(ring_keys),),
+        outputs=(Output(key=output_key, value=value_in - fee),),
+        fee=fee,
+        signatures=(None,),
+        tags=((ring.constant(tag_fill),),),
     )
 
-    with pytest.raises(ChainError, match="canonical"):
-        chain._check_spend(spend_over(chain, (aliased,)), (aliased,))
+
+def test_ring_distinctness_is_counted_on_keys_not_on_references():
+    """The audit's 1024-references / 512-keys ring, on the wire that now exists.
+
+    The audit built it from 1024 distinct index integers over a pool holding every key twice. The
+    envelope now names keys, so the same ring is expressed by naming one key twice: still 1024
+    references, still 512 members. The soundness and the anonymity claims both assume a set, so the
+    rule is (and always was) about the keys.
+    """
+    chain = funded_chain()
+    keys = list(chain.pool[:512])
+    ring_keys = tuple(keys + keys)
+    assert len(ring_keys) == C.DECOYS
+    assert len(set(ring_keys)) == 512
+
+    spend = spend_naming(chain, ring_keys)
+    with pytest.raises(ChainError, match="distinct keys"):
+        chain._check_spend(spend)
 
 
-def test_the_wallet_never_builds_a_non_canonical_ring():
-    """`ring_for` must sample positions a validator accepts, even with a legacy duplicate pool."""
+def test_a_retired_position_referenced_envelope_is_refused_by_name():
+    """The malleability M-1 closed with canonicalisation is now closed by removal.
+
+    Version 1 and 2 payloads resolved `ring_indices` through Python's wraparound, so an all-negative
+    re-index named the same keys and kept the proof valid while changing the id. The current
+    envelope has no place to put a position: a v1/v2 payload is refused with a message that says
+    every transaction written before v3 -- and every chain.json containing one -- is invalid.
+    """
+    chain = funded_chain()
+    legacy = {
+        "v": 1,
+        "anchor": chain.anchor.hex(),
+        "input_values": [1000],
+        "ring_indices": [[0] * C.DECOYS],
+        "outputs": [],
+        "fee": 10,
+        "signatures": [],
+        "tags": [],
+        "params": {"ring_degree": C.SMILE.ring_degree},
+    }
+    with pytest.raises(ChainError, match="retired"):
+        spend_from_wire(legacy, chain.pool, chain.depth, chain.rows)
+    with pytest.raises(ChainError, match="retired"):
+        spend_from_wire(dict(legacy, v=2), chain.pool, chain.depth, chain.rows)
+    with pytest.raises(ChainError, match="invalid"):
+        spend_from_wire(legacy, chain.pool, chain.depth, chain.rows)
+
+
+def test_a_second_pool_position_for_a_key_cannot_rename_anything():
+    """The canonicalisation rule is gone because the ambiguity it closed cannot be expressed.
+
+    A pool holding one key twice gave that key two positions. Under positional references a second
+    index tuple named the same key sequence -- proof still valid -- and changed the transaction id.
+    A key-hash reference has no alternative spelling, and a caller's local position tuple is ignored
+    by `spend_to_wire`, so the payload and its id are a function of the spend alone.
+    """
+    chain = funded_chain()
+    spend, indices = a_spend(chain)
+    payload = C.spend_to_wire(spend, indices)
+    identifier = C.transaction_id(payload)
+
+    duplicate_position = len(chain.pool)
+    chain.pool = [*chain.pool, spend.rings[0][0]]      # a legacy second position for one key
+    repeated_key = spend.rings[0][0]
+    original_position = next(
+        index for index in indices[0] if chain.pool[index] == repeated_key
+    )
+    aliased = tuple(
+        duplicate_position if index == original_position else index for index in indices[0]
+    )
+    assert len(set(aliased)) == C.DECOYS
+    assert {chain.pool[index] for index in aliased} == {
+        chain.pool[index] for index in indices[0]
+    }, "the two position tuples must name the same key sequence, or this proves nothing"
+
+    assert C.spend_to_wire(spend, (aliased,)) == payload
+    assert C.transaction_id(C.spend_to_wire(spend, (aliased,))) == identifier
+    chain._check_spend(spend)     # a duplicate position changes nothing about validity
+
+
+def test_relabelling_a_ring_reference_changes_the_id_and_the_proofs_ring():
+    """The audit's malleability claim, restated on references.
+
+    If a relay could replace a ring member with another without changing the id, the transaction
+    would be malleable. Here changing one reference changes the transaction id, and the node
+    resolves a different ring, so a verifier that checks the ring the proof binds rejects it.
+    """
+    chain = funded_chain()
+    spend, indices = a_spend(chain)
+    payload = C.spend_to_wire(spend, indices)
+
+    ring_members = set(spend.rings[0])
+    replacement = next(key for key in chain.pool if key not in ring_members)
+    tampered = copy.deepcopy(payload)
+    tampered["ring_key_hashes"][0][0] = C.ring_key_hash(replacement).hex()
+
+    assert C.transaction_id(tampered) != C.transaction_id(payload)
+    rebuilt, _ = spend_from_wire(tampered, chain.pool, chain.depth, chain.rows)
+    assert rebuilt.rings != spend.rings, "the relabelled reference resolved to the same ring"
+
+    chain.verify = lambda parameters, candidate: candidate.rings == spend.rings
+    with pytest.raises(ChainError, match="does not verify"):
+        chain._check_spend(rebuilt)
+
+
+def test_ring_for_samples_distinct_keys_the_pool_holds():
+    """The wallet-side helper still has to produce a ring a validator will accept."""
     chain = funded_chain()
     chain.pool = [*chain.pool, SOURCE]
     indices = chain.ring_for(SOURCE, random.Random(3))
-    first = {}
-    for position, key in enumerate(chain.pool):
-        first.setdefault(key, position)
-    for index in indices:
-        assert first[chain.pool[index]] == index, "ring_for sampled a non-canonical position"
-    assert len({chain.pool[index] for index in indices}) == C.DECOYS
+    keys = tuple(chain.pool[index] for index in indices)
+    assert len(set(keys)) == C.DECOYS
+    assert all(key in chain.pool for key in keys)
 
 
 # --------------------------------------------------------------------------- M-2

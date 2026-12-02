@@ -96,7 +96,8 @@ NEVER_SERVED = frozenset(
         "balance",
         "balances",
         "input_values",
-        "ring_indices",
+        "ring_indices",       # retired envelope field name; kept so an old payload cannot leak
+        "ring_key_hashes",    # the ring member references (PLAN S-4)
         "tags",
         "signatures",
         "signature",
@@ -163,6 +164,11 @@ def _integer(text: str, name: str) -> int:
     """A non-negative decimal integer. No sign, no whitespace, no `0x`, no float."""
     if not _DIGITS.fullmatch(text):
         raise ExplorerError(f"{name} must be a non-negative decimal integer")
+    # A digits-only regex matches a 5000-digit string, and int() then raises a plain ValueError over
+    # CPython's 4300-digit conversion limit -- which escaped ExplorerError and became a 500. Bound
+    # the length first: nothing this chain accepts as a height or a limit needs ten digits.
+    if len(text) > 18:
+        raise ExplorerError(f"{name} is too large")
     return int(text)
 
 
@@ -247,13 +253,16 @@ def _block_summary(chain: C.Chain, block: C.Block) -> dict:
 def _transaction_summary(payload: dict) -> dict:
     """A transaction's *envelope*: what it costs and how big it is, never what it says.
 
-    The wire payload carries `input_values`, per-output `value`s, `ring_indices`, `tags`,
-    `signatures` and per-output `key`/`hint`. All of those are on the chain -- and today amounts
-    are even in the clear -- but publishing them through an indexable API is exactly what this
-    module refuses. Only counts and sizes survive, plus the public fee.
+    The wire payload carries `input_values`, per-output `value`s, `ring_key_hashes` (the stable
+    references to ring members, PLAN S-4), `tags`, `signatures` and per-output `key`/`hint`. All of
+    those are on the chain -- and today amounts are even in the clear -- but publishing them
+    through an indexable API is exactly what this module refuses. Only counts and sizes survive,
+    plus the public fee.
     """
     outputs = payload.get("outputs") or ()
-    rings = payload.get("ring_indices") or ()
+    # `ring_size` is the only thing the explorer needs from the ring reference list, and it is a
+    # count, not a member reference; the list itself is in NEVER_SERVED.
+    rings = payload.get("ring_key_hashes") or ()
     hinted = sum(
         1
         for note in outputs

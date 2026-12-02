@@ -140,8 +140,11 @@ def test_mining_an_empty_mempool_is_refused(built):
 
 
 def test_a_ring_with_a_repeated_key_is_refused(built):
+    """Distinctness is on the keys, and the wire names keys, so this is the exact rule (S-4)."""
     rng, _parameters, _secret, public, chain = built
-    spend, (indices,) = _spend(chain, public, rng)
-    bad = tuple(list(indices)[:1023] + [indices[0]])
+    spend, _indices = _spend(chain, public, rng)
+    ring_keys = spend.rings[0]
+    bad_ring = tuple(list(ring_keys)[:1023] + [ring_keys[0]])
+    bad = replace(spend, rings=(bad_ring,))
     with pytest.raises(C.ChainError, match="distinct"):
-        chain.submit(spend, (bad,))
+        chain.submit(bad)

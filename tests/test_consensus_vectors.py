@@ -76,6 +76,10 @@ def test_the_constants_are_the_ones_the_code_uses(vectors):
         "protocol_version": C.PROTOCOL_VERSION,
         "min_protocol_version": C.MIN_PROTOCOL_VERSION,
         "finality_depth": C.FINALITY_DEPTH,
+        "envelope_version": C.ENVELOPE_VERSION,
+        "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
+        "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
+        "hash_bytes": C.HASH_BYTES,
     }
     for name, expected in table.items():
         assert constants[name] == expected, f"{name} changed from {expected} to {constants[name]}"
@@ -109,7 +113,7 @@ def test_the_header_and_block_hash_reproduce(vectors, index):
 # ---------------------------------------------------------------- transactions
 
 
-@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
 def test_the_transaction_id_reproduces(vectors, index):
     vector = vectors["transactions"][index]
     payload = vector["payload"]
@@ -129,6 +133,35 @@ def test_key_order_does_not_change_the_id(vectors):
     )
     assert first["canonical"] == second["canonical"]
     assert first["id"] == second["id"]
+
+
+# --------------------------------------------------------- ring references (S-4)
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_the_ring_key_reference_reproduces(vectors, index):
+    """A ring member's reference is SHA256(domain || encoded key), never a pool position."""
+    vector = vectors["ring_references"]["hashes"][index]
+    key = tuple(tuple(poly) for poly in vector["key"])
+    assert C.ring_key_hash(key).hex() == vector["hash"]
+    assert len(C.encode_key(key)) == vectors["ring_references"]["key_bytes"] == 2048
+
+
+def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
+    """The domain is in the hashed bytes, not decoration: drop it and every vector fails."""
+    reference = vectors["ring_references"]
+    key = tuple(tuple(poly) for poly in reference["hashes"][0]["key"])
+    import hashlib
+
+    undomained = hashlib.sha256(C.encode_key(key)).hexdigest()
+    assert reference["hashes"][0]["hash"] != undomained
+    assert reference["domain"] == "radix/ring-key/v1"
+    assert reference["hash_bytes"] == 32
+
+
+def test_the_envelope_version_and_retired_versions_are_recorded(vectors):
+    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 3
+    assert C.RETIRED_ENVELOPES == {1, 2}
+    assert vectors["ring_references"]["retired_envelopes"] == [1, 2]
 
 
 # ------------------------------------------------------------ signed messages
