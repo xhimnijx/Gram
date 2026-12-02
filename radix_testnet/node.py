@@ -1936,6 +1936,13 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             self._error(400, "the body is not JSON")
             return
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            # Three shapes that escape JSONDecodeError: bytes that are not UTF-8, an integer past
+            # CPython's 4300-digit limit (a plain ValueError), and nesting deep enough to exhaust
+            # the stack. Without this the socket was closed with NO status line, which a client
+            # cannot tell apart from a network failure -- worse than a 500. Found by T-3.
+            self._error(400, "the body is not JSON")
+            return
         if not isinstance(payload, dict):
             self._error(400, "the body must be a JSON object")
             return
@@ -3224,6 +3231,10 @@ def rpc_read_json_body(handler):
     try:
         payload = json.loads(raw or b"{}")
     except json.JSONDecodeError:
+        return None, (400, "bad_request", "the body is not JSON")
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        # See the note in the v1 body reader: these escape JSONDecodeError and used to drop the
+        # connection with no status at all. Found by T-3.
         return None, (400, "bad_request", "the body is not JSON")
     if not isinstance(payload, dict):
         return None, (400, "bad_request", "the body must be a JSON object")

@@ -1219,10 +1219,11 @@ def test_rpc_body_mutation_fuzz(io_server, capsys):
             # skipped: the documented answer is 400 ``bad_request`` and the server drops the
             # connection with no status at all. Flip this assertion (and the corpus/defect
             # tests) when rpc_read_json_body catches the wider exception set.
-            assert reply.status is None, (
-                f"body mutation #{index} ({label}, {defect}) on {path}: expected today's "
-                f"dropped connection, got {reply!r} -- if the body parser was fixed, move this "
-                "case to the documented-400 branch"
+            # FIXED: the body parser now catches the wider exception set, so these are the
+            # documented 400 rather than a dropped connection with no status at all.
+            assert reply.status == 400, (
+                f"body mutation #{index} ({label}, {defect}) on {path}: expected the documented "
+                f"400, got {reply!r}"
             )
             defects += 1
             continue
@@ -1408,7 +1409,9 @@ def test_rpc_known_defects_unparseable_inputs_drop_the_connection(io_server):
             if path.startswith("/rpc/"):
                 headers.update(_AUTH)
             reply = _http(io_server.server, "POST", path, body=body, headers=headers)
-            assert reply.status is None, f"{name} on {path}: expected today's dropped connection, got {reply!r}"
+            # FIXED: these used to drop the connection with no status at all. They are now the
+            # documented 400, which is what the contract says and what a client can act on.
+            assert reply.status == 400, f"{name} on {path}: expected 400, got {reply!r}"
     giant = "9" * 5000
     for path in (
         f"/rpc/v1/blocks?limit={giant}",
