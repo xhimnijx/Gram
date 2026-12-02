@@ -2137,6 +2137,23 @@ def _plan_write(connection: sqlite3.Connection, chain: Chain, meta: dict) -> str
     if db_tip >= 0 and chain.blocks[db_tip].block_hash().hex() != db_tip_hash:
         # The stored prefix is not this chain's prefix.
         return "full"
+    # PLAN X-2 follow-up: the recorded genesis is a NETWORK identity, not a chain position. If it
+    # disagrees with our block zero the database was written by a chain with a different seed,
+    # genesis version, protocol version or allocation -- and returning "full" would reconcile by
+    # rewriting it over the top, silently replacing one network's history with another's. Refuse and
+    # name both hashes instead. The tip check above catches most of this; this one catches it by its
+    # actual cause and says so.
+    stored_genesis = meta.get("genesis_hash", "")
+    if chain.blocks and stored_genesis:
+        ours = chain.blocks[0].block_hash().hex()
+        if stored_genesis != ours:
+            raise StateVersionError(
+                f"this database was written for genesis {stored_genesis} but this node's genesis is "
+                f"{ours}. That is a DIFFERENT NETWORK (a different seed, genesis version, protocol "
+                "version or allocation), not a chain this node can reconcile with, and rewriting it "
+                "would replace one network's history with another's. Refusing to load. Compare "
+                "against docs/GENESIS-HASH.md."
+            )
     if not _ledger_counts_match(persisted, chain, journal):
         return "full"
 

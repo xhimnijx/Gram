@@ -336,9 +336,10 @@ It loads the data directory (or derives the genesis a fresh directory would get)
 zero, and exits non-zero with the two hashes if they differ. It is a pre-flight check, not a
 refusal inside the node process.
 
-### The patch that makes the node refuse at startup (described, not applied)
+### The node refuses at startup (APPLIED)
 
-PLAN X-2's write scope excludes `radix_testnet/`, so this is recorded rather than applied. It is two
+This was recorded as a patch when X-2's write scope excluded `radix_testnet/`; the lead applied it after
+the reviewing agent finished, and the tests below pin it. It is two
 hunks. Line numbers are as of commit `b5b0ed4`; the anchors are the surrounding code.
 
 **Hunk 1** — beside the other `RADIX_*` constants near the top of `radix_testnet/node.py` (the

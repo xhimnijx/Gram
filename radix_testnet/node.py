@@ -545,6 +545,12 @@ CHECKPOINT_FILE = "checkpoint.json"
 CHECKPOINT_SIGNERS_ENV = "RADIX_CHECKPOINT_SIGNERS"
 CHECKPOINT_THRESHOLD_ENV = "RADIX_CHECKPOINT_THRESHOLD"
 
+#: PLAN X-2: the genesis block hash this node must find at block zero. When set, a node whose chain is
+#: anchored to a different genesis refuses to start: running on another network is worse than not
+#: starting, because the node would mine and gossip a chain nobody expects. The published testnet value
+#: is in `docs/GENESIS-HASH.md`.
+EXPECTED_GENESIS_ENV = "RADIX_EXPECTED_GENESIS_HASH"
+
 #: How many times the sync retries a request the peer refused as "serving budget exhausted"
 #: before giving up, and the base backoff. A large catch-up legitimately exceeds the N-8
 #: per-peer serving burst; the sync paces itself rather than treating a throttle as an error.
@@ -1110,6 +1116,8 @@ class Node:
         persist: bool = True,
         config: dict | None = None,
         peers: list[str] | None = None,
+        seeds: list[str] | None = None,
+        dns_seeds: list[str] | None = None,
         node_key=None,
         allowed_node_keys=None,
         wallet_passphrase: bytes | None = None,
@@ -1325,6 +1333,36 @@ class Node:
             # holding the whole balance: identical outputs would collapse into a single
             # UTXO and silently shrink the supply.
             self.chain.genesis(P.genesis_allocations(self.parameters))
+
+        # PLAN X-2 (LOCAL genesis identity). `sync_from` refuses a PEER whose genesis differs; this is
+        # the same rule for the chain this node loaded or just derived, with no peer involved. A node
+        # on the wrong network otherwise has no way to notice until it meets a peer -- by which time it
+        # may have mined and told its operator it is healthy. The check runs AFTER a loaded chain or a
+        # fresh genesis exists and BEFORE `_persist()` can write anything, so refusing leaves the data
+        # directory untouched.
+        configured = os.environ.get(EXPECTED_GENESIS_ENV)
+        expected = (configured or "").strip().lower()
+        found = self.chain.blocks[0].block_hash().hex()
+        if configured is not None and not expected:
+            raise StateError(
+                f"{EXPECTED_GENESIS_ENV} is set but empty; it must be the 64-character hex genesis "
+                "hash this node expects, or be unset. An empty value is a configuration error, not "
+                "'no check'."
+            )
+        if expected:
+            if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+                raise StateError(
+                    f"{EXPECTED_GENESIS_ENV} must be a 64-character hex genesis hash; got {expected!r}"
+                )
+            if expected != found:
+                raise StateError(
+                    f"genesis hash {found} does not match {EXPECTED_GENESIS_ENV}={expected}: this "
+                    "chain is anchored to a different genesis (a different seed, genesis version, "
+                    "protocol version or allocation), so this node would run on a different network. "
+                    "Refusing to start. Compare against docs/GENESIS-HASH.md; unset the variable only "
+                    "if you intend to run that other chain."
+                )
+        self.log.event("genesis.identity", genesis=found, expected=expected or None)
         self.faucet.scan(self.chain)
         # PLAN N-5: seed the dedup window from the chain this node already has (a fresh chain is
         # just genesis). After this point the tip region counts as "seen", so the first peer
@@ -1333,6 +1371,39 @@ class Node:
         self.lock = threading.Lock()
         self.addressbook = store.load_address_book(self.data_dir)
         self.settings = store.load_settings(self.data_dir)
+        # PLAN N-6: the persisted peer store and the operator seed configuration.
+        #
+        # The store is a bounded cache of ADDRESSES with liveness, not a second `peers`
+        # list: `peers` stays the set of addresses this node will dial, and the store is
+        # what lets that set survive a restart and stay bucket-diverse. Loaded here so a
+        # restart dials the peers it already knows instead of asking DNS again -- the
+        # centralisation pressure the plan names.
+        self.peer_store = p2p.PeerStore.load(
+            self.data_dir, persist=self.persist, log=self.log
+        )
+        try:
+            self.seed_config = p2p.SeedConfig.load(
+                self.data_dir, static=seeds, dns=dns_seeds
+            )
+        except p2p.PeerError as error:
+            raise StateError(
+                f"the peer discovery configuration is unusable: {error}. Fix the seed "
+                f"list ({p2p.SEEDS_FILE}, {p2p.SEED_STATIC_ENV} / "
+                f"{p2p.SEED_DNS_ENV}) and start again."
+            ) from None
+        # Operator-supplied peers are the trust anchor of discovery: they are recorded as
+        # such before anything learned is considered, and persisted peers that answered
+        # before are restored into the dial set.
+        self._adopt_configured_peers()
+        self._restore_persisted_peers()
+        self._save_peer_store()
+        self.log.event(
+            "peers.ready",
+            configured=list(self.peers),
+            addresses=len(self.peer_store),
+            persisted=self.persist,
+            seeds=self.seed_config.describe(),
+        )
         if self.persist:
             store.save_config(self.data_dir, self.config)
         self._persist()
@@ -2147,6 +2218,12 @@ class Node:
 
 
         if kind == "hello":
+            # PLAN N-6: a peer may announce its own listening address here. It is stored as
+            # an inbound/hello CANDIDATE, never as an outbound slot: the string is chosen by
+            # the peer, and our eclipse defence says only a successful outbound dial may
+            # occupy a slot. A malformed value is ignored (the hello still succeeds) because
+            # this field is optional gossip, not authentication.
+            self._learn_from_hello(message)
             return {
                 "type": "hello",
                 "height": self.chain.height,
@@ -2155,6 +2232,9 @@ class Node:
                 "work": self._cumulative_work(),
                 "tip": self.chain.tip.block_hash().hex(),
                 "genesis": self.chain.blocks[0].block_hash().hex(),
+                # PLAN N-6: so the caller can learn US without guessing the port. Empty
+                # when the operator has not started a listener (the node can still dial).
+                "listen": self.address,
             }
 
         if kind == "getchain":
@@ -2273,13 +2353,24 @@ class Node:
             }
 
         if kind == "getpeers":
-            # A node serves the peers it already knows. There is no *address* gossip and no
-            # address book beyond this: discovery is one hop, and a node that is not
-            # introduced by a peer has to be configured by hand. (Inventory relay, below,
-            # is about blocks and transactions, not about learning addresses; PLAN N-6 is the
-            # item for that.) Stated plainly because one-hop discovery is a real limitation,
-            # not a placeholder name for something more.
-            return {"type": "peers", "peers": list(self.peers)}
+            # PLAN N-6: address gossip. The reply keeps the pre-N-6 `peers` list (so a v5
+            # peer that predates this item still learns the operator's configured peers)
+            # and adds bounded `addrs` records of addresses this node has actually reached,
+            # bucket-diverse and capped. A node does not hand out an address it never
+            # verified, so it cannot be used to launder an attacker's list.
+            reply = {
+                "type": "peers",
+                "peers": list(self.peers),
+                "addrs": self._served_addresses(),
+            }
+            size = len(json.dumps(reply, separators=(",", ":")).encode("utf-8"))
+            ledger = self.peer_budgets.get(peer_label)
+            if not self.peer_data_budget.take(size) or not ledger.data.take(size):
+                raise p2p.PeerError(
+                    "this node is already serving as much inventory as it will right now; "
+                    "retry shortly"
+                )
+            return reply
 
         if kind == "inv":
             # The receiver's half of the inventory exchange: look up every announced name
@@ -2391,53 +2482,297 @@ class Node:
 
         raise p2p.PeerError(f"unknown message type {kind!r}")
 
-    def discover(self, peer_text: str) -> list[str]:
-        """Ask a peer for its peers and remember the ones we did not already know.
+    # --------------------------------------------------- address discovery (PLAN N-6)
+    def _adopt_configured_peers(self) -> int:
+        """Record the operator's configured peers as anchors in the peer store.
 
-        Returns the addresses added. This is the whole discovery mechanism: one hop, no
-        address gossip, no self-announcement. It turns "configure every peer by hand" into
-        "configure one", which is the difference between a private testnet and something
-        another operator can join. (Inventory relay, N-5, carries blocks and transactions;
-        it deliberately carries no addresses -- PLAN N-6 owns that.)
+        Called at construction and before every discovery operation, so an operator (or a
+        test) that assigns `node.peers` after construction is still treated as the trust
+        anchor. An entry that is not a valid `host:port` is logged and left in `self.peers`
+        untouched -- it will fail to dial with a clear error, which is more useful to an
+        operator than a silently dropped line.
         """
         from . import p2p
 
-        reply = self._peer(peer_text).call({"type": "getpeers"})
-        heard = [str(entry) for entry in reply.get("peers", []) if entry]
-        added = []
-        for candidate in heard:
-            if candidate == peer_text or candidate in self.peers:
+        adopted = 0
+        for peer_text in list(self.peers):
+            try:
+                address = p2p.parse_peer_address(peer_text)
+            except p2p.PeerError as error:
+                self.log.event(
+                    "peers.invalid_configured", level="warn", peer=str(peer_text),
+                    reason=str(error),
+                )
                 continue
-            self.peers.append(candidate)
-            added.append(candidate)
+            if self.peer_store.add(address, source="operator", anchor=True):
+                adopted += 1
+        return adopted
+
+    def _restore_persisted_peers(self) -> int:
+        """Put the peers that answered before this restart back into the dial set.
+
+        This is the point of persisting the store: a node that restarts does not pay for
+        bootstrap again and does not ask DNS again, and a DNS seed compromised later
+        cannot remove peers that were already known. Only tried (successfully dialled)
+        entries are restored -- an unverified candidate is not worth dialling before the
+        ordinary relay path, and a dead one is left for bootstrap to retry.
+        """
+        restored = []
+        for address in self.peer_store.select_outbound():
+            if address == self.address or address in self.peers:
+                continue
+            restored.append(address)
+            self.peers.append(address)
+        if restored:
+            self.log.event("peers.restored", restored=len(restored))
+        return len(restored)
+
+    def _save_peer_store(self) -> None:
+        """Persist the store. A failure is reported, never fatal: it is a cache."""
+        try:
+            self.peer_store.save()
+        except OSError as error:
+            self.log.event(
+                "peers.store_write_failed", level="warn", reason=str(error)
+            )
+
+    def _record_peer_success(self, address: str, *, latency_ms: float | None = None) -> None:
+        from . import p2p
+
+        try:
+            normalised = p2p.parse_peer_address(address)
+        except p2p.PeerError:
+            return
+        if self.peer_store.note_success(normalised, latency_ms=latency_ms):
+            self.log.event(
+                "peers.dial_ok", peer=normalised,
+                latency_ms=round(latency_ms, 1) if latency_ms is not None else None,
+            )
+
+    def _record_peer_failure(self, address: str, *, reason: str = "") -> None:
+        from . import p2p
+
+        try:
+            normalised = p2p.parse_peer_address(address)
+        except p2p.PeerError:
+            return
+        if self.peer_store.note_failure(normalised, reason=reason):
+            self.log.event("peers.dial_failed", level="debug", peer=normalised, reason=reason)
+
+    def _learn_candidate(self, address, *, source: str, direction: str = "outbound"):
+        """Record an untrusted address as a candidate. Returns the normal form or None.
+
+        A candidate is not a peer: it does not enter `self.peers` and it forces no
+        handshake. That separation is what makes address gossip safe to accept -- the
+        number of dials a reply can cause is bounded by `DISCOVERY_DIALS_PER_CALL`, and
+        only a successful dial (below) can occupy an outbound slot.
+        """
+        from . import p2p
+
+        try:
+            normalised = p2p.parse_peer_address(address)
+        except p2p.PeerError:
+            return None
+        if normalised == self.address:
+            return None
+        if self.peer_store.add(normalised, source=source, direction=direction):
+            return normalised
+        return None
+
+    def _learn_from_reply(self, reply, *, from_peer: str) -> list[str]:
+        """Learn the address records in a `peers` reply as candidates (no dialling)."""
+        from . import p2p
+
+        learned = []
+        for record in p2p.decode_peer_reply(reply):
+            candidate = record["address"]
+            if candidate in (from_peer, self.address):
+                continue
+            if self._learn_candidate(candidate, source="gossip"):
+                learned.append(candidate)
+        return learned
+
+    def _learn_from_hello(self, reply) -> None:
+        """Learn the listening address a peer advertises in its `hello` reply.
+
+        Recorded as an inbound/hello candidate, never as an outbound slot: a peer chooses
+        this string, so it is exactly as trustworthy as any other gossip. The value for
+        eclipse resistance is that it becomes an address this node can dial *later* and
+        thereby verify.
+        """
+        from . import p2p
+
+        listen = reply.get("listen") if isinstance(reply, dict) else None
+        if not isinstance(listen, str) or not listen:
+            return
+        try:
+            address = p2p.parse_peer_address(listen)
+        except p2p.PeerError:
+            return
+        if address in (self.address,):
+            return
+        self.peer_store.add(address, source="hello", direction="inbound")
+
+    def _probe_peer(self, address: str, *, timeout: float | None = None) -> dict | None:
+        """Dial one candidate, check its genesis, learn one hop of addresses.
+
+        Success means: an authenticated transport handshake completed, the peer answered
+        `hello`, and its genesis hash equals ours. Only then is the address recorded as
+        tried (and therefore eligible for an outbound slot). Any failure -- unreachable,
+        handshake refused, wrong genesis, malformed reply -- is recorded as a failure and
+        returns None. That is the trust boundary of bootstrap: a seed can offer a peer,
+        but not a chain.
+        """
+        from . import p2p
+
+        started = time.monotonic()
+        try:
+            normalised = p2p.parse_peer_address(address)
+        except p2p.PeerError as error:
+            self._record_peer_failure(str(address), reason=str(error))
+            return None
+        peer = self._peer(normalised, timeout=timeout or p2p.GOSSIP_TIMEOUT)
+        try:
+            connection, session = peer.session()
+            with connection:
+                request: dict = {"type": "hello"}
+                if self.address:
+                    # Our own listening address, so the peer can learn US. Optional.
+                    request["listen"] = self.address
+                reply = session.request(request)
+                if not isinstance(reply, dict) or reply.get("type") != "hello":
+                    got = reply.get("type") if isinstance(reply, dict) else type(reply).__name__
+                    raise p2p.PeerError(f"expected a hello reply, got {got!r}")
+                ours = self.chain.blocks[0].block_hash().hex()
+                if reply.get("genesis") != ours:
+                    raise p2p.PeerError(
+                        "that peer is on a different chain: its genesis does not match ours"
+                    )
+                self._learn_from_hello(reply)
+                try:
+                    addresses = session.request({"type": "getpeers"})
+                    self._learn_from_reply(addresses, from_peer=normalised)
+                except (p2p.PeerError, OSError) as error:
+                    # A peer that will not gossip addresses is still a usable peer; a
+                    # malformed reply is bounded and refused, not fatal.
+                    self.log.event(
+                        "peers.gossip_failed", level="debug", peer=normalised,
+                        reason=str(error),
+                    )
+        except (p2p.PeerError, OSError) as error:
+            self._record_peer_failure(normalised, reason=str(error))
+            return None
+        self._record_peer_success(
+            normalised, latency_ms=(time.monotonic() - started) * 1000.0
+        )
+        return reply
+
+    def _refresh_peers(self) -> None:
+        """Recompute the outbound dial set from anchors plus the bounded selection.
+
+        `self.peers` stays the single list the rest of the node relays to, but after
+        discovery it is derived rather than appended to: anchors (operator entries) are
+        always kept, and learned peers are whatever `PeerStore.select_outbound` allows
+        under the slot and bucket caps. An entry that cannot be parsed is kept so its dial
+        still fails loudly rather than vanishing.
+        """
+        from . import p2p
+
+        self._adopt_configured_peers()
+        kept = []
+        for peer_text in list(self.peers):
+            try:
+                address = p2p.parse_peer_address(peer_text)
+            except p2p.PeerError:
+                kept.append(peer_text)
+                continue
+            if self.peer_store.is_anchor(address):
+                kept.append(address)
+        selected = self.peer_store.select_outbound()
+        self.peers = list(dict.fromkeys(kept + selected))
+
+    def discover(self, peer_text: str) -> list[str]:
+        """Ask one peer for its address view, verify candidates by dialling, admit them.
+
+        Address gossip is untrusted input, so this is not "append what it sent":
+
+        1. the reply is decoded under the wire bound (`p2p.decode_peer_reply`);
+        2. candidates are ordered bucket-diversely and at most `DISCOVERY_DIALS_PER_CALL`
+           are dialled, so one reply cannot make this node perform unbounded handshakes;
+        3. only a candidate whose authenticated `hello` carried OUR genesis becomes tried,
+           and only the bounded bucket-diverse selection puts it in `self.peers`.
+
+        Returns the addresses newly admitted to the outbound set. A peer that was
+        reachable but lost the bucket race is a candidate for later, not an error.
+        """
+        from . import p2p
+
+        self._adopt_configured_peers()
+        address = p2p.parse_peer_address(peer_text)
+        reply = self._peer(address, timeout=p2p.GOSSIP_TIMEOUT).call({"type": "getpeers"})
+        records = p2p.decode_peer_reply(reply)
+        before = set(self.peers)
+        candidates = p2p.diverse_addresses(
+            [record["address"] for record in records],
+            limit=p2p.DISCOVERY_DIALS_PER_CALL,
+        )
+        dialled = 0
+        for candidate in candidates:
+            if dialled >= p2p.DISCOVERY_DIALS_PER_CALL:
+                break
+            if candidate in (address, self.address) or candidate in self.peers:
+                continue
+            known = self.peer_store.get(candidate)
+            if known is not None and known["consecutive_failures"] >= p2p.DISCOVERY_DEAD_AFTER:
+                continue
+            if self._learn_candidate(candidate, source="gossip") is None and known is None:
+                continue
+            dialled += 1
+            # A gossip candidate is untrusted, so a dial gets the shorter bootstrap timeout:
+            # eight blackholed addresses must not hold a discovery call for 80 s.
+            self._probe_peer(candidate, timeout=p2p.DISCOVERY_BOOTSTRAP_TIMEOUT)
+        self._refresh_peers()
+        added = [peer for peer in self.peers if peer not in before]
         if added:
-            self.log.event("peers.discovered", from_peer=peer_text, added=len(added))
+            self.log.event(
+                "peers.discovered", from_peer=address, added=len(added), dialled=dialled
+            )
+        self._save_peer_store()
         return added
 
     def discover_all(self, depth: int = 2) -> list[str]:
-        """Walk the peer graph out to `depth` hops, adding anyone new.
+        """Walk the peer graph out to `depth` hops, dialling and learning any new peers.
 
         One hop turns "configure every peer" into "configure one". Two hops makes a node
-        joinable from a network it has never spoken to directly, which is what a
-        published seed node needs. Beyond two the graph becomes expensive for little
-        gain at these sizes, so the depth is bounded and defaults to 2.
-
-        A node is never added twice and a node never adds itself, so a cycle among peers
-        terminates: each hop only expands nodes that were not already known.
+        joinable from a network it has never spoken to directly, which is what a published
+        seed node needs; two is also where N-6 stops, because each hop costs verified
+        handshakes and beyond two the graph is large for little gain at testnet sizes.
+        Each address is expanded at most once, and a node never adds itself, so a cycle
+        terminates. Every candidate is still verified by `discover` -- the graph is walked
+        with authenticated handshakes, not by trusting a list.
         """
         from . import p2p
 
-        frontier = list(self.peers)
+        self._adopt_configured_peers()
+        frontier = list(dict.fromkeys(self.peers))
+        visited: set[str] = set()
         added: list[str] = []
-        for _hop in range(max(1, depth)):
+        for _hop in range(max(1, int(depth))):
             next_frontier: list[str] = []
             for peer_text in frontier:
-                if peer_text == self.address:
-                    continue
                 try:
-                    found = self.discover(peer_text)
+                    address = p2p.parse_peer_address(peer_text)
+                except p2p.PeerError:
+                    continue
+                if address == self.address or address in visited:
+                    continue
+                visited.add(address)
+                try:
+                    found = self.discover(address)
                 except (p2p.PeerError, OSError) as error:
-                    self.log.event("peers.unreachable", peer=peer_text, reason=str(error))
+                    self.log.event(
+                        "peers.unreachable", peer=address, reason=str(error)
+                    )
                     continue
                 added.extend(found)
                 next_frontier.extend(found)
@@ -2445,6 +2780,187 @@ class Node:
             if not frontier:
                 break
         return added
+
+    def bootstrap(
+        self,
+        *,
+        seeds=None,
+        dns_seeds=None,
+        resolver=None,
+        sync: bool = True,
+        refresh_dns: bool = False,
+    ) -> dict:
+        """Join a network from seeds with an empty (or stale) peer store (PLAN N-6).
+
+        Order, and why:
+
+        1. **Operator static seeds first.** They are the trust override; if an operator
+           named a peer, it is dialled before any DNS answer is even resolved. Configuring
+           a static seed disables DNS seeding unless `refresh_dns=True`, which is the
+           documented way to say "I know DNS is a centralisation point; ask it anyway".
+        2. **Persisted, previously successful peers next.** This is what makes a restart
+           cheap and removes the centralisation pressure: a node that has been on the
+           network asks DNS only when it has no live peer and no static seed.
+        3. **DNS seeds last**, bounded in names, per-seed results and wall-clock time.
+        4. **Gossip candidates**, bucket-diverse, so a first contact can seed further
+           contacts without an attacker's list winning by arriving first.
+
+        Each candidate is dialled with `_probe_peer`, so "reachable" means authenticated
+        and on our genesis. The call is bounded by `DISCOVERY_BOOTSTRAP_ATTEMPTS` dials
+        (each with its own timeout) and stops early once `DISCOVERY_BOOTSTRAP_TARGET`
+        peers answer. If `sync` is set and a reachable peer advertises more work than this
+        node, the best one is passed to `sync_from`, which re-verifies the chain itself.
+
+        Returns a report for the operator and the tests. It is deliberately a plain dict
+        with the seed sources, every attempt and every refusal, because "did bootstrap
+        work and why not" has to be answerable after the fact.
+        """
+        from . import p2p
+
+        started = time.monotonic()
+        self._adopt_configured_peers()
+        static, dns, sources = self.seed_config.resolved(static=seeds, dns=dns_seeds)
+        report: dict = {
+            "static_seeds": list(static),
+            "dns_seeds": list(dns),
+            "seed_sources": sources,
+            "dns_queries": 0,
+            "dns_resolved": [],
+            "dns_errors": {},
+            "attempted": [],
+            "reachable": [],
+            "failed": [],
+            "used_persisted": 0,
+            "skipped_dns": None,
+            "adopted": False,
+            "synced_from": None,
+            "local_height": self.chain.height,
+            "height": self.chain.height,
+            "peers": [],
+            "duration_ms": 0.0,
+        }
+        # 1. operator static seeds (reserved trust)
+        candidates: list[tuple[str, str]] = []
+        for text in static:
+            try:
+                candidates.append((p2p.parse_peer_address(text), "static"))
+            except p2p.PeerError as error:
+                report["failed"].append({"address": str(text), "reason": str(error)})
+        # 2. peers this node already verified before (persisted across restart)
+        live_persisted = 0
+        for address in self.peer_store.select_outbound():
+            if address in (self.address,):
+                continue
+            candidates.append((address, "persisted"))
+            if self.peer_store.get(address) and self.peer_store.get(address)["successes"] > 0:
+                live_persisted += 1
+        report["used_persisted"] = live_persisted
+        # 3. DNS, only when the operator has not overridden it and the store cannot help
+        if dns and (refresh_dns or (not static and live_persisted == 0)):
+            resolution = p2p.resolve_dns_seeds(dns, resolver=resolver)
+            report["dns_queries"] = resolution["queries"]
+            report["dns_resolved"] = list(resolution["addresses"])
+            report["dns_errors"] = dict(resolution["errors"])
+            for address in resolution["addresses"]:
+                self._learn_candidate(address, source="dns")
+                candidates.append((address, "dns"))
+        elif dns:
+            report["skipped_dns"] = (
+                "static seeds are configured"
+                if static
+                else "a previously verified peer is persisted"
+            )
+        # 4. candidates learned through gossip, bucket-diverse
+        for address in self.peer_store.candidates(limit=p2p.DISCOVERY_BOOTSTRAP_ATTEMPTS):
+            candidates.append((address, "gossip"))
+        ordered = list(dict.fromkeys(address for address, _source in candidates))
+        source_of = {address: source for address, source in candidates}
+        attempted = 0
+        works: dict[str, int] = {}
+        for address in ordered:
+            if attempted >= p2p.DISCOVERY_BOOTSTRAP_ATTEMPTS:
+                break
+            if address == self.address:
+                continue
+            tried = self.peer_store.get(address)
+            if tried is not None and tried["consecutive_failures"] >= p2p.DISCOVERY_DEAD_AFTER:
+                continue
+            attempted += 1
+            report["attempted"].append(address)
+            reply = self._probe_peer(
+                address, timeout=p2p.DISCOVERY_BOOTSTRAP_TIMEOUT
+            )
+            if reply is None:
+                report["failed"].append(
+                    {
+                        "address": address,
+                        "source": source_of.get(address, "unknown"),
+                        "reason": (self.peer_store.get(address) or {}).get("last_error")
+                        or "unreachable",
+                    }
+                )
+                continue
+            report["reachable"].append(address)
+            try:
+                works[address] = int(reply.get("work") or 0)
+            except (TypeError, ValueError):
+                works[address] = 0
+            if source_of.get(address) == "static":
+                # An operator seed that answered is an anchor: never evicted, always
+                # selected ahead of learned addresses.
+                self.peer_store.mark_anchor(address)
+            if len(report["reachable"]) >= p2p.DISCOVERY_BOOTSTRAP_TARGET:
+                break
+        self._refresh_peers()
+        report["peers"] = list(self.peers)
+        report["height"] = self.chain.height
+        if sync and report["reachable"]:
+            best = max(report["reachable"], key=lambda item: works.get(item, 0))
+            remote_work = works.get(best, 0)
+            if remote_work > self.chain.cumulative_work():
+                try:
+                    outcome = self.sync_from(best)
+                    report["adopted"] = bool(outcome.get("adopted"))
+                    report["synced_from"] = best
+                    report["sync"] = {
+                        key: outcome.get(key)
+                        for key in ("adopted", "local_work", "remote_work", "height", "path")
+                        if key in outcome
+                    }
+                except (p2p.PeerError, OSError) as error:
+                    report["sync_error"] = str(error)
+                    self.log.event(
+                        "peers.bootstrap_sync_failed", level="warn", peer=best,
+                        reason=str(error),
+                    )
+        report["height"] = self.chain.height
+        report["duration_ms"] = round((time.monotonic() - started) * 1000.0, 1)
+        self._save_peer_store()
+        self.log.event(
+            "peers.bootstrap",
+            reachable=len(report["reachable"]),
+            attempted=len(report["attempted"]),
+            dns_queries=report["dns_queries"],
+            adopted=report["adopted"],
+            height=report["height"],
+        )
+        return report
+
+    def _served_addresses(self) -> list[dict]:
+        """The address records this node hands out in a `peers` reply.
+
+        Anchors and peers this node has actually reached, capped and bucket-diverse. A
+        node does not gossip an address it never verified, so it cannot be used to launder
+        an attacker's address list; the diversity cap means it cannot hand out an
+        eclipse-shaped list either.
+        """
+        from . import p2p
+
+        self._adopt_configured_peers()
+        return self.peer_store.gossip_entries(
+            exclude=(self.address,) if self.address else (),
+            limit=p2p.DISCOVERY_MAX_ADDRESSES,
+        )
 
     def check_finality(self, blocks, p2p_module=None) -> None:
         """Refuse a chain that disagrees with our own history below the finality depth (L-7).
@@ -4076,8 +4592,8 @@ class Node:
                 "allowed_keys": len(self.p2p_trust.allowed),
                 "identity_file": NODE_KEY_FILE,
                 # PLAN N-5: the relay's bounded state, visible instead of hidden. `seen_*` are
-                # the dedup windows (their caps are fixed at construction); a growing `peers`
-                # list is N-6's address store, not this item's.
+                # the dedup windows (their caps are fixed at construction). The peer address
+                # table and outbound selection are reported under `discovery` (PLAN N-6).
                 "gossip": {
                     "seen_blocks": len(self.seen_blocks),
                     "seen_blocks_max": self.seen_blocks.maximum,
@@ -4089,6 +4605,20 @@ class Node:
                     "getdata_max_txs": p2p.GETDATA_MAX_TXS,
                     "getdata_max_bytes": p2p.GETDATA_MAX_BYTES,
                     "mempool_sync_max": p2p.MEMPOOL_SYNC_MAX,
+                },
+                # PLAN N-6: address discovery state. `store` is the persisted peer table
+                # (counts, liveness, selected outbound slots, refusals); `seeds` is what the
+                # operator configured and where it came from. The selection parameters are
+                # reported so an operator can see WHY a peer was not admitted instead of
+                # guessing at the bucket policy.
+                "discovery": {
+                    "store": self.peer_store.report(),
+                    "seeds": self.seed_config.describe(),
+                    "outbound": list(self.peers),
+                    "outbound_slots": p2p.DISCOVERY_OUTBOUND_SLOTS,
+                    "bucket_cap": p2p.DISCOVERY_BUCKET_CAP,
+                    "addresses_per_reply": p2p.DISCOVERY_MAX_ADDRESSES,
+                    "dials_per_reply": p2p.DISCOVERY_DIALS_PER_CALL,
                 },
                 # PLAN N-8: the queues and work budgets are the DoS-hardening state, reported
                 # live instead of hidden. `depth`/`active` show the node's current backlog;
@@ -5451,12 +5981,22 @@ def serve(
     node: Node | None = None,
     p2p_host: str | None = None,
     p2p_port: int = 8643,
+    bootstrap: bool | None = None,
 ) -> ThreadingHTTPServer:
     """Serve HTTP, and the peer listener with it.
 
     The peer listener used to be started only by tests. `p2p.py` could relay, sync, discover
     and authenticate, and nothing in the shipped product ever opened the port -- so a node
     could not be dialled by the peers it knew about. Found by an independent review.
+
+    PLAN N-6: with the listener up, a node that has no peer and a configured seed joins the
+    network before it starts answering HTTP. `bootstrap=None` (the default) means "bootstrap
+    when there is something to bootstrap from": a static seed (`--peer`, `RADIX_P2P_SEEDS`,
+    `seeds.json`), a DNS seed (`RADIX_P2P_DNS_SEEDS`) or a persisted peer store. A node with
+    none of those starts exactly as before, so a private single-machine node never dials
+    anything. `bootstrap=False` disables the attempt (an operator who wants to control
+    when it runs), and `bootstrap=True` asks for it even if this node already has peers.
+    The attempt is bounded and non-fatal: a node whose seeds are all down still serves.
     """
     from . import p2p
 
@@ -5474,6 +6014,27 @@ def serve(
         bound = peer_server.start()
         node.address = f"{p2p_host or host}:{bound}"
         print(f"peer listener on {node.address}")
+    # PLAN N-6: join the network before answering HTTP. This is outside the listener block
+    # on purpose: a node behind NAT or with `--p2p-port -1` still needs to dial out.
+    seeds = node.seed_config
+    wants = bootstrap is True or (
+        bootstrap is None
+        and (bool(seeds.static) or bool(seeds.dns) or len(node.peer_store) > 0)
+    )
+    if wants:
+        try:
+            report = node.bootstrap()
+        except Exception as error:  # noqa: BLE001 - a server must still start
+            node.log.event("peers.bootstrap_failed", level="warn", reason=str(error))
+            print(f"peer bootstrap failed: {error}")
+        else:
+            print(
+                f"peer bootstrap: {len(report['reachable'])} reachable of "
+                f"{len(report['attempted'])} attempted, {report['dns_queries']} DNS "
+                f"queries, height {report['height']}"
+            )
+            for failure in report["failed"][:3]:
+                print(f"  unreachable {failure['address']}: {failure['reason']}")
     print(f"radix testnet node on {rpc_url_scheme(node)}://{host}:{port}  (Ctrl+C to stop)")
     print(f"block explorer on {rpc_url_scheme(node)}://{host}:{port}/explorer")
     # PLAN A-1: whether the versioned RPC can authenticate anyone, said out loud at startup.

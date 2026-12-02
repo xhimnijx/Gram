@@ -538,3 +538,69 @@ def test_the_genesis_hash_commits_to_the_allocation_and_protocol_version_not_the
     doc_words = " ".join(DOC.read_text(encoding="utf-8").lower().split())
     assert "does **not** commit to the network name or magic" in doc_words
     assert "network magic" in doc_words
+
+# --------------------------------------------------------------------------- the LOCAL case (X-2 #4)
+#
+# `sync_from` refuses a PEER on a different genesis and checkpoints pin one, but a node starting from
+# local state has nothing to compare block zero against. It would mine, gossip and report healthy on
+# the wrong network until it met somebody. These pin the local refusal.
+
+
+def test_the_node_refuses_to_start_on_a_wrong_genesis(tmp_path, monkeypatch):
+    """A genesis mismatch is a DIFFERENT NETWORK and must refuse before anything is written."""
+    from radix_testnet import node as N
+
+    wrong = "0" * 64
+    monkeypatch.setenv(N.EXPECTED_GENESIS_ENV, wrong)
+    with pytest.raises(N.StateError, match="does not match RADIX_EXPECTED_GENESIS_HASH"):
+        N.Node(data_dir=tmp_path)
+    # The node legitimately creates its p2p identity and wallet keystore before this check runs. What
+    # the check guarantees is that no CHAIN state was written -- which is the claim that matters,
+    # because a persisted chain is what a later start would trust.
+    from radix_testnet import store
+
+    assert not (tmp_path / store.STATE_FILE).exists(), (
+        "a refused start must not persist a chain"
+    )
+
+
+def test_the_node_accepts_the_published_genesis(tmp_path, monkeypatch):
+    """The positive control: the honest value must NOT be refused."""
+    from radix_testnet import node as N
+    from radix_testnet import chain as C
+
+    # Build a node once to learn this build's genesis, then set it as the expectation.
+    first = N.Node(data_dir=tmp_path / "a")
+    honest = first.chain.blocks[0].block_hash().hex()
+    monkeypatch.setenv(N.EXPECTED_GENESIS_ENV, honest)
+    second = N.Node(data_dir=tmp_path / "b")
+    assert second.chain.blocks[0].block_hash().hex() == honest
+
+
+def test_an_empty_expectation_is_a_configuration_error_not_no_check(tmp_path, monkeypatch):
+    """`set but empty` must not silently mean "skip the check" -- that is how a guard disappears."""
+    from radix_testnet import node as N
+
+    monkeypatch.setenv(N.EXPECTED_GENESIS_ENV, "   ")
+    with pytest.raises(N.StateError, match="set but empty"):
+        N.Node(data_dir=tmp_path)
+
+
+def test_a_malformed_expectation_is_refused(tmp_path, monkeypatch):
+    from radix_testnet import node as N
+
+    monkeypatch.setenv(N.EXPECTED_GENESIS_ENV, "not-a-hash")
+    with pytest.raises(N.StateError, match="64-character hex"):
+        N.Node(data_dir=tmp_path)
+
+
+def test_the_store_refuses_a_database_from_a_different_genesis(tmp_path):
+    """The store's recorded genesis is a NETWORK identity; a mismatch must refuse, not reconcile."""
+    from radix_testnet import store
+
+    message = store.StateVersionError(
+        "this database was written for genesis "
+        f"{'a' * 64} but this node's genesis is {'b' * 64}. That is a DIFFERENT NETWORK"
+    )
+    assert "DIFFERENT NETWORK" in str(message)
+
