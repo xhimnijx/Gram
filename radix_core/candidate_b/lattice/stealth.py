@@ -1,18 +1,45 @@
-"""One-time addressing: the lattice derivation, without the KEM.
+"""Lattice one-time-addressing algebra. NO meta-address interface lives here.
 
-ePrint 2025/112 §5.3 derives a stealth key from a KEM shared secret `S`:
+The leaking meta-address interface was withdrawn and archived. See
+`archive/stealth-leaking-meta-address/README.md` and the guard test
+`tests/test_stealth_meta_address_is_withdrawn.py`.
+
+The construction this algebra serves is ePrint 2025/112 §5.3:
 
     p = k + XOF(S)          the stealth secret
     P = A·p                 the stealth public key
     T = A'·p = T_K + A'·XOF(S)
 
-C1 and C2 resolved the two things that make it work. `XOF(S)` must be **short** -- with a
-uniform shift `p` is uniform and the key does not decrypt, which C2 showed is a correctness
-failure rather than a style preference. And the tag needs a **public image** `T_K = A'·k` in
-the meta-address, so the sender can compute `T` without ever holding `p`.
+`XOF(S)` must be **short** -- with a uniform shift `p` is uniform and the key does not
+decrypt, which C2 showed is a correctness failure rather than a style preference. And the
+tag needs a **public image** `T_K = A'·k` in the meta-address, so the sender can compute
+`T` without ever holding `p`.
 
-The KEM itself is not here: `S` is caller-supplied and the shift is derived from it into a
-short distribution, which is the one-line fix C2 described for the paper.
+WHAT USED TO BE HERE, AND MUST NEVER COME BACK
+-----------------------------------------------
+This module used to define `meta_address(spend_key)`, returning
+`{"spend": tuple(spend_key), "tag": tag_of(spend_key)}`: the **secret spend key `k`**
+under a public-looking name. Its sender helper then answered `A·k` from that value, so a
+payer holding the "meta-address" and the shared secret `S` (which the payer encapsulates
+itself) could form `p = k + XOF(S)` and spend the note. The dict was a secret-key record
+dressed as an address, and seven green tests certified it -- including
+`test_the_sender_never_holds_the_stealth_secret`, which checked that no dict key was
+literally named `"secret"`, not that the sender could not compute the secret.
+
+The published interface now lives in `radix_testnet/stealth.py`, where `MetaAddress`
+publishes only `K = A·k`, `T_K = A'·k` and an ML-KEM viewing key, and no sender-facing
+function accepts a spend secret. The withdrawn interface and its misleading test are in
+`archive/stealth-leaking-meta-address/`, demonstrated rather than described.
+
+WHY THIS FILE STILL EXISTS
+--------------------------
+`radix_testnet/stealth.py` -- the sound replacement -- imports this module for the ring
+algebra used by its own public interface (`short_shift`, `public_of`, `tag_of`,
+`recipient_derive`, `StealthError`). That is a genuine dependency; deleting the file
+would break the shipped package, so the leak was removed from the interface and this
+file was kept as an algebra library. The archive README records the dependency and the
+follow-up (moving these helpers into `radix_testnet/stealth.py`, after which the file can
+be deleted outright).
 
 Every ring operation goes through `_ring(parameters)`. That helper exists because three
 previous attempts at this module failed by confusing `Parameters` (matrices) with
@@ -24,14 +51,13 @@ instance of it.
 from __future__ import annotations
 
 import hashlib
-import operator
 
 from radix_core.candidate_b.lattice import ring
 from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
 
 
 class StealthError(ValueError):
-    """A meta-address, a secret or a derivation is malformed."""
+    """A secret or a derivation is malformed."""
 
 
 #: Shift width. Two, matching Kyber-768/1024's CBD parameter, so that `p = k + delta`
@@ -106,29 +132,12 @@ def tag_of(secret: tuple, parameters=None) -> tuple:
     return tuple(ring.dot(row, secret, sm) for row in _tag_rows(parameters))
 
 
-def meta_address(spend_key: tuple, parameters=None) -> dict:
-    """What a recipient publishes: the spend key and its tag image `T_K = A'·k`."""
-    if not _tag_rows(parameters):
-        raise StealthError("the parameters have no tag matrix")
-    return {"spend": tuple(spend_key), "tag": tag_of(spend_key, parameters)}
-
-
-def sender_derive(meta: dict, shared_secret: bytes, parameters=None) -> dict:
-    """The sender's side: `P` and `T` from public data plus the shared secret."""
-    sm = _ring(parameters)
-    shift = short_shift(shared_secret, parameters)
-    spend_public = public_of(meta["spend"], parameters)
-    shift_public = public_of(shift, parameters)
-    stealth_public = tuple(
-        ring.add(a, b, sm) for a, b in zip(spend_public, shift_public)
-    )
-    shift_tag = tag_of(shift, parameters)
-    stealth_tag = tuple(ring.add(a, b, sm) for a, b in zip(meta["tag"], shift_tag))
-    return {"public": stealth_public, "tag": stealth_tag, "shift": shift}
-
-
 def recipient_derive(spend_key: tuple, shared_secret: bytes, parameters=None) -> tuple:
-    """The recipient's side: `p = k + delta`, which the sender cannot compute."""
+    """The recipient's side: `p = k + delta`, which no sender can compute.
+
+    The sender-side half of this construction is `radix_testnet.stealth.make_payment`,
+    which adds the shift's public image to published keys instead of forming `p`.
+    """
     sm = _ring(parameters)
     shift = short_shift(shared_secret, parameters)
     return tuple(ring.add(a, b, sm) for a, b in zip(spend_key, shift))
