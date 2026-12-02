@@ -83,10 +83,25 @@ def test_relay_authenticates_like_everything_else():
 
 
 def test_a_peer_block_is_applied_under_the_lock():
+    """PLAN N-8 moved the peer block's state transition onto the verification worker.
+
+    The invariant the old assertion encoded ("a peer thread may not mutate the chain while the
+    miner is producing a block") is unchanged; it is stated in two parts now, because the socket
+    thread queues the block instead of appending it: `handle_p2p` must not touch the chain, and
+    the worker that does (`_verify_block_work`) must hold `node.lock` and verify transactions.
+    """
     source = inspect.getsource(N.Node.handle_p2p)
     branch = source[source.index('if kind == "block"') :]
-    assert "with self.lock:" in branch, (
-        "a peer thread may mutate the chain while the miner is producing a block"
+    assert "chain.append" not in branch, (
+        "the socket thread appends a peer block itself instead of queueing it"
+    )
+    assert "_accept_peer_block" in branch, "the block branch must queue verification"
+    worker = inspect.getsource(N.Node._verify_block_work)
+    assert "with self.lock:" in worker, (
+        "the verification worker mutates the chain while the miner is producing a block"
+    )
+    assert "verify_transactions=True" in worker, (
+        "a peer block must be verified on the worker, not trusted from the socket thread"
     )
 
 

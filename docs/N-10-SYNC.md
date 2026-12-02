@@ -1,4 +1,4 @@
-﻿# Sync redesign: headers-first, verified checkpoint sync (PLAN N-10)
+# Sync redesign: headers-first, verified checkpoint sync (PLAN N-10)
 
 **Status: implemented, tested, not independently audited.** The code is
 `radix_testnet/node.py` (`Node.sync_from` and its helpers, `handle_p2p`'s new branches) and
