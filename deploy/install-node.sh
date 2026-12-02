@@ -77,15 +77,16 @@ fi
 
 say "Node is running"
 if [[ -f "$DATA_DIR/wallet.mnemonic" ]]; then
-    # Only show the phrase on the run that created it; a phrase printed twice is a
-    # phrase printed once too often.
-    if grep -q "NEW WALLET" <(journalctl -u "$UNIT_NAME" -n 200 --no-pager) 2>/dev/null; then
-        echo
-        echo "  YOUR RECOVERY PHRASE (write it down, then forget this terminal):"
-        grep -A1 "NEW WALLET" <(journalctl -u "$UNIT_NAME" -n 200 --no-pager) | tail -1
-        echo
-    fi
-    echo "  phrase file : $DATA_DIR/wallet.mnemonic  (0600, user $SERVICE_USER)"
+    # The phrase is NOT in the journal any more, and this script must not go looking for it
+    # there. The node deliberately stopped printing it, because anything on stdout lands in
+    # syslog and then in every log shipper an operator runs. This block used to grep the
+    # journal for a "NEW WALLET" banner and print whatever followed it -- against a node that
+    # no longer emits that banner, it announced a recovery phrase and then printed an empty
+    # line, which is the worst possible outcome: the operator believes they have no phrase.
+    echo
+    echo "  recovery phrase: $DATA_DIR/wallet.mnemonic   (read it, move it somewhere safe, then remove it)"
+    echo "                   It is NOT in the journal, and no log contains it."
+    echo
 fi
 echo "  data        : $DATA_DIR"
 echo "  status      : curl -s http://127.0.0.1:8642/api/status | head -c 400"

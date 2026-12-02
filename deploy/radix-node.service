@@ -10,6 +10,16 @@ User=radix
 Group=radix
 WorkingDirectory=/opt/radix
 
+# Peer identity and authorisation (N-2). The transport authenticates every peer by an Ed25519
+# node key, so a peer cannot be impersonated or replayed -- but with an EMPTY allowlist any
+# authenticated peer is also AUTHORISED. That is open enrollment, the testnet default, and it is
+# named in the startup log and in /api/status rather than left to be discovered.
+#
+# To make this box a closed network, put every other node's public key here (comma or space
+# separated hex, from /api/status -> p2p.identity on each node) and restart. A malformed value
+# refuses to start rather than silently running open.
+#Environment=RADIX_P2P_ALLOWED_KEYS=
+
 # --data-dir is a top-level option, so it must come before the subcommand.
 ExecStart=/opt/radix/.venv/bin/python -m radix_testnet.cli \
     --data-dir /var/lib/radix \
