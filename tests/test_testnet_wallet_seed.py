@@ -5,6 +5,7 @@ words rebuild the same wallet on another device* — plus the failure that matte
 a mistyped phrase must be refused, not silently accepted as a different wallet.
 """
 
+import os
 import pathlib
 import random
 
@@ -12,10 +13,20 @@ import pytest
 
 from radix_testnet import mnemonic as M
 from radix_testnet import params as P
-from radix_testnet.node import WALLET_FILE, Node, StateError
-from radix_testnet.wallet import Wallet
+from radix_testnet.node import (
+    WALLET_FILE,
+    WALLET_KEYSTORE_FILE,
+    Node,
+    StateError,
+)
+from radix_testnet.wallet import Wallet, write_wallet_keystore
 
 PARAMETERS = P.parameters()
+
+
+def _unattended_passphrase() -> bytes:
+    """The suite-wide unattended passphrase set by `tests/conftest.py` (PLAN W-3)."""
+    return os.environ["RADIX_WALLET_PASSPHRASE"].encode()
 
 
 # ------------------------------------------------------------------ BIP-39
@@ -171,11 +182,18 @@ def test_the_fingerprint_is_domain_separated_from_the_seed():
 
 
 # ---------------------------------------------------------------- the node
-def test_the_node_writes_a_phrase_and_reloads_the_same_wallet(tmp_path):
+def test_the_node_writes_an_encrypted_keystore_and_reloads_the_same_wallet(tmp_path):
+    """PLAN W-3: no plaintext phrase file is written, and a restart opens the keystore."""
     first = Node(data_dir=tmp_path, persist=True)
     assert first.wallet_created is True
-    phrase_file = tmp_path / WALLET_FILE
-    assert phrase_file.exists()
+    keystore = tmp_path / WALLET_KEYSTORE_FILE
+    assert keystore.exists(), "a fresh node must write an encrypted wallet keystore"
+    assert not (tmp_path / WALLET_FILE).exists(), (
+        "a fresh node must not write a plaintext phrase file"
+    )
+    assert first.faucet.phrase.encode("utf-8") not in keystore.read_bytes(), (
+        "the recovery phrase must not appear in the keystore"
+    )
 
     second = Node(data_dir=tmp_path, persist=True)
     assert second.wallet_created is False
@@ -186,29 +204,39 @@ def test_the_node_writes_a_phrase_and_reloads_the_same_wallet(tmp_path):
 
 
 def test_a_restored_phrase_reproduces_the_original_node_wallet(tmp_path):
-    """The actual backup story: write the phrase down, wipe, restore, same wallet."""
+    """The actual backup story: back up the keystore + passphrase, wipe, restore, same wallet."""
     first = Node(data_dir=tmp_path, persist=True)
     phrase = first.faucet.phrase
     assert phrase
 
     other = tmp_path / "second"
-    (other).mkdir()
-    (other / WALLET_FILE).write_text(phrase + "\n", encoding="utf-8")
+    other.mkdir()
+    write_wallet_keystore(
+        other,
+        M.format_wallet_file(phrase, first.faucet.version),
+        _unattended_passphrase(),
+    )
     restored = Node(data_dir=other, persist=True)
     assert restored.wallet_created is False
     assert restored.faucet.fingerprint == first.faucet.fingerprint
 
 
-def test_a_corrupt_phrase_file_refuses_to_start(tmp_path):
-    (tmp_path / WALLET_FILE).write_text("not a real phrase at all", encoding="utf-8")
+def test_a_corrupt_plaintext_wallet_refuses_without_deleting_it(tmp_path):
+    """A refused migration must leave the plaintext wallet exactly where it was."""
+    legacy = tmp_path / WALLET_FILE
+    legacy.write_text("not a real phrase at all", encoding="utf-8")
     with pytest.raises(StateError, match="could not be read as a wallet phrase"):
         Node(data_dir=tmp_path, persist=True)
+    assert legacy.exists(), "a refused migration must not delete the plaintext wallet"
+    assert not (tmp_path / WALLET_KEYSTORE_FILE).exists(), (
+        "a refused migration must not leave a half-written keystore"
+    )
 
 
-def test_a_missing_phrase_beside_an_existing_chain_refuses_to_start(tmp_path):
+def test_a_missing_wallet_beside_an_existing_chain_refuses_to_start(tmp_path):
     """Otherwise the chain's outputs would be orphaned by a new wallet."""
     Node(data_dir=tmp_path, persist=True)
-    (tmp_path / WALLET_FILE).unlink()
+    (tmp_path / WALLET_KEYSTORE_FILE).unlink()
     with pytest.raises(StateError, match="missing but a chain exists"):
         Node(data_dir=tmp_path, persist=True)
 
@@ -218,6 +246,8 @@ def test_the_status_reports_a_fingerprint_and_never_the_phrase(tmp_path):
     status = node.status()
     assert status["wallet"]["fingerprint"] == node.faucet.fingerprint
     assert status["wallet"]["fresh"] is True
+    assert status["wallet"]["keystore_file"] == WALLET_KEYSTORE_FILE
+    assert status["wallet"]["encrypted"] is True
     rendered = repr(status)
     for word in node.faucet.phrase.split():
         # a single common word could appear by accident; the whole phrase must not

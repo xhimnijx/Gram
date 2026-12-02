@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# Least privilege. Without this block GITHUB_TOKEN carries the repository's default permissions,
+# which is broader than any job here needs: every one of them reads the checkout and runs tests.
+# CodeQL flagged nine separate jobs for the omission -- one alert per job -- and it was right.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

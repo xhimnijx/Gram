@@ -344,6 +344,123 @@ SEED_ITERATIONS = 600_000
 #: Named rather than left as a literal default so that the consequence is one grep away.
 DERIVATION_VERSION = "v1"
 
+#: Every derivation version this build can reproduce.
+#:
+#: A phrase is not a wallet on its own: `phrase + derivation version -> seed -> accounts`. A
+#: version bump changes the salt, therefore every key, therefore which notes a wallet owns.
+#: This tuple is the list of salt tags this code knows how to pay, and it is deliberately short:
+#: adding a version is a wallet migration (PLAN W-6), not a refactor, because a phrase restored
+#: under a tag that is not here silently opens a different, empty wallet. `Wallet.from_mnemonic`
+#: refuses such a tag with both version names in the message, and a wallet file records the
+#: version that wrote it so a later build can open it with the derivation it was created under.
+KNOWN_DERIVATION_VERSIONS = ("v1",)
+
+#: The marker line a wallet file carries on its own, after the phrase words:
+#:
+#:     abandon abandon ... about
+#:     # radix-wallet-derivation=v1
+#:
+#: It is a comment, because it is metadata, not part of the BIP-39 phrase that a human writes
+#: down. Separating it means a paper phrase still restores the wallet (the build's newest known
+#: version is assumed) while a wallet *file* can be opened with the exact version that wrote it.
+#: Without this line, a derivation bump would make every existing wallet file derive an empty
+#: wallet silently -- the defect PLAN W-6 exists to close.
+WALLET_DERIVATION_MARKER = "radix-wallet-derivation"
+
+
+class DerivationVersionError(MnemonicError):
+    """A derivation version this build cannot reproduce, or two versions that disagree.
+
+    A subclass of `MnemonicError` so a caller that only knows "this phrase/version pair cannot
+    be used" keeps working, but a distinct type because a bad version is not a typo in the
+    phrase: the remedy is a different build or a different `--derivation-version`, and the
+    message names both versions so the operator can choose.
+    """
+
+
+def check_derivation_version(version: str) -> str:
+    """Return `version` if this build can reproduce it, else raise naming both versions.
+
+    The message names the requested version and every version this build supports. A refusal
+    here is the difference between "you used the wrong build" and "you silently restored an
+    empty wallet over a funded chain".
+    """
+    if version not in KNOWN_DERIVATION_VERSIONS:
+        supported = ", ".join(repr(item) for item in KNOWN_DERIVATION_VERSIONS)
+        raise DerivationVersionError(
+            f"derivation version {version!r} is not one this build can reproduce (this build "
+            f"derives {supported}). The same phrase under a different derivation version "
+            "derives different keys, so restoring it here would open a different, empty "
+            f"wallet rather than the one those notes belong to. Use the build that writes "
+            f"{version!r}, or derive this phrase under a version this build supports ({supported})."
+        )
+    return version
+
+
+#: The comment prefix that separates the phrase words from wallet-file metadata.
+_COMMENT_PREFIX = "#"
+
+
+def split_wallet_file(text: str) -> tuple[str, str | None]:
+    """Split wallet-file text into `(phrase, derivation version)`.
+
+    The file format is the BIP-39 phrase, optionally followed by one metadata line:
+
+        abandon abandon ... about
+        # radix-wallet-derivation=v1
+
+    A bare phrase (what a human writes on paper, or what an older node wrote) has no version
+    line; the caller then assumes the build's current version. Anything else on a comment line
+    is an error rather than something to ignore: metadata in the wallet file is the one place
+    where silently dropping a line would change which wallet the file opens. A marker that is
+    present but empty or repeated is also refused.
+    """
+    version = None
+    words: list[str] = []
+    for raw_line in str(text).lstrip("\ufeff").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(_COMMENT_PREFIX):
+            body = line[len(_COMMENT_PREFIX) :].strip()
+            key, separator, value = body.partition("=")
+            if key.strip().lower() != WALLET_DERIVATION_MARKER or not separator:
+                raise MnemonicError(
+                    f"unrecognised line in a wallet file: {line!r}; the only metadata line "
+                    f"allowed is '# {WALLET_DERIVATION_MARKER}=<version>'"
+                )
+            value = value.strip()
+            if not value:
+                raise MnemonicError(
+                    f"the wallet file records an empty derivation version; expected "
+                    f"'# {WALLET_DERIVATION_MARKER}=<version>'"
+                )
+            if version is not None and version != value:
+                raise MnemonicError(
+                    f"the wallet file records two derivation versions ({version!r} and "
+                    f"{value!r}); refusing to guess which one wrote it"
+                )
+            version = value
+            continue
+        words.append(line)
+    phrase = normalise(" ".join(words))
+    if not phrase:
+        raise MnemonicError("the wallet file contains no phrase words")
+    return phrase, version
+
+
+def format_wallet_file(phrase: str, version: str = DERIVATION_VERSION) -> str:
+    """The text to write as a wallet file: the phrase, then its derivation version.
+
+    `Wallet.phrase` returns this text, so every wallet file the node writes (including a freshly
+    generated one) records the derivation that produced it. A later build can then open the file
+    under that exact version instead of assuming its own, which is what makes a derivation
+    version bump a migration rather than a silent orphaning of every existing wallet.
+    """
+    check_derivation_version(version)
+    return f"{normalise(phrase)}\n{_COMMENT_PREFIX} {WALLET_DERIVATION_MARKER}={version}"
+
+
 #: BIP-39's own KDF parameters, kept for interoperability only. See `bip39_seed`.
 BIP39_ITERATIONS = 2048
 BIP39_SALT_PREFIX = "mnemonic"

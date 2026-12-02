@@ -10,12 +10,25 @@ unconditional in anything shipped, so the escape hatch for tests must not be rea
 node itself.
 """
 
+import os
 import pathlib
 import tempfile
 
 from radix_testnet import chain as C
 from radix_testnet import params as P
 from radix_testnet.node import Node
+
+#: PLAN W-3: a persisted node's wallet is an encrypted keystore and cannot be created or
+#: unlocked without a passphrase. Tests run unattended, so they use the same two-key
+#: unattended path an automated testnet uses -- `RADIX_TESTNET_UNATTENDED=1` acknowledges that
+#: it is less safe than a typed passphrase, and only then is `RADIX_WALLET_PASSPHRASE` read.
+#: `tests/conftest.py` sets this for every test module; the mirror here is for a test that
+#: imports `support` as a library and constructs a `Node` through it. There is deliberately no
+#: plaintext or no-passphrase test mode: the suite must exercise the real keystore path.
+os.environ.setdefault("RADIX_TESTNET_UNATTENDED", "1")
+os.environ.setdefault(
+    "RADIX_WALLET_PASSPHRASE", "pytest-unattended-wallet-passphrase-not-a-secret"
+)
 
 
 def fund_node(node: Node, value: int | None = None) -> Node:

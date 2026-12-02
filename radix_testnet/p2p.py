@@ -1116,6 +1116,12 @@ class Server:
 
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # `self.host` defaults to 127.0.0.1. Binding all interfaces is an EXPLICIT operator choice
+        # (`--p2p-host 0.0.0.0`), and it is the whole point of a peer listener: a node nobody can
+        # dial is not on a network. CodeQL flags this call as `bind-socket-all-network-interfaces`
+        # because the address is a parameter; the mitigation is not to change the bind but to keep
+        # the default loopback and to keep the RPC/HTTP surface -- which CAN move wallet funds --
+        # loopback-only and authenticated. See docs/RPC.md and the A-2 rule in node.py.
         server.bind((self.host, self.port))
         server.listen(16)
         self._socket = server

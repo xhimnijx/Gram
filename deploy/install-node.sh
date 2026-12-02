@@ -57,10 +57,32 @@ mkdir -p "$DATA_DIR"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$DATA_DIR" "$INSTALL_DIR"
 chmod 700 "$DATA_DIR"
 
-if [[ -f "$DATA_DIR/wallet.mnemonic" ]]; then
-    say "An existing wallet was found; keeping it"
+# The wallet is an ENCRYPTED keystore since W-3. Two files matter now:
+#   wallet.keystore     the encrypted wallet (created on first start or by `wallet --encrypt`)
+#   wallet.passphrase   the passphrase that opens it, read by the unit's --wallet-passphrase-file
+# A legacy plaintext wallet.mnemonic is migrated automatically on first start and REMOVED once the
+# new keystore has been re-opened and verified.
+if [[ -f "$DATA_DIR/wallet.keystore" ]]; then
+    say "An existing encrypted wallet was found; keeping it"
+elif [[ -f "$DATA_DIR/wallet.mnemonic" ]]; then
+    say "A plaintext wallet was found; it will be migrated to an encrypted keystore on first start"
 else
     say "No wallet yet - it will be created on first start"
+fi
+
+PASSPHRASE_FILE="$DATA_DIR/wallet.passphrase"
+if [[ -f "$PASSPHRASE_FILE" ]]; then
+    say "Keeping the existing wallet passphrase file"
+else
+    # Generated rather than asked for: this runs non-interactively under sudo, and a prompt here is
+    # how an install hangs. The operator is told exactly where it is and that losing it loses the
+    # wallet.
+    umask 077
+    head -c 32 /dev/urandom | base64 | tr -d '\n' > "$PASSPHRASE_FILE"
+    chown "$SERVICE_USER:$SERVICE_USER" "$PASSPHRASE_FILE"
+    chmod 600 "$PASSPHRASE_FILE"
+    umask 022
+    say "Generated a wallet passphrase at $PASSPHRASE_FILE (mode 600)"
 fi
 
 say "Installing the systemd unit"
@@ -84,8 +106,11 @@ if [[ -f "$DATA_DIR/wallet.mnemonic" ]]; then
     # no longer emits that banner, it announced a recovery phrase and then printed an empty
     # line, which is the worst possible outcome: the operator believes they have no phrase.
     echo
-    echo "  recovery phrase: $DATA_DIR/wallet.mnemonic   (read it, move it somewhere safe, then remove it)"
-    echo "                   It is NOT in the journal, and no log contains it."
+    echo "  wallet passphrase: $DATA_DIR/wallet.passphrase  (mode 600, user $SERVICE_USER)"
+    echo "                     THIS OPENS THE WALLET. Back it up separately from the data directory:"
+    echo "                     a backup containing both is the key and the lock in one file."
+    echo "  recovery phrase:   inside the encrypted keystore, and in no log"
+    echo "                     Read it with: wallet --show   (it asks for the passphrase)"
     echo
 fi
 echo "  data        : $DATA_DIR"

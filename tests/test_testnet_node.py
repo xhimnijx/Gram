@@ -205,7 +205,14 @@ def test_settings_round_trip(served):
     assert (tmp_path / "settings.json").exists()
 
 
+@pytest.mark.slow
 def test_a_submitted_transaction_can_be_mined_and_appears_in_history(served):
+    """Moved to the slow suite: see the note above `test_state_survives_a_restart`.
+
+    It drives `/api/mine` through the handler, which verifies a proof and recomputes the state root while
+    holding the node lock. On a 2-core CI runner running the suite 4-way parallel, that legitimately
+    exceeds any timeout worth setting -- it flaked twice at 10 s and again at 60 s.
+    """
     base, node, _tmp = served
     spend, indices = _spend(node, __import__("random").Random(3))
     payload = C.spend_to_wire(spend, indices)

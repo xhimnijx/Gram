@@ -20,11 +20,22 @@ WorkingDirectory=/opt/radix
 # refuses to start rather than silently running open.
 #Environment=RADIX_P2P_ALLOWED_KEYS=
 
+# The wallet is an ENCRYPTED keystore since W-3, so a service has no terminal to ask on.
+# This flag is the deliberate operator action: create the file once, owned by radix, mode
+# 0600, containing only the passphrase. WITHOUT it the unit does not start -- the node
+# refuses rather than creating an unencrypted wallet.
+#
+#     sudo -u radix sh -c 'umask 077; printf %s "PASSPHRASE" > /var/lib/radix/wallet.passphrase'
+#
+# It is a file, not an Environment= line, because environment variables are readable in
+# /proc/<pid>/environ and end up in `systemctl show`. Keep it out of backups you share.
+#
 # --data-dir is a top-level option, so it must come before the subcommand.
 ExecStart=/opt/radix/.venv/bin/python -m radix_testnet.cli \
     --data-dir /var/lib/radix \
     --backend python \
-    node --host 127.0.0.1 --port 8642
+    node --host 127.0.0.1 --port 8642 \
+    --wallet-passphrase-file /var/lib/radix/wallet.passphrase
 
 # The node is a research prototype; restart it if it falls over, but do not
 # hammer it.

@@ -17,7 +17,15 @@ from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
 from . import prover
-from .node import MAX_PEER_CONNECTIONS, Node, StateError, make_server
+from .node import (
+    MAX_PEER_CONNECTIONS,
+    Node,
+    StateError,
+    WALLET_KEYSTORE_FILE,
+    make_server,
+    rpc_print_startup,
+    rpc_url_scheme,
+)
 from . import store
 
 
@@ -67,6 +75,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--no-browser", action="store_true", help="do not open a window")
+    parser.add_argument(
+        "--wallet-passphrase-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "file holding the wallet passphrase, for an unattended launch; LESS SAFE than "
+            "typing it (see docs/RUNBOOKS.md, W-3)"
+        ),
+    )
     parser.add_argument("--version", action="version", version=f"radix-testnet {__version__}")
     parser.add_argument(
         "--backend",
@@ -87,13 +105,19 @@ def main(argv: list[str] | None = None) -> int:
     host = args.host or config["host"]
     port = _free_port(host, args.port or int(config["port"]))
     try:
-        node = Node(data_dir=data_dir, config=config)
+        node = Node(
+            data_dir=data_dir,
+            config=config,
+            wallet_passphrase_file=args.wallet_passphrase_file,
+        )
     except StateError as error:
         print(f"cannot start: {error}", file=sys.stderr)
         return 2
     server, node = make_server(host, port, node=node)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://{host}:{port}/"
+    # PLAN A-1: the GUI's URL follows the node's TLS setting (rpc.json may terminate TLS), and
+    # the versioned RPC prints whether remote access is configured.
+    url = f"{rpc_url_scheme(node)}://{host}:{port}/"
 
     # NN-1 / S-09: the desktop app must open the peer port too. It used to start only the HTTP
     # server, so a packaged node could not be dialled and the peer layer existed only in tests.
@@ -111,20 +135,21 @@ def main(argv: list[str] | None = None) -> int:
 
     print(TESTNET_BANNER)
     print()
-    phrase_file = data_dir / "wallet.mnemonic"
+    keystore_file = data_dir / WALLET_KEYSTORE_FILE
     if node.wallet_created:
         # The recovery phrase is deliberately NOT printed. This process is normally started by a
         # service manager whose stdout is the systemd journal (deploy/radix-node.service), so a
         # phrase written here is a wallet key in the journal, in every log shipper and in every
-        # backup of them (AUDIT-3 M-2). The phrase already lives, once, in the wallet file; print
-        # the non-secret fingerprint and the path, and let the operator display it at a terminal.
-        print("NEW WALLET - the recovery phrase is NOT printed here.")
-        print(f"It is stored in {phrase_file} (plain text, 0600 where the platform has POSIX")
-        print("modes) and is the only backup. Read that file directly on this machine.")
+        # backup of them (AUDIT-3 M-2). PLAN W-3: the phrase is not on disk in plaintext either;
+        # the keystore plus the operator's passphrase are what restore the wallet.
+        print("NEW WALLET - the recovery phrase is NOT printed here and is NOT stored in plain text.")
+        print(f"It is encrypted in {keystore_file}; the passphrase is required to unlock it")
+        print("and is not stored anywhere. Back up the file AND remember the passphrase separately.")
         print()
     print(f"wallet   {node.faucet.fingerprint}")
-    print(f"phrase   {phrase_file} (not printed: stdout may be a service log)")
+    print(f"keystore {keystore_file} (encrypted; passphrase required, never printed)")
     print(f"node     {url}")
+    rpc_print_startup(node)
     print(f"data     {data_dir}")
     print(f"accounts {len(node.faucet.accounts)}")
     print()
