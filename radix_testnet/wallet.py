@@ -17,6 +17,15 @@ by the first spend. The old static path is kept working -- an account still has 
 `public_address`, and paying it behaves exactly as before -- because a wallet must not orphan the
 funds people already hold; but `address` is the meta-address now, so the address a user shares is
 the private one.
+
+W-5 adds the other half of that separation: a **watch-only wallet** (`WatchOnlyWallet`), exported
+from a full wallet with `export_watch_only`. It holds the meta-address and the viewing key and
+**not** the spend key, so it follows the chain's payments, reports exact spent/unspent notes and
+balance, and cannot sign -- the exported object contains no spend secret at all, and every
+spending entry point on it refuses by name. The scan needs no spend key and that is not a
+shortcut: the ownership check uses the published `K`, and a received note's tag is
+`T_K + A'·XOF(S)`, public arithmetic because tag images are additive (`stealth.received_tag`).
+See `docs/W-5-VIEW-KEYS.md` for the capability boundary and the measured scan costs.
 """
 
 from __future__ import annotations
@@ -292,6 +301,12 @@ class Account:
     _meta: ST.MetaAddress | None = field(default=None, repr=False, compare=False)
     _meta_address: str | None = field(default=None, repr=False, compare=False)
     _tag: bytes | None = field(default=None, repr=False, compare=False)
+    #: The derived ML-KEM decapsulation key (`stealth.decapsulation_key`), cached because a scan
+    #: uses it once per (hinted output, account). Deriving it from `view_secret` on every call was
+    #: 71% of the hint filter's cost: 0.155 ms of a 0.221 ms filter, measured in
+    #: `tests/bench_watch_only_scan.py`. Holding it is the same capability as holding
+    #: `view_secret`, which the account already does.
+    _view_key: object | None = field(default=None, repr=False, compare=False)
 
     def tag(self) -> bytes:
         """This account's static spend tag `A'·k`, derived once (~32 ms) and cached.
@@ -303,11 +318,33 @@ class Account:
             self._tag = tag_of(self.secret, self.parameters)
         return self._tag
 
+    def view_key(self):
+        """The account's ML-KEM-768 decapsulation key, derived once and cached.
+
+        The scan passes this to `stealth.open_hint_with_key`; the one-shot
+        `stealth.open_hint(view_secret, hint)` spells `decapsulation_key(view_secret)` on every
+        call, which is correct but costs 0.155 ms per hinted output per account.
+        """
+        if self._view_key is None:
+            self._view_key = ST.decapsulation_key(self.view_secret)
+        return self._view_key
+
     def view_public(self) -> bytes:
         """The ML-KEM-768 viewing public key, derived on first use (~14 ms) and cached."""
         if self._view_public is None:
             self._view_public = ST.view_public_key(self.view_secret)
         return self._view_public
+
+    def watch_key(self) -> ST.WatchKey:
+        """Export this account's **viewing capability** as a `stealth.WatchKey` (W-5).
+
+        The export is one-way by construction: a `WatchKey` holds the meta-address (public) and
+        the viewing secret, and has no field for `secret`, the wallet seed, or the one-time secret
+        `p`. There is no `Wallet.from_watch_only`. The spend key does not leave this account.
+        """
+        return ST.WatchKey(
+            meta=self.meta(), view_secret=self.view_secret, index=self.index
+        )
 
     def meta(self) -> ST.MetaAddress:
         """The parsed meta-address, built on first use and cached."""
@@ -638,7 +675,7 @@ class Wallet:
         """
         for note in chain.outputs.values():
             if note.hint:
-                shared = ST.open_hint(account.view_secret, note.hint)
+                shared = ST.open_hint_with_key(account.view_key(), note.hint)
                 if shared is None:
                     continue
                 if ST.claim(account.public, note.key, shared, self.parameters):
@@ -659,6 +696,54 @@ class Wallet:
         if not 0 <= index < len(self.accounts):
             raise WalletError(f"there is no account {index}; this wallet has {len(self.accounts)}")
         return self.accounts[index].meta()
+
+    def _account_index(self, index: int) -> int:
+        """Validate an account index, naming the range; used by the W-5 export methods."""
+        if type(index) is not int or not 0 <= index < len(self.accounts):
+            raise WalletError(
+                f"there is no account {index!r}; this wallet has {len(self.accounts)}"
+            )
+        return index
+
+    # ------------------------------------------------------- watch-only export (W-5)
+    def export_watch_key(self, index: int = 0) -> ST.WatchKey:
+        """Export account `index`'s viewing capability: meta-address plus viewing secret.
+
+        This is the one-way export W-5 needs. The result can find and report this account's
+        payments and cannot sign anything; it holds no field for the spend key, the one-time
+        secret, or the seed, and there is no path back to a `Wallet`. See
+        `stealth.WatchKey` for exactly what the exported pair reveals, and
+        `Wallet.export_watch_only` for the wallet that holds several of them.
+        """
+        return self.accounts[self._account_index(index)].watch_key()
+
+    def export_watch_only(self, indices=None) -> "WatchOnlyWallet":
+        """Export a watch-only wallet over these accounts (`indices`, default all of them).
+
+        The account **set is fixed at export time**, and that is forced rather than chosen: a
+        watch-only wallet cannot derive an account it was not given, because deriving one needs
+        the seed and it holds only the view key. The per-account indices are preserved, so a
+        report from the watch-only wallet lines up with the full wallet's `accounts` output even
+        when only some accounts were delegated.
+
+        The returned object is a `WatchOnlyWallet`: scanning and reporting work, and every
+        signing entry point (`build_spend`, `build_replacement`, `cancel_spend`) raises. It is a
+        separate type, not a `Wallet` with a flag, so nothing about it can be made to sign by
+        choosing a different method name.
+        """
+        if indices is None:
+            indices = range(len(self.accounts))
+        try:
+            selected = tuple(indices)
+        except TypeError:
+            raise WalletError(
+                f"the accounts to export must be a sequence, not {indices!r}"
+            ) from None
+        if not selected:
+            raise WalletError("a watch-only wallet needs at least one account; export at least one")
+        return WatchOnlyWallet.from_watch_keys(
+            tuple(self.export_watch_key(index) for index in selected), self.parameters
+        )
 
     def parse_recipient(self, recipient: str) -> Recipient:
         """Classify and validate a payment target before any expensive work happens.
@@ -689,9 +774,11 @@ class Wallet:
 
         * a note with no hint: one tuple comparison;
         * a hinted note, per account: one ML-KEM-768 decapsulation plus one AES-GCM open
-          (~0.2 ms) -- the cheap filter that a foreign viewing key fails;
+          (~0.07 ms with the account's cached decapsulation key; W-5 removed a 0.155 ms
+          seed-to-key re-derivation from the inner loop) -- the cheap filter a foreign viewing
+          key fails;
         * a hinted note that authenticates: one ownership check (a matrix-vector product,
-          ~130 ms) plus one tag (~32 ms), cached by output id, so a wallet pays it once per note
+          ~135 ms) plus one tag (~33 ms), cached by output id, so a wallet pays it once per note
           it has seen rather than once per scan.
 
         No proof is produced or verified by a scan, and no ring multiplication happens for a note
@@ -792,7 +879,7 @@ class Wallet:
                 order=order,
             )
         for account in self.accounts:
-            shared = ST.open_hint(account.view_secret, note.hint)
+            shared = ST.open_hint_with_key(account.view_key(), note.hint)
             cost["decapsulations"] += 1
             if shared is None:
                 continue
@@ -1377,6 +1464,423 @@ class Wallet:
         return self._build_tagged_spend_for(
             chain, selection.notes, outputs, fee, generator
         )
+
+
+# ========================================================================== watch-only (W-5)
+#
+# PLAN W-5: "a watch-only wallet follows the chain without holding spend keys."
+#
+# The feature is one capability, exported one way, and the security property is what the type
+# system can enforce rather than what a flag asserts:
+#
+# * `Wallet.export_watch_key` (per account) and `Wallet.export_watch_only` (a set of accounts)
+#   produce `stealth.WatchKey` and `WatchOnlyWallet`. The exported data is the meta-address plus
+#   the ML-KEM viewing secret -- nothing else. A `WatchKey` has no field for `secret`, the seed,
+#   or the one-time secret `p`, and `slots=True` means none can be attached afterwards.
+# * `WatchOnlyWallet` is **not** a `Wallet` subclass and has no conversion to one. Subclassing
+#   would inherit `build_spend`, and "every inherited method that spends raises" is a weaker
+#   promise than "there is no spend key to spend with". The signing entry points exist on the
+#   watch-only type only to *refuse*, with a named error, so a caller that hands one a spend
+#   request gets a refusal instead of an AttributeError.
+# * The scan does not need the spend key, and that is not a trick: the ownership check needs the
+#   public `K`, and a received note's tag is `T_K + A'·XOF(S)`, which is public arithmetic because
+#   tag images are additive. A tag is the nullifier the spend publishes, so deriving it grants no
+#   signing capability (`stealth.received_tag` proves this equality against the full wallet).
+#
+# What a watch-only wallet therefore does: detect incoming one-time payments, report exact
+# unspent/spent counts and balance, and follow new blocks incrementally. What it cannot do:
+# produce a signature, form `p`, or recover the seed -- and no other party can produce one from
+# what it holds.
+#
+# The cost model is the full wallet's, minus the spend key: `docs/W-5-VIEW-KEYS.md` has the
+# measurements (per-output filter, per-note ownership check, what the cache saves, linear growth).
+
+
+class WatchOnlyError(WalletError):
+    """A watch-only wallet was asked to do something that requires a spend key."""
+
+
+@dataclass(frozen=True, slots=True)
+class WatchNote:
+    """One note a watch-only wallet can see: the output, and the tag that would spend it.
+
+    There is deliberately **no secret field**, and this is the type the watch-only scan returns:
+    a caller cannot reach a spend witness through it because the value is not carried. `tag` is
+    public data (the nullifier a spend reveals), which is what makes spent status reportable
+    without the spend key.
+
+    `slots=True` closes the object: no attribute can be attached to a `WatchNote` after it is
+    built, so "a watch note with a secret stuffed into it" is not constructible by accident.
+    """
+
+    output: Output
+    account: int
+    #: `A'·p` encoded: the tag the spend would reveal, derived from `T_K + A'·delta`.
+    tag: bytes
+    #: Position of this note's output in the chain's output order at the scan that found it.
+    order: int = 0
+
+    @property
+    def key(self) -> tuple:
+        return self.output.key
+
+    @property
+    def value(self) -> int:
+        return self.output.value
+
+    @property
+    def hint(self) -> bytes:
+        return self.output.hint
+
+
+@dataclass(frozen=True, slots=True)
+class _Watched:
+    """A hint the scan resolved once: which account saw it, and the note's public tag.
+
+    This is the watch-only counterpart of `_Detected`, and the difference is the point: the full
+    wallet's cache stores the one-time secret `p` because it will spend; this cache stores only
+    the tag, because a watch-only wallet has nothing to spend with.
+    """
+
+    account: int
+    tag: bytes
+
+
+@dataclass(slots=True)
+class WatchOnlyAccount:
+    """One watched account: the exported viewing capability, its notes, and no spend key."""
+
+    index: int
+    watch: ST.WatchKey
+    parameters: RS.Parameters
+    notes: list[WatchNote] = field(default_factory=list)
+    #: The derived ML-KEM decapsulation key, cached: a scan uses it once per hinted output.
+    _decapsulation: object | None = field(default=None, repr=False, compare=False)
+    #: `A'·k` encoded, from the published tag image -- the tag of a pre-C-8 note paid to `K`.
+    _plain_tag: bytes | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.watch, ST.WatchKey):
+            raise WalletError(
+                "a watch-only account needs a stealth.WatchKey, which is exported by "
+                "Wallet.export_watch_key; a Wallet or an Account is a spend-capable object and is "
+                "refused"
+            )
+        if type(self.index) is not int or self.index < 0:
+            raise WalletError("a watch-only account index must be a non-negative integer")
+
+    def view_key(self):
+        """The ML-KEM decapsulation key, derived once and reused (see `decapsulation_key`)."""
+        if self._decapsulation is None:
+            self._decapsulation = ST.decapsulation_key(self.watch.view_secret)
+        return self._decapsulation
+
+    def plain_tag(self) -> bytes:
+        """`A'·k` encoded: the tag a pre-C-8 note paid to this account's public key reveals.
+
+        The tag image published in the meta-address *is* `A'·k`, so the watch-only wallet can
+        report that note's spent status. It is public data -- the tag is the nullifier a spend
+        publishes -- and the encoding is `chain.tag_to_bytes`, the same encoder the spent-tag set
+        uses, so the two cannot disagree.
+        """
+        if self._plain_tag is None:
+            self._plain_tag = C.tag_to_bytes(self.watch.tag_image)
+        return self._plain_tag
+
+    def receiving_address(self) -> str:
+        """The meta-address being watched: what a payer sends to."""
+        return self.watch.receiving_address(self.parameters)
+
+    @property
+    def public_address(self) -> str:
+        """The pre-C-8 address for this account, derived from its published spend public key."""
+        return address_of(self.watch.spend_public)
+
+    @property
+    def balance(self) -> int:
+        return sum(note.value for note in self.notes)
+
+
+@dataclass(slots=True)
+class WatchOnlyWallet:
+    """A wallet with a **viewing** capability and no spending one (W-5).
+
+    Created by `Wallet.export_watch_only` (or `from_watch_keys` for keys moved between devices);
+    there is no constructor that accepts a seed, a `Wallet`, or an `Account`. It scans the chain
+    exactly as the full wallet does -- detection, spent status and balance agree field for field,
+    and `tests/test_testnet_watch_only.py` asserts that -- and every spending entry point refuses
+    with `WatchOnlyError`.
+
+    The account set is fixed at export: holding the view key is exactly not holding the seed, so
+    this wallet cannot derive an account it was not given.
+    """
+
+    parameters: RS.Parameters
+    accounts: list[WatchOnlyAccount] = field(default_factory=list)
+    #: Resolved hints by output id: `_Watched`, or None for a hint that was not ours. The
+    #: negative entry is what stops a payer that knows the published viewing public key from
+    #: making every scan pay an ownership check. Output ids are content hashes, so a verdict
+    #: survives a reorg: the same id means the same output bytes.
+    _seen: dict = field(default_factory=dict, repr=False)
+    #: Counters from the most recent `scan`. Measured costs, not estimates.
+    last_scan_cost: dict = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.accounts:
+            raise WalletError(
+                "a watch-only wallet needs at least one account; nothing was exported"
+            )
+        for account in self.accounts:
+            if not isinstance(account, WatchOnlyAccount):
+                raise WalletError(
+                    "a watch-only wallet holds WatchOnlyAccount objects; a spend-capable "
+                    "Account or Wallet is refused"
+                )
+        if not getattr(self.parameters, "tag_matrix", ()):
+            raise WalletError(
+                "watch-only scanning needs ring parameters with a tag matrix, or no received "
+                "note's spent status could be derived"
+            )
+
+    @classmethod
+    def from_watch_keys(
+        cls, keys, parameters: RS.Parameters
+    ) -> "WatchOnlyWallet":
+        """Build a watch-only wallet from exported watch keys, preserving their account indices.
+
+        This is the import side of `Wallet.export_watch_key`: the keys may have been moved between
+        devices as `WatchKey.encode()` text or kept in memory. Duplicate account indices are
+        refused, and a key whose viewing secret does not match its meta-address has already been
+        refused by `WatchKey`.
+        """
+        try:
+            selected = tuple(keys)
+        except TypeError:
+            raise WalletError(f"watch keys must be a sequence, not {keys!r}") from None
+        if not selected:
+            raise WalletError("a watch-only wallet needs at least one watch key")
+        accounts: list[WatchOnlyAccount] = []
+        used: set[int] = set()
+        for key in selected:
+            if not isinstance(key, ST.WatchKey):
+                raise WalletError(
+                    "a watch-only wallet is built from stealth.WatchKey objects; pass "
+                    "Wallet.export_watch_key(index), not a Wallet or an Account"
+                )
+            if key.index in used:
+                raise WalletError(
+                    f"two watch keys claim account index {key.index}; a wallet cannot hold two "
+                    "different keys under one account number"
+                )
+            used.add(key.index)
+            accounts.append(
+                WatchOnlyAccount(index=key.index, watch=key, parameters=parameters)
+            )
+        networks = {account.watch.network for account in accounts}
+        if len(networks) > 1:
+            raise WalletError(
+                "these watch keys span several networks ("
+                + ", ".join(sorted(networks))
+                + "); one watch-only wallet watches one network"
+            )
+        return cls(parameters=parameters, accounts=accounts)
+
+    # ------------------------------------------------------------- addresses
+    def _account(self, index: int) -> WatchOnlyAccount:
+        """The watched account with this account *index*, or `WalletError`."""
+        for account in self.accounts:
+            if account.index == index:
+                return account
+        raise WalletError(
+            f"this watch-only wallet has no account {index}; it watches account(s) "
+            + ", ".join(str(account.index) for account in self.accounts)
+        )
+
+    def receiving_address(self, index: int = 0) -> str:
+        """The watched meta-address for account `index` (the address to publish)."""
+        return self._account(index).receiving_address()
+
+    def meta_address(self, index: int = 0) -> ST.MetaAddress:
+        """The parsed meta-address for account `index`."""
+        return self._account(index).watch.meta
+
+    def watch_key(self, index: int = 0) -> ST.WatchKey:
+        """The exported capability for account `index` (a copy; it holds the view secret only)."""
+        return self._account(index).watch
+
+    @property
+    def notes(self) -> tuple[WatchNote, ...]:
+        """Every visible unspent note, in scan order."""
+        return tuple(note for account in self.accounts for note in account.notes)
+
+    @property
+    def balance(self) -> int:
+        """The sum of visible **unspent** notes: the real balance, not a lifetime total."""
+        return sum(account.balance for account in self.accounts)
+
+    # ---------------------------------------------------------------- notes
+    def scan(self, chain) -> int:
+        """Refresh visible notes from the chain and return the number of unspent notes.
+
+        The full wallet's scan with the spend key removed: a hinted note is ours when the hint
+        opens under one of our viewing keys **and** the note key is `K + A·XOF(S)`; a plain note
+        is ours when its key is an account's published spend public key. The note's spend tag is
+        then derived from public data, so spent status and balance are exact.
+
+        Per hint the cost is one ML-KEM decapsulation plus one AES-GCM open per account
+        (~0.07 ms with the cached key), and per note that is really ours one ownership check
+        (~135 ms) plus one tag (~33 ms), cached by output id. `last_scan_cost` records the
+        measured counts. A rescan of an unchanged chain pays no decapsulation and no lattice
+        arithmetic at all, but still walks the output map.
+        """
+        return self._scan(chain).unspent_notes
+
+    def rescan(self, chain) -> RescanResult:
+        """One scan, reported exactly as a full wallet reports it (including "nothing found")."""
+        return self._scan(chain)
+
+    def _scan(self, chain) -> RescanResult:
+        spent = chain.spent_tags
+        # The account's exported index is its identity; its position is where the note list lives.
+        positions = {account.index: position for position, account in enumerate(self.accounts)}
+        for account in self.accounts:
+            account.notes = []
+        cost = {
+            "outputs": 0,
+            "plain": 0,
+            "hinted": 0,
+            "decapsulations": 0,
+            "claim_checks": 0,
+            "cached": 0,
+        }
+        outputs = 0
+        unspent = 0
+        spent_notes = 0
+        per_account = [0] * len(self.accounts)
+        for order, (identifier, note) in enumerate(chain.outputs.items()):
+            outputs += 1
+            cost["outputs"] += 1
+            if note.hint:
+                cost["hinted"] += 1
+                watched = self._watch_hint_note(identifier, note, spent, cost, order)
+                if watched is not None:
+                    position = positions[watched.account]
+                    self.accounts[position].notes.append(watched)
+                    per_account[position] += 1
+                    unspent += 1
+                elif self._seen.get(identifier) is not None:
+                    # The hint opened for this wallet but its tag is already spent: owned
+                    # history, not a live note. A restore-style report counts it.
+                    spent_notes += 1
+                continue
+            for position, account in enumerate(self.accounts):
+                if note.key != account.watch.spend_public:
+                    continue
+                tag = account.plain_tag()
+                if tag not in spent:
+                    account.notes.append(
+                        WatchNote(
+                            output=note,
+                            account=account.index,
+                            tag=tag,
+                            order=order,
+                        )
+                    )
+                    per_account[position] += 1
+                    unspent += 1
+                    cost["plain"] += 1
+                else:
+                    spent_notes += 1
+                break
+        self.last_scan_cost = cost
+        return RescanResult(
+            outputs=outputs,
+            unspent_notes=unspent,
+            spent_notes=spent_notes,
+            balance=sum(account.balance for account in self.accounts),
+            per_account=tuple(per_account),
+        )
+
+    def _watch_hint_note(
+        self, identifier: bytes, note: Output, spent, cost: dict, order: int = 0
+    ) -> WatchNote | None:
+        """Resolve one hinted note to a visible note, or `None`. Uses and fills the cache."""
+        if identifier in self._seen:
+            cost["cached"] += 1
+            seen = self._seen[identifier]
+            if seen is None or seen.tag in spent:
+                return None
+            return WatchNote(
+                output=note, account=seen.account, tag=seen.tag, order=order
+            )
+        for account in self.accounts:
+            shared = ST.open_hint_with_key(account.view_key(), note.hint)
+            cost["decapsulations"] += 1
+            if shared is None:
+                continue
+            cost["claim_checks"] += 1
+            if not ST.claim(
+                account.watch.spend_public, note.key, shared, self.parameters
+            ):
+                # The hint authenticated but does not open this note: a hostile claim. Cache the
+                # rejection so the matrix-vector product is not paid again on the next scan.
+                self._seen[identifier] = None
+                return None
+            tag = C.tag_to_bytes(
+                ST.received_tag(account.watch.tag_image, shared, self.parameters)
+            )
+            self._seen[identifier] = _Watched(account=account.index, tag=tag)
+            if tag in spent:
+                return None
+            return WatchNote(
+                output=note, account=account.index, tag=tag, order=order
+            )
+        # The hint was not sealed to any of this wallet's viewing keys.
+        self._seen[identifier] = None
+        return None
+
+    # ------------------------------------------------------------- refusals
+    def _cannot_spend(self, operation: str) -> WatchOnlyError:
+        return WatchOnlyError(
+            f"this is a watch-only wallet, so it cannot {operation}: it holds the viewing "
+            "capability (a meta-address and a view key) and no spend key, so no signing path "
+            "exists in it. That separation is the feature, not a missing facility. Spend from "
+            "the wallet that exported it -- that one holds the seed"
+        )
+
+    def build_spend(
+        self,
+        chain,
+        recipient: str,
+        amount: int,
+        fee: int,
+        rng=None,
+        change_account: int | None = None,
+    ):
+        """Refuse: signing needs the spend key, which a watch-only wallet does not hold.
+
+        The method exists so a caller that treats any wallet uniformly gets a named refusal
+        (`WatchOnlyError`) instead of an `AttributeError`. It cannot be satisfied by any argument:
+        the one-time secret `p` for a detected note is not derivable from this object's state.
+        """
+        raise self._cannot_spend("build a spend")
+
+    def build_replacement(
+        self,
+        chain,
+        original: dict,
+        recipient: str,
+        amount: int,
+        fee: int,
+        rng=None,
+        change_account: int | None = None,
+    ):
+        """Refuse: a replacement is a new signature, so it needs the spend key."""
+        raise self._cannot_spend("build a replacement")
+
+    def cancel_spend(self, chain, original: dict, fee: int, rng=None):
+        """Refuse: a cancellation is a replacement, and needs the spend key."""
+        raise self._cannot_spend("cancel a spend")
 
 
 # ============================================================================= recovery (W-6)

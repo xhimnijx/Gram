@@ -197,7 +197,10 @@ def test_the_envelope_version_is_the_key_hash_version(stub_signature_codec):
         (lambda payload: payload.__setitem__("v", 1), "retired"),
         (lambda payload: payload.__setitem__("v", 2), "retired"),
         (lambda payload: payload.__setitem__("v", 9), "unknown transaction envelope version"),
-        (lambda payload: payload.__setitem__("v", None), "unknown transaction envelope version"),
+        # None is not a JSON integer. Since the T-4 F2 strict-wire-integer change the envelope
+        # version is type-checked before the version table, so the refusal names the type instead
+        # of an unknown version; the transaction is still refused, and more strictly.
+        (lambda payload: payload.__setitem__("v", None), "must be a JSON integer"),
         (
             lambda payload: payload.pop("ring_key_hashes"),
             "no ring_key_hashes list",

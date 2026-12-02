@@ -46,14 +46,58 @@ The hint is committed to the note: `Output.encode` includes it, so the signed me
 hint without invalidating the proof and the state root, and a node that does not understand it
 computes a different message and refuses the block. See `radix_core/candidate_b/lattice/spend.py`.
 
-SCAN COST (measured, `tests/test_testnet_stealth.py`)
------------------------------------------------------
-* per output, no hint: one tuple comparison (legacy path), ~1 us;
-* per output with a hint, per account: one ML-KEM-768 decapsulation (~0.2 ms) plus one AES-GCM
-  open (~5 us) -- the authenticated hint is a cheap filter;
+WATCH-ONLY WALLETS AND WHAT A VIEW KEY IS (W-5)
+-----------------------------------------------
+A full wallet exports a **watch key** (`WatchKey`): the meta-address plus the ML-KEM viewing
+secret, and nothing else. That pair is the smallest thing that can follow the payments to one
+address. The viewing **secret alone is not enough**, and the reason is the scan itself:
+
+* detection is `P == K + A·XOF(S)`, so the holder needs the published spend public key `K`;
+* the spent check needs this note's tag `A'·(k + XOF(S))`, which is `T_K + A'·XOF(S)` -- the
+  published tag image plus public arithmetic;
+* without `K` and `T_K`, a holder of the viewing secret alone cannot distinguish its own notes
+  from a hint that **anyone who knows the published viewing public key** can seal onto an output
+  it creates. Detection without the ownership check is a balance a hostile payer can inflate.
+
+So a watch key carries three public values and one secret, never the spend secret `k`, never the
+wallet seed, and never `p = k + XOF(S)`. What it can do, and why:
+
+* open a hint and check ownership against `K` -- the sender's own arithmetic, replayed;
+* derive a received note's tag with `received_tag` as `T_K + A'·XOF(S)`. A tag is **public data**:
+  it is the nullifier the spend publishes, and tag images are additive, so
+  `A'·(k + delta) = A'·k + A'·delta`. This is what lets a watch-only wallet report spent and
+  unspent notes exactly as the full wallet does, without ever forming `p`;
+* nothing that produces a signature: a spend needs `p`, and knowing `A·p` and `A'·p` does not
+  yield it without solving module-SIS. The watch key is a scanning capability (the leakage
+  `PRIVACY-MODEL.md` records as G3), not a spending one.
+
+The watch-only wallet built on this is `wallet.WatchOnlyWallet`. It is a **separate type**, not a
+`Wallet` subclass: a subclass would inherit the signing methods, and a method that refuses is a
+weaker guarantee than no way to hold the secret at all. `tests/test_testnet_watch_only.py` walks
+the exported object graph and asserts no spend secret is reachable -- the check the earlier
+`radix_core...stealth` "meta-address" never made.
+
+WHY A WATCH-ONLY WALLET IS NOT A LIGHT CLIENT
+---------------------------------------------
+Detection tests every output's hint with the viewing secret, so a wallet has to see every output.
+The chain never prunes outputs (ring decoys need them), and this node serves no note data to a
+party that has not downloaded the ledger: there is no hint index, and no inclusion proof for
+"the outputs addressed to me". A server-side scan would need the view key -- exactly the G3
+disclosure. Light-client mode for *detection* therefore needs a different address scheme (a
+publicly queryable filter such as a view tag, or PIR/notification) or a server that sees the view
+key; neither is built. `docs/W-5-VIEW-KEYS.md` records that analysis with the measurements.
+
+SCAN COST (measured, `tests/test_testnet_stealth.py` and `tests/bench_watch_only_scan.py`)
+-------------------------------------------------------------------------------------------
+* per output, no hint: one tuple comparison (legacy path), <1 us;
+* per output with a hint, per account: one ML-KEM-768 **decapsulation** (0.059 ms) plus one
+  AES-GCM open (0.007 ms), and -- before W-5 -- one re-derivation of the decapsulation key from
+  its 64-byte seed on **every** call (0.155 ms). That derivation was 71% of a 0.221 ms filter;
+  `decapsulation_key` now lets the wallet derive it once per account, making the filter 0.07 ms;
 * per output with a hint that authenticates (one account): one ownership check, one
-  matrix-vector product `A·delta` (~130 ms in CPython), and one tag `A'·p` (~32 ms). These are
-  cached per note id, so a wallet scan pays them once per received note, not once per scan.
+  matrix-vector product `A·delta` (~135 ms in CPython), and one tag (~33 ms). These are cached
+  per note id, so a wallet scan pays them once per received note, not once per scan. A watch-only
+  wallet pays the same two operations, computing the tag from public data instead of from `p`.
 * A hostile party who knows the published viewing *public* key can seal bogus hints onto outputs
   it creates, which costs the recipient one ownership check each (and the attacker a transaction
   fee each). That is a liveness nuisance, not a loss of funds: the check fails, the note is
@@ -99,13 +143,20 @@ __all__ = [
     "MetaAddress",
     "Payment",
     "StealthError",
+    "WATCHKEY_VERSION",
+    "WATCH_PREFIXES",
+    "WatchKey",
     "claim",
+    "decapsulation_key",
     "derive_view_secret",
     "is_meta_address",
+    "is_watch_key",
     "make_payment",
     "meta_for",
     "open_hint",
     "open_hint_shared_secret",
+    "open_hint_with_key",
+    "received_tag",
     "seal_hint",
     "spend_secret",
     "tag_image",
@@ -142,6 +193,25 @@ SEPARATOR = A.SEPARATOR
 CHECKSUM_BYTES = 9
 _CHECKSUM_DOMAIN = b"radix/meta-address/checksum/v1"
 _VERSION_CHARS = 1
+
+#: The watch-key text format version this build writes and the only one it reads. A watch key is
+#: a *different* format from a meta-address (it carries a secret), so it has its own prefix,
+#: version and checksum domain: the two must never be confusable, and a bump here invalidates no
+#: meta-address and no wallet file.
+WATCHKEY_VERSION = 1
+#: The network token for a watch key: the meta-address token with ``m`` replaced by ``w``
+#: (``rtxw`` for the testnet), so a watch key pasted where an address belongs is refused by name.
+WATCH_PREFIXES = {
+    "testnet": "rtxw",
+    "devnet": "rdvw",
+    "stagenet": "rstw",
+    "mainnet": "rmnw",
+}
+_WATCH_CHECKSUM_DOMAIN = b"radix/watch-key/checksum/v1"
+#: Two bytes of account index in the watch-key payload: enough for `wallet.MAX_ACCOUNTS` (1024)
+#: with room, and it keeps `WatchKey.index` after a round trip so a delegated view reports the
+#: same account numbers as the full wallet it came from.
+_WATCH_INDEX_BYTES = 2
 
 #: ML-KEM-768 sizes, from FIPS 203 (the values `radix_core.providers` records).
 MLKEM768_PUBLIC_KEY_BYTES = 1184
@@ -226,6 +296,33 @@ def view_public_key(secret: bytes) -> bytes:
         raise StealthError("the viewing secret is rejected by the ML-KEM-768 backend") from None
 
 
+def view_public_key(secret: bytes) -> bytes:
+    """The ML-KEM-768 viewing public key for a 64-byte FIPS 203 seed."""
+    return decapsulation_key(secret).public_key().public_bytes_raw()
+
+
+def decapsulation_key(view_secret: bytes) -> MLKEM768PrivateKey:
+    """The ML-KEM-768 decapsulation key for a viewing secret, or raise `StealthError`.
+
+    Why this is a public step and not a detail inside `open_hint`: deriving the key from its
+    64-byte seed costs **0.155 ms measured**, against 0.059 ms to decapsulate and 0.007 ms to open
+    the sealed hint. A scan calls the filter once per (hinted output, account), so re-deriving it
+    each time was 71% of a 0.221 ms filter. `wallet.Account.view_key` derives it once per account
+    and calls `open_hint_with_key`, which measures 0.07 ms per hinted output per account.
+
+    Holding this object is exactly the capability of holding the viewing secret -- nothing more.
+    It cannot spend, and it is what a watch-only wallet keeps instead of `view_secret`+re-derive.
+    """
+    if not isinstance(view_secret, bytes) or len(view_secret) != MLKEM768_PRIVATE_SEED_BYTES:
+        raise StealthError(
+            f"a viewing secret must be the {MLKEM768_PRIVATE_SEED_BYTES}-byte FIPS 203 seed"
+        )
+    try:
+        return MLKEM768PrivateKey.from_seed_bytes(view_secret)
+    except ValueError:
+        raise StealthError("the viewing secret is rejected by the ML-KEM-768 backend") from None
+
+
 # ----------------------------------------------------------------- meta-address
 def is_meta_address(text: object) -> bool:
     """Whether `text` claims to be a meta-address rather than a plain address.
@@ -242,10 +339,31 @@ def is_meta_address(text: object) -> bool:
     return False
 
 
-def _meta_checksum_text(network: str, version: int, payload_text: str) -> str:
-    prefix = META_PREFIXES[network]
+def is_watch_key(text: object) -> bool:
+    """Whether `text` claims to be a watch-key export rather than an address (prefix only).
+
+    The counterpart of `is_meta_address` for the W-5 format. A caller that accepts either -- a CLI
+    `--watch-only <text-or-file>`, say -- can route on this instead of guessing from the parse
+    error. The two prefix sets are disjoint, so a meta-address is never mistaken for a watch key
+    or the reverse; `WatchKey.parse` still validates version, length and checksum.
+    """
+    if not isinstance(text, str):
+        return False
+    for prefix in WATCH_PREFIXES.values():
+        if text.startswith(prefix + SEPARATOR):
+            return True
+    return False
+
+
+def _checksum_text(domain: bytes, prefix: str, version: int, payload_text: str) -> str:
+    """The trailing checksum for a text key format, over domain, prefix, version and payload.
+
+    The domain separates a meta-address from a watch key: the two formats carry different
+    payloads, and a checksum that ignored the domain would let a string from one be mistaken for
+    the other for long enough to try to parse it.
+    """
     material = (
-        _CHECKSUM_DOMAIN
+        domain
         + b"\x00"
         + prefix.encode("ascii")
         + b"\x00"
@@ -253,6 +371,14 @@ def _meta_checksum_text(network: str, version: int, payload_text: str) -> str:
         + payload_text.encode("ascii")
     )
     return A.encode_body(hashlib.sha256(material).digest()[:CHECKSUM_BYTES])
+
+
+def _meta_checksum_text(network: str, version: int, payload_text: str) -> str:
+    return _checksum_text(_CHECKSUM_DOMAIN, META_PREFIXES[network], version, payload_text)
+
+
+def _watch_checksum_text(network: str, version: int, payload_text: str) -> str:
+    return _checksum_text(_WATCH_CHECKSUM_DOMAIN, WATCH_PREFIXES[network], version, payload_text)
 
 
 def _canonical_body_length(byte_length: int) -> int:
@@ -268,6 +394,43 @@ def _meta_length(p: SmileParameters, tag_rows: int) -> int:
     payload = _key_bytes(p) + _tag_bytes(p, tag_rows) + MLKEM768_PUBLIC_KEY_BYTES
     return (
         len("rtxm")
+        + len(SEPARATOR)
+        + _VERSION_CHARS
+        + _canonical_body_length(payload)
+        + A.CHECKSUM_CHARS
+    )
+
+
+def _keys_blob(spend_public, tag_image, p: SmileParameters, tag_rows: int, what: str) -> bytes:
+    """The encoded key material a meta-address (and a watch key) carries: `K || T_K`.
+
+    One encoder for both formats, so a meta-address and the watch key exported from it cannot
+    disagree about how a public key is spelled.
+    """
+    if not isinstance(spend_public, tuple) or not spend_public:
+        raise StealthError(f"a {what} needs a spend public key")
+    if not isinstance(tag_image, tuple) or not tag_image:
+        raise StealthError(f"a {what} needs a tag image")
+    try:
+        blob = b"".join(ring.encode(poly, p) for poly in spend_public)
+        blob += b"".join(ring.encode(poly, p) for poly in tag_image)
+    except (TypeError, ValueError) as error:
+        raise StealthError(f"cannot encode that {what}: {error}") from None
+    if len(blob) != _key_bytes(p) + _tag_bytes(p, tag_rows):
+        raise StealthError(f"the {what} key material has the wrong length")
+    return blob
+
+
+def _watch_length(p: SmileParameters, tag_rows: int) -> int:
+    payload = (
+        _WATCH_INDEX_BYTES
+        + _key_bytes(p)
+        + _tag_bytes(p, tag_rows)
+        + MLKEM768_PUBLIC_KEY_BYTES
+        + MLKEM768_PRIVATE_SEED_BYTES
+    )
+    return (
+        len("rtxw")
         + len(SEPARATOR)
         + _VERSION_CHARS
         + _canonical_body_length(payload)
@@ -315,13 +478,7 @@ class MetaAddress:
         tag_rows = len(self.tag_image)
         if tag_rows < 1:
             raise StealthError("a meta-address needs at least one tag-image row")
-        try:
-            blob = b"".join(ring.encode(poly, p) for poly in self.spend_public)
-            blob += b"".join(ring.encode(poly, p) for poly in self.tag_image)
-        except (TypeError, ValueError) as error:
-            raise StealthError(f"cannot encode that meta-address: {error}") from None
-        if len(blob) != _key_bytes(p) + _tag_bytes(p, tag_rows):
-            raise StealthError("the meta-address key material has the wrong length")
+        blob = _keys_blob(self.spend_public, self.tag_image, p, tag_rows, "meta-address")
         if not isinstance(self.view_public, bytes) or len(self.view_public) != MLKEM768_PUBLIC_KEY_BYTES:
             raise StealthError(
                 f"a viewing public key must be exactly {MLKEM768_PUBLIC_KEY_BYTES} bytes"
@@ -438,6 +595,250 @@ class MetaAddress:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class WatchKey:
+    """A full wallet's **viewing capability** for one account: meta-address + viewing secret.
+
+    This is what `wallet.Wallet.export_watch_key` hands out, and it is deliberately the *smallest*
+    pair that can follow one address's payments:
+
+    * `meta` -- public data only (`K = A·k`, `T_K = A'·k`, the ML-KEM viewing public key);
+    * `view_secret` -- the 64-byte FIPS 203 seed of the ML-KEM viewing keypair.
+
+    There is no field that can hold `k`, the wallet seed, or `p = k + XOF(S)`, and `slots=True`
+    means no attribute can be attached to the object later. The class has no `sign`, no
+    `spend_secret`, and no conversion back to a `Wallet`; the boundary is the type, not a flag.
+
+    What it reveals: every payment ever made to this address, and its value (amounts are public,
+    C-1). That is `PRIVACY-MODEL.md` G3, the same leakage Monero accepts for a view key. What it
+    does not reveal: who can spend, because it cannot spend.
+
+    `encode` renders this as a text key (``rtxw1...``) so an operator can hand a view key to an
+    accountant. **That string IS the capability** -- it can identify and link every payment to the
+    address -- so it must be stored and transmitted as a secret. The ML-KEM *private* half is in
+    it; the spend key is not.
+    """
+
+    meta: MetaAddress
+    view_secret: bytes = field(repr=False)
+    index: int = 0
+    version: int = WATCHKEY_VERSION
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.meta, MetaAddress):
+            raise StealthError("a watch key needs a parsed meta-address")
+        if not isinstance(self.view_secret, bytes) or len(
+            self.view_secret
+        ) != MLKEM768_PRIVATE_SEED_BYTES:
+            raise StealthError(
+                f"a viewing secret must be the {MLKEM768_PRIVATE_SEED_BYTES}-byte FIPS 203 seed"
+            )
+        if type(self.index) is not int or not 0 <= self.index < (1 << (8 * _WATCH_INDEX_BYTES)):
+            raise StealthError(
+                f"a watch key's account index must be an integer in "
+                f"[0, {1 << (8 * _WATCH_INDEX_BYTES)}), not {self.index!r}"
+            )
+        if self.version != WATCHKEY_VERSION:
+            raise StealthError(f"unsupported watch-key version {self.version}")
+        # The pairing check is not cosmetic: a watch key whose viewing secret does not open the
+        # meta-address's viewing key would scan forever and find nothing, which is the wrong-phrase
+        # failure mode W-6 rebuilt the restore path to refuse. It costs one ML-KEM key derivation
+        # (~0.24 ms measured) and turns a silent empty wallet into a named error.
+        if view_public_key(self.view_secret) != self.meta.view_public:
+            raise StealthError(
+                "this viewing secret does not match the meta-address's viewing public key, so "
+                "this watch key could never open its own payments; it was not exported from that "
+                "address"
+            )
+
+    @property
+    def network(self) -> str:
+        return self.meta.network
+
+    @property
+    def spend_public(self) -> tuple:
+        """`K = A·k`: the public spend key. Present so the ownership check can be made."""
+        return self.meta.spend_public
+
+    @property
+    def tag_image(self) -> tuple:
+        """`T_K = A'·k`: public, and what makes a received note's tag derivable without `k`."""
+        return self.meta.tag_image
+
+    @property
+    def view_public(self) -> bytes:
+        return self.meta.view_public
+
+    def receiving_address(self, parameters=None) -> str:
+        """The meta-address to publish for this account (the address being watched)."""
+        return self.meta.encode(parameters)
+
+    def encode(self, parameters=None) -> str:
+        """The canonical watch-key string: ``rtxw1<payload><checksum>``.
+
+        Payload: 2-byte account index, then `K || T_K || ML-KEM viewing public key`, then the
+        64-byte viewing secret. The format is versioned and checksummed separately from a
+        meta-address, so a watch key can never be mistaken for an address (or vice versa) and a
+        mistyped character is refused before any key is decoded.
+        """
+        p = _sm(parameters)
+        tag_rows = len(self.meta.tag_image)
+        if tag_rows < 1:
+            raise StealthError("a watch key needs at least one tag-image row")
+        if not isinstance(self.meta.view_public, bytes) or len(
+            self.meta.view_public
+        ) != MLKEM768_PUBLIC_KEY_BYTES:
+            raise StealthError(
+                f"a viewing public key must be exactly {MLKEM768_PUBLIC_KEY_BYTES} bytes"
+            )
+        blob = (
+            self.index.to_bytes(_WATCH_INDEX_BYTES, "little")
+            + _keys_blob(self.meta.spend_public, self.meta.tag_image, p, tag_rows, "watch key")
+            + self.meta.view_public
+            + self.view_secret
+        )
+        expected_bytes = (
+            _WATCH_INDEX_BYTES
+            + _key_bytes(p)
+            + _tag_bytes(p, tag_rows)
+            + MLKEM768_PUBLIC_KEY_BYTES
+            + MLKEM768_PRIVATE_SEED_BYTES
+        )
+        if len(blob) != expected_bytes:
+            raise StealthError("the watch-key payload has the wrong length")
+        payload = A.encode_body(blob)
+        return (
+            WATCH_PREFIXES[self.network]
+            + SEPARATOR
+            + str(self.version)
+            + payload
+            + _watch_checksum_text(self.network, self.version, payload)
+        )
+
+    @classmethod
+    def parse(cls, text: str, parameters=None, network: str | None = None) -> "WatchKey":
+        """Validate a watch-key string and return it, or raise `StealthError`.
+
+        Same validation order as `MetaAddress.parse` -- network token, exact total length, version,
+        checksum, canonical payload, key encodings -- plus the pairing check in `__post_init__`
+        that the viewing secret really opens the published viewing public key.
+        """
+        p = _sm(parameters)
+        tag_rows = _tag_rows(parameters)
+        if tag_rows < 1:
+            raise StealthError("these parameters have no tag matrix, so they define no watch key")
+        expected_network = DEFAULT_NETWORK if network is None else network
+        if expected_network not in WATCH_PREFIXES:
+            raise StealthError(f"unknown network {expected_network!r}")
+        if not isinstance(text, str):
+            raise StealthError(f"a watch key must be a string, not {type(text).__name__}")
+        if not text:
+            raise StealthError("a watch key must not be empty")
+        if not text.isascii():
+            raise StealthError("a watch key must be ASCII")
+
+        separator_at = text.find(SEPARATOR)
+        if separator_at < 0:
+            raise StealthError("not a watch key: it has no '<network>1' prefix")
+        prefix = text[:separator_at]
+        if prefix not in WATCH_PREFIXES.values():
+            raise StealthError(
+                f"not a watch key: unknown network token {prefix!r}; known tokens are "
+                + ", ".join(sorted(token + SEPARATOR for token in WATCH_PREFIXES.values()))
+            )
+        key_network = next(name for name, token in WATCH_PREFIXES.items() if token == prefix)
+        if key_network != expected_network:
+            raise StealthError(
+                f"this is a {key_network} watch key; this wallet is on {expected_network}"
+            )
+
+        expected_total = _watch_length(p, tag_rows)
+        if len(text) != expected_total:
+            raise StealthError(
+                f"a watch key must be exactly {expected_total} characters, but this one is "
+                f"{len(text)}; it is not truncated or padded, so this is a copy error"
+            )
+
+        rest = text[separator_at + 1 :]
+        version_text = rest[:_VERSION_CHARS]
+        if not version_text.isdigit():
+            raise StealthError("a watch key's version must be one decimal digit")
+        version = int(version_text)
+        if version != WATCHKEY_VERSION:
+            raise StealthError(
+                f"unsupported watch-key version {version}; this build reads version "
+                f"{WATCHKEY_VERSION}"
+            )
+
+        key_bytes = _key_bytes(p)
+        tag_bytes = _tag_bytes(p, tag_rows)
+        payload_bytes = (
+            _WATCH_INDEX_BYTES
+            + key_bytes
+            + tag_bytes
+            + MLKEM768_PUBLIC_KEY_BYTES
+            + MLKEM768_PRIVATE_SEED_BYTES
+        )
+        payload_chars = _canonical_body_length(payload_bytes)
+        payload_text = rest[_VERSION_CHARS : _VERSION_CHARS + payload_chars]
+        supplied = rest[_VERSION_CHARS + payload_chars :]
+        if supplied != _watch_checksum_text(expected_network, version, payload_text):
+            raise StealthError(
+                "watch-key checksum mismatch: a character was mistyped or the key is corrupted. "
+                "Ask for the export again"
+            )
+
+        try:
+            blob = A.decode_body(payload_text)
+        except A.AddressError as error:
+            raise StealthError(f"a watch key payload is not valid base64url: {error}") from None
+        if len(blob) != payload_bytes:
+            raise StealthError("a watch-key payload has the wrong length")
+        index = int.from_bytes(blob[:_WATCH_INDEX_BYTES], "little")
+        keys_end = _WATCH_INDEX_BYTES + key_bytes + tag_bytes
+        keys_blob = blob[_WATCH_INDEX_BYTES:keys_end]
+        try:
+            spend_public = tuple(
+                ring.decode(
+                    keys_blob[position * p.ring_degree * 4 : (position + 1) * p.ring_degree * 4], p
+                )
+                for position in range(p.matrix_rows)
+            )
+            tag_blob = keys_blob[key_bytes:]
+            tag_image = tuple(
+                ring.decode(
+                    tag_blob[position * p.ring_degree * 4 : (position + 1) * p.ring_degree * 4], p
+                )
+                for position in range(tag_rows)
+            )
+        except (TypeError, ValueError) as error:
+            raise StealthError(f"a watch key does not encode valid keys: {error}") from None
+        view_public = blob[keys_end : keys_end + MLKEM768_PUBLIC_KEY_BYTES]
+        view_secret = blob[keys_end + MLKEM768_PUBLIC_KEY_BYTES :]
+        if len(view_public) != MLKEM768_PUBLIC_KEY_BYTES or len(view_secret) != (
+            MLKEM768_PRIVATE_SEED_BYTES
+        ):
+            raise StealthError("a watch-key payload has the wrong length")
+        try:
+            MLKEM768PublicKey.from_public_bytes(view_public)
+        except ValueError:
+            raise StealthError(
+                "a watch key does not carry a valid ML-KEM-768 viewing public key"
+            ) from None
+        return cls(
+            meta=MetaAddress(
+                spend_public=spend_public,
+                tag_image=tag_image,
+                view_public=view_public,
+                network=expected_network,
+                version=META_VERSION,
+            ),
+            view_secret=view_secret,
+            index=index,
+            version=version,
+        )
+
+
 def tag_image(spend_secret: tuple, parameters=None) -> tuple:
     """`T_K = A'·k`, the tag image a meta-address publishes."""
     lattice = _lattice_parameters(parameters)
@@ -502,29 +903,30 @@ def seal_hint(ciphertext: bytes, shared_secret: bytes) -> bytes:
     return ciphertext + sealed
 
 
-def open_hint_shared_secret(view_secret: bytes, hint: bytes) -> bytes | None:
-    """The shared secret sealed in `hint`, or `None` if this hint is not for this viewing key.
+def open_hint_with_key(private_key: MLKEM768PrivateKey, hint: bytes) -> bytes | None:
+    """`open_hint_shared_secret` for a decapsulation key that has already been derived.
 
-    Never raises on hostile note data: a wrong viewing key (ML-KEM implicit rejection), a foreign
-    hint version, a malformed length or a bad tag are all "not ours". `None` is the expected scan
-    result for a non-recipient, and treating it as an error would let any payer halt a wallet.
+    This is the scan's cheap filter in its reusable form: the wallet derives the ML-KEM key once
+    per account (`decapsulation_key`) and calls this per hinted output, which measures 0.07 ms
+    instead of 0.221 ms because the 0.155 ms seed-to-key derivation is not repeated.
+
+    A wrong key, a foreign hint version, a malformed length or a bad tag are all "not ours" and
+    return `None`; only a wrong argument type is an error, because that is a caller defect and
+    not hostile note data.
     """
     global DECAPSULATIONS
-    if not isinstance(view_secret, bytes) or len(view_secret) != MLKEM768_PRIVATE_SEED_BYTES:
+    if not isinstance(private_key, MLKEM768PrivateKey):
         raise StealthError(
-            f"a viewing secret must be the {MLKEM768_PRIVATE_SEED_BYTES}-byte FIPS 203 seed"
+            "open_hint_with_key needs an ML-KEM-768 decapsulation key; derive it with "
+            "decapsulation_key(view_secret)"
         )
     if not isinstance(hint, bytes) or len(hint) != HINT_BYTES:
         return None
     ciphertext = hint[:MLKEM768_CIPHERTEXT_BYTES]
     sealed = hint[MLKEM768_CIPHERTEXT_BYTES:]
-    try:
-        private = MLKEM768PrivateKey.from_seed_bytes(view_secret)
-    except ValueError:
-        raise StealthError("the viewing secret is rejected by the ML-KEM-768 backend") from None
     DECAPSULATIONS += 1
     try:
-        shared = private.decapsulate(ciphertext)
+        shared = private_key.decapsulate(ciphertext)
     except ValueError:
         # A ciphertext the backend refuses is attacker-supplied note data, not an infrastructure
         # fault: it is simply not ours, and a scan must not abort because of it.
@@ -538,6 +940,21 @@ def open_hint_shared_secret(view_secret: bytes, hint: bytes) -> bytes | None:
     if plaintext != bytes((HINT_VERSION,)):
         return None
     return shared
+
+
+def open_hint_shared_secret(view_secret: bytes, hint: bytes) -> bytes | None:
+    """The shared secret sealed in `hint`, or `None` if this hint is not for this viewing key.
+
+    Never raises on hostile note data: a wrong viewing key (ML-KEM implicit rejection), a foreign
+    hint version, a malformed length or a bad tag are all "not ours". `None` is the expected scan
+    result for a non-recipient, and treating it as an error would let any payer halt a wallet.
+
+    One-shot form: it derives the decapsulation key from the seed every call. A scan loops over
+    (hinted output, account), so it derives the key once per account and calls
+    `open_hint_with_key` instead; this function is the convenient, correct entry point for a
+    caller that holds only the seed, and it is the one the tests pin.
+    """
+    return open_hint_with_key(decapsulation_key(view_secret), hint)
 
 
 def open_hint(view_secret: bytes, hint: bytes) -> bytes | None:
@@ -623,3 +1040,32 @@ def spend_secret(account_secret: tuple, shared_secret: bytes, parameters=None) -
     """`p = k + XOF(S)`, the one-time secret the recipient signs with."""
     lattice = _lattice_parameters(parameters)
     return LATTICE.recipient_derive(account_secret, shared_secret, lattice)
+
+
+def received_tag(tag_image: tuple, shared_secret: bytes, parameters=None) -> tuple:
+    """`A'·p` without `p`: the tag of a received note, from published data plus the shift.
+
+    This is the fact that makes a watch-only wallet possible, and it is pure public arithmetic:
+
+        A'·(k + XOF(S)) = A'·k + A'·XOF(S) = T_K + A'·delta
+
+    `T_K` is published in the meta-address and `delta` comes from the shared secret the hint
+    already delivered, so nothing here needs the spend key. It is **not a capability**: a tag is
+    the nullifier a spend publishes (it is in the transaction envelope and in `chain.spent_tags`),
+    so deriving it reveals nothing a chain observer does not get when the note is spent. What it
+    DOES do is let a watch-only wallet tell a received note from a spent one, so its balance is
+    the real unspent balance rather than a lifetime total of incoming payments.
+
+    It does not produce `p`: that needs `k`, and `A'·p` together with `A·p` does not determine it
+    without solving module-SIS for the shift.
+    """
+    lattice = _lattice_parameters(parameters)
+    p = _sm(parameters)
+    tag_rows = _tag_rows(parameters)
+    if not isinstance(tag_image, tuple) or len(tag_image) != tag_rows:
+        raise StealthError(f"a tag image must be exactly {tag_rows} polynomial(s) for these parameters")
+    if not isinstance(shared_secret, bytes) or not shared_secret:
+        raise StealthError("a shared secret is required to derive a note's tag")
+    shift = LATTICE.short_shift(shared_secret, lattice)
+    shift_tag = LATTICE.tag_of(shift, lattice)
+    return tuple(ring.add(a, b, p) for a, b in zip(tag_image, shift_tag))
