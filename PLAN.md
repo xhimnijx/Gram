@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-02. **48 of 160 checkboxes are closed**, 3 half done (P0-7, L-4, C-2). C-3 is now **partly** satisfied by three independent-context audits (`audit/AUDIT-1..3`), which is not the same as a professional audit and does not close it. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-02. **48 of 160 checkboxes are closed**, 4 half done (P0-7, L-4, C-2, W-2). C-3 is now **partly** satisfied by three independent-context audits (`audit/AUDIT-1..3`), which is not the same as a professional audit and does not close it. 159 tracked checkboxes across 17 sections.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 
@@ -150,7 +150,7 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 ## W. Wallet and key management
 
 - [ ] **W-1** (L) Multi-input spends and real coin selection. Today exactly one input, one note, one ring (`wallet.py:202–244`). *Done when:* a spend from many notes is built, proven and verified, and change is handled correctly.
-- [ ] **W-2** (L) Fix one-spend-per-key: one-time addresses or key rotation. Change currently cycles through four accounts (`wallet.py:32, 227`). *Done when:* an account can be spent more than once, or the constraint is removed by design.
+- [ ] **W-2** (L) Fix one-spend-per-key: one-time addresses or key rotation. Change currently cycles through four accounts (`wallet.py:32, 227`). *Done when:* an account can be spent more than once, or the constraint is removed by design. *Half done:* C-8 closes this for **payments**. A meta-address payment derives a fresh one-time key, so an account accumulates many notes rather than one, and the recipient spends two of them with **distinct tags** in `tests/test_testnet_stealth_end_to_end.py` (real proofs, replay refused). The four-account rotation is no longer the mechanism for an ordinary spend. **Outstanding clause: mining rewards.** A coinbase note is still paid to a literal key, so two rewards to one key still share it, and its maturity is now enforced *key-wide* — the M-2 fix freezes a reused reward key while any reward to it is immature. One-time addressing for rewards needs the stealth hint in the coinbase path, which is not done. *Recorded rather than claimed:* the constraint is gone for the case users hit first and still present for the one a solo miner hits.
 - [ ] **W-3** (M) Wire the encrypted keystore. `radix_core/wallet_keystore.py` exists and is tested; the node stores the mnemonic in plaintext (`node.py:139–170`). *Done when:* the phrase is encrypted at rest with a user password.
 - [ ] **W-4** (L) Hardware wallet or OS-keystore integration. *Done when:* signing happens outside the node process on at least one platform.
 - [ ] **W-5** (L) View keys, watch-only wallets, scanning performance, light-client mode. *Done when:* a watch-only wallet follows the chain without holding spend keys.
