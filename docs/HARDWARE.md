@@ -51,6 +51,16 @@ transaction that is **1,201 blocks — 1.67 days of chain**. A new node cannot s
 than that today, whatever hardware it owns. That is N-10/N-11, and it makes "minimum full node"
 a protocol question before it is a hardware question.
 
+> **N-10 update (after this measurement): this cap is gone.** `PROTOCOL_VERSION` 5 replaced the
+> whole-chain `getchain` path with headers-first sync: headers and bodies are fetched in
+> bounded batches (256 headers / ~1.2 MiB per reply, 4 MiB of bodies per pull), and `getchain`
+> now refuses by name above 256 blocks / 512 KiB. No message carries the chain, so the 1,201-block
+> ceiling above is a record of the implementation this document measured, not a current limit.
+> Measured on the redesigned path: a 300-block chain syncs with a **1.16 MiB peak frame** in
+> 3.1 s, and the 1,000,000-block projection is **~19,534 requests / 56 GiB / 13.4 h at 10 Mbit/s**
+> — bandwidth and replay cost now bind, not message size. See `docs/N-10-SYNC.md` and
+> `experiments/n10_sync.py`.
+
 **The recommended machine (§7)** for the chain this protocol actually intends to run (a year of
 1 tx/block, and 3 tx/block after that) is a 4–8 core CPU, **32 GB RAM**, **1 TB NVMe**, 100 Mbit
 — **conditional on S-1** (incremental state / database instead of whole-file JSON), **S-5**
@@ -247,7 +257,13 @@ One transaction per 120-second block = 262,800 blocks/year.
 Split of the compact state: block bodies 14.7 GB/year (70 %), ledger state 6.2 GB/year (30 %:
 outputs are never removed and cannot be, S-3 §5; spent tags cannot be pruned; the ring pool
 cannot lose a key without a consensus rule). **Nothing here is prunable under the current
-policy**, and S-5's pruned-node mode does not exist yet.
+consensus policy**, and `docs/S-3-INDEXING.md` §5 gives the argument. PLAN S-5 has since made
+the one reduction available without a consensus change and rejected the rest: a **pruned mode**
+drops block bodies below a retention horizon while keeping every header and the whole ledger.
+Measured with a real coinbase (which this generator omits, see §3.1's estimate), that moves a
+one-transaction node from **28.7 GiB/year to 12.7 GiB/year as written**; the retained 12.7 GiB is
+the ledger term above, and it cannot be pruned without making idle notes unspendable. See
+`docs/S-5-PRUNING.md`.
 
 **The version-4 comparison, because the documents still carry it.** Measured on the same
 generator before F-2 landed: 126,303 bytes per transaction on the wire, 186,973 bytes per block
@@ -272,9 +288,11 @@ At the design target of 1–3 tx/block (`docs/CONSENSUS.md` §1) that is **25–
 outputs per transaction, 720 blocks/day, 120 s blocks is assumed throughout; halving the block
 time doubles the block count and the state-file growth for the same throughput.
 
-A real chain also pays one coinbase output per block: estimated **+~3 KB/block, +~0.8 GiB/year**
-from the store's encoded output shape (not measured; the generator matches S-3's no-coinbase
-model). Wallet growth, address book and logs are negligible against this.
+A real chain also pays one coinbase output per block: **measured since, in this same file format, at
++13.5 KB/block and +3.3 GiB/year** (`docs/S-5-PRUNING.md` §2.3, which includes a real reward output
+and the coinbase key hex in the header). The **+~3 KB/block, +~0.8 GiB/year** figure originally
+estimated here was low by about 4.5×; both figures are kept because the original generator omitted
+the reward entirely. Wallet growth, address book and logs are negligible against this.
 
 ### 3.2 The write pattern is the expensive part
 
@@ -473,7 +491,7 @@ protocol intends to run it (1–3 tx/block, 120 s blocks, years of history):
 | RAM | **32 GB** | with S-1, the ledger is read from disk, not retained per transaction; compact per-key storage (2,048 B/key vs the measured ~20 KB Python object) puts one year of ledger at ~5.6 GB (525,600 keys) and the tag set at 0.27 GB; block bodies need not be resident if S-5/ N-10 exist. 32 GB leaves 8–16 GB for the database cache, OS and the wallet. Without S-1, no RAM size works: the measured resident fit is **238 KB/block → 58 GiB/year**. |
 | disk | **1 TB NVMe (or 2 TB if the node also serves history)** | 25.4 GiB/year as written today (20.9 GB compact, 14.7 GB of it block bodies). 1 TB is ~47 years of total state at 1 tx/block (20.9 GB/year compact) or ~16 years at 3 tx/block (~62.7 GB/year compact). The block bodies (14.7 GB/year at 1 tx, 44 GB at 3) are the term S-5 should make optional. A consumer 1 TB drive is only acceptable **after S-1 removes the per-block whole-file rewrite** (§3.2). |
 | bandwidth | **100 Mbit/s symmetric** | 14.7 GB/year of blocks at 1 tx (44 GB at 3); each syncing peer pulls the full history; 100 Mbit moves a year in ~20 min. 10 Mbit is the measured minimum. |
-| availability | checkpoint sync (N-10), pruning modes (S-5), a database (S-1) | without them the recommended machine fails exactly where the minimum does: at the rewrite and the quadratic state root. |
+| availability | checkpoint sync (N-10), pruning modes (S-5, now implemented for block bodies -- `docs/S-5-PRUNING.md`), a database (S-1) | without them the recommended machine fails exactly where the minimum does: at the rewrite and the quadratic state root. |
 
 ### 7.2 The scaling rules
 
@@ -524,11 +542,18 @@ capacity — the number F-5's headline is about — is the last thing that runs 
 6. **The key representation is 10× its encoding.** 20 KB of Python objects per 2,048-byte key;
    ~20 GiB of the year projection is this ratio alone (S-3 measured it; §4 prices it).
 7. **A new node cannot sync a chain older than 1.67 days.** 64 MiB single-message `getchain`
-   (N-11) plus no checkpoint sync (N-10). No hardware purchase fixes it.
-8. **Nothing is prunable under current policy**: spent tags are forever by design, outputs
+   (N-11) plus no checkpoint sync (N-10). No hardware purchase fixes it. **N-10 update:** both
+   halves are now addressed in the code — the whole-chain message is gone (bounded headers-first
+   batches; see the update under §5) and the node uses signed checkpoints to skip prefix replay.
+   The transfer is still the full body history on a first join, so bandwidth (not the 64 MiB
+   message) is the sync limit; replay/state costs remain S-1/S-5. `docs/N-10-SYNC.md`.
+8. **The ledger is not prunable under current policy**: spent tags are forever by design, outputs
    cannot be linked to spends by design, and the ring pool cannot lose a key without a consensus
-   rule (S-3 §5). S-5's pruned mode does not exist yet, so the annual figures are not reducible
-   by an operator.
+   rule (S-3 §5). PLAN S-5 shipped the one reduction that needs no consensus change -- **pruned
+   mode** drops block bodies below a horizon -- which moves a real one-transaction node from
+   **28.7 to 12.7 GiB/year as written**, and deliberately rejected a ring-window / note-expiry rule
+   for the remaining ledger term (which would make idle notes unspendable). So the annual figures
+   are reducible by an operator, but bounded below by the ledger: see `docs/S-5-PRUNING.md`.
 9. **Validation is single-threaded**, so cores do not raise throughput; F-3 is not done.
 10. **Not measured here:** real proof verification cost (quoted from F-4/C-13; ~0.3 s/tx on this
     machine, small against the state root at year scale); stealth-hinted wallet scans at startup

@@ -24,19 +24,22 @@ name, and the wallet refuses to build one. Nothing is tuned: change the proof sh
 the limit moves with it.
 
 What an input costs on the wire (measured from a real Rust-proven wallet spend; the second number
-includes a stealth hint on each output):
+includes a stealth hint on each output). The figures are the **version 5** envelope (PLAN F-2); the
+retired version 4 numbers were about 131 KB / 246 KB, dominated by 64-hex-character ring
+references:
 
 | | 1 input | 2 inputs |
 |---|---|---|
 | proof bytes (sum of encoded proofs) | 22,528 | 45,056 |
-| ring references (`ring_key_hashes`, hex) | 65,536 chars | 131,072 chars |
-| canonical transaction payload | 130,739 bytes | 245,807 bytes |
+| ring references (`ring_key_hashes`, 16 base64url chars each) | 16,384 bytes raw / 19,459 B JSON | 32,768 / 38,917 |
+| canonical transaction payload | **58,832 bytes** | **109,022 bytes** |
 
-`MAX_BLOCK_BYTES` is 1,000,000, so a two-input transaction uses about 25% of a block and four of
+`MAX_BLOCK_BYTES` is 1,000,000, so a two-input transaction uses about 11% of a block and nine of
 them fit; the proof budget, not the block size, is the binding limit. A second input costs about
-115 KB of wire -- it is dominated by its own 1,024 ring references (about 67 KB of JSON) and its
-proof (45 KB of hex), both of which one input already pays for. Multi-input is not a size
-regression per input; it is the price of spending that input at all.
+50 KB of wire -- it is dominated by its own 1,024 ring references (about 39 KB of JSON) and its
+proof (30 KB of base64url), both of which one input already pays for. Multi-input is not a size
+regression per input; it is the price of spending that input at all. `docs/WIRE-V5.md` has the full
+breakdown and `docs/DECISIONS.md` D11 the renegotiated budget.
 
 **Consequence, stated rather than hidden:** a payment larger than the sum of two coverable notes must
 be **consolidated first** (section 4). With the current constants a wallet can spend two notes per

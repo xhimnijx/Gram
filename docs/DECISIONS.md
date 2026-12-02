@@ -218,6 +218,11 @@ construction.
 **Follow-on work:** the free verification fix (slot-domain set matrix, measured 3.63x, zero security
 cost) and a binary wire format (−52%) are both scheduled. Neither changes the proof or its guarantees.
 
+> **Amended by D11 (PLAN F-2, 2026-12-02).** S-4's full-hash ring references pushed the version 4
+> envelope to 245,787 B, so the ≤ 120 KB row was exceeded and the ≤ 60 KB binary row was not
+> reachable. A compact envelope (version 5) now measures 109,022 B; the binary column is renegotiated.
+> See D11 for the measured numbers, the reference-truncation argument and the verification-row status.
+
 
 ## D8 — The monetary policy is ratified as implemented
 
@@ -312,3 +317,133 @@ The reasoning:
 satisfied while a fund exists that nothing can spend — so it stays open, recorded as a decision rather than an
 omission. If the treasury ever becomes spendable that is a new decision with a new owner, not an increment of
 this one.
+
+## D11 — D7's wire budget, re-stated for the envelope the chain actually writes (PLAN F-2)
+
+**Proposed 2026-12-02 by the F-2 work; the numbers are measured, the signature is still the owner's.**
+D7 says a budget must be one the construction can meet. S-4's change to ring references made D7's
+own numbers wrong: the version 4 envelope measured **245,787 B** for a real 2-in/2-out spend —
+**2.05x** the ≤ 120 KB row, with 131,072 of those bytes ring references. F-2's compact envelope
+(version 5, `docs/WIRE-V5.md`) measures **109,022 B** on the same spend. That is inside D7's ceiling,
+but D7's **≤ 60 KB binary column is not reachable** at this proof size, and the verification row is
+not met at HEAD either. So this is a second renegotiation, and it is written down as one rather than
+folded into the first.
+
+**Measured, on a real spend (`experiments/f2_wire_size.py`, Rust proofs, fixed seeds):**
+
+| quantity | version 5, stealth outputs | version 5, plain outputs |
+|---|---:|---:|
+| 2-in/2-out wire (canonical JSON) | **109,022 B** | 106,054 B |
+| 2-in/2-out binary envelope (12-byte refs) | **77,049 B** | 74,839 B |
+| 2-in/2-out, version 4 (retired) | 245,787 B | 241,367 B |
+| 1-in/2-out wire | 58,832 B | — |
+| 2-in spends per 1 MB block / throughput | 9 / **0.075 tx/s** | 9 / 0.075 tx/s |
+
+**The amended budget, and the number that is defensible:**
+
+| | amended value | measured | verdict |
+|---|---|---|---|
+| wire size per 2-in/2-out spend | **≤ 120,000 B** (D7's own row, unchanged) | 109,022 B | MET (9.1% headroom) |
+| binary envelope, same fields | **≤ 80,000 B** (replaces D7's 60 KB column) | 77,049 B | MET (3.7% headroom) |
+| verification, phone-class | **≤ 400 ms per input until the slot-domain lever is in Rust, then ≤ 200 ms** | 118.7 ms desktop ⇒ 237-356 ms phone | MET at the interim number; the 200 ms target is NOT met until that lever lands |
+| throughput | 0.07-0.15 tx/s | 0.075 tx/s | MET |
+
+**Why 60 KB is withdrawn rather than chased.** The binary envelope at 12-byte references is
+77,049 B. The fields that are not ring references total 52,473 B (two 22,528-byte proofs are
+45,056 of it), so a 60,000 B envelope would leave ≤ 7,527 bytes for 2,048 references — a 30-bit
+identifier. Its birthday probability over a 10^6-key pool is ~1, so it would be a certainty, not a
+risk. The only route to 60 KB is a smaller proof (commitment compression plus entropy coding,
+`docs/COMPRESSION.md`): a proof-format change, both implementations, new soundness review — a
+different work item, not an encoding choice.
+
+**Why the reference is 12 bytes.** It is the one field this decision had to *choose*, and the choice
+is security-relevant: 64-bit references would fit the wire budget and save 12 KB, but at the pool
+size this chain's own throughput target reaches in a decade (49.9M keys) their birthday probability
+is **6.8e-5** — a key that can never receive its funds, about once in 15,000 chain-decades at full
+load. 96 bits make it **6.3e-14** and a directed preimage search 2^96 for 12 KB. Full arithmetic in
+`docs/WIRE-V5.md` §3. A collision is refused by name, never resolved arbitrarily.
+
+**The verification row is part of this renegotiation, not an afterthought.** The shipped Rust
+verifier measures **118.7 ms per input on this desktop** (`docs/BATCH-VERIFICATION.md`), which is
+**237-356 ms** at the documented 2-3x phone penalty. The scheduled slot-domain set-matrix lever has
+no security cost and is measured at 3.63x in the Python reference, but it is **not in the Rust
+verifier yet**. The proposal is therefore phased, not permanent:
+
+* **now:** the phone-class row is **≤ 400 ms per input** until the lever lands. That is the measured
+  desktop number times the upper (3x) phone penalty, rounded up; it is a real device-class number,
+  not a projection pulled from nowhere.
+* **when the slot-domain lever is implemented in `proof_rust` and re-measured:** the row returns to
+  D7's original **≤ 200 ms per input** (the lever lands at ~100-180 ms phone by the documented
+  estimate). This is the trigger, in writing, so the interim number cannot quietly become permanent.
+
+F-2's size work does not change this number in either direction; it is included here because D7's
+done-when covers the whole budget, and renegotiating only the rows that happened to pass would be
+the kind of budget-keeping D7 exists to prevent.
+
+**What is not accepted as a consequence:** no claim that the chain is "Monero-class" in size; no
+claim that the 60 KB column is met, or will be met by an encoding change; and no claim that the
+verification target is met until the slot-domain lever is in the Rust verifier and re-measured.
+
+**What this obliges.** PLAN F-2 can be closed as *size budget met (120 KB column) and binary/phone
+columns formally renegotiated*, but the verification renegotiation needs the owner's signature in
+this section, exactly as D7 did. The invalidation that came with the change is recorded in
+`docs/CONSENSUS-SPEC.md` §15 note U: envelope version 5, every v4 transaction and `chain.json`
+invalid, state schema moved to 7 by this change (8 at this HEAD, after S-5's storage modes). The
+signed message, the proof format and every proof byte are unchanged.
+
+## D12 — A note is spendable forever; pruning is limited to block bodies (PLAN S-5)
+
+**Decided 2026-12-02 by the S-5 work, as the implementation constraint it had to satisfy: no rule may
+make an idle note unspendable, and no node's local storage may change what it accepts. Owner
+signature is still needed for the "forever" half to be a promise rather than an implementation
+fact.**
+
+S-3 measured storage and stopped at a protocol question: `chain.json` grows 187 KB/block as written
+(45.8 GiB/year) and 145 KB compact, and nothing in the ledger is prunable because spent tags are
+needed forever (double-spend safety), outputs cannot be linked to spends (the tag is linkable but not
+tied to the key) and the ring pool is the set a ring MAY name. The candidates were a **ring window**
+(rings draw only from the last `N` outputs) and **note expiry** (notes unspendable after a height).
+Both were considered and **both are rejected**:
+
+1. **A ring window is note expiry.** If a ring may only name keys created in the last `W` blocks,
+   then a note older than `W` cannot be spent at all — the currency becomes a set of expiring
+   vouchers. `W` large enough to be defensible (years) bounds almost nothing; small enough to bound
+   storage materially (≤ 1 year) destroys the funds of anyone who forgets a wallet for a season.
+   For a payment chain, silently deleting money is a worse failure than growing at 12.7 GiB/year.
+2. **Note expiry alone prunes nothing.** Old keys remain referenceable as decoys, the state root
+   commits every output, and the value binding derives every ring member's value class from the
+   ledger. It only helps combined with the ring window, and then adds nothing.
+3. **Both are hard forks with no measured payoff.** New state-root formula, new block hashes, new
+   genesis identity, every wallet and proof invalid, every vector regenerated. The measured binding
+   limits on a full node are not disk capacity: a new node cannot sync a chain older than 1.67 days
+   (transport), 32 GB of RAM stops at 79 days, and the whole-file rewrite crosses the block interval
+   at 97 days (`docs/HARDWARE.md` §7.2). A funds-expiry rule moves none of them.
+4. **Nothing prunable may depend on local state.** The referenceable set is currently total and a
+   function of consensus alone, which is why every node agrees on it. A pruning policy that a node
+   could choose locally is a consensus split by construction; a policy that changes the set must
+   change it for everyone, i.e. be a consensus rule.
+
+**The decision: prune block bodies only.** A node may run **archival** (every body) or **pruned**
+(every header — including the transaction root, so every historical block hash is exactly
+reproduced — plus the complete ledger, with bodies below a retention horizon replaced by header
+records). The ledger is never pruned by any node in either mode. `docs/S-5-PRUNING.md` records the
+argument, the modes, the measured profiles and the evidence that both modes validate identically
+(`tests/test_s5_pruning.py`; a 10-candidate adversarial battery gives the same verdict, character for
+character, on both).
+
+**Measured consequence** (one 1-in/2-out transaction per block, real coinbase): the state file grows
+**117,208 B/block archival, 51,982 B/block pruned as written** — 28.7 GiB/year versus **12.7
+GiB/year**, and the whole file at 60 blocks is **44.4 % smaller**. The removed term is exactly the
+block bodies; the retained 12.7 GiB/year is the ledger, which no policy in this decision can bound.
+
+**What this obliges.** S-5's pruned mode must never diverge from archival mode in acceptance; a
+pruned node must refuse to serve or replay a body it dropped rather than substitute an empty one
+(`getchain`/`rebuild` do, by name). Serving history from a pruned node is PLAN N-10's
+headers-first/checkpoint sync, not a licence to relax a rule.
+
+**What is not claimed.** No storage bound from this decision: bodies are bounded, the ledger is not.
+No pruning of outputs, spent tags or ring-pool keys, now or by a later "compatible" change. No claim
+that note expiry is technically impossible — only that it is a different currency with a different
+promise, and that nobody has signed up for expiring money here. The state schema moved to 8
+(`docs/CONSENSUS-SPEC.md` §15 note V, §16); **no consensus rule, transaction, block hash, proof,
+state root or genesis block changed**, and the consensus vectors are unchanged.

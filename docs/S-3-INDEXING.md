@@ -276,6 +276,14 @@ bodies is a **node/p2p and trust-anchor change** (S-5), not something `chain.py`
 category split above is what S-5 needs to design that: 33.3 GB/year of bodies is worth a window;
 6.3 GB/year of ledger state is not recoverable by any window, because §5.1–5.3.
 
+**Delivered by PLAN S-5** (`docs/S-5-PRUNING.md`): archival-vs-pruned node modes prune exactly this
+category — transaction bodies below a retention horizon, with every header (including the
+transaction root, so historical block hashes are unchanged) and the complete ledger retained. Both
+modes validate identically (`tests/test_s5_pruning.py`). The ledger categories above were confirmed
+unpruneable by the protocol decision recorded there, and the serving change S-3 anticipated is
+PLAN N-10's sync redesign, which is why a pruned node refuses `getchain` rather than serving a
+short chain.
+
 ### 5.5 The one reduction that DID hold: duplicate positions
 
 Before S-3 every transaction output appended its key to the pool *even when the key was already

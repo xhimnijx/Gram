@@ -410,7 +410,7 @@ def test_the_persisted_pool_is_deduplicated(tmp_path):
 
 
 def test_a_v5_database_migrates_and_gains_pool_references():
-    """The migration is lossless: a v5 key list becomes a v6 {key, hash} entry."""
+    """The migration is lossless: a v5 key list becomes a v6 {key, hash} entry (and onward)."""
     chain, _keys = funded_chain(accounts=2)
     payload = store.chain_to_dict(chain)
     payload["version"] = 5
@@ -421,7 +421,7 @@ def test_a_v5_database_migrates_and_gains_pool_references():
     payload["extra_pool"].append(store.key_to_wire(chain.pool[chain.decoy_count]))
 
     migrated = store.migrate(payload)
-    assert migrated["version"] == 6
+    assert migrated["version"] == store.STATE_VERSION
     assert all(set(entry) == {"key", "hash"} for entry in migrated["extra_pool"])
     # Two distinct tail keys, each written once even though the v5 file repeated one.
     assert len(migrated["extra_pool"]) == len(

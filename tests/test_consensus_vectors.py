@@ -80,6 +80,7 @@ def test_the_constants_are_the_ones_the_code_uses(vectors):
         "envelope_version": C.ENVELOPE_VERSION,
         "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
         "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
+        "ring_reference_bytes": C.RING_REFERENCE_BYTES,
         "hash_bytes": C.HASH_BYTES,
         "max_atom": C.MAX_ATOM,
         "value_shift_domain": VB.VALUE_SHIFT_TAG.decode("ascii"),
@@ -147,6 +148,10 @@ def test_the_ring_key_reference_reproduces(vectors, index):
     key = tuple(tuple(poly) for poly in vector["key"])
     assert C.ring_key_hash(key).hex() == vector["hash"]
     assert len(C.encode_key(key)) == vectors["ring_references"]["key_bytes"] == 2048
+    # PLAN F-2: the wire carries a 12-byte truncation of that digest, as unpadded base64url.
+    assert C.ring_key_reference(key).hex() == vector["reference"]
+    assert len(C.ring_key_reference(key)) == vectors["ring_references"]["reference_bytes"] == 12
+    assert C.b64url_encode(C.ring_key_reference(key)) == vector["reference_base64url"]
 
 
 def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
@@ -162,9 +167,11 @@ def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
 
 
 def test_the_envelope_version_and_retired_versions_are_recorded(vectors):
-    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 4
-    assert C.RETIRED_ENVELOPES == {1, 2, 3}
-    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3]
+    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 5
+    assert C.RETIRED_ENVELOPES == {1, 2, 3, 4}
+    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3, 4]
+    assert vectors["ring_references"]["reference_bytes"] == C.RING_REFERENCE_BYTES == 12
+    assert vectors["ring_references"]["reference_encoding"] == "unpadded-base64url"
 
 
 # ------------------------------------------------------------ value binding (P0-1)

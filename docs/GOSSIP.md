@@ -46,9 +46,12 @@ A (has a new block)                                   B
   │                                                  more), after releasing the chain lock
 ```
 
-* **Blocks** are announced with `inv` and pushed by the announcer. Blocks are push-only:
-  `getdata` serves transaction bodies, because that is what mempool sync needs; catching up a
-  *chain* remains `hello`/`getchain`/`sync_from`.
+* **Blocks** are announced with `inv` and pushed by the announcer. PLAN N-10 later lifted the
+  "blocks are push-only" rule for **sync** only: a `getdata` naming block *heights* is a
+  bounded block-body pull (`Node.sync_from` uses it after fetching and verifying headers), and
+  the whole-chain `getchain` catch-up path was replaced by headers-first sync. The relay itself
+  is still announce-then-push: a `getdata` reply to an `inv` names what the receiver lacks, and
+  the announcer pushes those bodies. See `docs/N-10-SYNC.md`.
 * **Transactions** are announced by id; a peer that lacks one asks for the body, so a
   transaction accepted at one node reaches every node in the connected graph, each edge once.
 * **Mempool sync** (`Node.sync_mempool(peer)`) is `getmempool` for the id list, then `getdata`
@@ -97,12 +100,21 @@ alone are not enough for bodies -- a single transaction is dominated by a ~22-28
   is made: an item older than the window that a peer re-announces costs one bounded re-fetch,
   and the ledger then refuses it as already-applied/already-pending. It can never be applied
   twice.
-* **Peer-triggered proof work is already bounded** by `peer_verify_budget` (AUDIT-3 H-2): a
-  relayed transaction is verified at most twice per 10 s node-wide, before the expensive work.
-  The dedup id is recorded *before* verification, so repeating an invalid transaction costs one
-  check, not one per retry.
-* **Serving inventory is bounded** by `peer_data_budget` (4 `getdata` replies per 10 s,
-  node-wide): without it a peer could ask one connection to re-serialise the mempool forever.
+* **Peer-triggered proof work is bounded, in work units, per peer and node-wide** (AUDIT-3
+  H-2's bound, rebuilt by N-8): one verified transaction costs 1 unit and a block costs one unit
+  per transaction. The node-wide budget is a burst of `PEER_VERIFY_BURST = 8` units (one
+  maximum-size block) with a refill of 8 per 10 s; each peer additionally gets 8 units per 20 s,
+  so a single peer can burst a whole block but cannot consume all of the node's verification
+  capacity. The dedup id is recorded *before* verification, so repeating an invalid transaction
+  costs one check, not one per retry; the refill rates are what replaced N-5's 2-per-10 s count
+  that F-4 measured as the T-2 ceiling. `docs/N-8-DOS-HARDENING.md` is the full policy.
+* **Serving inventory is bounded in BYTES**, node-wide and per peer (`peer_data_budget`,
+  8 MiB burst at 2 MiB/s node-wide, half that per peer): without it a peer could ask one
+  connection to re-serialise the mempool forever, and the old count-of-replies bound throttled a
+  legitimate mempool resync (F-4 T-2).
+* **Verification work runs on one bounded queue** (N-8): 64 items / 16 MiB / at most 4 in
+  flight per peer, refusal before any proof work, and the only thread that applies peer state.
+  See `docs/N-8-DOS-HARDENING.md`.
 * **No relay state is kept pending a body.** The receiver of an `inv` answers with the list of
   what it lacks and keeps nothing; if the announcer never sends the body there is no wait, no
   timer and no allocation. A peer that announces forever costs one bounded reply per message and
@@ -136,13 +148,22 @@ bound rather than just the absence of a crash.
 
 ## Propagation, measured
 
-The relay is **synchronous and depth-first**: a node announces to its peers in order and waits
-for each exchange, so when `broadcast_block` returns, the flood it started has finished (or a
-peer timed out). That is a deliberate prototype choice -- it makes a test deterministic and an
-operator's `mine` self-contained -- and it is also the main limitation (below).
+PLAN N-5 shipped the relay **synchronous and depth-first**: a node announced to its peers in
+order and waited for each exchange, so when `broadcast_block` returned, the flood it started had
+finished (or a peer timed out). F-4 then measured the cost: 35.1 s for a one-spend block across
+a 50-node line and 337 s for a full block, because each hop pays full validation and the flood
+is walked serially.
+
+**PLAN N-8 changed the relay to bounded queues (see `docs/N-8-DOS-HARDENING.md`).** A node
+verifies a peer item on its single verification worker and only then queues the announcement on
+a bounded per-purpose relay queue; `broadcast_block`/`relay_tx` return as soon as the jobs are
+queued. The measured propagation effect is written up there against F-4's targets; the shipped
+test now asserts the end state explicitly (`wait_until`) rather than relying on the call being
+synchronous. The N-5 measurement is reproduced below unchanged as the "before" record.
 
 Measured on the development machine (Windows, CPython 3.12), as the test's own assertion
-message from `test_a_block_propagates_across_fifty_relayed_nodes_and_is_admitted_once_each`:
+message from `test_a_block_propagates_across_fifty_relayed_nodes_and_is_admitted_once_each`
+**before N-8's async relay**:
 
 * **50 nodes in a line, 49 relay hops, 50 listeners: 469 ms** for a mined block to reach the far
   end. Every one of the 49 receivers appended it exactly once; all 50 nodes announced it
@@ -155,7 +176,8 @@ message from `test_a_block_propagates_across_fifty_relayed_nodes_and_is_admitted
 That is not the same as a 50-process testnet on real machines over a WAN -- it is 50 nodes and
 50 real sockets in one process on loopback. The plan's phrase "a 50-node network" is
 demonstrated at that scale; cross-process, cross-machine and lossy-network propagation is F-4's
-item, and the async relay loop that a real deployment wants is listed under "not done".
+item. The asynchronous relay loop that a real deployment wants now exists (N-8) and its measured
+effect is in `docs/N-8-DOS-HARDENING.md`; a WAN testnet is still open.
 
 ## Compact blocks: measured, then skipped
 
@@ -194,29 +216,31 @@ cost (e.g. a 120 KB block costs >100 ms at one hop), the design sketch is:
 
 ## What is not done (stated, not hidden)
 
-* **No asynchronous gossip loop.** Relay is synchronous and depth-first. Propagation latency
-  scales with the network's diameter, and the node that mined a block blocks in
-  `broadcast_block` while the flood runs (bounded per hop by `GOSSIP_TIMEOUT` /
-  `GOSSIP_VERIFY_TIMEOUT`). A real deployment wants an outbound queue and an inbound gossip
-  loop; that is a later item.
 * **No orphan pool / block buffering.** A block whose parent this node lacks is refused
   (`does not follow our tip`), not held; catch-up is `sync_from`'s `hello`/`getchain` path.
-  The synchronous flood does not reorder a single topology, but a node that is behind when a
-  block is relayed needs a `sync_from`.
+  The asynchronous relay still applies items in arrival order (one verification worker), and a
+  node that is behind when a block is relayed needs a `sync_from`.
 * **No per-peer inventory/bloom filters.** Every accepted item is announced to every configured
   peer; a peer that already has it costs one round trip to say so. Fine at testnet scale; a
   real network wants per-peer state.
 * **No compact blocks** (measured above), no address gossip (`N-6`), no block bodies over a
   `getdata` pull (push-only), no relay of `getmempool` results (a syncing node pulls).
-* **Pre-existing, unchanged:** a peer block's transactions are verified without the
-  `peer_verify_budget` (a peer can push the same PoW-valid, proof-invalid block repeatedly and
-  make the node verify it each time); the block-push path and the relay are not rate limited
-  beyond the inventory caps. Both are noted for F-4/audit rather than silently "fixed" here.
+* **Relay is best effort, and N-8 made that explicit.** A full relay queue drops the
+  announcement (counted, logged) rather than blocking the thread that just accepted the item;
+  the peer then needs the next announcement or a sync. Similarly, `broadcast_block(wait=False)`
+  reports `queued`, not `delivered`.
+* **Still open, other items:** no per-identity inbound connection cap (N-7 owns connection
+  limits; `MAX_PEER_CONNECTIONS` is the listener-wide cap). The old note here -- "`getchain`
+  still serialises the whole chain with only the message-count budget in front of it" -- was
+  N-11's 64 MiB single-message path and is **fixed by N-10**: `getchain` is bounded to 256
+  blocks / 512 KiB and refuses by name beyond that, and a chain catch-up uses the batched
+  headers-first sync (`docs/N-10-SYNC.md`).
 * The 50-node demonstration is one process and loopback sockets, not 50 machines (above).
 
 ## Test map
 
-`tests/test_testnet_gossip.py` (31 tests):
+`tests/test_testnet_gossip.py` (31 tests) and `tests/test_testnet_dos_hardening.py` (15 tests,
+PLAN N-8's queue/budget/safety/flood properties; see `docs/N-8-DOS-HARDENING.md`):
 
 * inventory bounds and malformed input: over-limit `inv`, over-limit `getdata`, malformed
   entries, announcement caps, `getdata` byte cap, `getmempool` shape;

@@ -43,7 +43,8 @@ Two things are true and should be recorded separately:
    message-count changes.** The paper's own idealised figure for a full 2-in/2-out
    confidential transaction at ring `2^15` is 24-30 KB (`CANDIDATE-B-PARAMETERS.md` §2), and
    the measured objects here are 23,040 B per *input* and **112,166 B for a 2-in/2-out
-   transaction envelope**. Even the best case is ~3x over the derived 8.3 KB budget and
+   transaction envelope** (pre-S-4; the compact version 5 envelope is 109,022 B, see the update
+   under §4.2). Even the best case is ~3x over the derived 8.3 KB budget and
    ~10x over Monero. Meeting it requires a different proof system, not smaller numbers.
 
 **Verdict:** verification is an engineering problem with a priced path; size is a
@@ -581,6 +582,17 @@ That budget is honest (it states the throughput the design can actually carry), 
 meetable (all cells above are measured or derive directly from measured constants), and
 it is clearly *not* Monero-class — which is the sentence that must appear next to the
 product claim.
+
+> **Update 2026-12-02 (PLAN F-2, after S-4).** The table above was measured before S-4 replaced
+> positional ring references with full 32-byte key hashes, which added 131,072 bytes of hex to a
+> 2-in/2-out envelope: the shipped version 4 envelope measured **245,787 B**, i.e. 2.05x the ≤ 120 KB
+> row. The compact envelope (version 5, `docs/WIRE-V5.md`) now measures **109,022 B** — inside the
+> 120 KB row — and its binary floor at 12-byte references is **77,049 B**, so the **≤ 60 KB binary
+> column is withdrawn**: it would need ≤ 4-byte references, whose birthday probability over the
+> target pool is ~1. The renegotiated values, with the reference-truncation arithmetic, are in
+> `docs/DECISIONS.md` D11. The verification column is unchanged by F-2 and is still waiting for the
+> slot-domain lever to be implemented in the Rust verifier (§5.7); until then the phone number in
+> the budget is a target, not a measurement.
 
 The alternative — keeping "Monero-class" as the goal — requires changing the
 construction (§4.3), not the budget. Monero's 1.9-2.5 KB and ~11-70 ms are not reachable

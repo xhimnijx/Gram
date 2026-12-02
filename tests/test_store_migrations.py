@@ -295,3 +295,35 @@ def test_a_v4_database_with_no_transactions_migrates():
     migrated = store.migrate(payload)
     assert migrated["version"] == store.STATE_VERSION
 
+
+def test_a_pre_f2_database_is_refused_at_load():
+    """A v6 database carrying a version 4 transaction must refuse, naming F-2.
+
+    PLAN F-2 moved the envelope to version 5 (the compact encoding). The version 4 transaction
+    *means* the same thing, but the payload bytes are what the transaction id and a block's
+    transaction root commit to, so every block hash changes. A "migration" would have to rewrite
+    and re-hash every block, which is a new chain identity; the honest load-time answer is refusal
+    by name, exactly as for the two earlier envelope breaks.
+    """
+    from radix_testnet import chain as C, params as P
+
+    base = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    base["version"] = 6
+    base["blocks"] = [{"height": 0, "transactions": [{"v": C.ENVELOPE_V4}]}]
+    with pytest.raises(store.StateVersionError, match="F-2"):
+        store.migrate(base)
+    # The refusal says what is wrong, not just that the build is newer.
+    with pytest.raises(store.StateVersionError, match="transaction root"):
+        store.migrate(base)
+
+
+def test_a_v6_database_with_no_transactions_migrates():
+    """An empty pre-F-2 database has no ids that could change, so it carries forward."""
+    from radix_testnet import chain as C, params as P
+
+    payload = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    payload["version"] = 6
+    payload["blocks"] = []
+    migrated = store.migrate(payload)
+    assert migrated["version"] == store.STATE_VERSION
+

@@ -110,20 +110,26 @@ def test_a_second_spend_of_the_same_note_is_refused_by_the_tag(world):
 
 
 def test_the_ring_is_referenced_by_key_hash_not_by_position(world):
-    """PLAN S-4: the wire carries a hash per member; the ring is rebuilt from the pool's keys.
+    """PLAN S-4: the wire carries a truncated key-hash reference per member.
 
     The old envelope carried 1024 pool POSITIONS per input and the ring was reconstructed from
     them, which is why a pool reordering invalidated a valid proof. The envelope now carries one
-    key hash per member, so any node holding the same keys -- in any order -- reconstructs exactly
-    the ring the proof binds.
+    reference per member -- the first `RING_REFERENCE_BYTES` of the key hash, as canonical
+    unpadded base64url since PLAN F-2 -- so any node holding the same keys, in any order,
+    reconstructs exactly the ring the proof binds.
     """
-    from radix_testnet.chain import ring_key_hash, spend_from_wire, spend_to_wire
+    from radix_testnet.chain import (
+        b64url_encode,
+        ring_key_reference,
+        spend_from_wire,
+        spend_to_wire,
+    )
 
     _parameters, _faucet, _recipient, chain, spend, indices = world
     payload = spend_to_wire(spend, indices)
     assert "ring_indices" not in payload
     assert payload["ring_key_hashes"][0] == [
-        ring_key_hash(member).hex() for member in spend.rings[0]
+        b64url_encode(ring_key_reference(member)) for member in spend.rings[0]
     ]
 
     # 1024 members, each a 4-polynomial key, all named without a single position.

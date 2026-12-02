@@ -103,8 +103,9 @@ verifier tracking per-note spends (which a ring signature cannot support).
 
 ### 2.5 What this invalidates
 
-The transaction envelope is now **version 4**. It has exactly the version 3 fields; the version
-exists because the *meaning* changed and every version 3 signature is invalid. Therefore:
+The transaction envelope was **version 4** when this rule landed (it is version 5 now, but only the
+*encoding* moved -- see the note below). It has exactly the version 3 fields; the version exists
+because the *meaning* changed and every version 3 signature is invalid. Therefore:
 
 * every transaction written before this revision is invalid — not because it is malformed, but
   because its signature is over the unadjusted statement and cannot verify;
@@ -114,6 +115,12 @@ exists because the *meaning* changed and every version 3 signature is invalid. T
 * every pre-P0-1 **signed checkpoint** whose stored tip (or the history a caller supplies with it)
   records a version 3 transaction is refused at restore, because a checkpoint is a trust anchor and
   `replay_from` validates only the suffix — the stale history would otherwise never surface.
+
+> **Update 2026-12-02 (PLAN F-2).** The envelope is now **version 5**, the compact encoding
+> (`docs/WIRE-V5.md`). Nothing in this document changes: version 5 has the same fields and the same
+> value-adjusted statement, and the proof format and every proof byte are identical. The version
+> moved only because the payload bytes — and therefore the transaction id and every block hash —
+> changed with the encoding.
 
 ### 2.6 Several inputs in one spend (PLAN W-1)
 
@@ -145,9 +152,10 @@ two separate reasons that have to hold together:
 **The input count is bounded, and not by a new field.** Each input carries one encoded tagged proof
 (22,528 bytes at these parameters) and `check_limits` refuses a transaction whose proof bytes exceed
 `MAX_PROOF_BYTES` (65,536), so at most **two** inputs fit: `chain.max_inputs` derives the same number
-from the same two constants, and `_check_spend` refuses a spend over it by name. The envelope stays
-version 4 and no signed or proof byte changes: a transaction with several inputs was already
-expressible, and one over the limit was already unmineable.
+from the same two constants, and `_check_spend` refuses a spend over it by name. The envelope stayed
+version 4 at that revision (5 since F-2's compact encoding) and no signed or proof byte changes: a
+transaction with several inputs was already expressible, and one over the limit was already
+unmineable.
 
 What this does **not** change: the security assumptions are still §4's (per input, no aggregation
 assumption is added), amounts are still public, and balance is still proven by summing declared

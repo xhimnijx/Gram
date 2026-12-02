@@ -1,0 +1,348 @@
+{
+ "elapsed_s": 22.01,
+ "method": "real Chain.submit / Chain.mine / store.save_chain / store.load_chain, one 1-in/2-out transaction per block, placeholder proof of the measured 22,528-byte size, mining target lifted to MAX_TARGET so block size is measured instead of proof of work",
+ "profile": {
+  "blocks": 60,
+  "build_ms": 17132.0,
+  "encoder_measurement": {
+   "archival": {
+    "blocks": 61,
+    "bodies_pruned": 0,
+    "categories_bytes": {
+     "block_records": 4124844,
+     "other": 9689,
+     "outputs": 1581456,
+     "ring_pool": 1055599,
+     "spent_tags": 61803
+    },
+    "compact_bytes": 5379299,
+    "header_record_bytes": 268320,
+    "mode": "archival",
+    "transaction_body_bytes": 3856524,
+    "written_bytes": 6833391
+   },
+   "pruned": {
+    "blocks": 61,
+    "bodies_pruned": 48,
+    "categories_bytes": {
+     "block_records": 1044491,
+     "other": 9689,
+     "outputs": 1581456,
+     "ring_pool": 1055599,
+     "spent_tags": 61803
+    },
+    "compact_bytes": 2701474,
+    "header_record_bytes": 273168,
+    "mode": "pruned",
+    "transaction_body_bytes": 771323,
+    "written_bytes": 3753038
+   },
+   "saved_compact_bytes": 2677825,
+   "saved_fraction": 0.4508,
+   "saved_written_bytes": 3080353
+  },
+  "fingerprint": {
+   "cumulative_work": 382903205858587526614740379197844897654634784554140248834109,
+   "height": 60,
+   "next_target": 18446744073709551615,
+   "outputs": 181,
+   "pool_keys": 1145,
+   "spent_tags": 60,
+   "state_root": "6b041aa671ca9bf826c8d844b9e2a5921aa89de49797c4fa0067f00b8b056e25",
+   "supply": {
+    "burned": 0,
+    "circulating": 130000,
+    "consistent": true,
+    "genesis": 10000,
+    "minted": 120000,
+    "notes_ever": 714460,
+    "spent": 596460,
+    "treasury": 12000
+   },
+   "tip": "4b916517cd4982d0d41552fa7762aa804fa3d6335c5a3c685a20c945f6f2d812"
+  },
+  "growth_interval_blocks": 30,
+  "hashes_identical": true,
+  "ledger_identical": true,
+  "load": {
+   "archival_ms": 41.1,
+   "pruned_ms": 42.3
+  },
+  "profiles": {
+   "archival": {
+    "blocks": 61,
+    "bodies_pruned": 0,
+    "bodies_retained": 61,
+    "consensus_state_pruned": false,
+    "height": 60,
+    "ledger": {
+     "immature_rewards": 60,
+     "outputs": 181,
+     "ring_pool_keys": 1145,
+     "spent_tags": 60
+    },
+    "measured": {
+     "blocks": 61,
+     "bodies_pruned": 0,
+     "categories_bytes": {
+      "block_records": 4124844,
+      "other": 9689,
+      "outputs": 1581456,
+      "ring_pool": 1055599,
+      "spent_tags": 61803
+     },
+     "compact_bytes": 5379299,
+     "header_record_bytes": 268320,
+     "mode": "archival",
+     "transaction_body_bytes": 3856524,
+     "written_bytes": 6833391
+    },
+    "mode": "archival",
+    "policy": {
+     "block_bodies": "all",
+     "block_headers": "all (link, target, timestamp, coinbase, state root, tx root)",
+     "outputs": "all (consensus: value binding and the state root read every note)",
+     "ring_pool": "all distinct keys (consensus: a ring MAY name any key the pool holds, and a pruned key would make a valid proof unverifiable)",
+     "spent_tags": "all (consensus: a tag is checked forever against double spends)",
+     "why": "removing an output or a pool key changes the value-adjusted ring statement and the state root, so a node that pruned one would reject a proof the rest of the network accepts and fork off. Bounding that needs a ring window or note expiry -- a consensus change PLAN S-5 considered and rejected because it makes idle notes unspendable. Pruning is therefore limited to non-consensus block bodies."
+    },
+    "prune_depth": 0,
+    "pruned_through": -1,
+    "state_file": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-s5-measure-8y2gazt6\\archival-2n\\chain.json",
+    "state_file_bytes": 7056185,
+    "validation": "identical to archival mode; only historical body availability differs"
+   },
+   "pruned": {
+    "blocks": 61,
+    "bodies_pruned": 48,
+    "bodies_retained": 13,
+    "consensus_state_pruned": false,
+    "height": 60,
+    "ledger": {
+     "immature_rewards": 60,
+     "outputs": 181,
+     "ring_pool_keys": 1145,
+     "spent_tags": 60
+    },
+    "measured": {
+     "blocks": 61,
+     "bodies_pruned": 48,
+     "categories_bytes": {
+      "block_records": 1044491,
+      "other": 9689,
+      "outputs": 1581456,
+      "ring_pool": 1055599,
+      "spent_tags": 61803
+     },
+     "compact_bytes": 2701474,
+     "header_record_bytes": 273168,
+     "mode": "pruned",
+     "transaction_body_bytes": 771323,
+     "written_bytes": 3753038
+    },
+    "mode": "pruned",
+    "policy": {
+     "block_bodies": "the 12 most recent blocks; older bodies are dropped",
+     "block_headers": "all (link, target, timestamp, coinbase, state root, tx root)",
+     "outputs": "all (consensus: value binding and the state root read every note)",
+     "ring_pool": "all distinct keys (consensus: a ring MAY name any key the pool holds, and a pruned key would make a valid proof unverifiable)",
+     "spent_tags": "all (consensus: a tag is checked forever against double spends)",
+     "why": "removing an output or a pool key changes the value-adjusted ring statement and the state root, so a node that pruned one would reject a proof the rest of the network accepts and fork off. Bounding that needs a ring window or note expiry -- a consensus change PLAN S-5 considered and rejected because it makes idle notes unspendable. Pruning is therefore limited to non-consensus block bodies."
+    },
+    "prune_depth": 12,
+    "pruned_through": 48,
+    "state_file": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-s5-measure-8y2gazt6\\pruned-2n\\chain.json",
+    "state_file_bytes": 3925336,
+    "validation": "identical to archival mode; only historical body availability differs"
+   }
+  },
+  "prune_depth": 12,
+  "state_file": {
+   "archival_2n": {
+    "policy": {
+     "mode": "archival",
+     "prune_depth": 0,
+     "source": "explicit"
+    },
+    "save_ms": 129.8,
+    "state_file_bytes": 7056185,
+    "written_bytes_by_encoder": 6833391
+   },
+   "archival_bytes_per_block": 117207.6,
+   "archival_n": {
+    "policy": {
+     "mode": "archival",
+     "prune_depth": 0,
+     "source": "explicit"
+    },
+    "save_ms": 51.8,
+    "state_file_bytes": 3539956,
+    "written_bytes_by_encoder": 3428012
+   },
+   "archival_state_file_bytes_at_n": 7056185,
+   "encoder_archival_bytes_per_block": 113512.6,
+   "encoder_pruned_bytes_per_block": 49338.6,
+   "platform_newline_overhead_bytes_per_block": {
+    "archival": 3695.0,
+    "pruned": 2643.0
+   },
+   "pruned_2n": {
+    "policy": {
+     "mode": "pruned",
+     "prune_depth": 12,
+     "source": "explicit"
+    },
+    "save_ms": 109.8,
+    "state_file_bytes": 3925336,
+    "written_bytes_by_encoder": 3753038
+   },
+   "pruned_bytes_per_block": 51981.6,
+   "pruned_n": {
+    "policy": {
+     "mode": "pruned",
+     "prune_depth": 12,
+     "source": "explicit"
+    },
+    "save_ms": 107.0,
+    "state_file_bytes": 2365887,
+    "written_bytes_by_encoder": 2272879
+   },
+   "pruned_state_file_bytes_at_n": 3925336,
+   "saved_bytes_per_block": 65226.0,
+   "saved_fraction": 0.5565,
+   "whole_file_saved_fraction": 0.4437
+  },
+  "validation": {
+   "battery": [
+    {
+     "append_ms_archival": 283.9,
+     "append_ms_pruned": 295.91,
+     "archival": "accepted",
+     "candidate": "valid",
+     "identical": true,
+     "pruned": "accepted",
+     "reason": ""
+    },
+    {
+     "append_ms_archival": 326.59,
+     "append_ms_pruned": 334.83,
+     "archival": "rejected",
+     "candidate": "bad_state_root",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "the block's state root does not match the ledger it produces"
+    },
+    {
+     "append_ms_archival": 319.55,
+     "append_ms_pruned": 333.66,
+     "archival": "rejected",
+     "candidate": "no_state_root",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "the block carries no state root"
+    },
+    {
+     "append_ms_archival": 1.76,
+     "append_ms_pruned": 1.86,
+     "archival": "rejected",
+     "candidate": "stale_timestamp",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block timestamp 0 is not after the median 1700006600"
+    },
+    {
+     "append_ms_archival": 1.73,
+     "append_ms_pruned": 1.88,
+     "archival": "rejected",
+     "candidate": "future_timestamp",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block timestamp is too far in the future"
+    },
+    {
+     "append_ms_archival": 1.37,
+     "append_ms_pruned": 0.86,
+     "archival": "rejected",
+     "candidate": "wrong_target",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block claims target 9223372036854775807 but the chain requires 18446744073709551615"
+    },
+    {
+     "append_ms_archival": 0.01,
+     "append_ms_pruned": 0.02,
+     "archival": "rejected",
+     "candidate": "retired_version",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block declares protocol version 0, older than the minimum this node accepts (1)"
+    },
+    {
+     "append_ms_archival": 0.81,
+     "append_ms_pruned": 0.79,
+     "archival": "rejected",
+     "candidate": "wrong_link",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block does not build on our tip; this is a fork. Fork resolution happens at the node level -- Node.sync_from adopts the heavier chain by cumulative work and rebuilds the ledger -- not by applying a stray block here."
+    },
+    {
+     "append_ms_archival": 0.02,
+     "append_ms_pruned": 0.01,
+     "archival": "rejected",
+     "candidate": "too_many_transactions",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block carries 257 transactions, over the limit of 256"
+    },
+    {
+     "append_ms_archival": 1.1,
+     "append_ms_pruned": 1.08,
+     "archival": "rejected",
+     "candidate": "duplicate_transaction",
+     "identical": true,
+     "pruned": "rejected",
+     "reason": "block contains the same transaction twice"
+    }
+   ],
+   "identical": 10,
+   "total": 10
+  },
+  "wire": {
+   "wire_bytes_per_transaction_max": 55862,
+   "wire_bytes_per_transaction_median": 55861,
+   "wire_bytes_per_transaction_min": 55861
+  },
+  "year_projection": {
+   "archival": {
+    "bytes_per_block": 117207.6,
+    "gb_per_year": 30.8,
+    "gib_per_year": 28.69
+   },
+   "assumptions": {
+    "blocks_per_day": 720,
+    "days_per_year": 365,
+    "note": "steady-state slope: (file at 2N - file at N) / N, measured through the real save path; a linear extension of this chain's per-block growth",
+    "transactions_per_block": 1
+   },
+   "body_term_removed": {
+    "bytes_per_block": 65226.0,
+    "gb_per_year": 17.1,
+    "gib_per_year": 15.96
+   },
+   "pruned": {
+    "bytes_per_block": 51981.6,
+    "gb_per_year": 13.7,
+    "gib_per_year": 12.72
+   }
+  }
+ },
+ "provenance": {
+  "chain.py": "f24a4383dddf267314dfad4908c4ab0ab2654bee00b52e7ab0d69327444903ca",
+  "envelope_version": 5,
+  "experiment": "2ef2cc6997d3ea6640c1773ff8f652393954dfc98b7085a6ca6e287d4f00542c",
+  "python": "3.12.10",
+  "state_version": 8,
+  "store.py": "4fd853fd1721f704aae451b470917ff5795256ae9e33efd3bea6803a54f85501"
+ }
+}

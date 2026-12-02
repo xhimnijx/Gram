@@ -240,8 +240,14 @@ def test_two_inputs_fit_a_block_and_three_inputs_could_never_be_mined():
             height=tip.height + 1,
             previous=chain.anchor,
             anchor=chain.anchor,
-            # Hex on the wire: two characters per proof byte, as the block check measures it.
-            transactions=({"v": C.ENVELOPE_VERSION, "signatures": ["ab" * one] * proofless_count},),
+            # One real-sized proof per input, encoded as the envelope carries it (v5: canonical
+            # unpadded base64url, so a proof costs 4/3 characters per byte).
+            transactions=(
+                {
+                    "v": C.ENVELOPE_VERSION,
+                    "signatures": [C.b64url_encode(b"\xab" * one)] * proofless_count,
+                },
+            ),
             nonce=0,
             timestamp=next_timestamp(chain),
             target=chain.next_target(),
@@ -261,29 +267,35 @@ def test_the_wire_cost_of_a_two_input_transaction_is_within_a_block():
     rings = tuple(tuple(chain.pool[position] for position in chain.ring_for(key, random.Random(fill)))
                   for fill, key in enumerate(keys))
     one = encoded_proof_bytes(PARAMETERS)
+    # The shape of a real v5 2-in/2-out envelope, with proof-sized placeholder blobs: the point is
+    # the wire cost of the envelope, not the proofs' contents.
     payload = {
         "v": C.ENVELOPE_VERSION,
         "anchor": chain.anchor.hex(),
         "input_values": [3_000, 4_000],
         "ring_key_hashes": [
-            [C.ring_key_hash(member).hex() for member in ring_keys] for ring_keys in rings
+            [C.b64url_encode(C.ring_key_reference(member)) for member in ring_keys]
+            for ring_keys in rings
         ],
         "outputs": [
-            {"key": [[0] * SMILE.ring_degree for _ in range(SMILE.matrix_rows)], "value": 6_000},
-            {"key": [[1] * SMILE.ring_degree for _ in range(SMILE.matrix_rows)], "value": 990},
+            {"key": C.b64url_encode(b"\x00" * (SMILE.matrix_rows * SMILE.full_element_bytes)), "value": 6_000},
+            {"key": C.b64url_encode(b"\x01" * (SMILE.matrix_rows * SMILE.full_element_bytes)), "value": 990},
         ],
         "fee": 10,
-        "signatures": ["ab" * one] * 2,
-        "tags": [[[0] * SMILE.ring_degree], [[1] * SMILE.ring_degree]],
-        "params": {"ring_degree": SMILE.ring_degree},
+        "signatures": [C.b64url_encode(b"\xab" * one)] * 2,
+        "tags": [C.b64url_encode(b"\x00" * SMILE.full_element_bytes)] * 2,
     }
     size = len(C.canonical_payload(payload))
 
     assert C.transaction_proof_bytes(payload) == 2 * one == 45_056
     assert size < C.MAX_BLOCK_BYTES, "a two-input transaction must fit in a block"
-    # The ring references dominate: 2 x 1024 x 64 hex characters before the proofs are counted.
-    assert size > 2 * 64 * 1024
-    assert size < 3 * 64 * 1024 + 2 * 2 * one  # ~116 KB per input, so under ~233 KB
+    # The proofs are the largest field now: 45,056 raw bytes, and base64url costs 4/3 on the wire.
+    assert size > 2 * one * 4 // 3
+    # PLAN F-2 measured this shape at 106,054 bytes (docs/WIRE-V5.md); the D7 wire budget is
+    # 120,000. The bound catches a regression to hex without pinning an exact number that test
+    # key material could make brittle.
+    assert size <= 120_000, f"a 2-in/2-out v5 envelope is {size} bytes, over the D7 120 KB budget"
+    assert size < 110_000, f"a 2-in/2-out v5 envelope is {size} bytes, over the measured size"
 
 
 # ---------------------------------------------------------------- building the spend

@@ -121,11 +121,15 @@ def constants() -> dict:
         "hash_function": "sha256",
         "merkle_hash_function": "sha3-256",
         # PLAN S-4: transaction envelope version, and the domain-separated ring key reference.
-        # PLAN P0-1: version 4 keeps the same fields and changes the verification statement, so
-        # the constant moving is the only wire-visible mark of the change.
+        # PLAN P0-1: version 4 kept the same fields and changed the verification statement.
+        # PLAN F-2: version 5 is the compact encoding; the constant and the reference width are
+        # the wire-visible marks of the change.
         "envelope_version": C.ENVELOPE_VERSION,
         "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
+        "envelope_fields": sorted(C.ENVELOPE_FIELDS),
         "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
+        "ring_reference_bytes": C.RING_REFERENCE_BYTES,
+        "ring_reference_encoding": "unpadded-base64url",
         "hash_bytes": C.HASH_BYTES,
         # PLAN P0-1: the value binding's public constant and its bound. Both are consensus: a
         # second implementation that derives a different shift, or allows a different maximum
@@ -187,22 +191,55 @@ def header_vectors() -> list:
 
 
 def transaction_vectors() -> list:
-    vectors = []
-    payloads = [
-        {"v": 4, "anchor": "00" * 32, "input_values": [1000], "fee": 10},
-        {"v": 4, "fee": 10, "input_values": [1000], "anchor": "00" * 32},   # same, different order
-        {"v": 4, "inputs": [], "fee": 0, "tags": [], "outputs": []},
-        # The S-4 envelope field: one ordered tuple of 32-byte key hashes per input. This vector
-        # pins the field name and its encoding into the canonical payload (and therefore the id);
-        # the hash function itself is pinned by the `ring_references` section.
-        {
-            "v": 4,
-            "anchor": "00" * 32,
+    """Canonical payload bytes and ids for realistic version 5 envelopes.
+
+    These do not have to *decode* -- they pin the canonical JSON encoder and the id domain -- but
+    they are shaped like the envelopes the chain actually writes, so an implementation cannot get
+    the id right while getting the field encodings wrong.
+    """
+    def v5_payload(**overrides) -> dict:
+        payload = {
+            "v": C.ENVELOPE_VERSION,
+            "anchor": "11" * C.HASH_BYTES,
             "input_values": [1000],
+            "ring_key_hashes": [[C.b64url_encode(bytes(range(C.RING_REFERENCE_BYTES)))]],
+            "outputs": [
+                {
+                    "key": C.b64url_encode(bytes(SMILE.matrix_rows * SMILE.full_element_bytes)),
+                    "value": 990,
+                }
+            ],
             "fee": 10,
-            "ring_key_hashes": [["aa" * 32, "bb" * 32]],
-        },
+            "signatures": [C.b64url_encode(b"\x01\x02\x03")],
+            "tags": [C.b64url_encode(bytes(SMILE.full_element_bytes))],
+        }
+        payload.update(overrides)
+        return payload
+
+    payloads = [
+        v5_payload(),
+        # Same payload, written in a different key order (the canonical encoder sorts keys).
+        dict(reversed(list(v5_payload().items()))),
+        v5_payload(
+            input_values=[500, 400],
+            ring_key_hashes=[
+                [C.b64url_encode(bytes([251, 255, 190, 239, 0, 1, 2, 3, 4, 5, 6, 7]))],
+                [C.b64url_encode(bytes(range(16, 16 + C.RING_REFERENCE_BYTES)))],
+            ],
+            signatures=[C.b64url_encode(b"\x04\x05"), C.b64url_encode(b"\x06\x07")],
+            tags=[C.b64url_encode(bytes(SMILE.full_element_bytes))] * 2,
+        ),
+        v5_payload(
+            outputs=[
+                {
+                    "key": C.b64url_encode(bytes(SMILE.matrix_rows * SMILE.full_element_bytes)),
+                    "value": 990,
+                    "hint": C.b64url_encode(b"\xaa\xbb\xcc"),
+                }
+            ]
+        ),
     ]
+    vectors = []
     for payload in payloads:
         vectors.append(
             {
@@ -219,17 +256,21 @@ def transaction_vectors() -> list:
 
 
 def ring_reference_vectors() -> dict:
-    """The stable reference a transaction carries for each ring member (PLAN S-4).
+    """The stable reference a transaction carries for each ring member (PLAN S-4, PLAN F-2).
 
     A reference is `SHA256(domain || encode(key))`, domain-separated from every other 32-byte
-    identity in the protocol. Positions in the ring pool are deliberately absent: a position is a
-    function of pool order, which is exactly what invalidated valid proofs before this revision.
+    identity in the protocol, **truncated to `RING_REFERENCE_BYTES` on the wire** and carried as
+    canonical unpadded base64url. Positions in the ring pool are deliberately absent: a position
+    is a function of pool order, which is exactly what invalidated valid proofs before S-4. The
+    full 32-byte digest is what the pool and the persisted index use, so both forms are pinned.
     """
     cases = [("fill_1", note_key(1)), ("fill_7", note_key(7)), ("fill_12345", note_key(12345))]
     return {
         "domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
         "hash_bytes": C.HASH_BYTES,
         "key_bytes": len(C.encode_key(note_key(1))),
+        "reference_bytes": C.RING_REFERENCE_BYTES,
+        "reference_encoding": "unpadded-base64url",
         "envelope_version": C.ENVELOPE_VERSION,
         "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
         "hashes": [
@@ -237,6 +278,8 @@ def ring_reference_vectors() -> dict:
                 "name": name,
                 "key": key_to_vector(key),
                 "hash": hexed(C.ring_key_hash(key)),
+                "reference": C.ring_key_reference(key).hex(),
+                "reference_base64url": C.b64url_encode(C.ring_key_reference(key)),
             }
             for name, key in cases
         ],
@@ -296,18 +339,21 @@ def transaction_refusal_vectors() -> list:
     These are separate from `refusals` because they are decoded against a ring pool rather than
     validated as a block; the pool is the deterministic decoy pool every chain starts with, so a
     second implementation can rebuild it from the parameters alone.
+
+    The version-5 envelope has an exact field set: a payload with an extra or missing field is
+    refused rather than decoded, so `params` (which version 4 carried) is itself a refusal case.
     """
     chain = fresh_chain()
+    zero_reference = C.b64url_encode(bytes(C.RING_REFERENCE_BYTES))
     base = {
         "v": C.ENVELOPE_VERSION,
         "anchor": "00" * 32,
         "input_values": [1000],
-        "ring_key_hashes": [["aa" * 32]],
+        "ring_key_hashes": [[zero_reference]],
         "outputs": [],
         "fee": 10,
         "signatures": [],
         "tags": [],
-        "params": {"ring_degree": SMILE.ring_degree},
     }
     cases = [
         ("retired_version_1", dict(base, v=1)),
@@ -316,11 +362,23 @@ def transaction_refusal_vectors() -> list:
         # over the unadjusted ring statement, so a v3 payload is refused by name rather than
         # verified against a statement its signer never saw.
         ("retired_version_3", dict(base, v=3)),
+        # PLAN F-2: version 4 is the hex/decimal JSON envelope; the payload is what the id
+        # commits to, so a v4 transaction has a different id and its block a different hash.
+        ("retired_version_4", dict(base, v=4)),
         ("unknown_version", dict(base, v=9)),
         ("missing_ring_key_hashes", {k: v for k, v in base.items() if k != "ring_key_hashes"}),
-        ("reference_not_hex", dict(base, ring_key_hashes=[["zz" * 32]])),
-        ("reference_short", dict(base, ring_key_hashes=[["aa" * 16]])),
-        ("reference_not_in_pool", dict(base, ring_key_hashes=[["00" * 31 + "01"]])),
+        ("unknown_field_params", dict(base, params={"ring_degree": SMILE.ring_degree})),
+        # References are canonical unpadded base64url of RING_REFERENCE_BYTES bytes (PLAN F-2).
+        ("reference_not_base64url", dict(base, ring_key_hashes=[["zzzz!"]])),
+        ("reference_padded", dict(base, ring_key_hashes=[[zero_reference + "="]])),
+        (
+            "reference_short",
+            dict(base, ring_key_hashes=[[C.b64url_encode(bytes(C.RING_REFERENCE_BYTES - 1))]]),
+        ),
+        (
+            "reference_not_in_pool",
+            dict(base, ring_key_hashes=[[C.b64url_encode(b"\x00" * C.RING_REFERENCE_BYTES)]]),
+        ),
         # PLAN P0-1: the declared value is part of what the proof must bind, so a payload whose
         # claim is outside the range the binding is sound in is refused at the decoder.
         ("input_value_zero", dict(base, input_values=[0])),

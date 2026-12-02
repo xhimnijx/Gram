@@ -159,30 +159,39 @@ def synthetic_ring(index_start: int = 1, count: int = C.DECOYS) -> tuple:
 
 def wire_payload(chain, *, signatures=None, tags=None, outputs=None, input_values=(1,),
                  fee=0, anchor=None, ring_keys=None) -> dict:
-    """A version-4 transaction payload built directly from the §7.1 table.
+    """A version-5 transaction payload built directly from the §7.1 table.
 
     Not via `spend_to_wire`: the decoder tests need a payload whose fields can be mutated
-    independently, and a real proof is not needed to exercise the decoder's early rules.
+    independently, and a real proof is not needed to exercise the decoder's early rules. Every
+    blob field carries the version 5 spelling -- canonical unpadded base64url -- because the
+    decoder is strict about it and a test that used hex would fail on the encoding rather than on
+    the rule it means to exercise.
     """
     ring_keys = chain.pool[: C.DECOYS] if ring_keys is None else tuple(ring_keys)
+    references = [C.b64url_encode(C.ring_key_reference(key)) for key in ring_keys]
     payload = {
-        "v": 4,
+        "v": C.ENVELOPE_VERSION,
         "anchor": (chain.anchor if anchor is None else anchor).hex(),
         "input_values": list(input_values),
-        "ring_key_hashes": [
-            [spec_ring_key_hash(key).hex() for key in ring_keys] for _ in input_values
-        ],
+        "ring_key_hashes": [list(references) for _ in input_values],
         "outputs": outputs if outputs is not None else [
-            {"key": [list(poly) for poly in synthetic_key(9001)], "value": max(1, sum(input_values) - fee)}
+            {
+                "key": C.b64url_encode(spec_key_bytes(synthetic_key(9001))),
+                "value": max(1, sum(input_values) - fee),
+            }
         ],
         "fee": fee,
-        "signatures": signatures if signatures is not None else ["00"],
+        "signatures": signatures if signatures is not None else [b64bytes(b"\x00")],
         "tags": tags if tags is not None else [
-            [[0] * SMILE.ring_degree] for _ in input_values
+            C.b64url_encode(bytes(SMILE.full_element_bytes)) for _ in input_values
         ],
-        "params": {"ring_degree": SMILE.ring_degree},
     }
     return payload
+
+
+def b64bytes(blob: bytes) -> str:
+    """The version 5 wire spelling of one blob field."""
+    return C.b64url_encode(blob)
 
 
 def decode_error(payload: dict, chain, *, depth: int | None = None, rows: int | None = None) -> str:
@@ -422,7 +431,7 @@ RULES: tuple[Rule, ...] = (
     _rule(
         rule_id="§7.envelope-version",
         section="7.1",
-        requirement="v MUST be 4; versions 1, 2 and 3 are retired and refused by name; every other value "
+        requirement="v MUST be 5; versions 1, 2, 3 and 4 are retired and refused by name; every other value "
         "is unknown and refused.",
         python="radix_testnet/chain.py::spend_from_wire",
         spec="behavioural",
@@ -432,9 +441,10 @@ RULES: tuple[Rule, ...] = (
     _rule(
         rule_id="§7.envelope-fields",
         section="7.1",
-        requirement="The version-4 envelope has exactly the fields of §7.1, canonically JSON-encoded; the "
-        "optional hint appears only when present; ring_key_hashes are 64 lowercase hex characters.",
-        python="radix_testnet/chain.py::spend_to_wire, spend_from_wire, canonical_payload",
+        requirement="The version-5 envelope has exactly the fields of §7.1 (no params), canonically JSON-encoded, "
+        "with every blob field as canonical unpadded base64url; the optional hint appears only when present; "
+        "ring_key_hashes entries are 16-character base64url references.",
+        python="radix_testnet/chain.py::spend_to_wire, spend_from_wire, canonical_payload, b64url_encode",
         spec="behavioural",
         existing="tests/test_testnet_txid.py; tests/test_consensus_vectors.py",
     ),
@@ -455,7 +465,7 @@ RULES: tuple[Rule, ...] = (
         rule_id="§7.output-value-bounds",
         section="7.1,8.2",
         requirement="Every output value MUST be an integer in [0, MAX_ATOM); the C-8 hint, when present, is "
-        "canonical lowercase hex and at most 2048 bytes.",
+        "canonical unpadded base64url and at most 2048 bytes.",
         python="radix_testnet/chain.py::_output_from_wire; lattice/spend.py::Output",
         spec="behavioural",
         existing="tests/test_consensus_vectors.py::test_the_committed_vectors_are_current "
@@ -503,8 +513,8 @@ RULES: tuple[Rule, ...] = (
         rule_id="§7.ring-reference-derivation",
         section="7.3",
         requirement="reference = SHA256('radix/ring-key/v1' || encode(poly_1)||...||encode(poly_k)) over the "
-        "raw pool key (not the value-adjusted one).",
-        python="radix_testnet/chain.py::ring_key_hash, encode_key",
+        "raw pool key (not the value-adjusted one), truncated to RING_REFERENCE_BYTES on the wire.",
+        python="radix_testnet/chain.py::ring_key_hash, ring_key_reference, encode_key",
         spec="independent",
         existing="tests/test_consensus_vectors.py::test_the_ring_key_reference_reproduces; "
         "tests/test_testnet_ring_key_references.py",
@@ -512,9 +522,10 @@ RULES: tuple[Rule, ...] = (
     _rule(
         rule_id="§7.ring-reference-encoding",
         section="7.3",
-        requirement="A reference is canonical lowercase hex of exactly 32 bytes; upper case, whitespace, odd "
-        "length and every other spelling is refused.",
-        python="radix_testnet/chain.py::_ring_reference_key",
+        requirement="A wire reference is canonical unpadded base64url of exactly RING_REFERENCE_BYTES = 12 "
+        "bytes; padding, whitespace, a non-alphabet character, a wrong length and every other spelling is "
+        "refused.",
+        python="radix_testnet/chain.py::_ring_reference_key, b64url_decode",
         spec="behavioural",
         existing="tests/test_testnet_ring_key_references.py",
     ),
@@ -523,7 +534,7 @@ RULES: tuple[Rule, ...] = (
         section="7.3",
         requirement="A reference MUST resolve to a key in the validator's pool; resolution reads the pool's "
         "contents, never its order, and an ambiguous (colliding) reference is refused.",
-        python="radix_testnet/chain.py::pool_key_index, _ring_reference_key",
+        python="radix_testnet/chain.py::pool_reference_index, _ring_reference_key",
         spec="independent",
         existing="tests/test_testnet_ring_key_references.py::"
         "test_a_block_mined_on_one_pool_order_is_accepted_by_the_other",

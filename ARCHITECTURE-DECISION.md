@@ -166,7 +166,7 @@ dimension is in `CANDIDATE-B-PARAMETERS.md`.
 **B2 is partially done, and the half that exists is measured.** The set-membership
 proof of Figs. 7-9 is implemented and tested end to end
 (`lattice/setmembership.py`), behind a ring-signature API and a spend layer.
-At a 1024-member ring: proof **32,512 B**, prove **21 s**, verify **20 s**,
+At a 1024-member ring: proof **21,760 B** (23,040 B tagged; 61,704 B for a whole 1-in-2-out transaction), prove **21 s**, verify **20 s**,
 single-threaded CPython. That is inside the 100 KB pre-registered pass rule for
 size; the time is a Python artifact and says nothing about a Rust build.
 Amount commitments, range proofs and conservation are **not** implemented, so B2

@@ -34,7 +34,7 @@ deviations below are the review surface.
 | **Ring-signature API** | `ring_signature.py` | 8 |
 | **Spend layer** | `spend.py` | 5 |
 
-Measured at `m = 2` (a 1024-member ring, `n = 32^2`): proof **32,512 B**,
+Measured at `m = 2` (a 1024-member ring, `n = 32^2`): proof **21,760 B**,
 prove **21 s**, verify **20 s**, single-threaded CPython 3.14. Those times are a
 Python artifact, not an algorithmic statement; the NTT is `O(d log d)`.
 

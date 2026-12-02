@@ -97,6 +97,13 @@ Measured sizes (quiet components run, §4.1; module hash recorded in the result 
 | eight-transaction block (1-in each) | **984,376** | 984,178 |
 | one encoded tagged proof | (hex on wire: 45,056 characters) | 22,528 B |
 
+> **Update 2026-12-02 (PLAN F-2).** These wire sizes are the version 4 envelope and are kept as the
+> measured basis of the F-4 verdicts. Since the compact version 5 envelope (`docs/WIRE-V5.md`), a
+> one-input spend is **58,832 B** and a two-input spend **109,022 B**, so a 1 MB block now carries
+> ~16 one-input spends (~0.13 tx/s at 120 s blocks) rather than 8. The F-4 measurements and verdicts
+> below were taken against the old wire and are not re-stated here; what the change alters is the
+> block's *capacity*, not the measured per-hop validation cost.
+
 Two consequences are fixed by arithmetic before any measurement:
 
 * **`MAX_TRANSACTIONS` never binds; bytes do.** One 1-input spend is ~123 KB, so a 1 MB block
@@ -589,10 +596,21 @@ wallet request open).
 
 ### 7.4 Ordering, and what should be measured next
 
-1. Async relay queue + non-blocking `broadcast_block`/`relay_tx` (N-5 follow-up, N-8).
+1. ~~Async relay queue + non-blocking `broadcast_block`/`relay_tx` (N-5 follow-up, N-8).~~
+   **Delivered by N-8**, together with capacity-scaled budgets (item 3 below): see
+   `docs/N-8-DOS-HARDENING.md` for the design, the safety invariant and the before/after
+   measurement. The short version, because it changes how this document's projections must be
+   read: the relay is now an asynchronous bounded queue, the announcing node no longer blocks,
+   and the peer-path mempool budget no longer caps T-2. **It does not remove validation from a
+   line's critical path**, and by the safety rule N-8 adopts (a node never relays a block it
+   would itself reject) it cannot: each hop on a line must verify before forwarding, so a
+   50-node line remains `49 x per-hop validation` whatever the relay scheduling. The §7.1
+   projection of ~0.75 s assumed optimistic forwarding (relay before verify); N-8 rejects that
+   and measures the verified-relay result instead.
 2. Batch/parallel proof verification and the ring-index/value-binding glue removal (F-3 and
    the concrete costs above).
-3. Capacity-scaled peer budgets and a bulk mempool-sync path.
+3. ~~Capacity-scaled peer budgets and a bulk mempool-sync path.~~ Delivered by N-8 (the peer
+   path and mempool sync now meet T-2; see `docs/N-8-DOS-HARDENING.md`).
 4. **Re-measure on a real 50-host testnet** — the projection in §7.1 is a projection; WAN
    latency and bandwidth are the things this harness cannot measure. At a 10 Mbit/s uplink a
    1 MB block is ~0.8 s per edge to transfer, which changes the balance: binary wire and

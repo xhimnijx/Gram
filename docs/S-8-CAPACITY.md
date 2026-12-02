@@ -27,10 +27,13 @@ empty block:    9.3 KB / 120 s  =   6.7 MB/day  =   2.4 GB/year
 one spend:     ~129 KB / 120 s  =  93 MB/day    =   34 GB/year
 ```
 
-The second line is the one that matters. A block carrying a real spend costs ~120 KB on the wire
-(`docs/PROOF-BUDGET.md` measured 112,166 bytes for 2-in/2-out, hex-in-JSON), so **throughput, not block
-count, is what sizes a node**. At the D7 budget of 0.07–0.15 tx/s this chain writes **20–45 GB/year**,
-which is 10× Monero's ~2 KB per transaction and worth stating plainly before anyone plans a disk.
+The second line is the one that matters. A block carrying a real spend costs ~59 KB on the wire for a
+1-in spend (**58,832 bytes**, measured for the version 5 envelope in `docs/WIRE-V5.md`), so
+**throughput, not block count, is what sizes a node**. At the D7 budget of 0.07–0.15 tx/s this chain
+writes **20–45 GB/year**, which is 10× Monero's ~2 KB per transaction and worth stating plainly
+before anyone plans a disk. (The figures in this section were measured before the compact envelope;
+the wire-size row above is the post-F-2 number, and the throughput/disk conclusion is unchanged
+because it counts transactions, not bytes.)
 
 ## Throughput
 

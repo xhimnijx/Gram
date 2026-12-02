@@ -185,6 +185,7 @@ def check_parameters():
         "ENVELOPE_VERSION": C.ENVELOPE_VERSION,
         "RETIRED_ENVELOPES": sorted(C.RETIRED_ENVELOPES),
         "RING_KEY_HASH_DOMAIN": C.RING_KEY_HASH_DOMAIN,
+        "RING_REFERENCE_BYTES": C.RING_REFERENCE_BYTES,
         "HASH_BYTES": C.HASH_BYTES,
         "MAX_ATOM": C.MAX_ATOM,
         "VALUE_SHIFT_TAG": VB.VALUE_SHIFT_TAG,
@@ -435,7 +436,7 @@ def check_block_work():
 
 
 def check_envelope_version():
-    """§7.1: v=4 is the only supported envelope; 1/2/3 are retired by name."""
+    """§7.1: v=5 is the only supported envelope; 1/2/3/4 are retired by name."""
     chain = D.fresh_chain()
     payload = D.wire_payload(chain)
 
@@ -445,23 +446,28 @@ def check_envelope_version():
     for version in (1, 2):
         message = D.decode_error({**payload, "v": version}, chain)
         assert "retired" in message and "position" in message, message
+    # PLAN F-2: version 4 is the hex/decimal JSON envelope. It is retired rather than re-encoded
+    # because the payload is what the transaction id and block hash commit to.
+    retired_four = D.decode_error({**payload, "v": 4}, chain)
+    assert "retired" in retired_four and "compact" in retired_four, retired_four
+    assert "F-2" in retired_four
     # A number the schema does not list is an UNKNOWN version; a non-integer is a TYPE error. The two are
     # refused for different reasons now, and saying which is more useful than one generic message.
-    message = D.decode_error({**payload, "v": 5}, chain)
+    message = D.decode_error({**payload, "v": 6}, chain)
     assert "unknown transaction envelope version" in message, message
-    for version in ("4", None, 4.0, True):
+    for version in ("5", None, 5.0, True):
         message = D.decode_error({**payload, "v": version}, chain)
         assert "must be a JSON integer" in message, (version, message)
-    # FIXED (was F2): a JSON `4.0` compares equal to the integer 4, so the float spelling of the current
-    # version used to be accepted as version 4 -- the same one-canonical-encoding problem as the integer
+    # FIXED (was F2): a JSON `4.0` compares equal to the integer 4, so the float spelling of a
+    # version used to be accepted -- the same one-canonical-encoding problem as the integer
     # fields. The decoder now requires an exact JSON integer, so this is refused for its TYPE.
     assert "must be a JSON integer" in D.decode_error({**payload, "v": 4.0}, chain)
-    # Version 4 gets past the version rule and fails later (on the deliberately fake proof).
+    # Version 5 gets past the version rule and fails later (on the deliberately fake proof).
     assert "proof must be" in D.decode_error(payload, chain)
 
 
 def check_envelope_fields():
-    """§7.1: the exact version-4 fields, canonical JSON and a lossless wire round trip."""
+    """§7.1: the exact version-5 fields, canonical JSON and a lossless wire round trip."""
     chain = D.fresh_chain()
     proof = D.dummy_proof()
     ring_keys = tuple(chain.pool[: C.DECOYS])
@@ -479,25 +485,29 @@ def check_envelope_fields():
 
     assert set(payload) == {
         "v", "anchor", "input_values", "ring_key_hashes", "outputs", "fee",
-        "signatures", "tags", "params",
+        "signatures", "tags",
     }
-    assert payload["v"] == 4
+    assert payload["v"] == 5
     assert payload["anchor"] == chain.anchor.hex()
     assert payload["input_values"] == [1]
     assert payload["fee"] == 0
-    assert payload["params"] == {"ring_degree": SMILE.ring_degree}
     assert payload["outputs"] == [
-        {"key": [list(poly) for poly in note.key], "value": 1}
+        {"key": C.b64url_encode(D.spec_key_bytes(note.key)), "value": 1}
     ]
     assert "hint" not in payload["outputs"][0], "an empty hint must cost no bytes"
-    assert payload["signatures"] == [proof.encode().hex()]
-    assert payload["tags"] == [[[0] * SMILE.ring_degree]]
+    assert payload["signatures"] == [C.b64url_encode(proof.encode())]
+    assert payload["tags"] == [C.b64url_encode(C.tag_to_bytes(_tag(0)))]
     assert len(payload["ring_key_hashes"]) == 1
     assert len(payload["ring_key_hashes"][0]) == C.DECOYS
-    expected_references = [D.spec_ring_key_hash(key).hex() for key in ring_keys]
+    expected_references = [
+        C.b64url_encode(D.spec_ring_key_hash(key)[: C.RING_REFERENCE_BYTES]) for key in ring_keys
+    ]
     assert payload["ring_key_hashes"][0] == expected_references
-    for reference in payload["ring_key_hashes"][0]:
-        assert re.fullmatch(r"[0-9a-f]{64}", reference), reference
+    for reference, key in zip(payload["ring_key_hashes"][0], ring_keys):
+        assert re.fullmatch(r"[A-Za-z0-9_-]{16}", reference), reference
+        assert C.b64url_decode(reference, "a reference") == (
+            D.spec_ring_key_hash(key)[: C.RING_REFERENCE_BYTES]
+        )
 
     # A hint is content: it appears in the output object and therefore in the canonical bytes.
     hinted = T.TaggedSpend(
@@ -510,7 +520,7 @@ def check_envelope_fields():
         tags=(_tag(0),),
     )
     hinted_payload = C.spend_to_wire(hinted)
-    assert hinted_payload["outputs"][0]["hint"] == "aabb"
+    assert hinted_payload["outputs"][0]["hint"] == C.b64url_encode(b"\xaa\xbb")
 
     # Canonical JSON: key order is irrelevant to the id, and to the canonical bytes.
     reordered = dict(reversed(list(payload.items())))
@@ -540,10 +550,10 @@ def check_input_value_bounds():
 
 
 def check_output_value_bounds():
-    """§7.1/§8.2: output values in [0, MAX_ATOM); hints canonical lowercase hex, <= 2048 bytes."""
+    """§7.1/§8.2: output values in [0, MAX_ATOM); hints canonical base64url, <= 2048 bytes."""
     chain = D.fresh_chain()
     payload = D.wire_payload(chain)
-    key = [list(poly) for poly in D.synthetic_key(9001)]
+    key = C.b64url_encode(D.spec_key_bytes(D.synthetic_key(9001)))
     for value in (-1, C.MAX_ATOM, C.MAX_ATOM + 1, 10**30):
         message = D.decode_error(
             {**payload, "outputs": [{"key": key, "value": value}]}, chain
@@ -553,22 +563,23 @@ def check_output_value_bounds():
         message = D.decode_error({**payload, "outputs": [{"key": key, "value": value}]}, chain)
         assert "output value" not in message, (value, message)
 
-    # Canonical hint encodings, refused before any signature is decoded.
+    # Canonical hint encodings, refused before any signature is decoded (PLAN F-2: base64url).
     message = D.decode_error(
         {**payload, "outputs": [{"key": key, "value": 1, "hint": "AB"}]}, chain
     )
-    assert "not canonical lowercase hex" in message, message
+    assert "not canonical unpadded base64url" in message, message
     message = D.decode_error(
-        {**payload, "outputs": [{"key": key, "value": 1, "hint": "zz"}]}, chain
+        {**payload, "outputs": [{"key": key, "value": 1, "hint": "$$"}]}, chain
     )
-    assert "not valid hex" in message, message
+    assert "not valid base64url" in message, message
     message = D.decode_error(
-        {**payload, "outputs": [{"key": key, "value": 1, "hint": "00" * 2049}]}, chain
+        {**payload, "outputs": [{"key": key, "value": 1, "hint": C.b64url_encode(bytes(2049))}]},
+        chain,
     )
     assert "at most 2048 bytes" in message, message
     accepted = D.decode_error(
-        {**payload, "outputs": [{"key": key, "value": 1, "hint": "00ff"}],
-         "signatures": [D.dummy_proof().encode().hex()]},
+        {**payload, "outputs": [{"key": key, "value": 1, "hint": C.b64url_encode(b"\x00\xff")}],
+         "signatures": [C.b64url_encode(D.dummy_proof().encode())]},
         chain,
     )
     assert accepted == "accepted", accepted
@@ -613,9 +624,10 @@ def check_input_limit():
 
     chain = D.fresh_chain()
     tip = chain.tip
+    fake_proof = C.b64url_encode(b"\x00" * encoded)
     over = C.Block(
         height=1, previous=tip.block_hash(), anchor=tip.block_hash(),
-        transactions=({"signatures": ["00" * encoded] * 3},),
+        transactions=({"signatures": [fake_proof] * 3},),
         nonce=0, timestamp=C.GENESIS_TIME + 120, target=C.GENESIS_TARGET,
     )
     message = D.refusal(C.check_limits, over)
@@ -669,46 +681,54 @@ def check_ring_reference_derivation():
         assert expected == vector["hash"]
         assert C.ring_key_hash(key).hex() == expected
         assert len(D.spec_key_bytes(key)) == section["key_bytes"] == 2048
+        # PLAN F-2: the wire reference is the first RING_REFERENCE_BYTES of that digest, as
+        # canonical unpadded base64url.
+        assert C.ring_key_reference(key).hex() == vector["reference"]
+        assert C.b64url_encode(C.ring_key_reference(key)) == vector["reference_base64url"]
+        assert len(C.ring_key_reference(key)) == section["reference_bytes"] == C.RING_REFERENCE_BYTES
         # The plain SHA-256 of the key is a different value, so the domain is load-bearing.
         assert hashlib.sha256(D.spec_key_bytes(key)).hexdigest() != expected
 
 
 def check_ring_reference_encoding():
-    """§7.3 rule 1: one canonical lowercase-hex spelling of exactly 32 bytes."""
+    """§7.3 rule 1: one canonical unpadded-base64url spelling of RING_REFERENCE_BYTES bytes."""
     chain = D.fresh_chain()
     payload = D.wire_payload(chain)
     good = payload["ring_key_hashes"][0][0]
+    width = C.RING_REFERENCE_BYTES
 
     def with_first_reference(reference):
         mutated = json.loads(json.dumps(payload))
         mutated["ring_key_hashes"][0][0] = reference
         return D.decode_error(mutated, chain)
 
-    assert "not valid hex" in with_first_reference(good[:-1] + "0g")
-    assert "must be 32 bytes" in with_first_reference(good[:-2])
-    assert "not canonical lowercase hex" in with_first_reference(good.upper())
-    assert "not canonical lowercase hex" in with_first_reference(" " + good)
-    assert "must be hex text" in with_first_reference(123)
-    assert "not in the ring pool" in with_first_reference("00" * 32)
+    assert "not valid base64url" in with_first_reference(good + "=")
+    assert "not valid base64url" in with_first_reference("$" * len(good))
+    assert "must be 12 bytes" in with_first_reference(C.b64url_encode(bytes(width - 1)))
+    assert "must be 12 bytes" in with_first_reference(C.b64url_encode(bytes(width + 1)))
+    # A shorter spelling that still decodes is not the canonical text of its bytes.
+    assert "not canonical unpadded base64url" in with_first_reference(good[:-1])
+    assert "must be base64url text" in with_first_reference(123)
+    assert "not in the ring pool" in with_first_reference(C.b64url_encode(bytes(width)))
 
 
 def check_ring_resolution():
     """§7.3 rule 2: resolution reads the pool's contents, never its order; collisions refused."""
     chain = D.fresh_chain()
     payload = D.wire_payload(chain)
-    payload["signatures"] = [D.dummy_proof().encode().hex()]
+    payload["signatures"] = [C.b64url_encode(D.dummy_proof().encode())]
 
     first, _ = C.spend_from_wire(payload, chain.pool, P.DEPTH, chain.rows)
     second, _ = C.spend_from_wire(payload, list(reversed(chain.pool)), P.DEPTH, chain.rows)
     assert first.rings == second.rings, "pool order entered validation"
     assert C.spend_to_wire(first) == payload, "the wire form depended on pool order"
 
-    # A SHA-256 collision would make a reference ambiguous; the node must refuse rather
-    # than pick one (the branch is unreachable in practice, so force it).
+    # A truncated-reference collision would make the reference ambiguous; the node must refuse
+    # rather than pick one (the branch is unreachable in practice, so force it).
     original = C.ring_key_hash
     try:
-        C.ring_key_hash = lambda key, p=SMILE: b"\x00" * 32  # noqa: ARG005
-        message = D.refusal(C.pool_key_index, chain.pool)
+        C.ring_key_hash = lambda key, p=SMILE: b"\x00" * C.HASH_BYTES  # noqa: ARG005
+        message = D.refusal(C.pool_reference_index, chain.pool)
         assert "ambiguous" in message, message
     finally:
         C.ring_key_hash = original
@@ -1305,12 +1325,13 @@ def check_limits():
         C.check_limits, C.Block(transactions=(), coinbase=b"\x00" * 512, **base)
     )
     proof_heavy = C.Block(
-        transactions=({"signatures": ["00" * 65_537]},), **base
+        transactions=({"signatures": [C.b64url_encode(b"\x00" * 65_537)]},), **base
     )
     assert "carries 65537 proof bytes" in D.refusal(C.check_limits, proof_heavy)
     # Sub-order: the coinbase length is checked before the proof bytes.
     both = C.Block(
-        transactions=({"signatures": ["00" * 65_537]},), coinbase=b"\x00" * 512, **base
+        transactions=({"signatures": [C.b64url_encode(b"\x00" * 65_537)]},),
+        coinbase=b"\x00" * 512, **base
     )
     assert "coinbase key" in D.refusal(C.check_limits, both)
 
@@ -1596,7 +1617,7 @@ def test_the_decoder_accepts_json_type_coercions_against_the_spec():
     test is inverted as its own instructions required: every coercion must now be REFUSED.
     """
     chain = D.fresh_chain()
-    good = D.dummy_proof().encode().hex()
+    good = C.b64url_encode(D.dummy_proof().encode())
     reference = D.wire_payload(chain)
     reference["signatures"] = [good]
 

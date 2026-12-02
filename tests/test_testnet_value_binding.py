@@ -312,7 +312,7 @@ def test_the_wire_references_raw_rings_and_never_carries_the_statement():
     payload = C.spend_to_wire(bound, indices)
     assert "proof_rings" not in payload
     assert payload["ring_key_hashes"][0] == [
-        C.ring_key_hash(member).hex() for member in spend.rings[0]
+        C.b64url_encode(C.ring_key_reference(member)) for member in spend.rings[0]
     ]
     rebuilt, _ = C.spend_from_wire(payload, chain.pool, chain.depth, chain.rows)
     assert rebuilt.proof_rings is None

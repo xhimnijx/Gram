@@ -279,7 +279,7 @@ state. Top-level keys (all present):
 | `burned` | the treasury/burn report: `{atoms, units, spendable: false, policy: "burned", what, by_height}` |
 | `finality` | `{depth, finalized_height, finalized_hash, policy}` |
 | `fees` | the fee policy: `{atoms_per_unit, minimum_fee_atoms, recommended_fee_atoms, market: false, inclusion, ordering, mempool: {...}, replacement: {...}}` |
-| `p2p` | `{protocol, identity, policy, allowed_keys, identity_file}` |
+| `p2p` | `{protocol, identity, policy, allowed_keys, identity_file, gossip, queues, budgets}`. `gossip` is N-5's bounded dedup window; `queues` is N-8's live verification/relay accounting (`depth`, `peak_depth`, `refused`, `cpu_ms_total`, `top_peers_by_cpu`); `budgets` is the remaining work allowance (verify units node-wide and per peer, inventory bytes, inbound message count) plus `top_peers_by_cpu`. See [`N-8-DOS-HARDENING.md`](N-8-DOS-HARDENING.md) |
 | `wallet` | `{fingerprint, fresh, keystore_file, encrypted, legacy_phrase_file, passphrase_source, unattended}` |
 | `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `rtxm1...` meta-address. **This is the node's wallet under a historical name, not a disbursement service.** |
 | `testnet_faucet` | `{enabled, route, ...}`: the PLAN A-6 faucet. When enabled: `testnet_only`, `network`, `policy`, `source`, `budget`, `what_limits_this`, `what_this_does_not_stop`. When not: `{enabled: false, route: "/api/faucet", why}`. See [`FAUCET.md`](FAUCET.md) |

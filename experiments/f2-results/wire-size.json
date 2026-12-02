@@ -1,0 +1,251 @@
+{
+  "cases": [
+    {
+      "hint_bytes": [
+        1105,
+        1105
+      ],
+      "inputs": 2,
+      "json_reduction_factor": 2.254471574544587,
+      "name": "2-in/2-out, stealth outputs",
+      "outputs": 2,
+      "version4_json_bytes": 245787,
+      "version5_binary_bytes": {
+        "6": 64761,
+        "8": 68857,
+        "12": 77049,
+        "16": 85241,
+        "32": 118009
+      },
+      "version5_binary_fields_12byte": {
+        "header_and_counts": 87,
+        "output_hints": 2210,
+        "output_keys": 4096,
+        "proofs": 45056,
+        "ring_references": 24576,
+        "tags": 1024,
+        "total": 77049
+      },
+      "version5_json_bytes": 109022,
+      "version5_json_fields": {
+        "anchor": 66,
+        "fee": 2,
+        "input_values": 11,
+        "outputs": 8478,
+        "ring_key_hashes": 38917,
+        "signatures": 60083,
+        "structure": 91,
+        "tags": 1373,
+        "total": 109022,
+        "v": 1
+      }
+    },
+    {
+      "hint_bytes": [
+        0,
+        0
+      ],
+      "inputs": 2,
+      "json_reduction_factor": 2.2758877552944727,
+      "name": "2-in/2-out, plain outputs",
+      "outputs": 2,
+      "version4_json_bytes": 241367,
+      "version5_binary_bytes": {
+        "6": 62551,
+        "8": 66647,
+        "12": 74839,
+        "16": 83031,
+        "32": 115799
+      },
+      "version5_binary_fields_12byte": {
+        "header_and_counts": 87,
+        "output_hints": 0,
+        "output_keys": 4096,
+        "proofs": 45056,
+        "ring_references": 24576,
+        "tags": 1024,
+        "total": 74839
+      },
+      "version5_json_bytes": 106054,
+      "version5_json_fields": {
+        "anchor": 66,
+        "fee": 2,
+        "input_values": 11,
+        "outputs": 5510,
+        "ring_key_hashes": 38917,
+        "signatures": 60083,
+        "structure": 91,
+        "tags": 1373,
+        "total": 106054,
+        "v": 1
+      }
+    },
+    {
+      "hint_bytes": [
+        1105,
+        1105
+      ],
+      "inputs": 1,
+      "json_reduction_factor": 2.222616943160185,
+      "name": "1-in/2-out, stealth outputs",
+      "outputs": 2,
+      "version4_json_bytes": 130761,
+      "version5_binary_bytes": {
+        "6": 35569,
+        "8": 37617,
+        "12": 41713,
+        "16": 45809,
+        "32": 62193
+      },
+      "version5_binary_fields_12byte": {
+        "header_and_counts": 79,
+        "output_hints": 2210,
+        "output_keys": 4096,
+        "proofs": 22528,
+        "ring_references": 12288,
+        "tags": 512,
+        "total": 41713
+      },
+      "version5_json_bytes": 58832,
+      "version5_json_fields": {
+        "anchor": 66,
+        "fee": 2,
+        "input_values": 6,
+        "outputs": 8478,
+        "ring_key_hashes": 19459,
+        "signatures": 30042,
+        "structure": 91,
+        "tags": 687,
+        "total": 58832,
+        "v": 1
+      }
+    }
+  ],
+  "collision": [
+    {
+      "birthday": {
+        "1e+04": 0.01157288105708909,
+        "1e+05": 0.687809461338744,
+        "1e+06": 1.0,
+        "1e+07": 1.0,
+        "1e+08": 1.0,
+        "5e+07": 1.0
+      },
+      "directed_search_gpu_years_1e10_per_s": 1.3619251953323186e-08,
+      "directed_search_hashes": 4294967296.0,
+      "json_chars_per_reference": 6,
+      "reference_bits": 32,
+      "reference_bytes": 4
+    },
+    {
+      "birthday": {
+        "1e+04": 4.546915386183237e-05,
+        "1e+05": 0.004537104138253034,
+        "1e+06": 0.36539143049797307,
+        "1e+07": 1.0,
+        "1e+08": 1.0,
+        "5e+07": 1.0
+      },
+      "directed_search_gpu_years_1e10_per_s": 3.4865285000507356e-06,
+      "directed_search_hashes": 1099511627776.0,
+      "json_chars_per_reference": 7,
+      "reference_bits": 40,
+      "reference_bytes": 5
+    },
+    {
+      "birthday": {
+        "1e+04": 1.776179046064641e-07,
+        "1e+05": 1.7763232990186673e-05,
+        "1e+06": 0.001774778278169853,
+        "1e+07": 0.16275259452374335,
+        "1e+08": 0.9999999807078627,
+        "5e+07": 0.988214578880117
+      },
+      "directed_search_gpu_years_1e10_per_s": 0.0008925512960129883,
+      "directed_search_hashes": 281474976710656.0,
+      "json_chars_per_reference": 8,
+      "reference_bits": 48,
+      "reference_bytes": 6
+    },
+    {
+      "birthday": {
+        "1e+04": 2.710276447714932e-12,
+        "1e+05": 2.710478508305414e-10,
+        "1e+06": 2.7105026889628903e-08,
+        "1e+07": 2.710501486702377e-06,
+        "1e+08": 0.0002710138095318726,
+        "5e+07": 6.776033858968411e-05
+      },
+      "directed_search_gpu_years_1e10_per_s": 58.4942417355072,
+      "directed_search_hashes": 1.8446744073709552e+19,
+      "json_chars_per_reference": 11,
+      "reference_bits": 64,
+      "reference_bytes": 8
+    },
+    {
+      "birthday": {
+        "1e+04": 0.0,
+        "1e+05": 4.107825191113079e-15,
+        "1e+06": 4.135580766728708e-13,
+        "1e+07": 4.1359027314058494e-11,
+        "1e+08": 4.135903064472757e-09,
+        "5e+07": 1.0339757938737648e-09
+      },
+      "directed_search_gpu_years_1e10_per_s": 3833478.6263782,
+      "directed_search_hashes": 1.2089258196146292e+24,
+      "json_chars_per_reference": 14,
+      "reference_bits": 80,
+      "reference_bytes": 10
+    },
+    {
+      "birthday": {
+        "1e+04": 0.0,
+        "1e+05": 0.0,
+        "1e+06": 0.0,
+        "1e+07": 6.661338147750939e-16,
+        "1e+08": 6.306066779870889e-14,
+        "5e+07": 1.5765166949677223e-14
+      },
+      "directed_search_gpu_years_1e10_per_s": 251230855258.32172,
+      "directed_search_hashes": 7.922816251426434e+28,
+      "json_chars_per_reference": 16,
+      "reference_bits": 96,
+      "reference_bytes": 12
+    },
+    {
+      "birthday": {
+        "1e+04": 0.0,
+        "1e+05": 0.0,
+        "1e+06": 0.0,
+        "1e+07": 0.0,
+        "1e+08": 0.0,
+        "5e+07": 0.0
+      },
+      "directed_search_gpu_years_1e10_per_s": 1.0790283070806014e+21,
+      "directed_search_hashes": 3.402823669209385e+38,
+      "json_chars_per_reference": 22,
+      "reference_bits": 128,
+      "reference_bytes": 16
+    }
+  ],
+  "pool_growth": {
+    "keys_per_block": 19,
+    "keys_per_decade": 49932000,
+    "keys_per_hour": 570,
+    "keys_per_year": 4993200,
+    "max_block_bytes": 1000000,
+    "measured_two_input_spend_bytes": 109022,
+    "proof_bytes_per_input": 22528,
+    "target_interval_s": 120,
+    "two_input_spends_per_block": 9
+  },
+  "prover": "rust",
+  "verification_cost_reference": {
+    "measured_desktop_ms_per_input": 118.7,
+    "phone_projection_2x_3x_ms": [
+      237.4,
+      356.1
+    ],
+    "source": "docs/BATCH-VERIFICATION.md; docs/PROOF-BUDGET.md \u00a73.1 lever not in Rust yet"
+  }
+}

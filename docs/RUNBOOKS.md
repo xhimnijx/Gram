@@ -9,11 +9,13 @@ mean it was run.
 
 The three numbers to know before reading anything else:
 
-- **`p2p` wire protocol is version 3** (`radix_testnet/p2p.py::PROTOCOL_VERSION`). A v3 node
-  refuses a v1/v2 peer and refuses a classical-only key exchange. There is no downgrade.
-- **The chain state file is schema version 3** (`radix_testnet/store.py::STATE_VERSION`). A
-  build can *read* an older database (migrations 1→2→3) but refuses a *newer* one, so a
-  code downgrade after a schema bump is a restore-from-backup operation, not a swap.
+- **`p2p` wire protocol is version 4** (`radix_testnet/p2p.py::PROTOCOL_VERSION`). A v4 node
+  refuses an older peer and refuses a classical-only key exchange. There is no downgrade.
+- **The chain state file is schema version 7** (`radix_testnet/store.py::STATE_VERSION`). A
+  build can *read* an older database (migrations 1→…→7) but refuses a *newer* one, so a
+  code downgrade after a schema bump is a restore-from-backup operation, not a swap. A v6 or
+  older file that carries a pre-F-2 (envelope version 4) transaction is refused at load: the
+  compact envelope changes the transaction ids and block hashes, so there is nothing to migrate.
 - **`/api/send` exists only on a loopback bind** (PLAN A-2). On any other `--host` the node
   starts, serves reads and mining, but refuses every spend with HTTP 403 and says so in status
   and at startup. A "LAN-accessible node" can be read but not spent from; use a tunnel.
@@ -448,7 +450,7 @@ An upgrade is a code swap **only when these versions do not move**:
 |---|---|---|
 | p2p transport `PROTOCOL_VERSION` | `radix_testnet/p2p.py` (= **3**) | Breaking wire change. A mismatch is refused; there is no downgrade. **Both nodes must be upgraded together**, and no node may mine/relay across the window. |
 | block format `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `radix_testnet/chain.py` (= **1**/1) | A node refuses a block whose version it does not know, in either direction. **Same rule: every node upgrades together.** |
-| on-disk state `STATE_VERSION` | `radix_testnet/store.py` (= **3**) | New code can migrate an older database forward; **old code refuses a newer database**. A rollback after a schema bump needs the backup, not the old binary (R5). |
+| on-disk state `STATE_VERSION` | `radix_testnet/store.py` (= **7**) | New code can migrate an older database forward; **old code refuses a newer database**. A rollback after a schema bump needs the backup, not the old binary (R5). |
 | genesis `GENESIS_VERSION` / `RADIX_GENESIS_SEED` / allocation | `radix_testnet/params.py` | Different block zero = different chain. Not an "upgrade": a network change. Existing `chain.json` still loads, but two nodes with different genesis are separate chains (`sync_from` checks genesis, but sync is not reachable — R6). |
 
 `/api/status` cannot be used to check the peer protocol: it reports `p2p.protocol: 2` while the
