@@ -24,8 +24,11 @@ jobs:
             pytest-args: '-m "not slow"'
           - python-version: "3.12"
             pytest-args: '-m "not slow"'
+          # 3.13 runs the FAST suite on a push. The slow proof tests moved to the `slow` job
+          # below, which runs on a schedule: a push gate that takes ~90 minutes is one that
+          # gets cancelled or ignored, and then nothing is checked at all.
           - python-version: "3.13"
-            pytest-args: ""
+            pytest-args: '-m "not slow"'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -115,6 +118,24 @@ jobs:
         run: cargo build --release --bin prove_request --bin verify_request --manifest-path proof_rust/Cargo.toml
       - name: Rust proves a tagged spend, Python verifies it
         run: python -m pytest -q tests/test_testnet_rust_backend.py
+
+  # The slow suite: real proofs, about ninety minutes. On a schedule rather than on every push, so
+  # the push gate stays fast enough to be honoured -- but it does run, which is why the slow tests
+  # exist at all.
+  slow:
+    name: slow suite (real proofs)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[test]" -r packaging/requirements/test.lock
+      - name: Test (slow only)
+        run: python -m pytest -q -m "slow"
 
   launch-gate:
     name: launch gate is closed
