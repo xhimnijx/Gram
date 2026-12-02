@@ -33,3 +33,6 @@ build-log.txt
 
 # Wallet recovery phrases - a secret, never committed
 *.mnemonic
+
+# Private GitHub setup worklist - never pushed (see _github-setup/README.md)
+_github-setup/
