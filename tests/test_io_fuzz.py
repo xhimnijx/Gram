@@ -1478,8 +1478,10 @@ def test_rpc_known_defects_client_typed_fields_are_500(io_server):
         f"/api/explorer/block?height={giant}",
     ):
         reply = _http(io_server.server, "GET", path)
-        assert reply.status == 500, f"{path[:40]}: expected today's 500, got {reply!r}"
-        assert b"4300" in reply.body or b"Exceeds the limit" in reply.body, reply
+        # FIXED: a digits-only regex matched a 5000-digit string and int() then raised ValueError
+        # over CPython's 4300-digit limit, escaping ExplorerError into a 500. The length is bounded
+        # before conversion now, so this is the documented 400.
+        assert reply.status == 400, f"{path[:40]}: expected 400, got {reply!r}"
 
     text = "A" * 4000  # far past what a QR code can encode at any version
     for path in (f"/api/qr?text={text}", f"/api/qr.png?text={text}"):

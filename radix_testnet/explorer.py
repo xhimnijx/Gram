@@ -164,6 +164,11 @@ def _integer(text: str, name: str) -> int:
     """A non-negative decimal integer. No sign, no whitespace, no `0x`, no float."""
     if not _DIGITS.fullmatch(text):
         raise ExplorerError(f"{name} must be a non-negative decimal integer")
+    # A digits-only regex matches a 5000-digit string, and int() then raises a plain ValueError over
+    # CPython's 4300-digit conversion limit -- which escaped ExplorerError and became a 500. Bound
+    # the length first: nothing this chain accepts as a height or a limit needs ten digits.
+    if len(text) > 18:
+        raise ExplorerError(f"{name} is too large")
     return int(text)
 
 
