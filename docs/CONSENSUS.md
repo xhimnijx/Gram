@@ -14,26 +14,39 @@ Normative words follow RFC 2119.
 
 ## 1. The constraint that sets everything else
 
-A tagged spend is **38,656 bytes** — one ring signature of 32 KB plus the tag and the
-transaction envelope. Untagged it is 32,512 B. That single number bounds throughput,
-block size, and chain growth together:
+A 1-in-2-out transaction is **121,357 bytes on the wire**, measured from the current envelope. Only
+22,528 of that is the proof: the ring references are **1,024 key hashes per input** (64 hex characters
+each, 65,536 bytes) and the signature is 45,056 bytes once hex-encoded. **The proof is about a
+quarter of the transaction; the ring references are the larger half.** Earlier revisions of this table used
+the proof size (or an older, position-indexed envelope) and understated the real cost by roughly three times.
+
+That single number bounds throughput, block size, and chain growth together:
 
 | throughput | blocks/day at 120 s | bytes/day | stored per year |
 |---|---|---|---|
-| 1 tx per block | 720 | 28 MB | **10 GB** |
-| 5 tx per block | 720 | 139 MB | **51 GB** |
-| 10 tx per block | 720 | 279 MB | **102 GB** |
-| 10 tx per block, 30 s blocks | 2,880 | 1.1 GB | **407 GB** |
-| **with amounts hidden, 26.49 KB/tx** (SMILE §4.5, 2-in/2-out) | 720 | 19 MB | **7 GB** |
-| **with amounts hidden, 10 tx/block** | 720 | 191 MB | **69 GB** |
+| 1 tx per block | 720 | 87 MB | **32 GB** |
+| 5 tx per block | 720 | 437 MB | **159 GB** |
+| 10 tx per block | 720 | 874 MB | **319 GB** |
+| 10 tx per block, 30 s blocks | 2,880 | 3,495 MB | **1,276 GB** |
+
+For comparison, the paper's own confidential-transaction proof (2-in/2-out, SMILE §4.5) is 26.49 KB of
+proof — but this chain's transaction is dominated by its ring references, not by its proof, so a
+confidential design would ADD to these figures rather than shrink them unless the ring encoding changes
+first.
 
 A chain people are expected to download has a practical ceiling around 100–300 GB, so
-the design target is **0.05–0.5 transactions per second** until proofs shrink or are
-aggregated.
+the design target is **0.026–0.079 transactions per second** — that is, **between one and three
+transactions per 120-second block** — until the ring encoding shrinks or proofs are aggregated. At
+121,357 bytes per transaction those bounds follow arithmetically: 100 GB/year is 2,257 transactions a day
+and 300 GB/year is 6,772.
+
+The target was previously stated as 0.05–0.5 tx/s. It is lowered here because the previous figure was
+derived from the proof size rather than the measured transaction size, and 0.5 tx/s would write about
+1.9 TB a year.
 
 The last two rows matter: the paper's own confidential-transaction proof (2 inputs,
-2 outputs, ring size 1024, amounts hidden) is **26.49 KB**, smaller than our current
-31.75 KB for one input with visible amounts. So hidden amounts do not threaten the size
+2 outputs, ring size 1024, amounts hidden) is **26.49 KB**, against our current
+121,357 B on the wire for one input and two outputs with visible amounts -- and a confidential version would add to that, not shrink it. So hidden amounts do not threaten the size
 budget — our unimplemented compression does. See `vault/Amount Confidentiality.md`. Monero reaches ~20 tx/s because its proofs are ~2.5 KB per input; ours are
 fifteen times larger. This is a property of the proof system, not of the parameters, and
 no block-time choice can fix it.
@@ -54,7 +67,7 @@ Rationale, in order of weight:
    faster blocks; every confirmation halves the reorganisation probability regardless.
    Most of the perceived speed of a modern wallet comes from showing a pending
    transaction immediately, which is a UI property.
-3. **Larger losses.** A stale block wastes its full size. At 32 KB per transaction,
+3. **Larger losses.** A stale block wastes its full size. At 61,704 B per transaction,
    orphans are expensive, so the orphan rate matters more than in Bitcoin.
 4. 120 s gives roughly a 1% orphan rate at realistic propagation delays — but **that
    figure is an assumption until there is a peer-to-peer layer to measure it against.**
@@ -145,7 +158,7 @@ reward(b)    = base_reward / (1 + penalty(b))
 ```
 
 A miner may exceed `free_limit`, but pays for it in forgone reward, which is a market
-price on block size rather than a hard cap. At 38 KB per transaction, `free_limit` starts
+price on block size rather than a hard cap. At 61,704 B per transaction, `free_limit` starts
 at roughly 300 KB and floats.
 
 **MUST** reject any block above `50 · free_limit`, so one miner cannot make the chain
