@@ -18,6 +18,12 @@ pytestmark = pytest.mark.slow
 @pytest.fixture(scope="module")
 def rig():
     if not rust_backend.available():
+        # Distinguish STALE from UNBUILT. A stale binary fails with a proof error that reads like a
+        # cryptographic defect, which cost three investigations this session; naming it here means the
+        # next reader sees "build it" instead of "the proofs are broken".
+        reason = rust_backend.stale()
+        if reason:
+            pytest.skip(f"the Rust prover is STALE, not built: {reason}")
         pytest.skip(f"the Rust prover is not built: {rust_backend.binary_path()}")
     parameters = P.parameters()
     rng = random.Random(11)
@@ -139,3 +145,40 @@ def test_the_rust_verifier_rejects_a_tampered_proof(rig):
         assert prover.verify_tagged(parameters, tampered) is False
     finally:
         prover.set_backend(start.value)
+
+def test_a_stale_binary_is_not_available(tmp_path, monkeypatch):
+    """A binary older than the Rust sources must count as UNBUILT, not as available.
+
+    This is the regression test for the most expensive confusion of the session: the checked-in
+    `.exe` files were 21 days older than `prove_request.rs`, so the Python seam failed with
+    "the secret does not open the claimed ring member" -- which reads as a cryptographic defect and
+    is a build problem. Three investigations chased it. Two agents concluded cargo was unavailable.
+
+    A stale binary cannot be evidence about sources it predates, so `available()` must say no.
+    """
+    import os
+
+    from radix_testnet import rust_backend
+
+    fake = tmp_path / "prove_request.exe"
+    fake.write_bytes(b"not a real binary")
+    # Older than every source file by a year.
+    old = 1_000_000_000
+    os.utime(fake, (old, old))
+    monkeypatch.setenv("RADIX_PROVE_BIN", str(fake))
+
+    reason = rust_backend.stale()
+    assert reason is not None, "a year-old binary must be reported as stale"
+    assert "older than the Rust sources" in reason
+    assert "cargo build --release" in reason, "the message must say how to fix it"
+    assert rust_backend.available() is False
+
+
+def test_a_missing_binary_is_not_reported_as_stale(tmp_path, monkeypatch):
+    """Absent and stale are different problems, and the message must not conflate them."""
+    from radix_testnet import rust_backend
+
+    monkeypatch.setenv("RADIX_PROVE_BIN", str(tmp_path / "does-not-exist"))
+    assert rust_backend.stale() is None
+    assert rust_backend.available() is False
+
