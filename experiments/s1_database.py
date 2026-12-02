@@ -278,6 +278,7 @@ def profile_one_size(
     *, probes: int, startup_repeats: int, run_node_startup: bool,
 ) -> dict:
     row: dict = {"blocks": blocks, "measured": {}, "estimates": {}}
+    row["measured"]["machine_load_cpu_percent_at_start"] = F5.load_sample().get("cpu_percent")
     built = F5.build_chain(blocks)
     chain = built["chain"]
     row["measured"]["generation_ms"] = built["generation_ms"]
@@ -389,30 +390,34 @@ def profile_one_size(
     # -- per-block persist: whole-document rewrite vs incremental transaction -----------
     rng = random.Random(2026_1202 + blocks)
     json_probes, db_probes = [], []
-    for _probe in range(probes):
-        append_real_block(chain, rng)
-        # Database first: its writer consumes the chain journal, so the next probe starts clean.
-        # The JSON writer does not use the journal at all (it serialises everything), so ordering
-        # it second costs it nothing and makes both measurements describe the same appended block.
-        _, db_ms, db_io = measured_io(store.save_chain, chain, db_dir)
-        json_bytes_before = (json_dir / store.STATE_FILE).stat().st_size
-        _, json_ms, json_io = measured_io(store.save_chain_document, chain, json_dir)
-        json_bytes_after = (json_dir / store.STATE_FILE).stat().st_size
-        json_probes.append(
-            {
-                "ms": round(json_ms, 1),
-                "bytes_written": json_io.get("write_bytes"),
-                "file_growth_bytes": json_bytes_after - json_bytes_before,
-                "file_bytes": json_bytes_after,
-            }
-        )
-        db_probes.append(
-            {
-                "ms": round(db_ms, 2),
-                "bytes_written": db_io.get("write_bytes"),
-                "state_bytes": (db_dir / store.STATE_FILE).stat().st_size,
-            }
-        )
+    original_target = F5.lifted_targets()
+    try:
+        for _probe in range(probes):
+            append_real_block(chain, rng)
+            # Database first: its writer consumes the chain journal, so the next probe starts
+            # clean. The JSON writer ignores the journal (it serialises everything), so ordering
+            # it second costs it nothing and both measurements describe the same appended block.
+            _, db_ms, db_io = measured_io(store.save_chain, chain, db_dir)
+            json_bytes_before = (json_dir / store.STATE_FILE).stat().st_size
+            _, json_ms, json_io = measured_io(store.save_chain_document, chain, json_dir)
+            json_bytes_after = (json_dir / store.STATE_FILE).stat().st_size
+            json_probes.append(
+                {
+                    "ms": round(json_ms, 1),
+                    "bytes_written": json_io.get("write_bytes"),
+                    "file_growth_bytes": json_bytes_after - json_bytes_before,
+                    "file_bytes": json_bytes_after,
+                }
+            )
+            db_probes.append(
+                {
+                    "ms": round(db_ms, 2),
+                    "bytes_written": db_io.get("write_bytes"),
+                    "state_bytes": (db_dir / store.STATE_FILE).stat().st_size,
+                }
+            )
+    finally:
+        C.GENESIS_TARGET = original_target
     row["measured"]["per_block_save"] = {
         "probes": probes,
         "json": {
@@ -486,12 +491,13 @@ def projections(rows: list[dict]) -> dict:
         values = [value for value in values if value is not None]
         return statistics.median(values) if values else None
 
+    largest = usable[-1]
     json_file_sizes = [
         row["measured"]["per_block_save"]["json"]["file_bytes_at_probe"] for row in usable
     ]
     json_ms = [row["measured"]["per_block_save"]["json"]["median_ms"] for row in usable]
-    json_written = [
-        row["measured"]["per_block_save"]["json"]["median_bytes_written"] for row in usable
+    json_written_at_largest = largest["measured"]["per_block_save"]["json"][
+        "median_bytes_written"
     ]
     db_written = [
         row["measured"]["per_block_save"]["db"]["median_bytes_written"] for row in usable
@@ -505,9 +511,11 @@ def projections(rows: list[dict]) -> dict:
     fit = F5.fit_linear(list(zip(json_file_sizes, json_ms)))
     json_per_block = median(json_bytes_per_block)
     db_per_block = median(db_bytes_per_block)
-    json_write_per_block = median(json_written)
     db_write_per_block = median(db_written)
     json_year_file_bytes = (json_per_block or 0) * BLOCKS_PER_YEAR
+    db_year_bytes_written = (db_write_per_block or 0) * BLOCKS_PER_YEAR
+    json_year_bytes_written = json_year_file_bytes * BLOCKS_PER_YEAR
+
     out: dict = {
         "model": {
             "json": "whole-state rewrite: cost proportional to file size (fitted)",
@@ -520,17 +528,22 @@ def projections(rows: list[dict]) -> dict:
         "bytes_per_block": {
             "json_state_bytes": json_per_block,
             "db_state_bytes": db_per_block,
-            "json_bytes_written_per_block": json_write_per_block,
-            "db_bytes_written_per_block": db_write_per_block,
-            "written_reduction_factor": (
-                round(json_write_per_block / db_write_per_block, 2)
-                if json_write_per_block and db_write_per_block
-                else None
-            ),
             "state_size_reduction_factor": (
                 round(json_per_block / db_per_block, 2)
                 if json_per_block and db_per_block
                 else None
+            ),
+            "json_bytes_written_at_largest_measured": json_written_at_largest,
+            "db_bytes_written_per_block": db_write_per_block,
+            "written_reduction_factor_at_largest_measured": (
+                round(json_written_at_largest / db_write_per_block, 1)
+                if json_written_at_largest and db_write_per_block
+                else None
+            ),
+            "note": (
+                "the JSON writer writes the whole file, so its per-block cost is the largest "
+                "measured file, not a median across sizes; the database writes a delta that is "
+                "flat in chain size"
             ),
         },
         "per_year_at_one_transaction_per_block": {
@@ -538,15 +551,20 @@ def projections(rows: list[dict]) -> dict:
             "json_state_gib": round(json_year_file_bytes / 1024**3, 2),
             "db_state_bytes": int((db_per_block or 0) * BLOCKS_PER_YEAR),
             "db_state_gib": round((db_per_block or 0) * BLOCKS_PER_YEAR / 1024**3, 2),
-            "json_bytes_written": int((json_write_per_block or 0) * BLOCKS_PER_YEAR),
-            "json_bytes_written_per_day": int((json_write_per_block or 0) * BLOCKS_PER_DAY),
+            "json_bytes_written": int(json_year_bytes_written),
+            "json_bytes_written_per_day": int(json_year_file_bytes * BLOCKS_PER_DAY),
             "json_tib_written_per_day": round(
-                (json_write_per_block or 0) * BLOCKS_PER_DAY / 1024**4, 2
+                json_year_file_bytes * BLOCKS_PER_DAY / 1024**4, 2
             ),
-            "db_bytes_written": int((db_write_per_block or 0) * BLOCKS_PER_YEAR),
+            "db_bytes_written": int(db_year_bytes_written),
             "db_bytes_written_per_day": int((db_write_per_block or 0) * BLOCKS_PER_DAY),
             "db_gib_written_per_day": round(
                 (db_write_per_block or 0) * BLOCKS_PER_DAY / 1024**3, 3
+            ),
+            "written_reduction_factor_at_one_year": (
+                round(json_year_file_bytes / db_write_per_block, 1)
+                if json_year_file_bytes and db_write_per_block
+                else None
             ),
         },
         "block_interval": {
@@ -563,6 +581,9 @@ def projections(rows: list[dict]) -> dict:
             ),
             "db_save_ms_at_any_size_measured": median(db_ms),
             "db_save_ms_spread": round(max(db_ms) / max(min(db_ms), 0.001), 2),
+            "db_fraction_of_block_interval_at_one_year": round(
+                (median(db_ms) or 0) / 1000 / TARGET_INTERVAL_S * 100, 4
+            ),
             "note": (
                 "the database save is flat where the JSON rewrite is a line through file size; "
                 "the F-5 wall (whole-file rewrite exceeding 120 s at ~97 days) does not exist "
@@ -572,18 +593,30 @@ def projections(rows: list[dict]) -> dict:
     }
     if fit["b"]:
         max_file = (TARGET_INTERVAL_S * 1000 - (fit["a"] or 0.0)) / fit["b"]
+        blocks_at_wall = int(max_file / max(1.0, json_per_block or 1.0))
         out["json_wall"] = {
             "max_file_bytes": int(max_file),
-            "blocks": int(max_file / max(1.0, json_per_block or 1.0)),
-            "days": round(
-                max_file / max(1.0, json_per_block or 1.0) / BLOCKS_PER_DAY, 1
-            ),
+            "blocks": blocks_at_wall,
+            "days": round(blocks_at_wall / BLOCKS_PER_DAY, 1),
+            # Sum of the file sizes rewritten on the way there: bpb * B*(B+1)/2.
             "cumulative_bytes_written_to_reach_it": int(
-                max_file**2 / (2 * max(1e-9, fit["b"] * 1e3))
+                (json_per_block or 0) * blocks_at_wall * (blocks_at_wall + 1) / 2
             ),
             "note": "matches F-5's independent estimate from the same writer (~97 days)",
         }
     return out
+
+
+def _merge_rows(args, rows: list[dict]) -> list[dict]:
+    """Merge freshly measured sizes into an existing result file, or return `rows` unchanged."""
+    path = RESULTS_DIR / RESULT_FILE
+    if not getattr(args, "merge", False) or not path.exists():
+        return sorted(rows, key=lambda row: row["blocks"])
+    existing = json.loads(path.read_text(encoding="utf-8"))
+    by_size = {row["blocks"]: row for row in existing.get("sizes", [])}
+    for row in rows:
+        by_size[row["blocks"]] = row
+    return [by_size[size] for size in sorted(by_size)]
 
 
 def section_profile(args) -> dict:
@@ -614,6 +647,7 @@ def section_profile(args) -> dict:
             f"db {row['measured']['startup']['db']['peak_working_set_bytes'] / 1024**2:>6.1f} MiB",
             flush=True,
         )
+    rows = _merge_rows(args, rows)
     result = {
         "experiment": "S-1 incremental database store",
         "description": (
@@ -635,7 +669,13 @@ def section_profile(args) -> dict:
             "proofs": "placeholder 22,528-byte blobs; bytes real, proving time not measured",
         },
         "config": {
-            "sizes": list(args.sizes),
+            "sizes_measured_in_this_run": list(args.sizes),
+            "sizes_in_result": [row["blocks"] for row in rows],
+            "merge_documented": (
+                "sizes may be measured in separate processes and merged (--merge): the desktop "
+                "is shared, and a single process holding four chains at once competes with the "
+                "machine it is measuring"
+            ),
             "probes_per_block_save": args.probes,
             "startup_repeats": args.startup_repeats,
             "node_startup": bool(args.node_startup),
@@ -673,6 +713,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--probes", type=int, default=2)
     parser.add_argument("--startup-repeats", type=int, default=2)
     parser.add_argument("--node-startup", action="store_true", default=True)
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help="merge these sizes into the committed result instead of replacing it",
+    )
     parser.add_argument("--worker", choices=("load", "node-startup"))
     parser.add_argument("--format", choices=("json", "db"), default="db")
     parser.add_argument("--data-dir")

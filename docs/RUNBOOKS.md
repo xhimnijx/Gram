@@ -65,7 +65,9 @@ The node keeps everything in one directory. For the systemd deployment that is
 | `wallet.keystore` | **The wallet**, encrypted at rest (scrypt + AES-256-GCM, PLAN W-3; see R12). Secret. A fresh node writes it under a passphrase the operator supplies; `--restore` accepts 12/15/18/21/24-word BIP-39 phrases and stores the result encrypted. Mode 0600 where POSIX modes apply. | **The wallet is lost** unless you have this file **and** the passphrase (or the recovery phrase written down on paper). The node **refuses to start** if it is missing while `chain.json` exists. |
 | `wallet.mnemonic` | **Legacy pre-W-3 plaintext wallet.** Read exactly once to migrate it into `wallet.keystore`, then removed. A build of this tree never writes it. See R12. | If it is left behind, the wallet is not actually protected. The node migrates it on next start (or `wallet --encrypt`); it refuses to start if the file cannot be migrated. |
 | `wallet-nonces.sqlite3` | Durable AES-GCM nonce history for keystore writes. Not needed to decrypt anything; regenerated if missing. | Cosmetic. Do **not** restore an older copy of this file while keeping a newer `wallet.keystore`; it must not be rolled back independently (R12). |
-| `chain.json` | The whole chain: blocks, unspent outputs, spent tags, pool, mempool, supply accounting, schema version. The node never re-verifies it on load (it trusts its own file). | **The chain is lost.** There is no reachable re-sync (R6). Restore it from backup or start a new chain from genesis. |
+| `chain.json` | **Since PLAN S-1 this file is a SQLite state database** (WAL, state schema 9): blocks, outputs, spent tags, pool, mempool, supply accounting. The `.json` name is kept because every caller and script finds the state by it. The node never re-verifies it on load (it trusts its own file). `chain.json.database` marks the directory as database-backed; `chain.json.v8.bak` is the pre-migration JSON file, written once and never read automatically. | **The chain is lost.** There is no reachable re-sync (R6). Restore from a verified snapshot (`python scripts/chain_tool.py restore`) or start a new chain from genesis. Do **not** copy `chain.json` by hand while a node is running; make snapshots with `python scripts/chain_tool.py backup`. |
+| `chain.json.database` | Marker recording that `chain.json` was a state database. Used to refuse an old JSON file copied over a live database (which would silently roll the chain back). | The database is still the state; the marker is rewritten on the next save. Remove it only to *intend* a rollback. |
+| `chain.json.v8.bak` | The v8 JSON file the migration replaced. Written once (first migration wins), never read automatically, never deleted by the node. | The pre-migration undo; cosmetic otherwise. Remove it once you are satisfied with the database. |
 | `node.key` | This node's long-term Ed25519 peer identity (`p2p.identity` in `/api/status`). Secret (private half). | Not funds, but every peer's allowlist names the old public key; peers refuse the new one until it is added there. |
 | `config.json` | host/port/log level/auto-mine settings used by the desktop launcher. | Defaults; cosmetic. |
 | `addressbook.json`, `settings.json` | GUI conveniences. | Cosmetic. |
@@ -73,10 +75,14 @@ The node keeps everything in one directory. For the systemd deployment that is
 
 Two safety rules for this prototype:
 
-1. **One process per data directory.** The node takes no lock file. Rehearsed: two node
-   processes started on the same directory both loaded and served height 104 simultaneously.
-   Each holds its own in-memory chain and writes the whole file on every mutation, so the last
-   writer wins — the two processes will overwrite each other's blocks. Do not do this.
+1. **One process per data directory.** The node takes no lock file. Rehearsed before PLAN S-1:
+   two node processes started on the same directory both loaded and served height 104
+   simultaneously; each held its own in-memory chain and wrote the whole JSON file on every
+   mutation, so the last writer won — the two processes overwrote each other's blocks. Since S-1
+   the state is a SQLite database: concurrent writers are serialised by its lock (a second writer
+   fails with `EBUSY` after the 30 s busy timeout rather than interleaving), but two node
+   processes sharing one directory is still not supported — the in-memory chains diverge and each
+   overwrites the other's committed state. Do not do this.
 2. **The fresh install's wallet phrase is the repository-derived genesis phrase, not a secret
    of yours.** On a fresh directory the node creates `wallet.keystore` from
    `radix_testnet/params.py::genesis_wallet()`, which any reader of the repository can derive.
@@ -548,6 +554,22 @@ Use these **after** the node is back, whatever the platform:
 ---
 
 ## 5. Rollback
+
+> **S-1 update: the state is a SQLite database since state schema 9.**
+> The rehearsed procedures below were executed in the JSON era and are kept as evidence. For the
+> current build:
+> * make snapshots with `python scripts/chain_tool.py backup <data-dir> <snapshot>`; it verifies
+>   the source, uses SQLite's online backup and re-verifies the copy. Do not copy a live
+>   `chain.json` by hand — the WAL sidecars are not part of a plain file copy.
+> * restore with `python scripts/chain_tool.py restore <data-dir> <snapshot>`; it verifies the
+>   snapshot in staging before touching live data and refuses to overwrite a different ledger
+>   without `--force`.
+> * a JSON-era backup still restores: the tool verifies it, installs it, and the next start
+>   migrates it to the database. Copying `chain.json.v8.bak` over a live database is **refused by
+>   name** (the `chain.json.database` marker exists) because it would silently roll the chain
+>   back; see `docs/S-1-DATABASE.md` §5.3 for the intentional-rollback procedure.
+> * older builds cannot read a schema-9 database; the migration is forward-only. A build rollback
+>   (5a) must be paired with a JSON-era backup restore.
 
 There are three different "rollbacks". Only the second and third can be rehearsed here; the
 first needs a previous release, which this machine does not have.

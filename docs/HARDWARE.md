@@ -13,6 +13,20 @@ Every number is from `experiments/f5_hardware.py`, whose results are committed a
 python experiments/f5_hardware.py profile
 ```
 
+> **S-1 update, after this measurement.** PLAN S-1 replaced the whole-file JSON writer measured
+> here with an incremental SQLite state database at the same path (state version 9: WAL, one
+> transaction per block, rows instead of a document). **The numbers below are the pre-S-1
+> baseline** and remain the right description of what the old writer did; they are not what the
+> current tree does. Re-running the command above now measures the database store (its
+> `state_file_bytes` is the database's size), so its figures will not reproduce this document.
+> The before/after measurement is `docs/S-1-DATABASE.md`: at 1,000 blocks the per-block persist
+> falls from **103.9 MB written in 1.55 s** to **0.37 MB written in 11.4 ms**, startup (load +
+> committed-root check + the node's post-load persist, excluding the constant wallet unlock)
+> from **2.96 s to 1.63 s**, and peak RSS from **635 MiB to 258 MiB**. The ~97-day whole-file
+> rewrite wall no longer exists and the state root is hash-for-hash unchanged. What S-1 did *not*
+> fix -- the in-memory ledger, the O(n log n) state root and the quadratic replay -- is listed
+> there as remaining work.
+
 The measurement machine is a **Ryzen 5 5500GT desktop with 15.9 GiB of RAM, Windows 11 and
 CPython 3.12**, and the state repository is on an **Intel SSDPEKNU512GZH NVMe SSD**. A laptop's
 spec is a laptop's spec; §7 says where a slower disk or busier machine would move the numbers.

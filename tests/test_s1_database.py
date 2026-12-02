@@ -525,6 +525,90 @@ def test_the_legacy_writer_refuses_to_overwrite_a_database(tmp_path):
     assert (data_dir / store.STATE_FILE).read_bytes() == before
 
 
+@pytest.mark.slow
+def test_a_real_proof_chain_keeps_its_state_root_through_the_store(tmp_path, monkeypatch):
+    """The same hash-for-hash claim on a chain carrying a **genuine SMILE proof**.
+
+    Every other test in this module substitutes the proof codec (correctly sized placeholder, as
+    F-5/S-3/S-5 do) because proving is minutes in Python. This one runs the real prover --
+    `wallet.build_spend` over the real value classes, verified by the node's real verifier on
+    admission -- for one transaction, and then asserts that the ledger, every block hash, the
+    state root and the transaction id are identical after a database round trip. Marked `slow`:
+    the fast backend is used when built, and the Python reference when not, so the claim is tested
+    in both CI paths.
+    """
+    from radix_testnet import prover, rust_backend
+    from radix_testnet.wallet import Wallet, address_of
+
+    original_backend = prover.BACKEND
+    prover.set_backend("rust" if rust_backend.available() else "python")
+    monkeypatch.setattr(C, "SIGNATURE_ENCODER", None)
+    monkeypatch.setattr(C, "SIGNATURE_DECODER", None)
+    try:
+        parameters = P.parameters()
+        wallet = Wallet(seed=b"radix-s1-real-wallet", parameters=parameters)
+        recipient = Wallet(seed=b"radix-s1-real-recipient", parameters=parameters)
+        chain = Chain(parameters=parameters, depth=P.DEPTH)  # the node's real verifier
+        assert chain.verify is prover.verify_tagged
+        chain.genesis(P.spendable_allocations(wallet, 4_000))
+        wallet.scan(chain)
+
+        spend, indices = wallet.build_spend(
+            chain,
+            address_of(recipient.accounts[0].public),
+            100,
+            10,
+            random.Random(11),
+        )
+        chain.submit(spend, indices)  # real proof verified on admission
+        chain.miner_key = P.burned_key(500)
+        chain.mine(timestamp=chain.tip.timestamp + C.TARGET_INTERVAL)
+        assert chain.blocks[1].transactions, "the fixture chain must carry the real transaction"
+
+        before = _ledger(chain)
+        store.save_chain(chain, tmp_path)
+        loaded = store.load_chain(tmp_path, parameters, None)
+        assert loaded is not None
+        assert loaded.verify is prover.verify_tagged
+        assert _ledger(loaded) == before
+        assert loaded.state_root() == before["state_root"] == loaded.tip.state_root
+        assert (
+            C.transaction_id(loaded.blocks[1].transactions[0])
+            == C.transaction_id(chain.blocks[1].transactions[0])
+        )
+        assert store.check_state(tmp_path)["ok"]
+    finally:
+        prover.set_backend(original_backend.value)
+
+
+def test_a_stale_wal_beside_a_replaced_database_cannot_be_replayed(tmp_path):
+    """Deleting `chain.json` by hand (what `dev_node --force-new-chain` does) must not leave a WAL
+    that SQLite then replays into the *new* database.
+
+    A WAL left from a killed process belongs to the file that was there before; installing a fresh
+    database beside it would let SQLite replay old page images into the new file. The store removes
+    the sidecars whenever it installs a database from scratch, so this path is safe.
+    """
+    first = FundedChain(blocks=1)
+    data_dir = tmp_path / "node"
+    store.save_chain(first.chain, data_dir)
+    first_tip = first.chain.tip.block_hash()
+
+    # The operator (or dev_node) unlinks the main file only; a crashed node left a WAL behind.
+    (data_dir / store.STATE_FILE).unlink()
+    (data_dir / (store.STATE_FILE + "-wal")).write_bytes(b"SQLite WAL from a different database")
+    (data_dir / (store.STATE_FILE + "-shm")).write_bytes(b"shared memory")
+
+    second = FundedChain(blocks=2)
+    store.save_chain(second.chain, data_dir)
+    loaded = store.load_chain(data_dir, second.parameters, VERIFY)
+    assert loaded is not None
+    assert loaded.tip.block_hash() == second.chain.tip.block_hash()
+    assert loaded.tip.block_hash() != first_tip
+    assert store.check_state(data_dir)["ok"]
+    assert not (data_dir / (store.STATE_FILE + "-wal")).exists()
+
+
 def test_a_snapshot_of_a_json_era_directory_restores_and_migrates(tmp_path):
     """Backup/restore is format-aware: a JSON-era snapshot verifies, installs and migrates.
 

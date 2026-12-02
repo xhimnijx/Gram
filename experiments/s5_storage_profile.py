@@ -26,6 +26,8 @@ Writes: `experiments/s5-results/storage_profile.json`.
 The annual projection is a linear extension: this chain's per-block growth times 720 blocks/day,
 as in `docs/HARDWARE.md`. There is no superlinear storage term to model (`docs/S-8-CAPACITY.md`
 measured the ratio at 0.992 over 200 blocks).
+
+**S-1 note.** Since PLAN S-1 the node stores its state as a SQLite database; this experiment measures the *JSON document projection* in both storage modes (the encoding `docs/S-5-PRUNING.md`'s category arithmetic was published in), via `store.save_chain_document`/`load_chain_document`. The modes, the pruning logic and the validation evidence are unchanged; the database's own sizes are in `docs/S-1-DATABASE.md`.
 """
 
 from __future__ import annotations
@@ -152,7 +154,7 @@ def serialised_bytes(document: dict) -> int:
 def save_measurement(chain, data_dir: pathlib.Path, policy) -> dict:
     """Save through the real path and report the file plus its sidecar profile."""
     started = time.perf_counter()
-    store.save_chain(chain, data_dir, policy=policy)
+    store.save_chain_document(chain, data_dir, policy=policy)
     elapsed_ms = (time.perf_counter() - started) * 1000
     state = data_dir / store.STATE_FILE
     return {
@@ -167,7 +169,7 @@ def save_measurement(chain, data_dir: pathlib.Path, policy) -> dict:
 
 def load_measurement(data_dir: pathlib.Path, parameters, verify) -> dict:
     started = time.perf_counter()
-    loaded = store.load_chain(data_dir, parameters, verify)
+    loaded = store.load_chain_document(data_dir, parameters, verify)
     elapsed_ms = (time.perf_counter() - started) * 1000
     return {
         "chain": loaded,

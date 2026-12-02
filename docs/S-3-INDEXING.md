@@ -20,6 +20,13 @@ timings in §2 vary by up to ~30 % between runs. The ratios and the structure ar
 results, and the before/after paths are timed on the same pools in the same run so the comparison
 is like-for-like.
 
+> **S-1 update.** The persisted format moved from the state-version-6 JSON document to the
+> state-version-9 SQLite database (PLAN S-1). This item's *storage* decisions are intact: the pool
+> is still persisted de-duplicated by ring reference, in the same `key` + `reference` shape, now as
+> binary rows (`docs/S-1-DATABASE.md`); the load no longer pays a per-key digest pass, which is the
+> property §6 established. The JSON document survives as the migration/export format. The index
+> design, the order-independence argument and the measured lookup wins are unaffected.
+
 ---
 
 ## 1. What was measured first: where the cost is

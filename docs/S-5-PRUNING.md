@@ -4,7 +4,17 @@
 because nothing in the ledger is pruneable under the current consensus rules; a pruned node keeps
 every header and the complete ledger, drops transaction bodies below a retention horizon, runs
 **exactly** the same validation as an archival node, and reports what it stores. The state schema is
-8; no consensus rule, transaction, block hash, proof or genesis block changes.**
+**9** since PLAN S-1; the *pruning* schema and decision are unchanged from the version 8 measurement
+below. No consensus rule, transaction, block hash, proof or genesis block changes.**
+
+> **S-1 update.** The byte figures below measure the v8 **JSON document** (`save_chain` used to
+> write the whole state as one document). Since PLAN S-1 the state is a SQLite database at the same
+> path and a pruned save also updates a pruned record's row in place (body set to NULL) instead of
+> re-serialising the document, so the *absolute* file sizes here are not the current ones. The
+> decision, the mode selection, the stickiness rules and the validation-equality evidence are
+> unchanged and still tested; a pruned record in the database is a row with `body IS NULL` and the
+> committed `tx_root` kept, which is the same information the JSON record carried. Database sizes
+> and per-block writes are in `docs/S-1-DATABASE.md`.
 
 Measured on the real paths (`experiments/s5_storage_profile.py`, results committed at
 `experiments/s5-results/storage_profile.json`), one 1-in/2-out transaction per block:

@@ -76,7 +76,6 @@ import os
 import sqlite3
 import tempfile
 import threading
-import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1377,6 +1376,25 @@ def _sidecar_bytes(path: Path, suffix: str) -> int:
         return 0
 
 
+def _remove_state_sidecars(path: Path) -> None:
+    """Delete a WAL/SHM pair that cannot belong to the database about to be installed.
+
+    A stale `-wal` beside a *different* database is not harmless: SQLite recovers a WAL by
+    replaying its frames, and those frames belong to the file that was there before. Whenever the
+    main file at the state path is replaced from scratch (`_create_database_file`, `restore`), the
+    previous sidecars must go first. This is also what an operator who deleted `chain.json` by
+    hand leaves behind -- which is why `dev_node --force-new-chain` (which only unlinks the main
+    file) is safe.
+    """
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(path).with_name(Path(path).name + suffix)
+        try:
+            if sidecar.exists():
+                sidecar.unlink()
+        except OSError:
+            pass
+
+
 def _open_database(path) -> sqlite3.Connection:
     """Open the state database with the pragmas the store promises.
 
@@ -1884,6 +1902,7 @@ def _create_database_file(path: Path, chain: Chain) -> None:
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    _remove_state_sidecars(path)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-state-", suffix=".db")
     os.close(descriptor)
     temporary = Path(temporary)

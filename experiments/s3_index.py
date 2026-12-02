@@ -18,6 +18,8 @@ Three questions, each measured rather than estimated:
 
 Run:  python experiments/s3_index.py [resolve|growth|memory|all]
 Writes: experiments/s3-results/index_measurements.json
+
+**S-1 note.** Since PLAN S-1 the node stores its state as a SQLite database; this experiment measures the *JSON document projection* of the same history (the format S-3's byte figures were published in), via `store.save_chain_document`/`load_chain_document`. That keeps the numbers comparable with `docs/S-3-INDEXING.md`; the database's own bytes are measured in `experiments/s1_database.py` and `docs/S-1-DATABASE.md`.
 """
 
 from __future__ import annotations
@@ -259,7 +261,7 @@ def section_growth(transactions: int = 24) -> dict:
     rng = random.Random(20261202)
     chain = new_chain(parameters)
     data_dir = pathlib.Path(tempfile.mkdtemp(prefix="radix-s3-growth-"))
-    store.save_chain(chain, data_dir)
+    store.save_chain_document(chain, data_dir)
     state_file = data_dir / store.STATE_FILE
     sizes = [state_file.stat().st_size]
     submit_ms, mine_ms, save_ms, tx_bytes = [], [], [], []
@@ -290,7 +292,7 @@ def section_growth(transactions: int = 24) -> dict:
             mine_ms.append((time.perf_counter() - started) * 1000)
 
             started = time.perf_counter()
-            store.save_chain(chain, data_dir)
+            store.save_chain_document(chain, data_dir)
             save_ms.append((time.perf_counter() - started) * 1000)
             sizes.append(state_file.stat().st_size)
             assert block.height == index + 1
@@ -365,7 +367,7 @@ def section_growth(transactions: int = 24) -> dict:
 
     # The same file through the real loader, so load cost is measured, not modelled.
     started = time.perf_counter()
-    loaded = store.load_chain(data_dir, parameters, chain.verify)
+    loaded = store.load_chain_document(data_dir, parameters, chain.verify)
     result["timing_ms"]["load"] = round((time.perf_counter() - started) * 1000, 1)
     result["load_pool_index_matches"] = loaded.pool.by_hash == chain.pool.by_hash
     result["load_state_root_matches"] = loaded.state_root() == chain.state_root()
