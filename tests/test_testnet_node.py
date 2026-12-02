@@ -115,7 +115,21 @@ def test_accounts_are_listed_with_balances_and_spent_state(served):
     assert accounts[0]["balance"] == 4000
     assert accounts[0]["spent"] is False
     assert [entry["index"] for entry in accounts] == [0, 1, 2, 3]
-    assert all(entry["address"].startswith("rtx1") for entry in accounts)
+    # C-8: the address the node publishes is the one-time-addressing meta-address. Asserting the
+    # prefix here is the check that the private address reaches the RPC (and therefore the GUI)
+    # without `node.py` having to know about the change.
+    assert all(entry["address"].startswith("rtxm1") for entry in accounts)
+
+
+def test_the_rpc_publishes_a_meta_address_the_wallet_can_parse_back(served):
+    """The node exposes the private address, and it is a real meta-address, not a label."""
+    from radix_testnet import stealth as ST
+
+    base, node, _tmp = served
+    accounts = _json(base, "/api/accounts")["accounts"]
+    parsed = ST.MetaAddress.parse(accounts[0]["address"], node.parameters)
+    assert parsed.spend_public == node.faucet.accounts[0].public
+    assert parsed.view_public == node.faucet.accounts[0].view_public()
 
 
 def test_history_is_empty_on_a_fresh_chain(served):

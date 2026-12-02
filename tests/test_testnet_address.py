@@ -34,6 +34,7 @@ from radix_core.candidate_b.lattice import ring
 from radix_core.candidate_b.lattice.params import SMILE
 from radix_testnet import address as A
 from radix_testnet import params as P
+from radix_testnet import stealth as ST
 from radix_testnet import wallet
 from radix_testnet.wallet import Wallet, WalletError
 
@@ -364,14 +365,30 @@ def test_a_corrupted_address_raises_wallet_error_not_a_decode_exception():
 
 
 def test_a_real_wallet_account_address_round_trips():
+    """C-8 changed what an account's *published* address is, and this pins both forms.
+
+    `account.address` is now a meta-address: the public string a user shares. It carries the
+    spend public key, its tag image and the viewing public key, and it parses back to exactly
+    those -- no secret is in it. The pre-C-8 plain address is still produced, by
+    `address_of(account.public)` and by `account.public_address`, and still round-trips; it is
+    retained so existing addresses and funds keep working, not because it is private.
+    """
     parameters = P.parameters()
     generated = Wallet(seed=b"radix-testnet-address-c9-v1", parameters=parameters)
     for account in generated.accounts:
-        address = account.address
-        assert address.startswith("rtx1")
-        assert len(address) == A.address_length()
-        assert wallet.address_of(account.public) == address
-        assert wallet.parse_address(address) == account.public
+        receiving = account.address
+        assert receiving.startswith("rtxm1")
+        assert ST.is_meta_address(receiving)
+        parsed = ST.MetaAddress.parse(receiving, parameters)
+        assert parsed.spend_public == account.public
+        assert parsed.tag_image == ST.tag_image(account.secret, parameters)
+        assert parsed.view_public == account.view_public()
+
+        plain = account.public_address
+        assert plain.startswith("rtx1")
+        assert len(plain) == A.address_length()
+        assert wallet.address_of(account.public) == plain
+        assert wallet.parse_address(plain) == account.public
 
 
 def test_a_foreign_address_is_refused_before_a_spend_is_built():

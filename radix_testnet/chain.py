@@ -100,9 +100,17 @@ PROTOCOL_VERSION = 1
 MIN_PROTOCOL_VERSION = 1
 
 #: Height-based activation. A feature listed here is inactive before its height and active from it.
-#: Empty today -- the mechanism exists so the first upgrade is a data change rather than a rewrite,
-#: and so a node can answer "is this rule live at this height" in one place.
-ACTIVATIONS: dict[str, int] = {}
+#:
+#: `stealth-output` is C-8's one-time-addressing hint: from the first block that can carry a
+#: transaction, a note may carry a per-payment hint sealed to the recipient's view key. Genesis is
+#: height 0 and carries no transactions, so the rule is live for every block that can use it while
+#: the schedule stays data rather than a flag day. A note that carries a hint below the activation
+#: height is refused by name (`_check_spend`), and a build that predates the rule computes a
+#: different signed message and state root for such a block and refuses it -- there is no state in
+#: which a node accepts a note whose hint it would ignore.
+ACTIVATIONS: dict[str, int] = {"stealth-output": 1}
+#: The name `ACTIVATIONS` uses for one-time addressing. Spelled once so a rename cannot drift.
+STEALTH_OUTPUT_FEATURE = "stealth-output"
 
 
 def is_active(feature: str, height: int) -> bool:
@@ -701,15 +709,24 @@ class Chain:
         for tag in spend.tag_bytes():
             if tag in self.pending_tags:
                 raise ChainError("double spend: this tag is already pending in the mempool")
-        self._check_spend(spend, indices)
+        # The block this transaction would be mined into is the next height, so that is the
+        # height the activation rule is asked about.
+        self._check_spend(spend, indices, height=self.height + 1)
 
-    def _check_spend(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> None:
+    def _check_spend(self, spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...],
+                     *, height: int | None = None) -> None:
         """The ledger's rules for one spend, independent of this node's mempool.
 
         Used by admission (through `_check_admission`) and by block validation (`_apply`). Block
         validation must not consult `pending_tags`: a block from a peer is judged against
         `spent_tags` and its parent, never against our local queue (AUDIT-2 C-1).
+
+        `height` is the height the spend would be applied at, when the caller knows it. It is what
+        the one-time-addressing activation rule needs: before the scheduled height a note carrying
+        a hint is refused by name rather than by a confusing state-root mismatch.
         """
+        if height is not None:
+            self._check_output_activation(spend, height)
         # Tags first: a double spend is the more specific complaint, and a stale
         # anchor would otherwise mask it on a spend that was already mined.
         for tag in spend.tag_bytes():
@@ -759,6 +776,25 @@ class Chain:
                 raise ChainError("the spend's ring does not match its ring indices")
         if not bool(self.verify(self.parameters, spend)):
             raise ChainError("the ring signature does not verify")
+
+    def _check_output_activation(self, spend: T.TaggedSpend, height: int) -> None:
+        """Refuse a note that carries a C-8 hint before the rule is active at `height`.
+
+        A height gate rather than a protocol-version bump: `PROTOCOL_VERSION` and the genesis format
+        are pinned by `docs/CONSENSUS-SPEC.md` and its vectors, and bumping them would change block
+        zero. The gate is the mechanism the plan's L-9 added for exactly this and keeps the change
+        to one scheduled feature. It is called on every path that can apply a spend, including a
+        locally mined block (where `verify_transactions` is False).
+        """
+        if is_active(STEALTH_OUTPUT_FEATURE, height):
+            return
+        for note in spend.outputs:
+            if note.hint:
+                raise ChainError(
+                    f"this transaction creates a note with a stealth-address hint, but that "
+                    f"rule activates at height {ACTIVATIONS[STEALTH_OUTPUT_FEATURE]} and this "
+                    f"is height {height}"
+                )
 
     @staticmethod
     def _tag_bytes(tag) -> bytes:
@@ -1282,9 +1318,12 @@ class Chain:
         total_fees = 0
         for payload in block.transactions:
             spend, indices = spend_from_wire(payload, self.pool, self.depth, self.rows)
+            # The activation rule is consensus, so it is checked even for a block this node mined
+            # or already validated for its signatures.
+            self._check_output_activation(spend, block.height)
             if verify_transactions:
                 # Raises on a bad proof, a bad tag, a stale anchor or a double spend.
-                self._check_spend(spend, indices)
+                self._check_spend(spend, indices, height=block.height)
             for tag in spend.tag_bytes():
                 if tag in self.spent_tags:
                     raise ChainError("double spend: this tag has already been used")
@@ -1396,18 +1435,66 @@ def _decode_signature(blob: bytes, depth: int, rows: int):
     return decode_proof(blob, depth=depth, rows=rows)
 
 
+#: The transaction envelope versions this node reads.
+#:
+#: Version 1 is the pre-C-8 envelope: outputs are `(key, value)` only. Version 2 is the
+#: one-time-addressing envelope (C-8): at least one output carries a hint, sealed to the
+#: recipient's view key. The version is not decoration -- it is part of the canonical payload and
+#: therefore of the transaction id, and `spend_from_wire` refuses a payload whose version and
+#: outputs disagree. That is what stops a relay from relabelling a hinted transaction as v1 (or
+#: the reverse) and changing its id without invalidating the proof.
+ENVELOPE_V1 = 1
+ENVELOPE_V2 = 2
+SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2})
+
+
+def _output_to_wire(note: Output) -> dict:
+    """One output as wire data.
+
+    The `hint` key is emitted only when there is a hint, so a transaction with no one-time
+    addressing produces exactly the pre-C-8 payload and therefore exactly the same transaction id.
+    """
+    payload = {"key": [list(poly) for poly in note.key], "value": note.value}
+    if note.hint:
+        payload["hint"] = note.hint.hex()
+    return payload
+
+
+def _output_from_wire(note: dict) -> Output:
+    """Decode one output, including the C-8 hint when present.
+
+    The hint is strict canonical lowercase hex: `bytes.fromhex` alone accepts whitespace and
+    upper case, which would let the same output be written two ways and the same transaction have
+    two ids (the relay dedupe is by id).
+    """
+    hint_text = note.get("hint", "")
+    if not isinstance(hint_text, str):
+        raise ChainError("an output hint must be hex text")
+    try:
+        hint = bytes.fromhex(hint_text)
+    except ValueError:
+        raise ChainError("an output hint is not valid hex") from None
+    if hint.hex() != hint_text:
+        raise ChainError("an output hint is not canonical lowercase hex")
+    return Output(
+        key=tuple(tuple(int(value) for value in poly) for poly in note["key"]),
+        value=int(note["value"]),
+        hint=hint,
+    )
+
+
 def spend_to_wire(spend: T.TaggedSpend, indices: tuple[tuple[int, ...], ...]) -> dict:
 
     sm = SMILE
+    # The envelope version is chosen by what the outputs need, so it is a function of the
+    # transaction rather than a caller's claim: v2 iff some output carries a hint.
+    version = ENVELOPE_V2 if any(note.hint for note in spend.outputs) else ENVELOPE_V1
     return {
-        "v": 1,
+        "v": version,
         "anchor": spend.anchor.hex(),
         "input_values": list(spend.input_values),
         "ring_indices": [list(ring_) for ring_ in indices],
-        "outputs": [
-            {"key": [list(poly) for poly in note.key], "value": note.value}
-            for note in spend.outputs
-        ],
+        "outputs": [_output_to_wire(note) for note in spend.outputs],
         "fee": spend.fee,
         "signatures": [_encode_signature(signature).hex() for signature in spend.signatures],
         "tags": [
@@ -1422,6 +1509,12 @@ def spend_from_wire(
 ) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
     sm = SMILE
     try:
+        version = payload.get("v")
+        if version not in SUPPORTED_ENVELOPES:
+            raise ChainError(
+                f"unknown transaction envelope version {version!r}; this node reads versions "
+                f"{sorted(SUPPORTED_ENVELOPES)}"
+            )
         indices = tuple(tuple(int(index) for index in ring_) for ring_ in payload["ring_indices"])
         # Validate every index before it is used to index the pool. Python's negative indexing
         # silently aliases `-L` to `0`, so an unvalidated index is an unauthenticated way to rename
@@ -1434,13 +1527,14 @@ def spend_from_wire(
                         f"ring index {index} is outside the ring pool of {len(pool)} keys"
                     )
         rings = tuple(tuple(pool[index] for index in ring_) for ring_ in indices)
-        outputs = tuple(
-            Output(
-                key=tuple(tuple(int(value) for value in poly) for poly in note["key"]),
-                value=int(note["value"]),
+        outputs = tuple(_output_from_wire(note) for note in payload["outputs"])
+        # Canonical envelope: v2 iff some output carries a hint. Without this, the same outputs
+        # could be labelled v1 or v2 and produce two transaction ids for one spend.
+        if any(note.hint for note in outputs) is not (version == ENVELOPE_V2):
+            raise ChainError(
+                "the transaction envelope version does not match whether its outputs carry "
+                "one-time-addressing hints"
             )
-            for note in payload["outputs"]
-        )
         signatures = tuple(
             _decode_signature(bytes.fromhex(blob), depth, rows)
             for blob in payload["signatures"]

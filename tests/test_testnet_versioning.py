@@ -162,9 +162,14 @@ def test_an_unknown_feature_is_never_active():
 
 
 def test_activation_heights_do_not_move(): 
-    """The schedule is data, so it can be asserted rather than inferred."""
-    assert C.ACTIVATIONS == {}, (
-        "a feature has been scheduled; this test should name it and the height it activates at"
+    """The schedule is data, so it can be asserted rather than inferred.
+
+    `stealth-output` (C-8) is the first scheduled feature: a note may carry a one-time-addressing
+    hint from height 1. Genesis is height 0 and cannot carry a transaction, so the rule is live for
+    every block that can use it, while the mechanism stays a schedule rather than a flag day.
+    """
+    assert C.ACTIVATIONS == {"stealth-output": 1}, (
+        "a feature has been scheduled or moved; this test names every entry and its height"
     )
 
 

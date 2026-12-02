@@ -91,7 +91,12 @@ def snapshot(chain: Chain) -> dict:
         "tip": chain.tip.to_wire(),
         "allocations": chain.allocations_wire(),
         "outputs": [
+            # The hint (C-8) is part of a note's identity -- it is inside `Output.encode()` -- so a
+            # snapshot that drops it restores a ledger whose notes the recipient can no longer
+            # detect, and whose state root would not match the tip's. Emitted only when present so
+            # a pre-C-8 snapshot is byte-identical.
             [identifier.hex(), _encode_key(note.key), note.value]
+            + ([note.hint.hex()] if note.hint else [])
             for identifier, note in chain.outputs.items()
         ],
         # Only the coins added after the deterministic decoys.
@@ -195,8 +200,11 @@ def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=N
 
     try:
         chain.outputs = {}
-        for identifier, key_text, value in state["outputs"]:
-            note = Output(key=_decode_key(key_text), value=int(value))
+        for row in state["outputs"]:
+            # A pre-C-8 checkpoint has three fields per output; the optional fourth is the hint.
+            identifier, key_text, value = row[0], row[1], row[2]
+            hint = bytes.fromhex(row[3]) if len(row) > 3 else b""
+            note = Output(key=_decode_key(key_text), value=int(value), hint=hint)
             chain.outputs[bytes.fromhex(identifier)] = note
 
         tail = [_decode_key(text) for text in state["pool_tail"]]

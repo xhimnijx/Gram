@@ -68,15 +68,56 @@ def key_bytes(key: tuple[Poly, ...], p: SmileParameters | None = None) -> bytes:
     return b"".join(ring.encode(poly, sm) for poly in key)
 
 
+#: The largest per-note hint an output may carry, in bytes.
+#:
+#: One-time addressing (C-8/B2) needs a per-payment value on chain that the recipient can
+#: test for ownership with their view key -- an ML-KEM-768 encapsulation is 1,088 bytes and
+#: the sealed payload beside it is a few dozen more. 2,048 bounds it at one polynomial vector
+#: (the size of a key) so a hostile note cannot inflate a block with an unbounded field.
+MAX_HINT_BYTES = 2048
+
+
 @dataclass(frozen=True)
 class Output:
-    """A one-time lattice public key and the value it holds."""
+    """A one-time lattice public key and the value it holds, plus an optional hint.
+
+    `hint` is the C-8 one-time-addressing channel: per-note public data that lets the
+    recipient decide whether the note is theirs, without the payer or a chain observer being
+    able to. It is **committed**, not metadata beside the note:
+
+    * `encode` includes it, so the signed message (`spend._message`) covers it;
+    * `output_id = SHA256(Output.encode())` therefore covers it;
+    * the state root commits to `output_id`, so the chain cannot be reorged into a state
+      where a hint was stripped or replaced.
+
+    Backward compatibility is the default path: `hint == b""` produces exactly the
+    pre-C-8 `note_frame` byte for byte, because the frame is only extended when a hint
+    exists. Every existing output id, transaction id, state root and `chain.json` therefore
+    stays valid. A note with a hint is a new encoding, and a build that ignores the field
+    computes a different message and state root -- it refuses such a block rather than
+    silently accepting a note it cannot detect.
+    """
 
     key: tuple[Poly, ...]
     value: int
+    hint: bytes = b""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.hint, bytearray):
+            object.__setattr__(self, "hint", bytes(self.hint))
+        if not isinstance(self.hint, bytes):
+            raise SpendError("an output hint must be bytes")
+        if len(self.hint) > MAX_HINT_BYTES:
+            raise SpendError(
+                f"an output hint is at most {MAX_HINT_BYTES} bytes; got {len(self.hint)}"
+            )
 
     def encode(self, p: SmileParameters | None = None) -> bytes:
-        return _frame([key_bytes(self.key, p), _u64(self.value)])
+        """The canonical note frame. Unhinted notes are byte-identical to the old format."""
+        parts = [key_bytes(self.key, p), _u64(self.value)]
+        if self.hint:
+            parts.append(self.hint)
+        return _frame(parts)
 
 
 @dataclass(frozen=True)

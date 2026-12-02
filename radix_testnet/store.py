@@ -31,12 +31,12 @@ CONFIG_FILE = "config.json"
 
 #: The schema version this build writes.
 #:
-#: Bumped to 2 when the ledger-accounting fields were added. A version number is only useful if
-#: something acts on it, which is what `MIGRATIONS` below is for: before this, `chain_from_dict`
-#: refused anything that was not exactly `STATE_VERSION`, so the first field added after launch
-#: would have made every existing database unloadable and the only remedy would have been
-#: deleting it.
-STATE_VERSION = 2
+#: Bumped to 2 when the ledger-accounting fields were added, and to 3 when output hints (C-8)
+#: were added: a v2 file has no hint field, which is the same as a hint of `b""`, so it loads
+#: through the migration. The bump matters in the other direction -- an OLD node reading a v3
+#: file refuses it by version instead of loading the notes without their hints, which would make
+#: the recipient's payments undetectable while looking like a healthy chain.
+STATE_VERSION = 3
 
 
 class StateVersionError(ValueError):
@@ -87,12 +87,29 @@ def _migrate_v1_to_v2(payload: dict) -> dict:
     return migrated
 
 
+def _migrate_v2_to_v3(payload: dict) -> dict:
+    """Carry a v2 database forward to v3, which added the per-note one-time-addressing hint.
+
+    Nothing has to be filled in: a v2 output has no hint, which is exactly `hint=b""`. The step
+    exists because the migration registry is how a version bump is *acted on* rather than merely
+    recorded -- and because a v3 file must be refused by an older build (see `STATE_VERSION`).
+    A v2 block's stored transaction payloads are untouched: they are already v1 envelopes with no
+    hint, and legacy payloads are still canonical.
+    """
+    migrated = dict(payload)
+    migrated["version"] = 3
+    return migrated
+
+
 #: Ordered migration steps: `(from_version, to_version, function)`.
 #:
 #: A dictionary would let a gap pass silently; a list applied in order means v1 reaches v3 only by
 #: running v1->v2 and then v2->v3, which is the property that keeps long-lived databases
 #: migratable without every step knowing about every other step.
-MIGRATIONS: tuple[tuple[int, int, object], ...] = ((1, 2, _migrate_v1_to_v2),)
+MIGRATIONS: tuple[tuple[int, int, object], ...] = (
+    (1, 2, _migrate_v1_to_v2),
+    (2, 3, _migrate_v2_to_v3),
+)
 
 
 def migrate(payload: dict) -> dict:
@@ -195,15 +212,25 @@ def output_to_wire(note: Output, identifier: bytes | None = None) -> dict:
     `output_id(note)`: a block reward's id is scoped to its height, so two rewards to the same key
     for the same amount stay distinct. Recomputing on load would collapse them back into one and the
     reloaded ledger would disagree with the live one -- which is exactly how this was found.
+
+    The C-8 hint is persisted with the note and only when present, so a pre-C-8 `chain.json` is
+    byte-identical. Dropping it on load would restore a ledger whose notes still have their keys
+    but whose recipients can no longer detect them.
     """
     payload = {"key": key_to_wire(note.key), "value": note.value}
     if identifier is not None:
         payload["id"] = identifier.hex()
+    if note.hint:
+        payload["hint"] = note.hint.hex()
     return payload
 
 
 def output_from_wire(payload: dict) -> Output:
-    return Output(key=key_from_wire(payload["key"]), value=int(payload["value"]))
+    return Output(
+        key=key_from_wire(payload["key"]),
+        value=int(payload["value"]),
+        hint=bytes.fromhex(payload.get("hint", "")),
+    )
 
 
 def tag_bytes(tag) -> bytes:
