@@ -74,11 +74,166 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 #: a bookmark or a non-browser client; `same-origin` is the GUI itself.
 SAFE_FETCH_SITES = frozenset({"same-origin", "none"})
 
-#: The routes that change state. Everything that can move funds, mine, write the address book
-#: or write settings is in this set, and every one of them requires the anti-CSRF checks.
+#: The route that builds and signs a spend from this node's wallet. It is deliberately
+#: unauthenticated: the API is a loopback GUI protocol and the operating system is the access
+#: control. That is only true on a loopback listener, so the handler makes the route unreachable
+#: on any other bind (PLAN A-2; see `send_route_refusal`).
+SEND_ROUTE = "/api/send"
+
+#: Every HTTP route this node serves, the method(s) it answers and the CLI command that covers
+#: it (PLAN A-5). `do_GET`/`do_POST` still dispatch with if/elif because each handler returns a
+#: different shape; this table is the inventory a test compares against that dispatch, so the
+#: two cannot drift apart. `cli=None` marks a route that is deliberately GUI-only, and `why`
+#: says why there is no command rather than inventing one for symmetry. `loopback_only` is the
+#: A-2 rule, evaluated against the server's actual bound address.
+RPC_ENDPOINTS = {
+    "/": {
+        "methods": ("GET",),
+        "cli": "gui",
+        "purpose": "the single-page browser GUI",
+    },
+    "/index.html": {
+        "methods": ("GET",),
+        "cli": "gui",
+        "purpose": "the single-page browser GUI, under its file name",
+    },
+    "/api/status": {
+        "methods": ("GET",),
+        "cli": "status",
+        "purpose": "chain, wallet and node status",
+    },
+    "/api/blocks": {
+        "methods": ("GET",),
+        "cli": "blocks",
+        "purpose": "blocks from the tip down",
+    },
+    "/api/mempool": {
+        "methods": ("GET",),
+        "cli": "mempool",
+        "purpose": "transactions waiting for a block",
+    },
+    "/api/accounts": {
+        "methods": ("GET",),
+        "cli": "accounts",
+        "purpose": "wallet accounts, balances and addresses",
+    },
+    "/api/history": {
+        "methods": ("GET",),
+        "cli": "history",
+        "purpose": "confirmed and pending transactions",
+    },
+    "/api/addressbook": {
+        "methods": ("GET", "POST"),
+        "cli": "addressbook",
+        "purpose": "saved contacts: list, or save one",
+    },
+    "/api/settings": {
+        "methods": ("GET", "POST"),
+        "cli": "settings",
+        "purpose": "saved settings: show, or change",
+    },
+    "/api/qr.png": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "QR code as a PNG, for the Android app",
+        "why": (
+            "it exists so a phone can render an address as an image; a terminal cannot show "
+            "the PNG and the `address` command already prints the exact text it encodes"
+        ),
+    },
+    "/api/qr": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "QR code as SVG, for the GUI's Receive page",
+        "why": (
+            "the GUI draws it in the page; a terminal cannot draw it, and `address` prints the "
+            "address the code encodes"
+        ),
+    },
+    SEND_ROUTE: {
+        "methods": ("POST",),
+        "cli": "send",
+        "loopback_only": True,
+        "purpose": "build and sign a spend from the node's wallet",
+    },
+    "/api/mine": {
+        "methods": ("POST",),
+        "cli": "mine",
+        "purpose": "mine the mempool into a block",
+    },
+    "/api/tx": {
+        "methods": ("POST",),
+        "cli": "tx",
+        "purpose": "submit an already-built wire transaction",
+    },
+}
+
+#: The routes that change state. Derived from the table above so a POST route cannot be added
+#: without the anti-CSRF checks: a state-changing request whose path is not in this set is
+#: refused.
 STATE_CHANGING_ROUTES = frozenset(
-    {"/api/send", "/api/mine", "/api/tx", "/api/addressbook", "/api/settings"}
+    path for path, endpoint in RPC_ENDPOINTS.items() if "POST" in endpoint["methods"]
 )
+
+
+def is_loopback_bind(host: str) -> bool:
+    """Whether a listen address names only this machine.
+
+    The HTTP API has no authentication, so the bind address is the access control (PLAN A-2).
+    A hostname is refused rather than resolved: resolution is a network operation whose answer
+    can change between startup and use, and only a literal loopback address is certain.
+    """
+    text = str(host or "").strip()
+    # IPv6 literals arrive as "[::1]" from a URL and "::1" from a socket address.
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    text = text.lower()
+    if not text:
+        # An empty host means "every interface" to bind(), which is not loopback.
+        return False
+    if text in LOOPBACK_HOSTS:
+        return True
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        # "::ffff:127.0.0.1" is a loopback IPv4 address wearing an IPv6 spelling.
+        address = mapped
+    return address.is_loopback
+
+
+def send_route_refusal(server_address) -> str | None:
+    """Why `/api/send` is unreachable on this listener, or None when it is reachable.
+
+    The rule (PLAN A-2): the route builds and signs a spend from the node's wallet with no
+    authentication, so it is served only by a listener bound to a loopback address. A wildcard
+    bind, a LAN address or a public address refuses the route. This is a policy, not an opt-in
+    flag: the risk is theft, the API has nothing to authenticate, and a flag that re-enables the
+    route is a flag an operator will copy from a blog post without reading this comment.
+
+    The address is read from the server's ACTUAL bound socket address, never from a constructor
+    argument, so a caller cannot accidentally declare a public listener local. Failure to read
+    the address is a refusal, not a pass.
+    """
+    try:
+        bound = server_address[0]
+    except (AttributeError, IndexError, TypeError):
+        return (
+            f"{SEND_ROUTE} is disabled: this listener's bind address is unknown, so it cannot "
+            "be shown to be loopback"
+        )
+    if is_loopback_bind(bound):
+        return None
+    return (
+        f"{SEND_ROUTE} is disabled because this node is bound to {bound!r}, which is not a "
+        "loopback address. The route is unauthenticated and signs spends from this node's "
+        "wallet, so serving it on a network address would let anyone who can reach the port "
+        "spend the wallet. Run the node on 127.0.0.1 and use the local GUI or CLI, or reach it "
+        "through an SSH or VPN tunnel."
+    )
+
 
 #: How many peer-relayed transactions may trigger a REAL proof verification, and over what
 #: window. Verification costs ~100-200 ms of CPU and runs under `node.lock`, so an unauthenticated
@@ -984,6 +1139,22 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _send_refusal(self) -> str | None:
+        """The A-2 deployment rule for `/api/send`, evaluated per request.
+
+        Reading `self.server.server_address` here rather than trusting a flag set at
+        construction means the answer can only ever come from the socket the kernel actually
+        bound, and a server that has no readable address fails closed.
+        """
+        return send_route_refusal(getattr(self.server, "server_address", None))
+
+    def _bound_address(self) -> str:
+        """The address this listener is actually bound to, for reporting and the A-2 rule."""
+        try:
+            return str(self.server.server_address[0])
+        except (AttributeError, IndexError, TypeError):  # pragma: no cover - exotic servers
+            return "unknown"
+
     def _state_change_refusal(self) -> str | None:
         """Refuse a state-changing request that came from somewhere other than the GUI.
 
@@ -1094,7 +1265,16 @@ class Handler(BaseHTTPRequestHandler):
                 page = STATIC / "index.html"
                 self._send(200, page.read_bytes(), "text/html; charset=utf-8")
             elif path == "/api/status":
-                self._json(200, self.node.status())
+                status = self.node.status()
+                # PLAN A-2: a client can see that this deployment cannot sign before it tries,
+                # rather than discovering it from a refusal. `enabled` is the same decision the
+                # POST handler enforces, from the same bound address.
+                send_refusal = self._send_refusal()
+                status["rpc"] = {
+                    "bind": self._bound_address(),
+                    "send": {"enabled": send_refusal is None, "refusal": send_refusal},
+                }
+                self._json(200, status)
             elif path == "/api/blocks":
                 self._json(200, {"blocks": self.node.blocks()})
             elif path == "/api/mempool":
@@ -1129,6 +1309,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib naming
         path = self.path.split("?")[0]
+        # PLAN A-2, checked before anything else: the spend route exists only on a loopback
+        # listener. Refusing here means a caller on a network address never reaches the code
+        # that reads the body or signs, and the rule applies to a local caller too -- it is a
+        # property of the deployment, not of who is connecting.
+        if path == SEND_ROUTE:
+            deployment_refusal = self._send_refusal()
+            if deployment_refusal is not None:
+                self.node.log.event(
+                    "request.refused", level="warn", route=path, reason=deployment_refusal
+                )
+                self._error(403, deployment_refusal)
+                return
         # Anti-CSRF/DNS-rebinding checks first: they must not be reached only after the body
         # has been read and parsed.
         refusal = self._state_change_refusal()
@@ -1207,12 +1399,28 @@ def make_server(
     host: str = "127.0.0.1", port: int = 8642, node: Node | None = None,
     max_connections: int | None = None,
 ) -> tuple["BoundedThreadingHTTPServer", "Node"]:
-    """Build the server without starting it, for the launcher and the tests."""
+    """Build the server without starting it, for the launcher and the tests.
+
+    The `/api/send` policy is decided from the socket's actual bound address here and enforced
+    per request in `Handler.do_POST`; this function only makes the decision visible at startup,
+    so an operator who binds to a network address is told before they press Send (PLAN A-2)
+    rather than left guessing from a later 403.
+    """
     node = node or Node()
     handler = type("BoundHandler", (Handler,), {"node": node})
-    return BoundedThreadingHTTPServer(
+    server = BoundedThreadingHTTPServer(
         (host, port), handler, max_connections=max_connections
-    ), node
+    )
+    refusal = send_route_refusal(server.server_address)
+    if refusal is not None:
+        node.log.event(
+            "rpc.send_disabled",
+            level="warn",
+            route=SEND_ROUTE,
+            bind=str(server.server_address[0]),
+            reason=refusal,
+        )
+    return server, node
 
 
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
@@ -1276,6 +1484,10 @@ def serve(
     from . import p2p
 
     server, node = make_server(host, port, node)
+    # PLAN A-2: say it at startup, not only in a JSON log line and a later 403.
+    send_refusal = send_route_refusal(server.server_address)
+    if send_refusal is not None:
+        print(f"WARNING: /api/send is DISABLED on this listener ({send_refusal})")
     peer_server = None
     if p2p_port:
         peer_server = p2p.Server(

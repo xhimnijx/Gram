@@ -7,6 +7,9 @@
 *.yml  text eol=lf
 *.yaml text eol=lf
 *.json text eol=lf
+# Lock files are hashed into the SBOM; a checkout that translated their endings would
+# change the digest on one platform and not the other.
+*.lock text eol=lf
 *.ps1  text eol=crlf
 
 *.pdf  binary

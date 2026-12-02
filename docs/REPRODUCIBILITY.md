@@ -111,12 +111,12 @@ Measurement environment: Windows 11 (10.0.26300), CPython 3.12.10, PyInstaller
 `python scripts/check_reproducibility.py --snapshot --wheel`:
 
 ```text
-[repro] mode: frozen snapshot C:\Users\...\radix-repro-e03a_dal\source
-[repro] source tree: 86 files, sha256 184b1b6b9b30cffc3df9238d7eda9ffc9da5ba428b2965798629546bad2f8473
+[repro] mode: frozen snapshot C:\Users\...\radix-repro-yylmyge_\source
+[repro] source tree: 86 files, sha256 a32123273f31a123789d92e9816fcef6d7ddea8dfb9cd385e6699d91a6f3f071
 [repro] binary: 3 build(s) -> MATCH
-  cb64780306d530b1ded92d3295539795116e016fe01913476b3c02d4db28d904    16501307 bytes  in-place run 1
-  cb64780306d530b1ded92d3295539795116e016fe01913476b3c02d4db28d904    16501307 bytes  in-place run 2
-  cb64780306d530b1ded92d3295539795116e016fe01913476b3c02d4db28d904    16501307 bytes  different absolute path (C:\Users\...\different-path-tree)
+  5e2fa1d64be0999805d2af6d0783e1da3922d2b58c5406cf8dbfcc2be632cd8d    16501305 bytes  in-place run 1
+  5e2fa1d64be0999805d2af6d0783e1da3922d2b58c5406cf8dbfcc2be632cd8d    16501305 bytes  in-place run 2
+  5e2fa1d64be0999805d2af6d0783e1da3922d2b58c5406cf8dbfcc2be632cd8d    16501305 bytes  different absolute path (C:\Users\...\different-path-tree)
 [repro] wheel: 3 build(s) -> MATCH
   7f9d37fa110114e255a13a99975ea566476baf3b136a67cd3919efa021778c97      135609 bytes  in-place run 1
   7f9d37fa110114e255a13a99975ea566476baf3b136a67cd3919efa021778c97      135609 bytes  in-place run 2
@@ -124,16 +124,21 @@ Measurement environment: Windows 11 (10.0.26300), CPython 3.12.10, PyInstaller
 [repro] RESULT: reproducible - every artefact built twice (including from a different absolute path) is byte-identical
 ```
 
-Exit code 0. Notes:
+Exit code 0. As an independent cross-check, `python packaging/build.py` (the
+normal one-shot entry point, run separately) produced the same binary hash
+`5e2fa1d6…` and wheel hash `7f9d37fa…`, so the reproducibility script is not
+measuring itself.
 
-- The source snapshot was 86 files / sha256 `184b1b6b…`. `--snapshot` was used
+Notes:
+
+- The source snapshot was 86 files / sha256 `a3212327…`. `--snapshot` was used
   because this working tree is shared with other agents; the script hashes the
   source before and after and **refuses to report a result if a file changed
   mid-run**. That guard fired during development (the first invocation reported
   `source tree changed during the measurement`), which is how a shared tree
   should fail. CI runs the same script without `--snapshot` on an immutable
   checkout.
-- The binary is 16,501,307 bytes and the wheel 135,609 bytes in this environment;
+- The binary is 16,501,305 bytes and the wheel 135,609 bytes in this environment;
   sizes are listed so a rebuild can be compared even before hashing. A rebuild
   of the same source snapshot in the same pinned environment must produce the
   hashes above; a rebuild of a *different* commit will not, and the source
