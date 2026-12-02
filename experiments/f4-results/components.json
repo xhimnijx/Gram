@@ -1,0 +1,161 @@
+{
+  "admission_stages_ms": {
+    "chain_submit_total": {
+      "max": 773.0,
+      "mean": 646.7,
+      "min": 584.3,
+      "n": 4,
+      "p50": 614.7,
+      "p95": 773.0
+    },
+    "check_admission_total": {
+      "max": 696.2,
+      "mean": 611.9,
+      "min": 528.8,
+      "n": 4,
+      "p50": 611.4,
+      "p95": 696.2
+    },
+    "proof_verification_rust_subprocess": {
+      "max": 283.3,
+      "mean": 249.4,
+      "min": 236.1,
+      "n": 4,
+      "p50": 239.1,
+      "p95": 283.3
+    },
+    "value_binding_ring_adjustment": {
+      "max": 167.5,
+      "mean": 161.1,
+      "min": 155.9,
+      "n": 4,
+      "p50": 160.5,
+      "p95": 167.5
+    },
+    "wire_decode_and_ring_resolution": {
+      "max": 81.0,
+      "mean": 74.7,
+      "min": 72.1,
+      "n": 4,
+      "p50": 72.7,
+      "p95": 81.0
+    }
+  },
+  "append_ms": {
+    "empty_block": {
+      "max": 0.2,
+      "mean": 0.1,
+      "min": 0.1,
+      "n": 5,
+      "p50": 0.1,
+      "p95": 0.2
+    },
+    "one_tx_real_verifier": {
+      "max": 850.3,
+      "mean": 704.4,
+      "min": 598.1,
+      "n": 4,
+      "p50": 684.6,
+      "p95": 850.3
+    },
+    "one_tx_stub_verifier": {
+      "max": 366.5,
+      "mean": 362.1,
+      "min": 359.0,
+      "n": 4,
+      "p50": 361.5,
+      "p95": 366.5
+    },
+    "one_tx_verification_share_ms": 323.1
+  },
+  "block_sizes": {
+    "empty_block_byte_size": 162,
+    "empty_wire_bytes": 350,
+    "one_tx_block_byte_size": 123162,
+    "one_tx_transaction_bytes": 123000,
+    "one_tx_wire_bytes": 123353
+  },
+  "derived": {
+    "D7_upper_tx_per_s_requires_binary_wire": 0.15,
+    "design_throughput_tx_per_s_current_wire": 0.0667,
+    "per_hop_budget_ms_for_6s_over_49_edges": 122.4,
+    "per_hop_validation_ms_1_tx_p50": 684.6,
+    "proofs_per_max_block": 8,
+    "transactions_per_max_block_at_measured_wire_size": 8
+  },
+  "frame_seal_open_ms_empty_block": {
+    "max": 0.1,
+    "mean": 0.0,
+    "min": 0.0,
+    "n": 5,
+    "p50": 0.0,
+    "p95": 0.1
+  },
+  "frame_seal_open_ms_one_tx_block": {
+    "max": 1.3,
+    "mean": 1.2,
+    "min": 1.0,
+    "n": 5,
+    "p50": 1.1,
+    "p95": 1.3
+  },
+  "handshake_ms": {
+    "max": 7.4,
+    "mean": 2.8,
+    "min": 2.1,
+    "n": 10,
+    "p50": 2.3,
+    "p95": 7.4
+  },
+  "machine": {
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz)",
+    "cpu_utilisation_sample_percent": 1.6,
+    "modules": {
+      "radix_testnet/chain.py": "9bb23216adca550d0247760b2b6207a541330833218e73eb2d9ac5fae78b1cc6",
+      "radix_testnet/node.py": "ab55468804346c912435d4bedc96f5142a22862f322a00e81383a9325c3011dc",
+      "radix_testnet/p2p.py": "98d3706c8bd329aa773681950b01472fb712dee9afcf05ff7676d79de1185aef",
+      "radix_testnet/prover.py": "7e0f92d397af6b4eb294573664d3c3b3312843a25de543e047db10ce75bc7ab1",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5"
+    },
+    "os": "Windows-11-10.0.26300-SP0",
+    "process": "one Python process; every node an object, every link a loopback socket",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "rust_backend": {
+      "available": true,
+      "binaries": {
+        "prove_request": {
+          "bytes": 839168,
+          "exists": true,
+          "mtime": "2026-12-02T14:11:12"
+        },
+        "verify_request": {
+          "bytes": 275456,
+          "exists": true,
+          "mtime": "2026-12-02T14:11:12"
+        }
+      },
+      "stale": null
+    }
+  },
+  "parameters": {
+    "DECOYS": 1024,
+    "GENESIS_TARGET": 1125899906842624,
+    "MAX_BLOCK_BYTES": 1000000,
+    "MAX_PROOF_BYTES": 65536,
+    "MAX_TRANSACTIONS": 256,
+    "MEMPOOL_MAX": 64,
+    "PEER_VERIFY_BURST": 2,
+    "PEER_VERIFY_INTERVAL_s": 10.0,
+    "PROTOCOL_VERSION": 1,
+    "TARGET_INTERVAL_s": 120
+  },
+  "python_backend_submit_ms": 11885.1,
+  "transaction": {
+    "build_ms": 644.6,
+    "input_count": 1,
+    "proof_bytes": 22528,
+    "wire_bytes": 122988
+  }
+}
