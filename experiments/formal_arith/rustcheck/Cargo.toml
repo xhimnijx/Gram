@@ -1,0 +1,12 @@
+[package]
+name = "formal-arith-rustcheck"
+version = "0.1.0"
+edition = "2021"
+description = "T-11 machine checks for the Rust Candidate-B arithmetic, against the Python reference and independently"
+publish = false
+
+# Path dependency only: `proof_rust` has no external dependencies, so this crate
+# builds offline.  T-11's write scope forbids editing `proof_rust`, so the checks
+# live here and consume its public arithmetic API.
+[dependencies]
+radix-lattice = { path = "../../../proof_rust" }
