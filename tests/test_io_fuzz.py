@@ -1431,7 +1431,10 @@ def test_rpc_known_defects_unparseable_inputs_drop_the_connection(io_server):
         f"/rpc/v1/history?limit={giant}",
     ):
         reply = _http(io_server.server, "GET", path, headers=_AUTH)
-        assert reply.status is None, f"{path[:40]}: expected today's dropped connection, got {reply!r}"
+        # FIXED: a 5000-digit limit passes isdigit() and then raises inside int(), which used to
+        # drop the GET with no status. The length is now bounded before conversion, so this is the
+        # documented 400. docs/RPC.md section 7 promises exactly that for a limit above the maximum.
+        assert reply.status == 400, f"{path[:40]}: expected 400, got {reply!r}"
 
 
 def test_rpc_known_defects_client_typed_fields_are_500(io_server):

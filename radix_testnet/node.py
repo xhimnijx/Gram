@@ -2809,7 +2809,11 @@ def rpc_page_params(params: dict, route: dict) -> tuple[int, str | None]:
     limit = RPC_DEFAULT_LIMIT
     if "limit" in params:
         text = params["limit"][0].strip()
-        if not text.isdigit():
+        # `isdigit()` is true for a 5000-digit string, and `int()` then raises a plain ValueError
+        # over CPython's 4300-digit conversion limit -- outside the typed error, so the GET was
+        # dropped with no status at all. Bound the length BEFORE converting: a value that long can
+        # never be a legal limit, so the answer is the documented 400, not a connection close.
+        if not text.isdigit() or len(text) > 9:
             raise RpcRequestError(
                 400,
                 "bad_request",
