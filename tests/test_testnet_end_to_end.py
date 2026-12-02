@@ -99,6 +99,12 @@ def test_the_node_accepts_mines_and_settles_the_real_spend(world):
 
 def test_a_second_spend_of_the_same_note_is_refused_by_the_tag(world):
     _parameters, _faucet, _recipient, chain, spend, indices = world
+    # Self-contained on purpose: pytest-xdist gives each worker its own module-scoped `world`, so
+    # this test cannot assume the mining test ran first (it used to, and the worker distribution
+    # changed when P0-1 added tests). Ensure the note is spent, then refuse the second spend.
+    if chain.height == 0:
+        chain.submit(spend, indices)
+        chain.mine()
     with pytest.raises(ChainError, match="double spend"):
         chain.submit(spend, indices)
 

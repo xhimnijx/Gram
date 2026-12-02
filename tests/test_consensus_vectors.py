@@ -20,6 +20,7 @@ import sys
 import pytest
 
 from radix_core.candidate_b.lattice import spend as SP
+from radix_core.candidate_b.lattice import value_binding as VB
 from radix_core.candidate_b.lattice.params import SMILE
 from radix_core.candidate_b.lattice.spend import Output
 from radix_testnet import chain as C
@@ -80,6 +81,8 @@ def test_the_constants_are_the_ones_the_code_uses(vectors):
         "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
         "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
         "hash_bytes": C.HASH_BYTES,
+        "max_atom": C.MAX_ATOM,
+        "value_shift_domain": VB.VALUE_SHIFT_TAG.decode("ascii"),
     }
     for name, expected in table.items():
         assert constants[name] == expected, f"{name} changed from {expected} to {constants[name]}"
@@ -159,9 +162,40 @@ def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
 
 
 def test_the_envelope_version_and_retired_versions_are_recorded(vectors):
-    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 3
-    assert C.RETIRED_ENVELOPES == {1, 2}
-    assert vectors["ring_references"]["retired_envelopes"] == [1, 2]
+    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 4
+    assert C.RETIRED_ENVELOPES == {1, 2, 3}
+    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3]
+
+
+# ------------------------------------------------------------ value binding (P0-1)
+
+
+def test_the_value_shift_is_rederived_from_the_vectors(vectors):
+    """The public shift `g` is derived, not typed in: a second implementation can recompute it."""
+    from radix_core.candidate_b.lattice import value_binding as VB
+
+    section = vectors["value_binding"]
+    assert section["domain"] == VB.VALUE_SHIFT_TAG.decode("ascii")
+    assert section["max_atom"] == VB.MAX_ATOM == C.MAX_ATOM
+    assert section["ring_rows"] == SMILE.matrix_rows
+    assert section["shift"] == [list(poly) for poly in VB.shift()]
+
+
+@pytest.mark.parametrize("index", [0, 1, 2, 3])
+def test_the_value_adjustment_reproduces(vectors, index):
+    """The adjusted ring member for each documented case, from the stored note values."""
+    from radix_core.candidate_b.lattice import value_binding as VB
+
+    case = vectors["value_binding"]["cases"][index]
+    subject = tuple(tuple(poly) for poly in case["subject"])
+    classes = VB.value_classes([(subject, value) for value in case["note_values"]])
+    adjusted = VB.adjust_ring((subject,), case["declared"], classes)[0]
+    assert [list(poly) for poly in adjusted] == case["adjusted"]
+    assert case["matches"] is (case["declared"] in case["note_values"])
+    if case["matches"]:
+        assert adjusted == subject, "a member holding the value must be unchanged"
+    else:
+        assert adjusted != subject, "a member without the value must be shifted"
 
 
 # ------------------------------------------------------------ signed messages

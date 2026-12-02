@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from radix_core.candidate_b.lattice import ring, ring_signature as RS
+from radix_core.candidate_b.lattice import value_binding as VB
 from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
 from radix_core.candidate_b.lattice.spend import Output
 
@@ -354,6 +355,17 @@ MAX_BLOCK_BYTES = 1_000_000
 MAX_TRANSACTIONS = 256
 MAX_PROOF_BYTES = 64 * 1024
 
+#: The largest value any note may hold, or any input may declare, in atoms (PLAN P0-1).
+#:
+#: ``q/2``, imported rather than restated so the chain and the proof's value shift cannot
+#: disagree. It matters for a specific reason: the value binding decides "does this key hold a
+#: note worth V" by integer equality, then shifts by ``-g*V`` in the field. If V or a note value
+#: could reach a multiple of ``q``, ``g*V`` would be the zero shift and any key would open --
+#: the forgery would come back in a different costume. Below ``q/2`` the only integer in that
+#: range congruent to ``V`` modulo ``q`` is ``V`` itself. The emission cap (about 2^29.1) is two
+#: orders of magnitude below this bound, so no honest note is anywhere near it.
+MAX_ATOM = VB.MAX_ATOM
+
 
 def transaction_proof_bytes(payload: dict) -> int:
     """The encoded signature bytes a transaction payload carries."""
@@ -603,6 +615,14 @@ class Chain:
         if self.blocks:
             raise ChainError("the chain already has a genesis block")
         for key, value in allocations:
+            # PLAN P0-1: genesis notes are bound by the same value rule as mined ones, so an
+            # allocation that could not be spent (or could be confused with V + q) is refused
+            # at the anchor rather than at the first spend.
+            if type(value) is not int or not 0 <= value < MAX_ATOM:
+                raise ChainError(
+                    f"a genesis allocation of {value!r} atoms is outside [0, MAX_ATOM): the "
+                    "value binding is only sound below q/2 (PLAN P0-1)"
+                )
             note = Output(key=key, value=value)
             # Identical outputs hash identically, so only the first survives. The
             # pool must likewise not admit the same key twice: a ring of 1024
@@ -655,6 +675,22 @@ class Chain:
     @property
     def height(self) -> int:
         return len(self.blocks) - 1
+
+    def note_values(self) -> dict:
+        """The value classes the value binding needs: ``key -> {values of notes paid to it}``.
+
+        Derived state, never persisted: it is a projection of `outputs`, which *is* the ledger.
+        A key can be spent at most once (the anti-double-spend tag is per key), so if a key has
+        a note of a value then that note is unspent at any state where the key is still
+        spendable -- a key whose tag is already recorded is refused before the proof is even
+        consulted. That is what lets "this key holds a note worth V" be read from the set of
+        notes ever paid to the key without tracking spends per note (which the ring cannot do).
+
+        Recomputed per block and per admission rather than cached: a stale cache would make the
+        verifier derive a different statement from the prover's and reject a valid spend, and
+        the cost here is one pass over the output map.
+        """
+        return VB.value_classes((note.key, note.value) for note in self.outputs.values())
 
     def _first_pool_positions(self) -> dict:
         """The first pool position of every distinct key, keyed by the key.
@@ -770,11 +806,14 @@ class Chain:
             if tag in self.pending_tags:
                 raise ChainError("double spend: this tag is already pending in the mempool")
         # The block this transaction would be mined into is the next height, so that is the
-        # height the activation rule is asked about.
-        self._check_spend(spend, indices, height=self.height + 1)
+        # height the activation rule is asked about. The value classes are this tip's: the
+        # transaction is anchored to it, so they cannot move before the block it can enter.
+        self._check_spend(
+            spend, indices, height=self.height + 1, note_values=self.note_values()
+        )
 
     def _check_spend(self, spend: T.TaggedSpend, indices=None,
-                     *, height: int | None = None) -> None:
+                     *, height: int | None = None, note_values=None) -> None:
         """The ledger's rules for one spend, independent of this node's mempool.
 
         Used by admission (through `_check_admission`) and by block validation (`_apply`). Block
@@ -784,6 +823,13 @@ class Chain:
         `height` is the height the spend would be applied at, when the caller knows it. It is what
         the one-time-addressing activation rule needs: before the scheduled height a note carrying
         a hint is refused by name rather than by a confusing state-root mismatch.
+
+        `note_values` is the anchor-state value classes (``key -> {note values}``, from
+        ``note_values()``). It is required: it is what turns the declared input values into the
+        value-adjusted ring statement the proof must satisfy (PLAN P0-1). Callers pass the value
+        classes of the state the spend is anchored to -- for block validation that is the state
+        *before* the block, snapshotted in `_apply`, so every transaction in one block is judged
+        against the same anchor rather than against its predecessors' outputs.
 
         `indices` is the caller's local pool-position tuple. It is accepted for call compatibility
         and **deliberately ignored**: positions are not consensus data any more (PLAN S-4). The
@@ -799,13 +845,49 @@ class Chain:
             self._check_output_activation(spend, height)
         # Tags first: a double spend is the more specific complaint, and a stale
         # anchor would otherwise mask it on a spend that was already mined.
-        for tag in spend.tag_bytes():
+        tags = spend.tag_bytes()
+        for tag in tags:
             if tag in self.spent_tags:
                 raise ChainError("double spend: this tag has already been used")
+        # The same note cannot be claimed twice inside one spend. Two inputs with one key
+        # publish one tag; applying both would spend the key's value twice while the
+        # double-spend set (a set) recorded it once. The accounting identity would still
+        # balance, because the same lie moves both of its sides -- so this is checked,
+        # not assumed.
+        if len(set(tags)) != len(tags):
+            raise ChainError("the spend uses the same tag twice, spending one key twice")
         if spend.anchor != self.anchor:
             raise ChainError("the spend is anchored to a different block")
         if not spend.balanced:
             raise ChainError("the spend does not balance")
+        if note_values is None:
+            # Direct callers (tests, tooling) get the current state. `_apply` never relies on
+            # this default: it passes the anchor snapshot explicitly so one block's earlier
+            # transactions cannot change the statement a later one is checked against.
+            note_values = self.note_values()
+        if not 0 <= spend.fee < MAX_ATOM:
+            raise ChainError(
+                f"a fee of {spend.fee} atoms is outside [0, MAX_ATOM); a fee that large is "
+                "either a typo or an attempt to move value out of the range the value "
+                "binding is sound in (PLAN P0-1)"
+            )
+        # Value bounds (PLAN P0-1). An input value must be positive: at `V = 0` the value
+        # shift is the identity, so every key -- not only one holding a zero-atom note --
+        # would open. Above MAX_ATOM the integer value class test and the field arithmetic
+        # can be made to disagree. Output values are bounded so that a later spend cannot
+        # claim a value that could never be a note under this rule.
+        for value in spend.input_values:
+            if type(value) is not int or not 0 < value < MAX_ATOM:
+                raise ChainError(
+                    f"an input value of {value!r} atoms is outside (0, MAX_ATOM); value "
+                    "binding is only sound below q/2 and needs a positive claim (PLAN P0-1)"
+                )
+        for note in spend.outputs:
+            if type(note.value) is not int or not 0 <= note.value < MAX_ATOM:
+                raise ChainError(
+                    f"an output value of {note.value!r} atoms is outside [0, MAX_ATOM); "
+                    "value binding is only sound below q/2 (PLAN P0-1)"
+                )
         available = pool_key_index(self.pool)
         blocked = self._immature_keys()
         for ring_keys in spend.rings:
@@ -829,7 +911,10 @@ class Chain:
                     raise ChainError(
                         "a ring references a key that is not in the ring pool"
                     )
-        if not bool(self.verify(self.parameters, spend)):
+        # The proof is checked against the *value-adjusted* statement, derived here from the
+        # ledger. `spend.proof_rings` (a builder's copy) is deliberately discarded: a peer
+        # must not be able to choose the statement its own signature is checked against.
+        if not bool(self.verify(self.parameters, T.value_bound(spend, note_values))):
             raise ChainError("the ring signature does not verify")
 
     def _check_output_activation(self, spend: T.TaggedSpend, height: int) -> None:
@@ -1379,6 +1464,12 @@ class Chain:
         # before its 100 blocks (AUDIT-2 M-3). The key is added back when it matures.
         immature_keys = self._immature_keys()
         total_fees = 0
+        # The value classes of the ANCHOR state, snapshotted before the first transaction is
+        # applied. Every transaction in this block is judged against the same classes, so a
+        # block's earlier outputs cannot change the statement a later transaction is verified
+        # against -- that would make the verdict depend on transaction order inside the block
+        # in a way no prover could predict when it built the proof (PLAN P0-1).
+        anchor_value_classes = self.note_values() if verify_transactions else None
         for payload in block.transactions:
             spend, indices = spend_from_wire(payload, self.pool, self.depth, self.rows)
             # The activation rule is consensus, so it is checked even for a block this node mined
@@ -1386,7 +1477,9 @@ class Chain:
             self._check_output_activation(spend, block.height)
             if verify_transactions:
                 # Raises on a bad proof, a bad tag, a stale anchor or a double spend.
-                self._check_spend(spend, indices, height=block.height)
+                self._check_spend(
+                    spend, indices, height=block.height, note_values=anchor_value_classes
+                )
             for tag in spend.tag_bytes():
                 if tag in self.spent_tags:
                     raise ChainError("double spend: this tag has already been used")
@@ -1504,20 +1597,25 @@ def _decode_signature(blob: bytes, depth: int, rows: int):
 #: referenced ring members **by their position in the validator's ring pool**. A position is a
 #: function of the order of a mutable list, so two nodes that agreed on every block could resolve
 #: one transaction to different ring keys and refuse a proof that nothing had invalidated
-#: (PLAN S-4). Version 3 references each member by `ring_key_hash` and is the only version this
-#: node accepts.
+#: (PLAN S-4). Version 3 references each member by `ring_key_hash`.
 #:
-#: **This is a wire-format break.** Every transaction payload written before version 3 is invalid,
-#: and therefore every `chain.json` that contains one. There is no translation: the old form names
-#: positions, not keys, so recovering the keys needs the exact pool order the transaction was built
-#: against -- the very dependence being removed. A node that loads such a chain keeps it as local
-#: state but can neither relay its transactions nor accept a successor from a peer.
+#: Version 4 (PLAN P0-1) keeps version 3's fields **byte for byte** and changes what a spend
+#: *means*: the signatures are now checked against the value-adjusted ring statement derived from
+#: the anchor state (section 8.2 of docs/CONSENSUS-SPEC.md), so a declared input value is bound to
+#: a note of that value. A version 3 payload's signatures were made over the unadjusted ring, and
+#: therefore cannot verify under this rule -- every version 3 transaction is invalid by
+#: construction, not merely by policy.
+#:
+#: **This is a consensus break even though no field moved.** Every transaction payload written
+#: before version 4 is invalid, and therefore every `chain.json` that contains one. A node refuses
+#: a retired payload by name rather than verifying it against a statement its signer never saw.
 ENVELOPE_V1 = 1  # retired: position-referenced rings, no output hints
 ENVELOPE_V2 = 2  # retired: position-referenced rings, one-time-addressing hints
-ENVELOPE_V3 = 3  # key-hash-referenced rings, one-time-addressing hints (PLAN S-4)
-ENVELOPE_VERSION = ENVELOPE_V3
-SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V3})
-RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2})
+ENVELOPE_V3 = 3  # retired: key-hash-referenced rings, but no value binding (PLAN S-4)
+ENVELOPE_V4 = 4  # key-hash-referenced rings, value-bound spend proofs (PLAN P0-1)
+ENVELOPE_VERSION = ENVELOPE_V4
+SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V4})
+RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2, ENVELOPE_V3})
 
 
 def _output_to_wire(note: Output) -> dict:
@@ -1548,9 +1646,21 @@ def _output_from_wire(note: dict) -> Output:
         raise ChainError("an output hint is not valid hex") from None
     if hint.hex() != hint_text:
         raise ChainError("an output hint is not canonical lowercase hex")
+    try:
+        value = int(note["value"])
+    except (KeyError, TypeError, ValueError):
+        raise ChainError("an output value is not an integer") from None
+    # PLAN P0-1: refuse at the decoder anything the value binding cannot be sound about. The
+    # chain also checks this after a spend is rebuilt; doing it here means a hostile payload is
+    # rejected before it reaches the ring lookup.
+    if not 0 <= value < MAX_ATOM:
+        raise ChainError(
+            f"an output value of {value} atoms is outside [0, MAX_ATOM); value binding is "
+            "only sound below q/2 (PLAN P0-1)"
+        )
     return Output(
         key=tuple(tuple(int(value) for value in poly) for poly in note["key"]),
-        value=int(note["value"]),
+        value=value,
         hint=hint,
     )
 
@@ -1629,6 +1739,15 @@ def spend_from_wire(
     try:
         version = payload.get("v")
         if version in RETIRED_ENVELOPES:
+            if version == ENVELOPE_V3:
+                raise ChainError(
+                    f"transaction envelope version {version} is retired: its signatures were "
+                    f"made over the unadjusted ring statement, so no version {version} "
+                    f"transaction can prove what it spends (PLAN P0-1). Version "
+                    f"{ENVELOPE_VERSION} is the first envelope whose spend proofs bind the "
+                    f"declared input values to real notes; every transaction written before it, "
+                    f"and every chain.json containing one, is invalid and must be rebuilt"
+                )
             raise ChainError(
                 f"transaction envelope version {version} is retired: it references ring members "
                 f"by their position in the ring pool, and a position depends on pool order; "
@@ -1647,6 +1766,13 @@ def spend_from_wire(
                 "the transaction envelope has no ring_key_hashes list; a transaction written "
                 "before version 3 is invalid and must be rebuilt"
             )
+        input_values = tuple(int(value) for value in payload["input_values"])
+        for value in input_values:
+            if not 0 < value < MAX_ATOM:
+                raise ChainError(
+                    f"an input value of {value} atoms is outside (0, MAX_ATOM); value binding "
+                    "is only sound below q/2 and needs a positive claim (PLAN P0-1)"
+                )
         index = pool_key_index(pool, sm)
         rings = []
         for ring_references in references:
@@ -1672,7 +1798,7 @@ def spend_from_wire(
         )
         spend = T.TaggedSpend(
             anchor=bytes.fromhex(payload["anchor"]),
-            input_values=tuple(int(value) for value in payload["input_values"]),
+            input_values=input_values,
             rings=rings,
             outputs=outputs,
             fee=int(payload["fee"]),

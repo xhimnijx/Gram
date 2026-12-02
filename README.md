@@ -117,6 +117,7 @@ Root documents:
 - [`docs/CONSENSUS.md`](docs/CONSENSUS.md) — block time, difficulty, reward, fork choice
 - [`docs/ESTIMATOR.md`](docs/ESTIMATOR.md) — the outstanding security estimate, and what blocks it
 - [`docs/CONFIDENTIAL-TRANSACTIONS.md`](docs/CONFIDENTIAL-TRANSACTIONS.md) — hiding transaction amounts, in detail
+- [`docs/VALUE-BINDING.md`](docs/VALUE-BINDING.md) — how P0-1 binds a spend's declared value to a real note, its assumptions, and what amounts-confidentiality still needs
 - [`docs/COMPRESSION.md`](docs/COMPRESSION.md) — what is left of the 4 KB, and why it stops there
 - [`docs/PAPER.md`](docs/PAPER.md) — an implementation-study draft, with the claims and the limitations
 - [`docs/ALPHA-SLOTS.md`](docs/ALPHA-SLOTS.md) — the change specification for the range proof

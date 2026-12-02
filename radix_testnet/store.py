@@ -31,12 +31,14 @@ CONFIG_FILE = "config.json"
 
 #: The schema version this build writes.
 #:
-#: Bumped to 2 when the ledger-accounting fields were added, and to 3 when output hints (C-8)
-#: were added: a v2 file has no hint field, which is the same as a hint of `b""`, so it loads
-#: through the migration. The bump matters in the other direction -- an OLD node reading a v3
-#: file refuses it by version instead of loading the notes without their hints, which would make
-#: the recipient's payments undetectable while looking like a healthy chain.
-STATE_VERSION = 4
+#: Bumped to 2 when the ledger-accounting fields were added, to 3 when output hints (C-8) were
+#: added, and to 4 when the transaction envelope became version 3 (PLAN S-4). It is now 5:
+#: PLAN P0-1 changed what a spend *means* by deriving a value-adjusted ring statement from the
+#: ledger, so every version 3 transaction -- and therefore every chain.json that contains one --
+#: can no longer verify. A v4 database loads only if it carries no transactions at all; one that
+#: does is refused at load by the v4->v5 step, with P0-1 named, rather than arriving at the first
+#: transaction long after the operator believes the node started.
+STATE_VERSION = 5
 
 
 class StateVersionError(ValueError):
@@ -117,37 +119,73 @@ def _migrate_v3_to_v4(payload: dict) -> dict:
     """
     from . import chain as C
 
-    blocks = payload.get("blocks") or []
-    for block in blocks:
+    retired = {C.ENVELOPE_V1, C.ENVELOPE_V2}
+    for block in payload.get("blocks") or []:
         for transaction in block.get("transactions") or ():
             if not isinstance(transaction, dict):
                 continue
             version = transaction.get("v", C.ENVELOPE_VERSION)
-            if version in C.RETIRED_ENVELOPES:
+            if version in retired:
                 raise StateVersionError(
                     f"this database was written before PLAN S-4, which changed the transaction "
-                    f"envelope: it contains a version {version} transaction "
-                    f"({C.ENVELOPE_V1 if version == C.ENVELOPE_V1 else C.ENVELOPE_V2} is retired), "
-                    f"and this build speaks version {C.ENVELOPE_VERSION}. Pre-S-4 transactions "
-                    "reference ring members by position in the decoy pool, and a pool-order "
-                    "difference can invalidate a valid proof -- that is the defect S-4 fixed. "
-                    "There is no migration: the old payload names positions, and positions are "
-                    "what was removed. Start a new chain with a fresh data directory."
+                    f"envelope: it contains a version {version} transaction, and this build "
+                    f"speaks version {C.ENVELOPE_VERSION}. Pre-S-4 transactions reference ring "
+                    "members by position in the decoy pool, and a pool-order difference can "
+                    "invalidate a valid proof -- that is the defect S-4 fixed. There is no "
+                    "migration: the old payload names positions, and positions are what was "
+                    "removed. Start a new chain with a fresh data directory."
                 )
     migrated = dict(payload)
     migrated["version"] = 4
     return migrated
 
 
+def _migrate_v4_to_v5(payload: dict) -> dict:
+    """Refuse a database written before PLAN P0-1, which bound value to notes.
+
+    P0-1 changed what a transaction *proves* without changing a single envelope field: the
+    verifier now checks each spend signature against a value-adjusted ring statement derived
+    from the anchor state (docs/CONSENSUS-SPEC.md section 8.2). A version 3 transaction's
+    signatures were made over the unadjusted ring, so none of them can verify under this rule.
+    There is no migration that can repair a signature: the secret that would open the adjusted
+    member does not exist for the value the old transaction declared.
+
+    As with S-4, the alternative is worse: the file would load, the node would start, and the
+    failure would surface as an unexplainable rejected transaction later.
+    """
+    from . import chain as C
+
+    for block in payload.get("blocks") or []:
+        for transaction in block.get("transactions") or ():
+            if not isinstance(transaction, dict):
+                continue
+            version = transaction.get("v", C.ENVELOPE_VERSION)
+            if version not in C.SUPPORTED_ENVELOPES:
+                raise StateVersionError(
+                    f"this database was written before PLAN P0-1, which bound each spend's "
+                    f"declared input value to a real note: it contains a version {version} "
+                    f"transaction, and this build speaks version {C.ENVELOPE_VERSION}. Every "
+                    "pre-P0-1 spend proof was made over the unadjusted ring statement, so it "
+                    "cannot verify against the value-adjusted statement this node derives -- "
+                    "the transaction is invalid by construction, not by policy. There is no "
+                    "migration: a signature cannot be repaired into one over another statement. "
+                    "Start a new chain with a fresh data directory."
+                )
+    migrated = dict(payload)
+    migrated["version"] = 5
+    return migrated
+
+
 #: Ordered migration steps: `(from_version, to_version, function)`.
 #:
-#: A dictionary would let a gap pass silently; a list applied in order means v1 reaches v3 only by
-#: running v1->v2 and then v2->v3, which is the property that keeps long-lived databases
-#: migratable without every step knowing about every other step.
+#: A dictionary would let a gap pass silently; a list applied in order means v1 reaches the
+#: current version only by running every step, which is the property that keeps long-lived
+#: databases migratable without every step knowing about every other step.
 MIGRATIONS: tuple[tuple[int, int, object], ...] = (
     (1, 2, _migrate_v1_to_v2),
     (2, 3, _migrate_v2_to_v3),
     (3, 4, _migrate_v3_to_v4),
+    (4, 5, _migrate_v4_to_v5),
 )
 
 
