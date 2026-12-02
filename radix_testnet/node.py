@@ -626,6 +626,25 @@ class Node:
                     ) from None
         self.chain = chain or loaded or Chain(parameters=self.parameters, depth=P.DEPTH)
 
+        # The loaded ledger must be the one the tip COMMITTED to. `load_chain` parses and rebuilds; it
+        # cannot know whether the state it produced matches the commitment in the last block's header.
+        # A file that is syntactically valid but describes a different ledger -- via a partial restore, a
+        # copy from another data directory, or rolling the file back on its own -- would otherwise load
+        # silently and then be written back by `_persist`, making the corruption permanent.
+        #
+        # This is the same check `scripts/chain_tool.py check` performs, deliberately: an operator should
+        # not need a separate tool to be told their node is holding a ledger no peer will accept.
+        if self.chain.blocks and self.chain.tip.state_root:
+            computed = self.chain.state_root()
+            if computed != self.chain.tip.state_root:
+                raise StateError(
+                    f"{state} loaded, but its ledger does not match the state root its own last block "
+                    f"committed to (committed {self.chain.tip.state_root.hex()[:16]}..., computed "
+                    f"{computed.hex()[:16]}...). That file is from another chain, was partially "
+                    "restored, or was altered. Move it aside to start a new chain, or restore a backup; "
+                    "the file is left untouched."
+                )
+
         # After the chain, not before: a corrupt chain file should report itself
         # rather than being masked by the wallet check.
         self.peers: list[str] = list(peers or [])

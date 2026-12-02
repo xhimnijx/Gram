@@ -213,3 +213,30 @@ construction.
 
 **Follow-on work:** the free verification fix (slot-domain set matrix, measured 3.63x, zero security
 cost) and a binary wire format (−52%) are both scheduled. Neither changes the proof or its guarantees.
+
+
+## D8 — The monetary policy is ratified as implemented
+
+**Decided 2026-12-02, by the owner.** E-1 asked for a decision; the decision is that the numbers already in
+`units.py` and `chain.py` are the final ones, rather than a redesign.
+
+| | |
+|---|---|
+| supply cap | **570,100,000 units** (57,010,000,000 atoms at 2 decimals) |
+| block reward | **1.0 unit** per block, split **90% miner / 10% treasury** |
+| block interval | 120 seconds |
+| tail | **perpetual**, 0.6 unit per block after the cap is reached |
+
+Consequences that are now settled rather than open:
+
+- **The tail never stops.** `TAIL_END_BLOCKS` bounds the *schedule change*, not the emission: after it, a
+  perpetual 0.6/block tail continues. A chain with a hard stop is a chain that eventually has no reward and
+  depends entirely on fees, which this design has never claimed to support.
+- **The treasury accrues forever at 10%**, which means E-4 (allocation and cap table) has a revenue stream
+  to allocate rather than a fixed pot. That item remains open and is a governance question, not a coding one.
+- **"Cap" means the emission schedule's horizon, not a hard ceiling on supply.** Supply approaches
+  570.1M as the schedule completes and then grows at the tail rate forever. Any documentation claiming a
+  fixed maximum supply must say this instead.
+
+This does not change code. It changes what the code is allowed to claim, and it unblocks E-2 (security
+budget, which needs a revenue curve) and the supply statements in `docs/PAPER.md`.
