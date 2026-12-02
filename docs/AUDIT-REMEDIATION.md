@@ -68,6 +68,24 @@ All three have the same shape: the artefact changed and the verification did not
 response is now mechanical — ticks refuse when the line is missing and re-read the file afterwards,
 and the forgery is asserted **positively** in the archive so it cannot go stale again.
 
+## Residuals from C-8 (one-time addressing), recorded so they are not lost
+
+C-8 changed the note frame (an optional `hint`), so `docs/CONSENSUS-SPEC.md` is stale in two places:
+section 9's `note_frame` needs the optional third element and the v1/v2 envelope rule, and section 12's
+validation order gains the activation check. The committed vectors and the genesis record are
+UNCHANGED, so this is prose only -- which is exactly why it will be forgotten unless it is written down.
+
+Three smaller ones, none reachable today:
+- the node's QR encoder tops out at 2,953 bytes and a meta-address is 5,010 characters, so the GUI
+  degrades to "no QR available". Inherent to a 3.7 KB address; a usability cost, not a privacy one.
+- `radix_testnet/codec.py` has an unused untagged `spend_to_dict`/`spend_from_dict` pair that would drop
+  a hint. Unreachable, because the testnet uses `chain.spend_to_wire`.
+- `radix_core/candidate_b/lattice/stealth.py` STILL publishes the secret spend key in its
+  `meta_address`. It is no longer used by the wallet, but it is still importable and still green under
+  its own tests. It should be archived like `tag.py` was, and its misleading test
+  (`test_the_sender_never_holds_the_stealth_secret`, which checks only that no dict key is *named*
+  "secret") retired rather than left to certify a leak.
+
 ## Still blocking, in order of consequence
 
 1. **C-3 / P0-1 — value binding.** The 10⁹ forgery works, and `/api/status` reports `consistent:
