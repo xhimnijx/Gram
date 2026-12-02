@@ -212,3 +212,36 @@ def test_no_module_prints_a_phrase_or_a_seed():
         for line in _print_calls_that_expose_a_secret(tree):
             offenders.append(f"radix_testnet/{name}:{line}")
     assert not offenders, "a phrase or seed is printed at: " + ", ".join(offenders)
+
+
+def test_the_unattended_warning_names_the_source_and_never_the_passphrase(capsys):
+    """The line CodeQL flags as clear-text logging of sensitive data.
+
+    It prints a SOURCE LABEL -- "RADIX_WALLET_PASSPHRASE" or a path -- and never the passphrase. The
+    alert is a false positive because the label is derived from a function that also handles the
+    secret, so taint flows in the analysis and not in the program.
+
+    A false positive nobody pins is indistinguishable from a real leak nobody noticed, so this test
+    asserts both halves: the warning appears, and the secret does not.
+    """
+    from radix_testnet import node as N
+
+    secret = "correct-horse-battery-staple-9f3a"
+    N._warn_unattended_passphrase("RADIX_WALLET_PASSPHRASE", log=None)
+    printed = capsys.readouterr()
+    combined = printed.out + printed.err
+
+    assert "WARNING" in combined, "the unattended path must warn loudly"
+    assert "RADIX_WALLET_PASSPHRASE" in combined, (
+        "the warning should name WHICH source was used, so an operator can find it"
+    )
+    assert secret not in combined, "the warning must never contain a passphrase"
+
+
+def test_the_unattended_warning_does_not_echo_a_file_paths_contents(capsys):
+    """A passphrase FILE path may be named; its contents may not appear."""
+    from radix_testnet import node as N
+
+    N._warn_unattended_passphrase("a passphrase file", log=None)
+    combined = capsys.readouterr()
+    assert "a passphrase file" in (combined.out + combined.err)

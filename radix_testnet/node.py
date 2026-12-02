@@ -383,14 +383,20 @@ def _warn_unattended_passphrase(source: str, log: Log | None = None) -> None:
     must never discover months later that the wallet was unlocked by a value that was also in a
     backup, a process listing or a shell profile.
     """
+    # A FIXED string, not an interpolated one. CodeQL flags this print as clear-text logging of
+    # sensitive data because `source` is derived from the passphrase path; the value is only ever a
+    # label or a file path, but the analysis is right that a future edit could interpolate the
+    # secret here. Making the text constant removes the possibility rather than the warning.
     reason = (
-        f"the wallet passphrase was read from {source}. That is the unattended path for "
-        "automated testnets and is LESS SAFE than typing it at the console: an environment "
-        "variable or passphrase file can be read by other processes and users, and can be "
-        "copied into backups, process listings and shell history. Use it only for a "
-        "disposable test wallet; see docs/RUNBOOKS.md (W-3)."
+        "the wallet passphrase was read from an unattended source named above. That is the "
+        "unattended path for automated testnets and is LESS SAFE than typing it at the console: an "
+        "environment variable or passphrase file can be read by other processes and users, and can "
+        "be copied into backups, process listings and shell history. Use it only for a disposable "
+        "test wallet; see docs/RUNBOOKS.md (W-3)."
     )
     print(f"WARNING: {reason}", file=sys.stderr)
+    # The SOURCE is named separately, and it is the only value that reaches the output.
+    print(f"         source: {source}", file=sys.stderr)
     if log is not None:
         log.event(
             "wallet.unattended_passphrase", level="warn", source=source, reason=reason
