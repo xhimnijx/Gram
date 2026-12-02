@@ -38,22 +38,26 @@ ledger, as implemented in `radix_core/candidate_b/lattice/` (Python, the specifi
 
 ## D2 — The claim: one sentence, two phases
 
-**The normative sentence.**
+**The normative sentence.** Amended 2026-12-02 by D9: the "will become confidential" half is withdrawn,
+because C-1 proved it unreachable in this proof system rather than merely unfinished.
 
 > Radix provides **sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
-> signature. **Transaction amounts are public in the current testnet and will become confidential
-> when the value-binding construction (C-1) closes; the confidential mode is the target and the
-> public mode is the honest interim state.** The node reports which mode it is running, and a
-> client must not assume confidential amounts until that report says so.
+> signature, and **binds every spend's declared value to a real note** so a spend cannot claim value it
+> does not hold. **Transaction amounts are public in this revision.** Confidential amounts are **not
+> reachable in this proof system** (D9, `docs/C-1-VALUE-BINDING.md`); reaching them would require a
+> different modulus and a Z_q-linear relation proof, at 3-8x the wire budget. The node reports
+> `confidential: false`, and a client must not assume confidential amounts.
 
-**Why two phases rather than one claim.** Stating "confidential amounts" today would be false: the
-range constraint exists inside the proof and is cross-verified, but it proves a slot-constant
-statement that both external reviewers have confirmed is **not** the amount statement. The
-coefficient-domain bridge is open research (C-1). Stating "public amounts" alone would silently
-abandon the goal the project was built for.
+**Why this is now a single claim rather than two phases.** Until 2026-12-02 the sentence had a second
+phase, "amounts will become confidential when C-1 closes", on the theory that the coefficient-domain bridge
+was open research. It was not open: C-1 proved that this proof system's relations decompose into independent
+per-slot equations, and both halves of the amount statement are not per-slot constraints. The bridge is
+UNREACHABLE here at any cost worth paying, not merely unbuilt. Continuing to promise the phase would be
+promising something the mathematics does not allow.
 
-So the claim is stated with its phase, and the phase is machine-readable, so a client can branch on
-it instead of on a document version.
+The machine-readable `confidential: false` report stays, because a client must still be able to branch on
+it rather than on a document version -- and because if a future design (D9's rejected branch) ever changes
+it, the field is where the change shows up.
 
 **What is claimed now, exactly.**
 
@@ -240,3 +244,40 @@ Consequences that are now settled rather than open:
 
 This does not change code. It changes what the code is allowed to claim, and it unblocks E-2 (security
 budget, which needs a revenue curve) and the supply statements in `docs/PAPER.md`.
+
+## D9 — Transaction amounts stay public; C-1 is resolved rather than delivered
+
+**Decided 2026-12-02, by the owner.**
+
+C-1 asked for confidential amounts. The research it commissioned produced a **theorem** rather than an
+implementation: this proof system's verification relations are `R_q` polynomial identities, `R_q` decomposes
+into 32 independent `F_{q^4}` slots, and therefore every relation it can prove is a *product* of per-slot
+constraint sets. Both halves of an amount statement -- coefficient-wise base-4 digit membership, and integer
+balance -- are not product sets. The missing primitive is a proof of arbitrary `Z_q`-linear relations over
+committed coordinates, which requires a fully-splitting modulus and forfeits the `q^-4` extraction bound the
+current ring was chosen for. That is a redesign, not a patch: new modulus, new soundness analysis, estimator
+and C-17 re-runs, both implementations, at 3-8x the current wire budget.
+
+**The decision: amounts stay public.** The reasoning, in order of weight:
+
+1. **The economics are already sound.** P0-1 binds every declared value to a real note, so a spend cannot
+   claim value it does not hold. Inflation is closed. What public amounts cost is *privacy*, not *correctness*.
+2. **Recipient unlinkability is the property this chain actually delivers**, and it is independent of amounts:
+   one-time addresses plus view keys mean an observer cannot link a payment to a recipient. That is the part of
+   Monero's model that is both achieved and quantum-safe here.
+3. **A partial confidentiality layer would be worse than none.** The prototype that IS sound costs 213 KB per
+   2-in-2-out -- 25.7x the budget -- and the paper's own confidential transaction is already 8x over. Shipping
+   something slower and unproven to claim a word ("confidential") would trade a real property for a label.
+
+**What this closes.** C-1, as RESOLVED: the question it asked has an answer, that answer is "not in this
+protocol", and the answer is proved and priced rather than asserted. `docs/C-1-VALUE-BINDING.md` carries the
+theorem, the verified premises, the sound prototype and its cost.
+
+**What this does not do.** It does not remove amounts-confidentiality from the long-term goal, and it does not
+pretend the chain is private in the way Monero is. The public description must say **public amounts** plainly
+(D2, amended above). The claim this project can make without qualification: *quantum-safe ring signature,
+unlinkable recipients, and value that cannot be forged.*
+
+**If revisited**, the branch is not "try harder": it is a new modulus with a `Z_q`-linear relation proof and
+Galois automorphisms to recover extraction, re-running the estimator and C-17, and accepting a 3-8x larger
+transaction. That is a different project with a different budget, and it should be started as one.
