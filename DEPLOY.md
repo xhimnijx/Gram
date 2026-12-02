@@ -5,19 +5,27 @@ PC, your phone and other people can use it.
 
 > [!WARNING]
 > **Research prototype. No value, no security claim.**
-> The node has **no authentication**: anyone who can reach the port can spend the
-> faucet. It has **no rate limiting**, and a bad proof costs it 110 ms (Rust) or up to
-> 20 s (Python), so a trivial loop is a denial of service. Do not put it on the public
-> internet. The section on access explains what to do instead.
+> The node has **no authentication**. The spend route is disabled whenever the listener is not on
+> loopback, and peer-triggered proof verification is rate-limited, but there is still no way to
+> authenticate a remote client — so do not put this on the public internet. The section on access
+> explains what to do instead, and `docs/RUNBOOKS.md` has the tested procedures.
 
 ## Read this before you plan anything: the peer layer exists but is unencrypted
 
-**Corrected 2026-11-10.** An earlier version of this page said two nodes do not
-discover each other, do not sync, and do not agree. They do all three: nodes relay
-transactions, sync whole chains with fork reconciliation, discover peers two hops out, and
-authenticate every message with an HMAC when a shared secret is configured. What is still
-true is that the transport is **not encrypted**, so anything on the path can read it, and a
-node's identity is a shared secret rather than a key.
+**Corrected 2026-12-02.** The peer layer is now **protocol 3**: every peer proves possession of
+an Ed25519 node key in a signed handshake, the session key is a hybrid of X25519 and **ML-KEM-768**,
+and every frame carries a sequence number and a MAC. A shared secret is no longer used for anything;
+setting `RADIX_P2P_SECRET` produces a warning and is ignored.
+
+Three consequences you must plan for:
+
+- **v1 and v2 peers are refused, with no downgrade path.** Both ends must run this version. Upgrading
+  one node of a pair does not half-work; it fails closed.
+- **Authentication is not authorisation.** With no allowlist every peer is authenticated and attributed
+  but still *admitted*. Set `RADIX_P2P_ALLOWED_KEYS` to the other nodes' public keys (from
+  `/api/status` -> `p2p.identity`) to make this a closed network. The startup log says which policy is
+  active, and so does `/api/status`.
+- The transport is still **not encrypted**. Session keys are post-quantum, the bodies are not.
 
 Consequences that still matter:
 
@@ -52,14 +60,18 @@ cd Radix
 sudo ./deploy/install-node.sh
 ```
 
-The script installs to `/opt/radix`, prints the recovery phrase **once**, and enables
-`radix-node.service` with the chain and wallet in `/var/lib/radix`.
+The script installs to `/opt/radix` and enables `radix-node.service` with the chain and wallet
+in `/var/lib/radix`.
+
+**It does not print the recovery phrase, and no log contains it.** The node stopped printing the
+phrase because anything on stdout reaches the journal and then every log shipper an operator runs.
+The phrase is written to `/var/lib/radix/wallet.mnemonic` (24 words) and nowhere else.
 
 Check it:
 
 ```bash
 curl -s http://127.0.0.1:8642/api/status | head -c 400
-sudo -u radix python -c "print(open('/var/lib/radix/wallet.mnemonic').read())"
+sudo -u radix cat /var/lib/radix/wallet.mnemonic   # 24 words; back this up, then read the warning below
 ```
 
 ### If Python is older than 3.12
@@ -100,17 +112,29 @@ sudo systemctl edit radix-node.service      # add:
 sudo systemctl daemon-reload && sudo systemctl restart radix-node
 ```
 
-Now `http://<laptop-LAN-IP>:8642` works from the same Wi-Fi. **Anyone on that Wi-Fi
-can spend the faucet.** Turn it back off when you are done.
+Now `http://<laptop-LAN-IP>:8642` works from the same Wi-Fi — **for reading only.**
+
+`/api/send` is served only when the listener is bound to a loopback address, so binding `0.0.0.0`
+disables it: a remote client gets `403` with an explicit message and `/api/status` reports
+`rpc.send.enabled: false`. That is deliberate — there is no authentication on this RPC, so a
+network-reachable spend route is a theft waiting for a port scan.
+
+**Consequence for a LAN setup:** other devices can see balances, blocks and history, but they cannot
+spend. To spend from this node, either use it on the laptop itself, or use Option A/B (a private
+tunnel) and reach it at `127.0.0.1` from the node's own machine. Sending from a phone over a plain LAN
+bind is not supported until A-1 (authenticated RPC) lands.
 
 ## Why not `radix.maximgil.com` yet
 
 It is the right name for the future and the wrong move now. Three reasons:
 
-1. **No authentication.** A public URL makes the faucet spendable by anyone who finds
-   it, including scanners.
-2. **No rate limiting.** 110 ms per proof means a few hundred requests per minute saturate
-   the node. That is a one-line denial of service.
+1. **No authentication.** There is no way to tell a client from a scanner, so every endpoint a
+   public URL exposes is exposed to everyone. The spend route is loopback-only, which stops the
+   worst case, but it also means a public deployment cannot spend at all — the two constraints
+   together are why A-1 (authenticated RPC) has to land before this is publishable.
+2. **Partial rate limiting.** Peer-triggered proof verification is token-bucketed and connections
+   are capped, so the trivial loop is closed. An *unauthenticated local* caller is not throttled,
+   and there is still no per-client budget — see A-1.
 3. **It is a privacy coin.** Pointing a domain at your home connection permanently ties
    your identity and address to node activity. That is exactly the correlation the
    project exists to avoid.
@@ -123,8 +147,8 @@ admission, and keep your home IP out of it entirely.
 
 | What | Where | What happens if lost |
 |---|---|---|
-| **Wallet phrase** | `/var/lib/radix/wallet.mnemonic` | **You lose the wallet.** Write the 12 words on paper; that file is a convenience copy. |
-| Chain state | `/var/lib/radix/chain.json` | The chain is gone — there is no p2p to re-sync from. Restart from genesis, or restore the file. |
+| **Wallet phrase** | `/var/lib/radix/wallet.mnemonic` | **You lose the wallet.** It is **24 words**, and it is the only copy — the node does not print it and no log contains it. Write it down, then treat the file as the backup it is. |
+| Chain state | `/var/lib/radix/chain.json` | The chain is gone. **Nothing re-creates it for you:** `--peer` is set, but nothing in the shipped node calls `sync_from` on startup (`docs/DEPLOY-DRIFT.md` finding 8). Restore the file, or accept a restart from genesis. |
 | Address book, settings | same directory | Cosmetic |
 
 The phrase and the chain are a matched pair: outputs on the chain belong to keys

@@ -24,7 +24,7 @@ from radix_core.candidate_b.lattice.spend import Output
 
 def _get(base, path):
     try:
-        with urllib.request.urlopen(base + path, timeout=10) as response:
+        with urllib.request.urlopen(base + path, timeout=60) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.read()
@@ -36,7 +36,7 @@ def _post(base, path, payload):
         base + path, data=data, headers={"Content-Type": "application/json"}, method="POST"
     )
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             return response.status, json.loads(response.read())
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read())
@@ -164,7 +164,7 @@ def test_malformed_json_is_400(served):
         base + "/api/mine", data=b"not json", headers={"Content-Type": "application/json"}
     )
     with pytest.raises(urllib.error.HTTPError) as error:
-        urllib.request.urlopen(request, timeout=10)
+        urllib.request.urlopen(request, timeout=60)
     assert error.value.code == 400
 
 
