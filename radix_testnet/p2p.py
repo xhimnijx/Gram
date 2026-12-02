@@ -4,11 +4,33 @@ What this is
 ------------
 Framed, length-prefixed JSON messages over TCP. Before any business message is exchanged
 the two nodes run a signed handshake in which each side proves possession of its long-term
-Ed25519 **node key** and they agree an ephemeral X25519 **session key**. Every message after
-the handshake carries a per-direction sequence number and a MAC under that session key, so
-it is attributable to the peer whose handshake produced the session, and a captured frame
-cannot be replayed. A node is identified by its public key; when the node is configured with
-an allowlist of keys, a peer key that is not on it is refused.
+Ed25519 **node key** and they agree an ephemeral **hybrid X25519 + ML-KEM-768** session
+key. Every message after the handshake carries a per-direction sequence number and a MAC
+under that session key, so it is attributable to the peer whose handshake produced the
+session, and a captured frame cannot be replayed. A node is identified by its public key;
+when the node is configured with an allowlist of keys, a peer key that is not on it is
+refused.
+
+Why the key exchange is hybrid (PLAN C-14)
+------------------------------------------
+The chain's signatures are post-quantum (module-lattice ring signatures), but before C-14
+the transport's session key came from X25519 alone. An adversary who recorded a handshake
+could recover that session key with a future quantum computer. The v3 handshake therefore
+combines two independent key exchanges and derives the session key from both:
+
+* **X25519** -- cheap, classical and conservative: secure unless elliptic-curve discrete
+  logarithm becomes practical;
+* **ML-KEM-768** (FIPS 203) -- a module-lattice key-encapsulation mechanism, believed
+  secure against a quantum adversary.
+
+The session keys are HKDF-SHA256 over the *concatenation* of both shared secrets, salted
+with the signed transcript, so they are secret as long as **either** primitive holds. That
+is the standard hybrid construction: it does not assume the new KEM is sound and it does
+not drop the classical assumption, it removes the single point of failure. The ML-KEM
+public key and ciphertext are part of the transcript both Ed25519 signatures cover, so an
+on-path attacker who alters either one invalidates a signature instead of silently
+steering the session key; and because a peer that does not offer the hybrid suite is
+refused, the property cannot be negotiated away.
 
 What this is NOT
 ----------------
@@ -16,7 +38,9 @@ What this is NOT
   whoever it connects to *as an identity* and adopts their chain only if the chain carries
   more work. That is fine for two machines on a LAN and unacceptable anywhere else.
 - **Not encrypted.** The session authenticates messages and binds them to a session; it
-  does not hide their content. Encryption is a separate decision (and a separate item).
+  does not hide their content. The hybrid key exchange gives the session a post-quantum
+  secret to encrypt under, but adding an AEAD to the frame is a separate decision (and a
+  separate item), so the bytes on the wire remain readable.
 - **Not fork resolution.** A genuine fork (two chains of equal or greater work that
   diverge below the tip) is detected and refused, not reconciled. Reconciliation needs
   an undo journal that the chain does not have. `docs/CONSENSUS.md` §6 specifies fork
@@ -31,54 +55,64 @@ What this is NOT
   message was a ~150k-guesses/s/core offline dictionary target. That model is gone; see
   the protocol section below for what replaced it and why the old attacks fail.
 
-Wire protocol, version 2 (***breaking change***)
+Wire protocol, version 3 (***breaking change***)
 ------------------------------------------------
 The length-prefix framing is unchanged: 4-byte big-endian length, then that many bytes of
-UTF-8 JSON. What changed is everything above it. **A v1 node and a v2 node cannot talk**:
-v1 begins with a business message and expects a business reply; v2 begins with a handshake
-and refuses a peer whose first frame is not a handshake (and vice versa). There is no
-downgrade path, because a protocol with a fallback to the shared secret is a protocol
-whose authentication can be stripped by an on-path attacker.
+UTF-8 JSON. What changed is the handshake: **a v3 node cannot talk to a v1 or a v2 node**,
+and a v3 node refuses a peer that does not offer the hybrid key exchange. There is no
+downgrade path. A protocol with a fallback to classical X25519 would be a protocol whose
+post-quantum property an on-path attacker could strip -- exactly the record-now,
+decrypt-later attack C-14 removes -- so anything other than ``x25519-mlkem768`` is
+refused, not negotiated. As with the earlier v1 -> v2 change, both nodes must be upgraded
+together.
 
 Handshake (all frames are JSON, capped at `HANDSHAKE_MAX` because none of it is
 authenticated yet -- a stranger cannot make this node read a 64 MiB body before it has
-proved anything):
+proved anything). The client's ML-KEM public key and the server's ML-KEM ciphertext are
+part of the signed transcript, and the ciphertext's exact 1,088-byte length is checked on
+arrival:
 
-    client -> server  {"type": "p2p.client", "proto": 2, "identity": <hex 32>,
-                       "ephemeral": <hex 32>, "nonce": <hex 32>}
-    server -> client  {"type": "p2p.server", "proto": 2, "identity": <hex 32>,
-                       "ephemeral": <hex 32>, "nonce": <hex 32>,
+    client -> server  {"type": "p2p.client", "proto": 3, "kex": "x25519-mlkem768",
+                       "identity": <hex 32>, "ephemeral": <hex 32>,
+                       "mlkem": <hex 1184>, "nonce": <hex 32>}
+    server -> client  {"type": "p2p.server", "proto": 3, "kex": "x25519-mlkem768",
+                       "identity": <hex 32>, "ephemeral": <hex 32>,
+                       "kem_ciphertext": <hex 1088>, "nonce": <hex 32>,
                        "signature": <hex 64>}
     client -> server  {"type": "p2p.finish", "signature": <hex 64>}
 
-The transcript is `SHA-256(protocol || identities || ephemeral keys || nonces)`; each
-signature is Ed25519 over a role-labelled transcript. The server signs its own hello only
-*after* it has checked the client key against its allowlist; the client verifies that
-signature before sending its own. A failed handshake is answered with an **unsigned**
-`p2p.refused` frame -- this node never signs a reply to a peer it has not authenticated
-(the old code signed errors for strangers, which handed an on-path attacker valid
-node-signed bytes to replay).
+The transcript is `SHA-256(protocol || kex suite || identities || ephemeral keys ||
+nonces || ML-KEM public key || ML-KEM ciphertext)`; each signature is Ed25519 over a
+role-labelled transcript. The server signs its own hello only *after* it has checked the
+client key against its allowlist and encapsulated to the client's ML-KEM public key; the
+client verifies that signature (which is what authenticates the ciphertext) before sending
+its own. A failed handshake is answered with an **unsigned** `p2p.refused` frame -- this
+node never signs a reply to a peer it has not authenticated (the old code signed errors
+for strangers, which handed an on-path attacker valid node-signed bytes to replay).
 
 Post-handshake frames are the old business envelope plus exactly two transport fields:
 
     {"type": <business type>, ..., "seq": 1, "mac": "<hex hmac>"}
 
-`mac` is HMAC-SHA256 under a direction-specific key derived from the X25519 shared secret
-with HKDF (salt = transcript, info = "c2s"/"s2c"). `seq` starts at 1 per direction and
-must increase by exactly one; a duplicate or out-of-order frame is refused. Because the
-session keys are derived from fresh ephemeral keys on *every connection*, a frame captured
-from one session does not verify in any other session, which is what makes the audit's
-"replay the same bytes three times, and into a second node" reproduction fail.
+`mac` is HMAC-SHA256 under a direction-specific key derived from the hybrid shared secret
+(X25519 secret || ML-KEM-768 secret) with HKDF (salt = transcript, info = "c2s"/"s2c").
+`seq` starts at 1 per direction and must increase by exactly one; a duplicate or
+out-of-order frame is refused. Because the session keys are derived from fresh ephemeral
+keys on *every connection*, a frame captured from one session does not verify in any other
+session, which is what makes the audit's "replay the same bytes three times, and into a
+second node" reproduction fail.
 
 Key material
 ------------
 The node key is long-term and stored in the node's data directory (`node.key`, written
 0600 where the platform has POSIX modes). The session keys are ephemeral and live only as
-long as one connection. See `NodeKey` for the on-disk format and
-`radix_testnet/node.py` for where the file is created.
+long as one connection: every connection generates a fresh X25519 key pair *and* a fresh
+ML-KEM-768 key pair, neither of which is persisted or reused. See `NodeKey` for the
+on-disk format and `radix_testnet/node.py` for where the file is created.
 
 The honest summary: two nodes can reach the same tip, a chain that *forks* is rejected
-rather than resolved, and a peer is now an identity rather than a password.
+rather than resolved, a peer is an identity rather than a password, and the session key is
+post-quantum hybrid -- secret if either X25519 or ML-KEM-768 holds.
 """
 
 from __future__ import annotations
@@ -99,6 +133,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
+from cryptography.hazmat.primitives.asymmetric.mlkem import (
+    MLKEM768PrivateKey,
+    MLKEM768PublicKey,
+)
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
     X25519PublicKey,
@@ -113,11 +151,23 @@ MAX_MESSAGE = 64 * 1024 * 1024
 #: Nothing before the handshake completes may exceed this. Authentication belongs before
 #: the first large read, not after it: the audit measured a 64 MiB body read and parsed
 #: before the HMAC was checked (H-2).
+#:
+#: The hybrid exchange has to fit: the largest pre-authentication frame is the client
+#: hello (2 * 1,184 hex chars for the ML-KEM public key plus ~300 bytes of identities,
+#: X25519 key, nonce and envelope, about 2.7 KiB), and the welcome adds the 1,088-byte
+#: ciphertext (2,176 hex chars) instead of the public key, also about 2.6 KiB. Both are
+#: well under this cap, and the 128-hex-character Ed25519 signatures travel in the same
+#: frames (the server's in the welcome, the client's in the small finish frame).
 HANDSHAKE_MAX = 8 * 1024
 
 #: The protocol version. Bumping it is a breaking wire change: a node of a different
 #: version must be refused rather than guessed at. See the module docstring.
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
+
+#: The only key-exchange suite in protocol 3: X25519 combined with ML-KEM-768. The field
+#: exists so a peer can *state* its offer and be refused explicitly; it is never
+#: negotiated. See the module docstring and `_require_hybrid_kex`.
+HYBRID_KEX = "x25519-mlkem768"
 
 #: The environment variable naming the node keys this node will talk to.
 #:
@@ -134,12 +184,26 @@ X25519_PUBLIC_BYTES = 32
 NONCE_BYTES = 32
 KEY_FILE_HEADER = "radix-testnet-node-key/1"
 
-_HANDSHAKE_TAG = b"radix/p2p/transcript/v2\x00"
-_CLIENT_AUTH_LABEL = b"radix/p2p/client-auth/v2\x00"
-_SERVER_AUTH_LABEL = b"radix/p2p/server-auth/v2\x00"
-_SESSION_INFO_CLIENT = b"radix/p2p/c2s/v2"
-_SESSION_INFO_SERVER = b"radix/p2p/s2c/v2"
-_FRAME_TAG = b"radix/p2p/frame/v2\x00"
+#: ML-KEM-768 (FIPS 203) wire sizes. The public key and ciphertext lengths are protocol
+#: constants checked exactly on arrival -- the ciphertext is *not* sized by whatever the
+#: peer's length prefix happens to say.
+MLKEM_PUBLIC_BYTES = 1184
+MLKEM_CIPHERTEXT_BYTES = 1088
+MLKEM_SHARED_SECRET_BYTES = 32
+X25519_SHARED_SECRET_BYTES = 32
+
+#: The hybrid secret fed to HKDF: fixed 32-byte X25519 share then fixed 32-byte ML-KEM
+#: share. The order is part of the protocol (both ends use this function).
+HYBRID_SHARED_SECRET_BYTES = X25519_SHARED_SECRET_BYTES + MLKEM_SHARED_SECRET_BYTES
+
+# v3 tags. Every domain separator is versioned so bytes made by one protocol version can
+# never be reinterpreted by another.
+_HANDSHAKE_TAG = b"radix/p2p/transcript/v3\x00"
+_CLIENT_AUTH_LABEL = b"radix/p2p/client-auth/v3\x00"
+_SERVER_AUTH_LABEL = b"radix/p2p/server-auth/v3\x00"
+_SESSION_INFO_CLIENT = b"radix/p2p/c2s/v3"
+_SESSION_INFO_SERVER = b"radix/p2p/s2c/v3"
+_FRAME_TAG = b"radix/p2p/frame/v3\x00"
 
 
 class PeerError(RuntimeError):
@@ -297,7 +361,7 @@ class TrustPolicy:
     """Which peer node keys this node is willing to talk to.
 
     **The empty policy is OPEN ENROLLMENT, stated here rather than left implicit:** with no
-    allowed keys a v2 node still *authenticates* every peer (the handshake proves which key
+    allowed keys a v3 node still *authenticates* every peer (the handshake proves which key
     it holds, and that identity appears in the log), but it *authorises* everyone. That is
     the testnet default -- two nodes with no configuration must still sync -- and it is not
     a security boundary. It is also not silent: `Node` logs the policy at startup as
@@ -406,6 +470,58 @@ def ephemeral_public(private_key: X25519PrivateKey) -> bytes:
     return _raw_public(private_key)
 
 
+def new_kem_ephemeral() -> MLKEM768PrivateKey:
+    """A throwaway ML-KEM-768 key for exactly one handshake (never stored, never reused)."""
+    return MLKEM768PrivateKey.generate()
+
+
+def kem_ephemeral_public(private_key: MLKEM768PrivateKey) -> bytes:
+    """The raw public key of an ML-KEM-768 private key (1,184 bytes, FIPS 203)."""
+    return private_key.public_key().public_bytes_raw()
+
+
+def kem_encapsulate(public_key: bytes) -> tuple[bytes, bytes]:
+    """Return ``(shared secret, ciphertext)`` for a raw ML-KEM-768 public key.
+
+    The tuple order is what this ``cryptography`` version returns -- shared secret first,
+    then the 1,088-byte ciphertext -- so it is stated once here rather than guessed at each
+    call site. The ciphertext is the half that travels to the peer.
+    """
+    try:
+        parsed = MLKEM768PublicKey.from_public_bytes(public_key)
+    except ValueError:
+        raise PeerError(
+            f"the peer sent an invalid ML-KEM-768 public key ({len(public_key)} bytes)"
+        ) from None
+    return parsed.encapsulate()
+
+
+def kem_decapsulate(private_key: MLKEM768PrivateKey, ciphertext: bytes) -> bytes:
+    """The shared secret for our ephemeral ML-KEM key and the peer's ciphertext."""
+    try:
+        return private_key.decapsulate(ciphertext)
+    except ValueError:
+        raise PeerError(
+            f"the peer sent an invalid ML-KEM-768 ciphertext ({len(ciphertext)} bytes)"
+        ) from None
+
+
+def hybrid_shared_secret(x25519_shared: bytes, mlkem_shared: bytes) -> bytes:
+    """Combine the two 32-byte shared secrets into the hybrid input for HKDF.
+
+    Fixed lengths make the concatenation unambiguous, and both ends concatenate in this
+    order. HKDF-SHA256 with the full transcript as salt turns it into the session keys, so
+    the session is secret if *either* X25519 or ML-KEM-768 holds. Both primitives always
+    produce 32 bytes; anything else is a bug, not peer input, and is refused loudly.
+    """
+    if (
+        len(x25519_shared) != X25519_SHARED_SECRET_BYTES
+        or len(mlkem_shared) != MLKEM_SHARED_SECRET_BYTES
+    ):
+        raise PeerError("the hybrid key exchange produced a malformed shared secret")
+    return x25519_shared + mlkem_shared
+
+
 def _length_prefixed(part: bytes) -> bytes:
     if len(part) > 0xFFFF:  # pragma: no cover - all protocol fields are far smaller
         raise PeerError("handshake field is too long")
@@ -420,22 +536,31 @@ def handshake_transcript(
     server_ephemeral: bytes,
     client_nonce: bytes,
     server_nonce: bytes,
+    client_mlkem_public: bytes,
+    server_mlkem_ciphertext: bytes,
 ) -> bytes:
     """The hash both sides sign. Public so the protocol is testable without a server.
 
     It binds both identities, both ephemeral keys and both nonces, so a signature made for
     one session cannot be presented in another (no replay), and a key-substitution attack
-    changes the transcript and invalidates the signature. It is direction- and role-
-    labelled so a client signature can never be used as a server signature.
+    changes the transcript and invalidates the signature. It also binds the hybrid key
+    exchange: the client's ML-KEM-768 public key and the server's ML-KEM-768 ciphertext are
+    in the hashed input, so an on-path attacker who alters either one changes the transcript
+    and the Ed25519 signature check fails rather than a different session key being derived.
+    It is direction- and role-labelled so a client signature can never be used as a server
+    signature.
     """
     parts = (
         f"radix-p2p/{PROTOCOL_VERSION}".encode("ascii"),
+        HYBRID_KEX.encode("ascii"),
         client_identity,
         server_identity,
         client_ephemeral,
         server_ephemeral,
         client_nonce,
         server_nonce,
+        client_mlkem_public,
+        server_mlkem_ciphertext,
     )
     return hashlib.sha256(_HANDSHAKE_TAG + b"".join(_length_prefixed(p) for p in parts)).digest()
 
@@ -451,10 +576,13 @@ def server_auth_message(transcript: bytes) -> bytes:
 
 
 def _session_keys(shared: bytes, transcript: bytes) -> tuple[bytes, bytes]:
-    """Two 32-byte HMAC keys from one X25519 secret: one per direction.
+    """Two 32-byte HMAC keys from the 64-byte hybrid secret: one per direction.
 
-    Fresh ephemeral keys per connection are what make cross-session replay fail; the
-    direction split is what stops a captured request from being reflected as a reply.
+    ``shared`` is X25519 secret || ML-KEM-768 secret (see `hybrid_shared_secret`); the
+    transcript is the HKDF salt, so the keys are bound to both identities, both nonces and
+    both KEM values as well as to both key-exchange secrets. Fresh ephemeral keys per
+    connection are what make cross-session replay fail; the direction split is what stops
+    a captured request from being reflected as a reply.
     """
     def derive(info: bytes) -> bytes:
         return HKDF(
@@ -475,6 +603,25 @@ def _handshake_field(frame: dict, name: str, length: int | None = None) -> bytes
     if length is not None and len(raw) != length:
         raise PeerError(f"handshake field {name!r} is {len(raw)} bytes, not {length}")
     return raw
+
+
+def _require_hybrid_kex(frame: dict, role: str) -> None:
+    """Refuse anything but the one hybrid suite. Checked at the earliest stage.
+
+    There is deliberately no negotiation: ``kex`` states the peer's offer, and only the
+    hybrid suite is accepted. A v3 peer that offers classical X25519 (or no suite at all)
+    is refused *before* any signature is verified or any session key is derived, so a
+    classical-only handshake can never complete against this node.
+    """
+    offered = frame.get("kex")
+    if offered == HYBRID_KEX:
+        return
+    raise PeerError(
+        f"the peer offered key exchange {offered!r} in its {role}; this node speaks only "
+        f"{HYBRID_KEX!r} (X25519 + ML-KEM-768). There is no downgrade path: a "
+        "classical-only peer is refused rather than negotiated down, because a classical "
+        "session key is not post-quantum."
+    )
 
 
 def _wire_identity(frame: dict) -> bytes:
@@ -636,18 +783,22 @@ def handshake_client(
 ) -> Session:
     """Prove our key to the server, verify its key, and return the established session.
 
-    Raises `PeerError` if the server is not a v2 node, refuses us, is not on our allowlist,
-    or cannot prove the identity it claimed.
+    Raises `PeerError` if the server is not a v3 node, does not offer the hybrid key
+    exchange, refuses us, is not on our allowlist, or cannot prove the identity it claimed.
     """
     trust = trust or OPEN
     client_ephemeral = new_ephemeral()
+    client_kem = new_kem_ephemeral()
     client_nonce = secrets.token_bytes(NONCE_BYTES)
+    client_kem_public = kem_ephemeral_public(client_kem)
 
     hello = {
         "type": "p2p.client",
         "proto": PROTOCOL_VERSION,
+        "kex": HYBRID_KEX,
         "identity": key.public_hex,
         "ephemeral": ephemeral_public(client_ephemeral).hex(),
+        "mlkem": client_kem_public.hex(),
         "nonce": client_nonce.hex(),
     }
     _send_exactly(connection, encode_frame(hello, HANDSHAKE_MAX))
@@ -667,12 +818,19 @@ def handshake_client(
     if reply.get("proto") != PROTOCOL_VERSION:
         raise PeerError(
             f"the peer speaks p2p protocol {reply.get('proto')!r}; this node speaks "
-            f"{PROTOCOL_VERSION}. There is no downgrade path: upgrade both nodes."
+            f"{PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the classical "
+            "X25519-only handshake) are refused; upgrade both nodes."
         )
+    # The suite is not negotiated: refuse a classical-only offer before looking at any
+    # signature, so a downgrade is never even half a handshake.
+    _require_hybrid_kex(reply, "hello reply")
 
     server_identity = _wire_identity(reply)
     server_ephemeral = _handshake_field(reply, "ephemeral", X25519_PUBLIC_BYTES)
     server_nonce = _handshake_field(reply, "nonce", NONCE_BYTES)
+    server_kem_ciphertext = _handshake_field(
+        reply, "kem_ciphertext", MLKEM_CIPHERTEXT_BYTES
+    )
     _check_identity(server_identity, trust, "a handshake", "reply")
 
     transcript = handshake_transcript(
@@ -682,6 +840,8 @@ def handshake_client(
         server_ephemeral=server_ephemeral,
         client_nonce=client_nonce,
         server_nonce=server_nonce,
+        client_mlkem_public=client_kem_public,
+        server_mlkem_ciphertext=server_kem_ciphertext,
     )
     signature = _handshake_field(reply, "signature", ED25519_SIGNATURE_BYTES)
     if not _verify(server_identity, signature, server_auth_message(transcript)):
@@ -691,10 +851,15 @@ def handshake_client(
         )
 
     try:
-        shared = client_ephemeral.exchange(X25519PublicKey.from_public_bytes(server_ephemeral))
+        x25519_shared = client_ephemeral.exchange(
+            X25519PublicKey.from_public_bytes(server_ephemeral)
+        )
     except ValueError:
         raise PeerError("the peer sent an invalid ephemeral key") from None
-    client_to_server, server_to_client = _session_keys(shared, transcript)
+    mlkem_shared = kem_decapsulate(client_kem, server_kem_ciphertext)
+    client_to_server, server_to_client = _session_keys(
+        hybrid_shared_secret(x25519_shared, mlkem_shared), transcript
+    )
 
     _send_exactly(
         connection,
@@ -736,16 +901,22 @@ def handshake_server(
     if hello.get("proto") != PROTOCOL_VERSION:
         raise PeerError(
             f"the peer speaks p2p protocol {hello.get('proto')!r}; this node speaks "
-            f"{PROTOCOL_VERSION}. There is no downgrade path: upgrade both nodes."
+            f"{PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the classical "
+            "X25519-only handshake) are refused; upgrade both nodes."
         )
+    # Refuse a classical-only offer before parsing the rest of the hello or signing
+    # anything: there is no downgrade path, and the earliest refusal is the clearest one.
+    _require_hybrid_kex(hello, "hello request")
 
     client_identity = _wire_identity(hello)
     client_ephemeral = _handshake_field(hello, "ephemeral", X25519_PUBLIC_BYTES)
     client_nonce = _handshake_field(hello, "nonce", NONCE_BYTES)
+    client_kem_public = _handshake_field(hello, "mlkem", MLKEM_PUBLIC_BYTES)
     _check_identity(client_identity, trust, "a handshake", "request")
 
     server_ephemeral = new_ephemeral()
     server_nonce = secrets.token_bytes(NONCE_BYTES)
+    mlkem_shared, kem_ciphertext = kem_encapsulate(client_kem_public)
     transcript = handshake_transcript(
         client_identity=client_identity,
         server_identity=key.public,
@@ -753,12 +924,16 @@ def handshake_server(
         server_ephemeral=ephemeral_public(server_ephemeral),
         client_nonce=client_nonce,
         server_nonce=server_nonce,
+        client_mlkem_public=client_kem_public,
+        server_mlkem_ciphertext=kem_ciphertext,
     )
     welcome = {
         "type": "p2p.server",
         "proto": PROTOCOL_VERSION,
+        "kex": HYBRID_KEX,
         "identity": key.public_hex,
         "ephemeral": ephemeral_public(server_ephemeral).hex(),
+        "kem_ciphertext": kem_ciphertext.hex(),
         "nonce": server_nonce.hex(),
         "signature": key.sign(server_auth_message(transcript)).hex(),
     }
@@ -775,10 +950,14 @@ def handshake_server(
         )
 
     try:
-        shared = server_ephemeral.exchange(X25519PublicKey.from_public_bytes(client_ephemeral))
+        x25519_shared = server_ephemeral.exchange(
+            X25519PublicKey.from_public_bytes(client_ephemeral)
+        )
     except ValueError:
         raise PeerError("the peer sent an invalid ephemeral key") from None
-    client_to_server, server_to_client = _session_keys(shared, transcript)
+    client_to_server, server_to_client = _session_keys(
+        hybrid_shared_secret(x25519_shared, mlkem_shared), transcript
+    )
     return Session(
         connection,
         local_identity=key,
