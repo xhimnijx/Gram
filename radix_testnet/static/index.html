@@ -290,7 +290,9 @@ function viewWallet() {
           <button class="btn ghost" data-go="receive">Receive</button>
           <button class="btn subtle" id="mineBtn">Mine mempool</button>
         </div>
-        <div class="hint">${status.mempool} transaction(s) waiting. Mining settles them into a block.</div>
+        <div class="hint">${status.mempool} transaction(s) waiting. Mining settles them into a block.
+          Fees are a flat minimum here, not a market: paying more does not make a block happen
+          sooner or move a transaction ahead of another.</div>
       </section>
       <section class="card">
         <div class="stat"><div class="k">chain</div>
@@ -422,21 +424,31 @@ function viewReceive() {
 
 function viewHistory() {
   const rows = state.history;
+  const finality = (state.status && state.status.finality) ? state.status.finality : null;
   return `
     <div class="page-head"><div><h1>History</h1>
-      <div class="sub">Confirmed transactions come from blocks; pending ones from the mempool.</div></div></div>
+      <div class="sub">Confirmed transactions come from blocks; pending ones from the mempool.
+        ${finality ? `A block is treated as final after ${finality.depth} blocks (node policy), not by proof of work.` : ""}</div></div></div>
     <section class="card">
       ${rows.length ? `<table>
-        <thead><tr><th>status</th><th>id</th><th>block</th><th>value</th><th>fee</th></tr></thead>
+        <thead><tr><th>status</th><th>id</th><th>label</th><th>block</th><th>conf</th><th>value</th><th>fee</th><th></th></tr></thead>
         <tbody>${rows.map((entry, index) => `
           <tr class="clickable" data-history="${index}">
             <td><span class="pill ${entry.status}">${entry.status}</span></td>
-            <td class="mono">${esc(entry.id)}</td>
+            <td class="mono">${esc(short(entry.txid || entry.id, 10, 6))}</td>
+            <td>${esc(entry.label || "—")}</td>
             <td>${entry.height === null ? "—" : entry.height}</td>
+            <td>${entry.status === "confirmed" ? num(entry.confirmations ?? 0) : "—"}</td>
             <td>${num(entry.value)}</td>
             <td>${num(entry.fee)}</td>
+            <td>${entry.status === "pending" && entry.replaceable
+              ? `<button class="btn subtle tiny" data-replace="${index}">Replace…</button>`
+              : ""}</td>
           </tr>`).join("")}</tbody></table>`
         : `<div class="empty">No transactions yet. Send one, or mine the mempool.</div>`}
+      <div class="hint">A pending transaction can be replaced by a higher-fee version that spends
+        the same note, or cancelled by paying the note back to this wallet. A transaction that is
+        already mined is too late to replace: a block cannot be un-mined.</div>
     </section>`;
 }
 
@@ -489,6 +501,7 @@ function viewSettings() {
           <div class="mono">backend ${esc(state.status.backend)}</div>
           <div class="mono">q = ${state.status.parameters.q}</div>
           <div class="mono">ring = ${num(state.status.parameters.ring)} · k′ = ${state.status.parameters.tag_rows}</div>
+          ${state.status.fees ? `<div class="mono">fee = flat minimum ${state.status.fees.minimum_fee_atoms} atom(s), no fee market</div>` : ""}
         </div>
         <div class="hint" style="margin-top:14px">
           This wallet cannot make you safe: the cryptography under it is unaudited and makes
@@ -531,6 +544,12 @@ function wire() {
   if (reviewBtn) reviewBtn.onclick = review;
   for (const row of document.querySelectorAll("[data-history]")) {
     row.onclick = () => showTransaction(state.history[Number(row.dataset.history)]);
+  }
+  for (const button of document.querySelectorAll("[data-replace]")) {
+    button.onclick = (event) => {
+      event.stopPropagation();
+      showTransaction(state.history[Number(button.dataset.replace)]);
+    };
   }
   const bookSave = $("#bookSave");
   if (bookSave) bookSave.onclick = saveContact;
@@ -588,25 +607,115 @@ function showTransaction(entry) {
   const when = entry.timestamp
     ? new Date(entry.timestamp * 1000).toLocaleString()
     : "not mined yet";
+  const pending = entry.status === "pending";
+  const replaceable = pending && entry.replaceable !== false;
   $("#modalBody").innerHTML = `
     <h1 style="font-size:18px;margin:0 0 4px">Transaction</h1>
     <div class="sub" style="margin-bottom:14px">
       <span class="pill ${entry.status}">${entry.status}</span>
+      ${replaceable ? "· pending, so it can still be superseded or cancelled" : ""}
     </div>
     <div class="review">
-      <div class="line"><span>id</span><b class="mono">${esc(entry.id)}</b></div>
+      <div class="line"><span>id</span><b class="mono">${esc(entry.txid || entry.id)}</b></div>
       <div class="line"><span>block</span><b>${entry.height === null ? "—" : entry.height}</b></div>
+      <div class="line"><span>confirmations</span><b>${entry.status === "confirmed" ? num(entry.confirmations ?? 0) : "—"}</b></div>
       <div class="line"><span>time</span><b>${esc(when)}</b></div>
       <div class="line"><span>outputs</span><b>${entry.outputs}</b></div>
       <div class="line"><span>value</span><b>${num(entry.value)}</b></div>
       <div class="line"><span>fee</span><b>${num(entry.fee)}</b></div>
     </div>
+    <label class="field" for="txLabel">Label</label>
+    <input id="txLabel" value="${esc(entry.label || "")}" placeholder="e.g. rent, exchange withdrawal" maxlength="80">
+    <div class="actions"><button class="btn subtle tiny" id="saveLabel">Save label</button></div>
+    ${replaceable ? `
+      <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+      <div class="sub" style="margin-bottom:8px">Replace or cancel this pending transaction</div>
+      <div class="hint">The replacement spends the same note with a strictly higher fee, so the old
+        one is evicted and only one can ever be mined. Paying more does NOT make a block happen
+        sooner here -- it only changes the transaction. If the original gets mined first, the
+        replacement is refused as too late.</div>
+      <div class="row" style="margin-top:10px">
+        <div><label class="field" for="replaceFee">New fee (higher than ${num(entry.fee)})</label>
+          <input id="replaceFee" type="number" min="${entry.fee + 1}" value="${entry.fee + 1}"></div>
+      </div>
+      <div class="row">
+        <div><label class="field" for="replaceTo">Recipient (optional)</label>
+          <input id="replaceTo" placeholder="leave empty to cancel" autocomplete="off" spellcheck="false"></div>
+        <div><label class="field" for="replaceAmount">Amount (optional)</label>
+          <input id="replaceAmount" type="number" min="1" placeholder="with recipient"></div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="replaceSign">Sign replacement</button>
+        <button class="btn ghost" id="replaceCancel">Cancel transaction</button>
+      </div>
+      <div class="hint">Signing takes 60-120 seconds in the Python backend. Leaving recipient and
+        amount empty makes this a cancellation: the note is paid back to this wallet (less the fee).</div>
+    ` : `<div class="hint">A confirmed transaction cannot be replaced: a block already spent its
+        tag, so a second spend would be a double spend.</div>`}
     <div class="actions" style="justify-content:flex-end">
       <button class="btn ghost" id="closeTx">Close</button>
     </div>`;
   const modal = $("#modal");
   modal.showModal();
   $("#closeTx").onclick = () => modal.close();
+  $("#saveLabel").onclick = () => saveTransactionLabel(entry);
+  if (replaceable) {
+    $("#replaceCancel").onclick = () => submitReplacement(entry, true);
+    $("#replaceSign").onclick = () => submitReplacement(entry, false);
+  }
+}
+
+async function saveTransactionLabel(entry) {
+  const text = ($("#txLabel").value || "").trim();
+  try {
+    const settings = await api.get("/api/settings");
+    const labels = { ...((settings.settings || {}).tx_labels || {}) };
+    if (text) labels[entry.txid || entry.id] = text;
+    else delete labels[entry.txid || entry.id];
+    await api.post("/api/settings", { tx_labels: labels });
+    toast(text ? "Label saved" : "Label removed", "ok");
+    $("#modal").close();
+    refresh();
+  } catch (error) {
+    toast(error.message, "err");
+  }
+}
+
+async function submitReplacement(entry, cancel) {
+  const fee = parseInt($("#replaceFee").value, 10);
+  if (!Number.isFinite(fee) || fee <= Number(entry.fee)) {
+    return toast(`Enter a fee above ${num(entry.fee)}: a replacement must pay strictly more`, "err");
+  }
+  let payload;
+  if (cancel) {
+    payload = { id: entry.txid || entry.id, cancel: true, fee };
+  } else {
+    const to = ($("#replaceTo").value || "").trim();
+    const amount = parseInt($("#replaceAmount").value, 10);
+    if (to && !Number.isFinite(amount)) return toast("Enter an amount with the recipient", "err");
+    if (!to && !Number.isFinite(amount)) {
+      payload = { id: entry.txid || entry.id, cancel: true, fee };
+    } else if (!to || !Number.isFinite(amount)) {
+      return toast("Pass both a recipient and an amount, or neither to cancel", "err");
+    } else {
+      payload = { id: entry.txid || entry.id, to, amount, fee };
+    }
+  }
+  const modal = $("#modal");
+  $("#modalBody").innerHTML = `
+    <h1 style="font-size:18px;margin:0 0 4px">Signing replacement</h1>
+    <div class="sub" style="margin-bottom:14px">A real tagged ring signature over 1024 members.
+      Expect 60-120 seconds with the Python backend. Do not close this tab.</div>
+    <div class="empty"><span class="spinner"></span> proving</div>`;
+  try {
+    const result = await api.post("/api/replace", payload);
+    toast(`Replacement ${result.id} submitted; mine it to settle`, "ok");
+    modal.close();
+    refresh();
+  } catch (error) {
+    toast(error.message, "err");
+    modal.close();
+  }
 }
 
 function review() {

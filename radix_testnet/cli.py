@@ -14,6 +14,10 @@
     python -m radix_testnet.cli addressbook [NAME ADDRESS]
     python -m radix_testnet.cli settings [--set KEY=VALUE ...]
     python -m radix_testnet.cli tx --file spend.json
+    python -m radix_testnet.cli replace --id TXID --cancel --fee 25
+    python -m radix_testnet.cli replace --id TXID --to rtx1... --amount 100 --fee 25
+    python -m radix_testnet.cli fees
+    python -m radix_testnet.cli label [TXID [TEXT] | --clear TXID]
 
 Every RPC action has a command here; `docs/CLI.md` is the mapping and the `--json` flag
 prints the raw reply for scripts. Everything prints the TESTNET banner, because the one
@@ -230,6 +234,14 @@ def command_status(args: argparse.Namespace) -> int:
     print(f"backend       {status['backend']}")
     params = status["parameters"]
     print(f"parameters    q = {params['q']}, depth {params['depth']}, ring {params['ring']}, k' {params['tag_rows']}")
+    # PLAN W-8: the fee policy is a property of the chain, reported rather than implied. It is a
+    # flat minimum with no market, so saying so here is more useful than a fake "recommended" rate.
+    fees = status.get("fees")
+    if fees is not None:
+        print(
+            f"fee policy    minimum {fees['minimum_fee_atoms']} atom(s), no fee market "
+            "(paying more buys no priority; see `fees`)"
+        )
     # PLAN A-2: the node reports whether it can sign at all. A CLI user pointed at a node
     # bound to a network address should see this here, not only when `send` is refused.
     send_policy = status.get("rpc", {}).get("send")
@@ -241,6 +253,10 @@ def command_status(args: argparse.Namespace) -> int:
             # `/api/status` reply has no such field, so the A-2 wording is kept exactly.
             reason = send_policy.get("short") or "node is not bound to loopback"
             print(f"send          DISABLED ({reason})")
+    replace_policy = status.get("rpc", {}).get("replace")
+    if replace_policy is not None and not replace_policy.get("enabled", True):
+        reason = replace_policy.get("short") or "node is not bound to loopback"
+        print(f"replace       DISABLED ({reason})")
     return 0
 
 
@@ -323,9 +339,19 @@ def command_mempool(args: argparse.Namespace) -> int:
         print("mempool is empty")
         return 0
     for entry in entries:
+        # W-8: a pending transaction can be replaced (or cancelled) with `replace --id <id>` while
+        # it is still anchored to the tip. Saying so, and saying the minimum replacement fee, is
+        # the part of the "stuck transaction" UX the CLI can offer without asking the node twice.
+        replaceable = entry.get("replaceable")
+        if replaceable is True:
+            hint = f"  replaceable (fee above {entry['fee']})"
+        elif replaceable is False:
+            hint = "  not replaceable (re-create it)"
+        else:  # a node that predates W-8
+            hint = ""
         print(
             f"{entry['id']}  fee {entry['fee']}  value {entry['value']}  "
-            f"outputs {entry['outputs']}"
+            f"outputs {entry['outputs']}{hint}"
         )
     _print_next_page(payload)
     return 0
@@ -366,9 +392,24 @@ def command_history(args: argparse.Namespace) -> int:
     shown = entries if args.limit <= 0 else entries[: args.limit]
     for entry in shown:
         height = "-" if entry["height"] is None else str(entry["height"])
+        # W-8: a saved label is shown beside the transaction, and a pending one says whether it
+        # can still be replaced. `--label`/`label` writes these; `confirmations` is how deep a
+        # confirmed transaction is buried.
+        notes = []
+        label = entry.get("label")
+        if label:
+            notes.append(f"[{label}]")
+        if entry["status"] == "confirmed" and entry.get("confirmations") is not None:
+            notes.append(f"{entry['confirmations']} conf")
+        elif entry["status"] == "pending":
+            if entry.get("replaceable") is True:
+                notes.append("replaceable")
+            elif entry.get("replaceable") is False:
+                notes.append("not replaceable")
+        suffix = ("  " + "  ".join(notes)) if notes else ""
         print(
             f"{entry['status']:<9}  {entry['id']}  block {height:>5}  "
-            f"value {entry['value']}  fee {entry['fee']}"
+            f"value {entry['value']}  fee {entry['fee']}{suffix}"
         )
     hidden = len(entries) - len(shown)
     if hidden:
@@ -469,6 +510,231 @@ def command_tx(args: argparse.Namespace) -> int:
         return 0
     print(f"submitted {result['id']} to the mempool")
     print("mine it with: mine")
+    return 0
+
+
+def _read_wire_transaction(path) -> dict:
+    """Read a `spend_to_wire` JSON object from `path`, or from standard input for `-`."""
+    if str(path) == "-":
+        text = sys.stdin.read()
+        source = "standard input"
+    else:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            raise SystemExit(f"cannot read {path}: {error}") from None
+        source = str(path)
+    try:
+        wire = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"{source} is not JSON: {error}") from None
+    if not isinstance(wire, dict):
+        raise SystemExit(f"{source} must contain the JSON object `spend_to_wire` produces")
+    return wire
+
+
+def command_replace(args: argparse.Namespace) -> int:
+    """`POST /api/replace`: replace a stuck pending transaction, or cancel it (PLAN W-8).
+
+    Three forms, exactly one of which the arguments select:
+
+    * `--tx FILE` -- the replacement was built and signed by another wallet; the node verifies it
+      and evicts the old transaction. This is the only form that does not make this node sign.
+    * `--cancel` -- spend the note back to this wallet, less the higher fee. This is what
+      "cancel" means here: a pending transaction cannot be retracted, only superseded.
+    * `--to ADDRESS --amount N` -- pay a different recipient/amount with the same note.
+
+    The replacement must pay a fee strictly above the original's, which the node enforces.
+    """
+    if args.tx is not None:
+        if args.cancel or args.to is not None or args.amount is not None:
+            raise SystemExit(
+                "pass either --tx (an already-built replacement) or the fields to build one, "
+                "not both"
+            )
+        payload = {"id": args.id, "tx": _read_wire_transaction(args.tx)}
+    else:
+        if args.fee is None:
+            raise SystemExit(
+                "--fee is required: a replacement must pay strictly more than the pending "
+                "transaction, and without it there is nothing to replace"
+            )
+        if args.cancel:
+            if args.to is not None or args.amount is not None:
+                raise SystemExit(
+                    "a cancellation pays the note back to this wallet; do not pass --to/--amount"
+                )
+            payload = {"id": args.id, "cancel": True, "fee": args.fee}
+        else:
+            if args.to is None or args.amount is None:
+                raise SystemExit("pass --to and --amount, or --cancel, or --tx FILE")
+            payload = {
+                "id": args.id,
+                "to": args.to,
+                "amount": args.amount,
+                "fee": args.fee,
+            }
+        if not args.json:
+            print(
+                "signing a real tagged ring signature over 1024 members; this takes 1-2 minutes"
+            )
+    result = _request(args.url + "/api/replace", payload)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    action = "cancellation" if args.cancel else "replacement"
+    print(
+        f"submitted {action} {result['id']} (fee {result['fee']}), "
+        f"replacing {result['replaced']}"
+    )
+    print("mine it with: mine")
+    return 0
+
+
+def command_fees(args: argparse.Namespace) -> int:
+    """What this chain actually does about fees (PLAN W-8).
+
+    There is no fee market to estimate. Every pending transaction is included in the next block
+    this node mines and ordered by transaction id, so the honest report is the flat minimum plus
+    the sentence that paying more buys nothing -- not an invented "recommended" rate.
+    """
+    status = _request(args.url + "/api/status")
+    fees = status.get("fees")
+    if fees is None:
+        raise SystemExit(
+            "this node does not report a fee policy; it is older than PLAN W-8. The fee is the "
+            "chain's MIN_FEE_ATOMS constant, not a market"
+        )
+    if args.json:
+        print(json.dumps(fees, indent=2, sort_keys=True))
+        return 0
+    mempool = fees["mempool"]
+    replacement = fees["replacement"]
+    print(f"market        {'yes' if fees['market'] else 'no: a flat minimum, not a fee market'}")
+    print(
+        f"minimum fee   {fees['minimum_fee_atoms']} atom(s) = "
+        f"{fees['minimum_fee_atoms'] / max(1, fees['atoms_per_unit']):.2f} unit(s)"
+    )
+    print(
+        f"recommended   {fees['recommended_fee_atoms']} atom(s); paying more buys nothing here"
+    )
+    print(f"inclusion     {fees['inclusion']}")
+    print(f"ordering      {fees['ordering']}")
+    print(
+        f"mempool       {mempool['size']}/{mempool['maximum']}; {mempool['eviction']}"
+    )
+    print(f"replacement   {replacement['requires']}")
+    print(f"why           {replacement['why']}")
+    print(f"cancel        {replacement['cancel']}")
+    return 0
+
+
+def _transaction_ids_from_node(url: str) -> list[str]:
+    """The full transaction ids this node knows, pending first, for prefix resolution.
+
+    `/api/history` already lists both pending and confirmed; `/api/mempool` is read too because
+    the legacy history reply is capped at 50 entries and a pending transaction must remain
+    nameable while it exists.
+    """
+    identifiers: list[str] = []
+    for path in ("/api/mempool", "/api/history"):
+        try:
+            payload = _request(url + path)
+        except SystemExit:
+            continue
+        if path.endswith("mempool"):
+            entries = payload.get("mempool", [])
+        else:
+            entries = payload.get("history", [])
+        for entry in entries:
+            txid = entry.get("txid")
+            if isinstance(txid, str) and txid:
+                identifiers.append(txid)
+    return identifiers
+
+
+def _resolve_transaction_id(url: str, text: str) -> str:
+    """Resolve a full transaction id, or a unique prefix of one the node reported."""
+    candidate = str(text).strip().lower()
+    if len(candidate) == 64:
+        try:
+            bytes.fromhex(candidate)
+        except ValueError:
+            raise SystemExit("a transaction id may contain hex characters only") from None
+        return candidate
+    if len(candidate) < 16:
+        raise SystemExit(
+            "a transaction id needs at least 16 hex characters; `history` prints 16 and a full "
+            "id is 64"
+        )
+    try:
+        bytes.fromhex(candidate)
+    except ValueError:
+        raise SystemExit("a transaction id may contain hex characters only") from None
+    matches = sorted(
+        {
+            identifier
+            for identifier in _transaction_ids_from_node(url)
+            if identifier.startswith(candidate)
+        }
+    )
+    if not matches:
+        raise SystemExit(
+            f"no transaction id this node reports starts with {candidate}; run `history` to see "
+            "the ids it knows"
+        )
+    if len(matches) > 1:
+        raise SystemExit(
+            f"{candidate} matches {len(matches)} transactions; pass more characters, or the full id"
+        )
+    return matches[0]
+
+
+def command_label(args: argparse.Namespace) -> int:
+    """Name a transaction, list the names, or clear one (PLAN W-8).
+
+    Labels are stored in the node's `settings.json` under `tx_labels`, keyed by the FULL
+    transaction id, so they survive a restart and `history` can look one up. The id may be given
+    in the same 16-character short form `history` prints, which is resolved against what the node
+    reports; a prefix matching more than one transaction is refused rather than guessed.
+    """
+    settings = _request(args.url + "/api/settings").get("settings", {})
+    labels = settings.get("tx_labels")
+    labels = dict(labels) if isinstance(labels, dict) else {}
+    if args.txid is None:
+        if args.clear:
+            raise SystemExit("pass a transaction id with --clear")
+        if args.text is not None:
+            raise SystemExit("pass a transaction id as well as the label text")
+        if args.json:
+            print(json.dumps({"tx_labels": labels}, indent=2, sort_keys=True))
+            return 0
+        if not labels:
+            print("no transaction labels")
+            return 0
+        for txid, label in sorted(labels.items()):
+            print(f"{txid[:16]}  {label}")
+        return 0
+    full = _resolve_transaction_id(args.url, args.txid)
+    if args.clear:
+        if full not in labels:
+            raise SystemExit(f"no label is saved for {full[:16]}")
+        del labels[full]
+        saved = False
+    else:
+        if not args.text:
+            raise SystemExit("a label cannot be empty; use --clear to remove one")
+        labels[full] = args.text[:80]
+        saved = True
+    stored = _request(args.url + "/api/settings", {"tx_labels": labels})
+    labels = stored.get("settings", {}).get("tx_labels", labels)
+    if args.json:
+        print(json.dumps({"tx_labels": labels}, indent=2, sort_keys=True))
+        return 0
+    if saved:
+        print(f"labelled {full[:16]} as {labels.get(full, args.text)}")
+    else:
+        print(f"removed the label from {full[:16]}")
     return 0
 
 
@@ -852,6 +1118,72 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON file with the wire transaction, or - for standard input",
     )
     tx.set_defaults(func=command_tx)
+
+    replace = sub.add_parser(
+        "replace",
+        help="replace a stuck pending transaction with a higher-fee one, or cancel it (PLAN W-8)",
+    )
+    replace.add_argument(
+        "--id",
+        required=True,
+        metavar="TXID",
+        help=(
+            "pending transaction to replace: the full id, or the 16-character id `mempool` and "
+            "`history` print"
+        ),
+    )
+    replace.add_argument(
+        "--fee",
+        type=int,
+        default=None,
+        help=(
+            "fee of the replacement; must be strictly higher than the pending transaction's "
+            "(required unless --tx is used)"
+        ),
+    )
+    replace.add_argument("--to", default=None, help="recipient for the replacement (with --amount)")
+    replace.add_argument(
+        "--amount", type=int, default=None, help="amount for the replacement (with --to)"
+    )
+    replace.add_argument(
+        "--cancel",
+        action="store_true",
+        help=(
+            "cancel: spend the note back to this wallet, less the higher fee. A pending "
+            "transaction cannot be retracted, only superseded"
+        ),
+    )
+    replace.add_argument(
+        "--tx",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "already-built wire replacement (the object `spend_to_wire` produces), or - for "
+            "standard input; the node verifies it and does not sign"
+        ),
+    )
+    replace.set_defaults(func=command_replace)
+
+    fees = sub.add_parser(
+        "fees", help="what this chain does about fees: a flat minimum, not a market (PLAN W-8)"
+    )
+    fees.set_defaults(func=command_fees)
+
+    label = sub.add_parser(
+        "label", help="name a transaction, list the names, or clear one (PLAN W-8)"
+    )
+    label.add_argument(
+        "txid",
+        nargs="?",
+        default=None,
+        help="transaction id: the full id, or the 16-character id `history` prints",
+    )
+    label.add_argument("text", nargs="?", default=None, help="label text to save")
+    label.add_argument(
+        "--clear", action="store_true", help="remove the label saved on that transaction"
+    )
+    label.set_defaults(func=command_label)
 
     wallet = sub.add_parser(
         "wallet",

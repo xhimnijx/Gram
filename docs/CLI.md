@@ -57,6 +57,7 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 | `/api/qr.png` | GET | *(none — GUI/Android only)* | QR image for the Receive page and the phone app |
 | `/api/qr` | GET | *(none — GUI only)* | QR SVG drawn into the Receive page |
 | `/api/send` | POST | `send` | build and sign a spend from the node's wallet |
+| `/api/replace` | POST | `replace` | replace a pending transaction with a higher-fee one, or cancel it back to the wallet (W-8) |
 | `/api/mine` | POST | `mine` | mine the mempool into a block |
 | `/api/tx` | POST | `tx` | submit an already-built wire transaction |
 
@@ -135,6 +136,12 @@ is what the legacy route lacked. A node with no token configured answers that ro
 `503` and serves no data at all, so "no token" still means "no remote spend". The next
 section is how the CLI uses it.
 
+**W-8 added a second signing route, under the same rule.** `POST /api/replace` replaces or
+cancels a pending transaction, and it also makes the node sign with its wallet. It is therefore
+served only on a loopback listener, reported as `rpc.replace.enabled` in `/api/status`, and
+refused with 403 on a network bind exactly like `/api/send` (there is no opt-in flag). A remote
+client uses the authenticated `POST /rpc/v1/replace` with its token instead.
+
 ## Authenticated remote access (PLAN A-1)
 
 `/api/...` has no authentication. The versioned surface `GET/POST /rpc/v1/...` does: a
@@ -200,6 +207,7 @@ before it starts.
 | Command | What it does |
 |---|---|
 | `send --to ADDRESS --amount N [--fee N]` | asks the node to build and sign a spend and put it in the mempool (`POST /api/send`). On success: `submitted <id> to the mempool`; then `mine`. |
+| `replace --id TXID (--cancel --fee N \| --to ADDRESS --amount N --fee N \| --tx FILE)` | replaces one pending transaction with a higher-fee one that spends the same tags (`POST /api/replace`). The old payload is evicted and only one of the two can be mined. `--cancel` pays the note back to this wallet (less the higher fee); `--to/--amount` corrects a payment; `--tx FILE` submits a replacement built and signed elsewhere (the node verifies, does not sign). `--id` accepts the full id or the 16-character id `mempool`/`history` print. A mined transaction is refused as too late; a lower/equal fee, a different tag set or a different declared input value is refused. See `docs/FEES-AND-REPLACEMENT.md`. |
 | `tx --file PATH` | submits an **already-built** wire transaction (`POST /api/tx`). The file is the JSON object that `chain.spend_to_wire` produces; the node verifies it against the chain and does not sign. `--file -` reads standard input. |
 | `mine [--watch] [--interval S]` | mines the mempool into a block (`POST /api/mine`); `--watch` keeps mining until interrupted. |
 
@@ -208,7 +216,20 @@ $ python -m radix_testnet.cli send --to rtxm1... --amount 100 --fee 10
 signing a real tagged ring signature over 1024 members; this takes 1-2 minutes
 submitted 1f3c... to the mempool
 mine it with: mine
+
+$ python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --cancel --fee 25
+signing a real tagged ring signature over 1024 members; this takes 1-2 minutes
+submitted cancellation 9a2e... (fee 25), replacing 1f3c...
+mine it with: mine
 ```
+
+There is **no fee market** in this chain, so a higher fee does not make a transaction confirm
+sooner: every pending transaction is included in the next block this node mines, ordered by
+transaction id (PLAN L-2). `fees` prints that policy; the only reasons to pay more are the
+replacement rule (`--fee` must be strictly above the original's), the full-mempool eviction
+rate, and paying the miner. A transaction is actually un-stuck by mining a block — or, in the
+stale-anchor case, by sending it again (`send`/`tx`); it cannot be replaced because it is no
+longer pending. [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md) is the full account.
 
 ## Queries
 
@@ -216,9 +237,11 @@ mine it with: mine
 |---|---|---|
 | `status` | `/api/status` | height, tip, mempool, UTXOs, ring pool, faucet balance, backend, parameters, and the A-2 send policy. Against `/rpc/v1` it also prints the contract version and whether the deployment has a token |
 | `blocks [--limit N] [--cursor C]` | `/api/blocks` | newest first; default 20, `--limit 0` for all. Against `/rpc/v1` `--limit` is the page size (max 200) and `--cursor` continues from `page.next_cursor` |
-| `mempool [--limit N] [--cursor C]` | `/api/mempool` | id, fee, value and output count of each pending transaction; paged only against `/rpc/v1` |
+| `mempool [--limit N] [--cursor C]` | `/api/mempool` | id, fee, value and output count of each pending transaction, plus whether it is still `replaceable` (W-8); paged only against `/rpc/v1` |
 | `accounts [--full]` | `/api/accounts` | index, name, balance, note count, spent/funded/empty, address |
-| `history [--limit N] [--cursor C]` | `/api/history` | confirmed from blocks and pending from the mempool; the node caps the legacy reply at 50, `/rpc/v1` pages it (default 50, max 200) |
+| `history [--limit N] [--cursor C]` | `/api/history` | confirmed from blocks and pending from the mempool; the node caps the legacy reply at 50, `/rpc/v1` pages it (default 50, max 200). W-8 adds each entry's full `txid`, `confirmations`, saved `label`, and `replaceable` (pending only); a label prints as `[name]` beside the row |
+| `fees` | `/api/status` | what this chain actually does about fees: a flat minimum, no market, no priority. Prints the admitted/evicted policy and the replacement rule (`docs/FEES-AND-REPLACEMENT.md`) |
+| `label [TXID [TEXT] \| --clear TXID]` | `/api/settings` | names a transaction (stored in `settings.json` under `tx_labels`, keyed by the full id), lists labels, or clears one. The 16-character id `history` prints is resolved against the node's mempool/history; an ambiguous prefix is refused |
 | `addressbook [NAME ADDRESS]` | `/api/addressbook` | with no arguments lists; with both saves that contact |
 | `settings [--set KEY=VALUE ...]` | `/api/settings` | with no flags shows; `--set` merges values (`true`, numbers and JSON objects are parsed as JSON, everything else is a string) |
 
@@ -255,12 +278,21 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
 - **Pagination on the legacy `/api` surface** — `/rpc/v1` has the full `limit`/`cursor`
   contract (A-1); `/api` keeps its old bounded/truncated behaviour on purpose, so the GUI
   protocol does not change under the GUI.
+- **Network-wide replacement and a fee market** — W-8 replaces a pending transaction in *this
+  node's* mempool. A peer that still holds the original refuses the replacement as a double
+  spend until mempool synchronisation and a replacement announcement exist (PLAN N-5), and there
+  is no fee market at all (PLAN E-1): a higher fee does not buy priority. See
+  [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md).
 - **The QR endpoints** — GUI/Android only, as explained above.
 
 ## Tests
 
 - `tests/test_testnet_cli.py` — the mapping is complete and every command parses, calls the
   right endpoint, renders, and works against a live node.
+- `tests/test_testnet_rbf.py` — W-8: the replacement rules and their adversarial cases, the
+  node's `/api/replace` and `/rpc/v1/replace` routes, the A-2 rule on the replacement route,
+  cancellation, the fee policy, history labels/confirmations, the wallet builders, and the CLI
+  commands above.
 - `tests/test_testnet_cli_token.py` — the CLI's A-1 mode: the versioned path, the header,
   pagination pass-through, the cleartext refusal, and that the token never enters a URL.
 - `tests/test_testnet_rpc_send_binding.py` — the `/api/send` loopback rule, including the

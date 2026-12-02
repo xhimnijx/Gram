@@ -610,9 +610,11 @@ Rehearsed and inspected:
 
 - `python -m radix_testnet.cli --help` lists no reindex, sync, resync or halt command. The
   current tree's list is `{node,status,address,mine,send,blocks,mempool,accounts,history,
-  addressbook,settings,tx,wallet,gui}`; the `blocks`/`mempool`/`accounts`/`history`/
-  `addressbook`/`settings` commands are read/watch tools added by concurrent work, not a
-  repair path. `node --help` has only `--host --port --p2p-port --peer`.
+  addressbook,settings,tx,replace,fees,label,wallet,gui}`; the `blocks`/`mempool`/`accounts`/
+  `history`/`replace`/`fees`/`label`/`addressbook`/`settings` commands are read/watch and
+  mempool-replacement tools added by concurrent work, not a repair path. `replace` operates on
+  this node's **pending** mempool (W-8) and cannot reconstruct history or a dropped transaction;
+  `node --help` has only `--host --port --p2p-port --peer`.
 - `--peer HOST:PORT` is described in the help as "peer to sync from and push blocks to", but
   in this revision nothing calls `Node.sync_from` or `Node.discover_all` in production
   code — they are definitions used by tests only. Rehearsed: a fresh node started with
@@ -1467,3 +1469,112 @@ custody (PLAN W-4 is open). Old plaintext backups are outside this control entir
 Tests: `tests/test_wallet_keystore.py` (envelope), `tests/test_testnet_wallet_keystore.py`
 (node/CLI wiring, migration, refusals, unattended path), and the node/CLI output guards in
 `tests/test_testnet_wallet_seed.py` and `tests/test_testnet_no_secret_output.py`.
+
+---
+
+## 13. W-8: a transaction is stuck (replace or cancel)
+
+> **TESTNET - NO VALUE - NO SECURITY CLAIM.** Replacement here is a payload swap, not a fee
+> bid: this chain has no fee market. The full policy is `docs/FEES-AND-REPLACEMENT.md`.
+
+### 13.1 Decide which "stuck" this is (30 seconds)
+
+1. `python -m radix_testnet.cli status` — is anything producing blocks? If `mempool` is non-zero
+   and no block is being mined (`auto_mine` off, nobody running `mine`), the transaction is not
+   stuck by policy. **Mine a block** (`mine`, or the GUI's "Mine mempool"). Raising the fee would
+   not have helped: every pending transaction is included in the next block, ordered by
+   transaction id (PLAN L-2), not by fee.
+2. `python -m radix_testnet.cli mempool` — is the transaction still listed?
+   - **Listed and `replaceable`**: it can be replaced or cancelled (13.2).
+   - **Listed but `not replaceable`**: its signed anchor is not this tip. `mine` will drop it;
+     send it again (`send`/`tx`). No replacement is possible because nothing is pending.
+   - **Not listed at all**: it was mined, evicted from a full mempool, or dropped when the tip
+     moved (AUDIT-2 C-2 drops stale anchors). `history` says whether it was mined
+     (`confirmed`, with `confirmations`); if not, the tag is free and you re-create the spend
+     with `send`/`tx`. A replacement needs a *pending* transaction to replace.
+3. If the transaction is confirmed, it is **too late**: a block spends the tag. There is nothing
+   to replace and no undo.
+
+`python -m radix_testnet.cli fees` states the fee policy at any point. It will not recommend a
+priority fee because none exists.
+
+### 13.2 Replace or cancel a pending transaction
+
+Use the 16-character id `mempool`/`history` print, or the full id, as `--id`. The replacement
+must pay a **strictly higher fee** than the original; it must spend the **same note** (same
+tags) and declare the same input values; and the old payload is evicted so only one of the two
+can ever be mined.
+
+```bash
+# Cancel: pay the note back to this wallet, less the higher fee, if this wins the race.
+python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --cancel --fee 25
+
+# Correct a payment: same note, different recipient/amount, higher fee.
+python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --to rtxm1... --amount 90 --fee 25
+
+# Submit a replacement another wallet already built and signed.
+python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --tx replacement.json
+
+# Settle whichever one wins.
+python -m radix_testnet.cli mine
+```
+
+Expected success output:
+
+```text
+submitted replacement 9a2e... (fee 25), replacing 1f3c...
+mine it with: mine
+```
+
+Signing takes ~0.5–2 s with the Rust prover and 1–2 minutes with the Python reference oracle;
+the command says so before it starts.
+
+### 13.3 Refusals you may see, and what they mean
+
+| Refusal contains | Meaning | What to do |
+|---|---|---|
+| `already mined in block N` | Too late: the original is in the chain. | Nothing. It is a confirmed transaction; check `history` and its `confirmations`. |
+| `must pay a strictly higher fee` | The replacement fee is not above the pending transaction's fee. Read the fee from `mempool`/`history` and go higher. | Retry with a higher `--fee`. |
+| `must spend exactly the same tags` | The claimed replacement is a different spend, not a replacement of this one. While the original is pending, spending one of its tags would be a double spend. | If you meant a new spend, use `send`/`tx` (no tag conflict). Otherwise the replacement must spend the original note. |
+| `must spend the same inputs` (declared input values differ) | The replacement changes what is claimed to be spent instead of paying the extra fee out of the outputs. | Rebuild it from the same note/amount. |
+| `there is no pending transaction with that id` | Not in this node's mempool: never accepted, evicted, or dropped as stale. | Re-create the spend against the current tip (`send`/`tx`) if it was dropped; check `history` if it may have been mined. |
+| `matches N transactions` | The id prefix is ambiguous. | Pass the full id, or more characters. |
+| `no note this wallet owns has the tag...` | The pending transaction was not built from a note in this node's wallet. | Build the replacement with the owning wallet and submit it with `--tx`. |
+| `multi-input` (PLAN W-1) | This build's wallet signs one input per spend, so it cannot rebuild a multi-input transaction. | Build externally and submit with `--tx`. |
+
+### 13.4 What cancellation is, and is not
+
+A cancellation is a replacement that pays the note back to this wallet, less the higher fee. It
+is the only available meaning: a pending transaction has spent nothing yet, so a node cannot
+"remove" it from the chain, and only a block spends a tag.
+
+- It is a **race**: if another node mines the original first, the cancellation is refused as too
+  late and the payment went through. There is no guarantee.
+- You pay the higher fee if the cancellation is mined.
+- It is **node-local**: a peer that still has the original pending refuses the replacement as a
+  double spend (it cannot tell the two are the same spend being superseded). Until mempool
+  synchronisation (PLAN N-5), replace on every node that matters, or accept that this node's
+  queue is the one being changed.
+- The returned funds land on the note's owning account through its meta-address (a fresh
+  one-time key), so they stay spendable.
+
+### 13.5 Labels and confirmations
+
+```bash
+python -m radix_testnet.cli label 1f3c0b2a4d5e6f70 "rent"   # name it
+python -m radix_testnet.cli label                            # list
+python -m radix_testnet.cli label 1f3c0b2a4d5e6f70 --clear   # remove
+```
+
+Labels are stored in the node's `settings.json` under `tx_labels`, keyed by the full transaction
+id (the short id is resolved against the node's mempool/history), survive a restart, and are
+carried onto a replacement. `history` prints `[label]`, the number of confirmations, and
+`replaceable` for pending entries. A block is treated as final after `FINALITY_DEPTH = 100`
+blocks — a node policy, not proof-of-work finality (`docs/FINALITY.md`); `/api/status` publishes
+the finalized height and hash.
+
+### 13.6 What W-8 does not claim
+
+No fee market (E-1), no network-wide RBF (N-5), no multi-input replacement (W-1), no guarantee
+that a cancellation wins the race, and no offline/air-gapped replacement workflow (W-10).
+Tests: `tests/test_testnet_rbf.py`.
