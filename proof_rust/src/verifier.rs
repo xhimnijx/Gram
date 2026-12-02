@@ -80,7 +80,23 @@ pub fn verify_with_relations(
     message: &[u8],
     relations: &[LinearRelation],
 ) -> Result<bool, ProofError> {
-    verify_inner(keys, statement, proof, message, relations, &mut Vec::new())
+    verify_inner(keys, statement, proof, message, relations, &mut |_| {})
+}
+
+/// Like `verify`, but reports the name of each stage it enters to `observer`, in order.
+///
+/// This is the hook the batch measurements use to split a verification into its stages: the
+/// per-stage numbers are what say whether a batch check could amortise anything (it cannot
+/// amortise the stages that depend on the proof's own challenges -- see `bench_batch`).
+pub fn verify_observed(
+    keys: &Keys,
+    statement: &Statement,
+    proof: &ProofWire,
+    message: &[u8],
+    relations: &[LinearRelation],
+    observer: &mut dyn FnMut(&'static str),
+) -> Result<bool, ProofError> {
+    verify_inner(keys, statement, proof, message, relations, observer)
 }
 
 /// Like `verify`, but records the name of each stage it enters. The last name is
@@ -92,9 +108,12 @@ pub fn verify_traced(
     proof: &ProofWire,
     message: &[u8],
 ) -> Result<(bool, Vec<&'static str>), ProofError> {
-    let mut trace = Vec::new();
-    let ok = verify_inner(keys, statement, proof, message, &[], &mut trace)?;
-    Ok((ok, trace))
+    let mut names = Vec::new();
+    let ok = {
+        let mut record = |name: &'static str| names.push(name);
+        verify_inner(keys, statement, proof, message, &[], &mut record)?
+    };
+    Ok((ok, names))
 }
 
 fn verify_inner(
@@ -103,7 +122,7 @@ fn verify_inner(
     proof: &ProofWire,
     message: &[u8],
     relations: &[LinearRelation],
-    trace: &mut Vec<&'static str>,
+    trace: &mut dyn FnMut(&'static str),
 ) -> Result<bool, ProofError> {
     let depth = keys.depth;
     let rows = statement.rows();
@@ -113,7 +132,7 @@ fn verify_inner(
         return Ok(false);
     }
 
-    trace.push("bounds");
+    trace("bounds");
     // The paper also requires an infinity-norm check on z, and the compact encoding
     // depends on it: a coefficient above 12*sigma would not fit in 16 bits.
     let limit = (12.0 * crate::statement::mask_std(width)) as u64;
@@ -147,7 +166,7 @@ fn verify_inner(
         return Ok(false);
     }
 
-    trace.push("units");
+    trace("units");
     // Both challenges must be units: the line-13 argument divides by c^2.
     let challenge = crate::lift_challenge(&proof.challenge);
     let challenge_prime = crate::lift_challenge(&proof.challenge_prime);
@@ -161,14 +180,14 @@ fn verify_inner(
         w.push(sub(&dot(row, &proof.response), &mul_crt(&challenge, &proof.commitment[index])));
     }
 
-    trace.push("head");
+    trace("head");
     let head_length = CHALLENGE_DIM + depth + rows + 1;
     let mut transcript = head(message, &w, &proof.commitment[..head_length], &ring_digest(statement));
-    trace.push("c-prime");
+    trace("c-prime");
     if draw_ternary(&mut transcript, b"c-prime") != proof.challenge_prime {
         return Ok(false);
     }
-    trace.push("z-prime");
+    trace("z-prime");
     transcript.absorb(b"z-prime", &crate::statement::encode_vector(&proof.response_prime));
 
     // The paper's position -> commitment-slot map.
@@ -180,7 +199,7 @@ fn verify_inner(
             paper_to_slot_ranged(position, depth, rows, range_count + carry_count)?;
     }
 
-    trace.push("values");
+    trace("values");
     // line 04: t_{m+i} -= (A z')_i
     let a_z: Vec<Poly> = statement
         .matrix
@@ -193,7 +212,7 @@ fn verify_inner(
         values[at] = sub(&values[at], &a_z[index - 1]);
     }
 
-    trace.push("f");
+    trace("f");
     // line 05
     let mut f: Vec<Poly> = vec![zero(); rows + 2 * depth + 2];
     for position in 1..=rows + 2 * depth + 1 {
@@ -203,7 +222,7 @@ fn verify_inner(
         );
     }
 
-    trace.push("descent");
+    trace("descent");
     // lines 06-09: the descent.
     let mut matrix = set_matrix(&challenge_prime, statement);
     let mut weights: Vec<Vec<Poly>> = vec![Vec::new(); depth + 1];
@@ -219,13 +238,13 @@ fn verify_inner(
         );
     }
 
-    trace.push("gamma-m");
+    trace("gamma-m");
     let gamma_m: Vec<Poly> = (0..=depth).map(|_| draw(&mut transcript, b"gamma-m")).collect();
-    trace.push("final_x");
+    trace("final_x");
     let x_last = final_x(&matrix, &gamma_m, depth)?;
     let e1_sum = add_all(gamma_m[1..=depth].iter().cloned());
 
-    trace.push("total-10");
+    trace("total-10");
     // line 10
     let mut total = add(
         &mul_crt(&f[1], &f[depth + rows + 1]),
@@ -237,7 +256,7 @@ fn verify_inner(
         ),
     );
 
-    trace.push("total-11");
+    trace("total-11");
     // line 11
     for level in 2..depth {
         total = add(
@@ -252,7 +271,7 @@ fn verify_inner(
         );
     }
 
-    trace.push("total-12");
+    trace("total-12");
     // line 12, with e_1 at order c^2
     total = add(
         &total,
@@ -268,20 +287,20 @@ fn verify_inner(
         ),
     );
 
-    trace.push("inner");
+    trace("inner");
     // line 13
     let inner = sub(
         &sub(&total, &mul_crt(&challenge, &f[rows + 2 * depth])),
         &mul_crt(&mul_crt(&challenge, &challenge), &proof.h),
     );
-    trace.push("h");
+    trace("h");
     transcript.absorb(b"h", &crate::codec::encode_poly(&proof.h));
-    trace.push("alphas");
+    trace("alphas");
     let alphas: Vec<Poly> = (0..=depth).map(|_| draw(&mut transcript, b"alpha")).collect();
     // Range challenges: their own stream, drawn at the same point as the ring selector's,
     // because sharing a challenge would let a prover satisfy the sum while breaking
     // either constraint.
-    trace.push("betas");
+    trace("betas");
     let betas: Vec<Poly> = (0..range_count).map(|_| draw(&mut transcript, b"beta")).collect();
     // The bit polynomials are never sent: `f^2 + c f = 0` is an identity in the committed
     // value, so the verifier needs no witness to confirm that a message is binary.
@@ -349,7 +368,7 @@ fn verify_inner(
         &crate::codec::encode_poly(&proof.commitment[proof.commitment.len() - 1]),
     );
     transcript.absorb(b"omega", &crate::codec::encode_poly(&proof.omega));
-    trace.push("c");
+    trace("c");
     if draw_ternary(&mut transcript, b"c") != proof.challenge {
         return Ok(false);
     }
@@ -373,12 +392,12 @@ fn verify_inner(
         ),
         &f[rows + 2 * depth + 1],
     );
-    trace.push("omega");
+    trace("omega");
     if lhs != proof.omega {
         return Ok(false);
     }
 
-    trace.push("prefix");
+    trace("prefix");
     // lines 14-15
     let prefix = crate::D / SLOTS;
     if proof.h[..prefix].iter().any(|value| *value != 0) {
@@ -431,6 +450,103 @@ pub fn verify_many(
         next += chunk;
     }
     results
+}
+
+// ---------------------------------------------------------------- batch verification
+//
+// Is there such a thing as batched verification for this scheme? Not in the algebraic sense.
+// Every stage after `units` depends on that proof's own `c'`, `z'` and gammas: `w`/`c'` come
+// from the proof's own commitment and response, the set matrix is built from its `c'`, the
+// descent uses its gammas, and the final equation is over its own polynomials. Two proofs of
+// the same statement share nothing but the *inputs* `B_0`, `b_i` and `A`. So the only honest
+// "batch" is: decode the shared inputs once and verify the independent proofs concurrently.
+// `bench_batch` measures the share a random-linear-combination check could amortise (the final
+// equation) and shows it is not where the time goes.
+//
+// Determinism: each entry's verdict is a pure function of that entry, computed exactly once,
+// and results are returned in input order. Thread count changes only how long the call takes.
+
+/// One proof to check in a batch, with everything its verdict depends on.
+pub struct BatchEntry<'a> {
+    pub statement: &'a Statement,
+    pub proof: &'a ProofWire,
+    pub message: &'a [u8],
+    pub relations: &'a [LinearRelation],
+}
+
+/// A batch item: a decoded proof, or bytes that could not be decoded.
+///
+/// Undecodable does not abort the batch: the caller asked for N verdicts, and "this proof is
+/// not a proof" is one of them. Aborting would let one malformed entry in a block hide the
+/// verdicts of the others.
+pub enum BatchItem<'a> {
+    Entry(BatchEntry<'a>),
+    Invalid,
+}
+
+/// Verify a batch of independent proofs across `threads` threads, returning one verdict per
+/// item in input order.
+///
+/// `keys` are the public parameters every item in the batch was proved against. That is the
+/// only thing the items share, and decoding it once is part of what batching buys: the request
+/// format carries `B_0` and the `b_i` once for the whole batch instead of once per proof.
+///
+/// The result is independent of `threads` and of scheduling: every item is checked exactly
+/// once by `verify_with_relations`, whose only inputs are that item. A panic inside one
+/// verification (which attacker-supplied bytes must never be able to cause, but fail-closed
+/// beats fail-open) is reported as `false` for that item only.
+pub fn verify_batch(keys: &Keys, items: &[BatchItem<'_>], threads: usize) -> Vec<bool> {
+    let total = items.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    let threads = threads.max(1).min(total);
+    if threads == 1 {
+        return items
+            .iter()
+            .map(|item| check_one(keys, item).unwrap_or(false))
+            .collect();
+    }
+
+    let results: Vec<std::sync::atomic::AtomicU8> = (0..total)
+        .map(|_| std::sync::atomic::AtomicU8::new(0))
+        .collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if index >= total {
+                    return;
+                }
+                let verdict = check_one(keys, &items[index]).unwrap_or(false);
+                results[index].store(verdict as u8, std::sync::atomic::Ordering::Relaxed);
+            });
+        }
+    });
+    results
+        .iter()
+        .map(|slot| slot.load(std::sync::atomic::Ordering::Relaxed) != 0)
+        .collect()
+}
+
+/// Verify one batch item, turning a panic into `Err(())` so the batch survives it.
+fn check_one(keys: &Keys, item: &BatchItem<'_>) -> Result<bool, ()> {
+    let entry = match item {
+        BatchItem::Entry(entry) => entry,
+        BatchItem::Invalid => return Ok(false),
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        verify_with_relations(
+            keys,
+            entry.statement,
+            entry.proof,
+            entry.message,
+            entry.relations,
+        )
+        .unwrap_or(false)
+    }))
+    .map_err(|_| ())
 }
 
 #[cfg(test)]
@@ -506,6 +622,178 @@ mod tests {
         broken[1].response[0][0] = (broken[1].response[0][0] + 1) % crate::Q;
         let mixed = verify_many(&keys, &statement, &broken, b"parallel");
         assert_eq!(mixed, vec![true, false, true]);
+    }
+
+    /// Build a `(keys, matrix, secret)` rig at depth 2 and `rows` rows.
+    fn batch_rig(rows: usize) -> (Keys, Vec<Vec<Poly>>, Vec<Poly>) {
+        use crate::sample::uniform_from;
+        use crate::statement::MATRIX_COLS;
+        use crate::{constant_poly, Poly};
+
+        let width = masking_width(2, rows).unwrap();
+        let rows0: Vec<Vec<Poly>> = (0..CHALLENGE_DIM)
+            .map(|row| {
+                (0..width)
+                    .map(|c| uniform_from(b"K0", (row * width + c) as u32))
+                    .collect()
+            })
+            .collect();
+        let b_rows: Vec<Vec<Poly>> = (0..rows + 2 * 2 + 1)
+            .map(|row| {
+                (0..width)
+                    .map(|c| uniform_from(b"K1", (row * width + c) as u32))
+                    .collect()
+            })
+            .collect();
+        let keys = Keys::new(rows0, b_rows, 2, rows).unwrap();
+        let matrix: Vec<Vec<Poly>> = (0..rows)
+            .map(|row| {
+                (0..MATRIX_COLS)
+                    .map(|c| uniform_from(b"A", (row * MATRIX_COLS + c) as u32))
+                    .collect()
+            })
+            .collect();
+        let secret: Vec<Poly> = (0..MATRIX_COLS)
+            .map(|i| constant_poly(((i % 7) as i64 - 3).rem_euclid(crate::Q as i64) as u64))
+            .collect();
+        (keys, matrix, secret)
+    }
+
+    /// A ring with the honest public key at `honest`, every other member a decoy.
+    fn batch_ring(matrix: &[Vec<Poly>], secret: &[Poly], honest: usize) -> Vec<Vec<Poly>> {
+        use crate::sample::{dot, uniform_from};
+        use crate::Poly;
+        let public: Vec<Poly> = matrix.iter().map(|row| dot(row, secret)).collect();
+        let mut ring: Vec<Vec<Poly>> = (0..SLOTS.pow(2))
+            .map(|k| {
+                (0..matrix.len())
+                    .map(|c| uniform_from(b"pk", (k * matrix.len() + c) as u32))
+                    .collect()
+            })
+            .collect();
+        ring[honest] = public;
+        ring
+    }
+
+    #[test]
+    fn batch_verification_agrees_with_sequential_on_every_input() {
+        use crate::prover::{prove, Rng};
+
+        let rows = 5; // the tagged statement height: k=4 plus the tag row
+        let (keys, matrix, secret) = batch_rig(rows);
+        let statements = [
+            Statement::new(matrix.clone(), batch_ring(&matrix, &secret, 3), 2).unwrap(),
+            Statement::new(matrix.clone(), batch_ring(&matrix, &secret, 700), 2).unwrap(),
+            Statement::new(matrix.clone(), batch_ring(&matrix, &secret, 1023), 2).unwrap(),
+        ];
+        let messages: [&[u8]; 3] = [b"alpha", b"beta", b"gamma"];
+        let mut proofs = Vec::new();
+        for (index, statement) in statements.iter().enumerate() {
+            let mut rng = Rng::new(9000 + index as u64);
+            let honest = [3usize, 700, 1023][index];
+            proofs.push(prove(&keys, statement, &secret, honest, messages[index], &mut rng).unwrap());
+        }
+
+        // The sequential answer is the reference; the batch answer must equal it exactly.
+        let sequential: Vec<bool> = statements
+            .iter()
+            .zip(proofs.iter())
+            .zip(messages.iter())
+            .map(|((statement, proof), message)| {
+                verify(&keys, statement, proof, message).unwrap()
+            })
+            .collect();
+        assert_eq!(sequential, vec![true, true, true]);
+
+        for threads in [1usize, 2, 3, 5] {
+            let entries: Vec<BatchItem<'_>> = (0..3)
+                .map(|index| {
+                    BatchItem::Entry(BatchEntry {
+                        statement: &statements[index],
+                        proof: &proofs[index],
+                        message: messages[index],
+                        relations: &[],
+                    })
+                })
+                .collect();
+            assert_eq!(
+                verify_batch(&keys, &entries, threads),
+                sequential,
+                "batch verdicts changed with {threads} threads"
+            );
+        }
+
+        // Negatives: a tampered proof, a substituted decoy and a wrong message must each flip
+        // only their own entry. A batch that accepts any of these is a security defect.
+        let mut tampered = proofs.clone();
+        tampered[1].response[0][0] = (tampered[1].response[0][0] + 1) % crate::Q;
+        let decoy_statement =
+            Statement::new(matrix.clone(), {
+                let mut ring = batch_ring(&matrix, &secret, 3);
+                // Substitute one decoy for a different key: the honest member is untouched, so
+                // only the ring binding can reject this. It must.
+                ring[512] = (0..rows)
+                    .map(|c| crate::sample::uniform_from(b"decoy-swap", c as u32))
+                    .collect();
+                ring
+            }, 2)
+            .unwrap();
+        let statements_bad = [&statements[0], &statements[1], &decoy_statement];
+        let messages_bad: [&[u8]; 3] = [b"alpha", b"beta", b"not gamma"];
+        let entries: Vec<BatchItem<'_>> = (0..3)
+            .map(|index| {
+                BatchItem::Entry(BatchEntry {
+                    statement: statements_bad[index],
+                    proof: &tampered[index],
+                    message: messages_bad[index],
+                    relations: &[],
+                })
+            })
+            .collect();
+        assert_eq!(verify_batch(&keys, &entries, 2), vec![true, false, false]);
+
+        // A malformed item is a verdict, not an abort: it must not hide its neighbours.
+        let entries = [
+            BatchItem::Entry(BatchEntry {
+                statement: &statements[0],
+                proof: &proofs[0],
+                message: messages[0],
+                relations: &[],
+            }),
+            BatchItem::Invalid,
+            BatchItem::Entry(BatchEntry {
+                statement: &statements[2],
+                proof: &proofs[2],
+                message: messages[2],
+                relations: &[],
+            }),
+        ];
+        assert_eq!(verify_batch(&keys, &entries, 2), vec![true, false, true]);
+    }
+
+    #[test]
+    fn observed_stages_match_the_traced_stages() {
+        use crate::prover::{prove, Rng};
+
+        let (keys, matrix, secret) = batch_rig(4);
+        let statement = Statement::new(matrix.clone(), batch_ring(&matrix, &secret, 9), 2).unwrap();
+        let mut rng = Rng::new(41);
+        let proof = prove(&keys, &statement, &secret, 9, b"observed", &mut rng).unwrap();
+
+        let (ok, traced) = verify_traced(&keys, &statement, &proof, b"observed").unwrap();
+        assert!(ok);
+        let mut observed = Vec::new();
+        let again = verify_observed(
+            &keys,
+            &statement,
+            &proof,
+            b"observed",
+            &[],
+            &mut |name| observed.push(name),
+        )
+        .unwrap();
+        assert!(again);
+        assert_eq!(observed, traced);
     }
 
     #[test]

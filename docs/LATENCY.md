@@ -521,6 +521,23 @@ So an async relay is necessary for T-1 but not sufficient with margin: the per-h
 come down as well, and F-3's batch/parallel verification is what turns a thin pass into a robust
 one.
 
+**Measured, not projected: F-3's row.** `docs/BATCH-VERIFICATION.md` measures the batch/parallel
+verification change on its own, on this machine's tagged proofs. There is **no algebraic batching
+available** in SMILE as implemented — the descent is 84.9% of a verification and the only step a
+random-linear-combination batch check could amortise is 0.13% — so F-3 is *setup batching plus
+parallel proofs*: one Rust process per block, the keys and matrix encoded once, the proofs verified
+across cores. On an eight-spend block the **verification stage falls from 1,912.8 ms to 316.8 ms
+(6.04×)** — 1.76× from batching at one thread and 3.44× more from parallelising — and a measured
+`Chain.append` for that block is projected from **3,611.4 ms to 1,763.2 ms (2.05×)** with every
+other glue cost unchanged. The remaining 1.41 s of that append is the decode/value-binding/membership
+glue this section's other bullets address; the 0.8–1.1 s row above is not reached by F-3 alone.
+Verification throughput scales 8.02 → 58.08 proofs/s over 1–12 threads on 6 cores/12 threads. The
+same document
+also reproduces this section's mempool verdict with the counterfactual: the peer path's 0.263 tx/s
+(on the same `node.py` revision §4.0 measured) is the token bucket, and the same code admits
+2.355 tx/s with the bucket lifted. `node.py` has since moved — a later change adds a verification
+queue and raises the peer burst — so that number is the revision measured, not the current tree.
+
 **Required change — reduce the per-hop cost, because the projection is thin.**
 * Compute ring-member key hashes once when a key enters the pool and keep the index on the pool,
   instead of re-deriving 1,024 hashes twice per append (≈ 0.06–0.10 s per ring in this
