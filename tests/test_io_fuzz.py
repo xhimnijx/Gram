@@ -858,35 +858,35 @@ def test_p2p_session_receive_fuzz(capsys):
 
 
 def test_p2p_known_defects_escape_read_frame():
-    """DEFECTS (found by this harness; NOT fixed here -- write scope is tests only).
+    """FIXED: two well-framed inputs used to escape ``read_frame``'s error contract.
 
-    Two formally well-framed inputs reach ``json.loads`` and make it raise a class that
-    ``read_frame`` does not translate to ``PeerError``: a ``RecursionError`` for deep nesting and
-    a plain ``ValueError`` for an integer literal over CPython's 4,300-digit conversion limit.
-    The p2p server's broad handler catches them per connection, but the *client* path calls
-    ``read_frame`` directly, and its callers (``Node.sync_from``, ``broadcast_block``,
-    ``relay_tx``) catch only ``(p2p.PeerError, OSError)`` -- so a malicious peer's handshake
-    reply or frame can raise out of those methods.
+    A ``RecursionError`` for deep nesting and a plain ``ValueError`` for an integer literal over
+    CPython's 4,300-digit conversion limit both reached ``json.loads`` and came back out as
+    themselves, because ``read_frame`` caught only ``(UnicodeDecodeError, JSONDecodeError)``. The
+    p2p server's broad handler contained them per connection, but the *client* path calls
+    ``read_frame`` directly and its callers (``Node.sync_from``, ``broadcast_block``, ``relay_tx``)
+    catch only ``(p2p.PeerError, OSError)`` -- so a malicious peer's reply could raise out of them.
 
-    When ``read_frame`` widens its catch to ``(UnicodeDecodeError, ValueError, RecursionError)``,
-    flip these to ``pytest.raises(p2p.PeerError)`` and change the corpus manifest entries from
-    ``expect: defect`` to ``expect: refuse``.
+    Found by this harness (T-3), fixed by widening the catch. These are now ordinary refusals, and
+    this test asserts the CONTRACT rather than the crash: every bad frame becomes a ``PeerError``,
+    on both the server and the client path.
     """
     deep = _corpus_file("p2p/deep_nesting.bin")
     huge = _corpus_file("p2p/huge_integer.bin")
     for limit in (p2p.MAX_MESSAGE, p2p.HANDSHAKE_MAX):
-        with pytest.raises(RecursionError, match="recursion"):
+        with pytest.raises(p2p.PeerError, match="nested too deeply|malformed"):
             p2p.read_frame(_FakeSocket(deep), limit)
-        with pytest.raises(ValueError, match="4300"):
+        with pytest.raises(p2p.PeerError, match="malformed"):
             p2p.read_frame(_FakeSocket(huge), limit)
-    # The client-side handshake reads a stranger's first reply through the same function.
-    with pytest.raises(RecursionError):
+    # The client-side handshake reads a stranger's first reply through the same function, and the
+    # server-side one reads a stranger's hello. Both must refuse, not raise.
+    with pytest.raises(p2p.PeerError):
         p2p.handshake_client(_FakeSocket(deep), _IDENTITY, p2p.OPEN)
-    with pytest.raises(ValueError):
+    with pytest.raises(p2p.PeerError):
         p2p.handshake_client(_FakeSocket(huge), _IDENTITY, p2p.OPEN)
-    with pytest.raises(RecursionError):
+    with pytest.raises(p2p.PeerError):
         p2p.handshake_server(_FakeSocket(deep), _IDENTITY, p2p.OPEN)
-    with pytest.raises(ValueError):
+    with pytest.raises(p2p.PeerError):
         p2p.handshake_server(_FakeSocket(huge), _IDENTITY, p2p.OPEN)
 
 
@@ -912,8 +912,11 @@ def test_p2p_live_listener_refuses_hostile_connections_and_keeps_serving(io_serv
         ("no type", _corpus_file("p2p/no_type.bin"), "no type"),
         ("absurd length", _corpus_file("p2p/absurd_length.bin"), "absurd"),
         ("wrong stage type", _corpus_file("p2p/wrong_stage_type.bin"), "expected a p2p.client"),
-        ("deep nesting", _corpus_file("p2p/deep_nesting.bin"), "RecursionError"),
-        ("huge integer", _corpus_file("p2p/huge_integer.bin"), "ValueError"),
+        # Both of these used to arrive at the network boundary as the raw interpreter exception
+        # text ("RecursionError", "ValueError") because read_frame did not translate them. It does
+        # now, so the refusal names the actual problem instead of leaking an exception class name.
+        ("deep nesting", _corpus_file("p2p/deep_nesting.bin"), "nested too deeply"),
+        ("huge integer", _corpus_file("p2p/huge_integer.bin"), "malformed JSON"),
     )
     for label, raw, fragment in hostile:
         reply = exchange(raw)

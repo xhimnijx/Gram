@@ -427,6 +427,17 @@ def read_frame(connection: socket.socket, limit: int = MAX_MESSAGE) -> dict:
         message = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise PeerError(f"peer sent malformed JSON: {error}") from None
+    except RecursionError:
+        # Shape-valid but deeply nested. `json.loads` recurses, so this is peer input reaching the
+        # interpreter's stack limit. It must become a PeerError like every other bad frame, because
+        # the CLIENT-side callers (sync_from, broadcast_block, relay_tx) catch only
+        # (PeerError, OSError) -- a RecursionError escaping here reaches them as a crash. The
+        # server's broad handler contains it, so only the client paths were exposed. Found by T-3.
+        raise PeerError("peer sent JSON nested too deeply to decode") from None
+    except ValueError as error:
+        # `json.loads` raises plain ValueError -- NOT JSONDecodeError -- for an integer over
+        # CPython's 4300-digit limit and a few other shapes. Found by T-3.
+        raise PeerError(f"peer sent malformed JSON: {error}") from None
     if not isinstance(message, dict) or not isinstance(message.get("type"), str):
         raise PeerError("peer sent a message with no type")
     return message
