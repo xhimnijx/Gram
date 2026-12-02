@@ -257,7 +257,7 @@ them now would be fiction.
 | Propagation delay, orphan rate | gossip reaches 50 nodes over loopback (`docs/GOSSIP.md`), but 50 machines over a lossy WAN is not measured; that is F-4 |
 | Whether 120 s survives measurement | depends on propagation |
 | Mempool policy, fee market | needs competing miners |
-| Peer discovery, eclipse resistance | inventory relay (N-5) and mempool sync exist; what is missing is address discovery, a peer store and eclipse resistance (N-6) |
+| Peer discovery, eclipse resistance | PLAN N-6: DNS/static seeds, a persisted peer store with liveness, bucket-diverse outbound selection, operator anchor slots, one-hop address gossip; measured with/without the defence in `docs/N-6-DISCOVERY.md` (no launched network, so no real seed domain) |
 | Difficulty bootstrap (§3.5) | needs a launch decision, not a measurement |
 | Consensus among *validating* nodes | implemented in the minimal form: a node with more work wins, ties break on the lower tip hash, and a diverged chain is replaced by replaying the winner from genesis. What is missing is the cost discipline -- a full replay is fine at testnet size and would need checkpoints at mainnet size |
 | Checkpointing / weak subjectivity | depends on the above |

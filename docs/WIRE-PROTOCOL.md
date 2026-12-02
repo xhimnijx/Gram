@@ -617,7 +617,9 @@ exactly those listed; extra reply fields are implementation detail a client shou
 
 ### 11.1 `hello` — chain status (request/reply)
 
-Request: `{"type":"hello"}` (`hello` takes no fields; extra fields are ignored).
+Request: `{"type":"hello"}` plus an **optional** `listen` field (PLAN N-6): the requester's own
+`host:port`. The responder records it as an inbound address candidate for address gossip; a
+malformed value is ignored (it is optional gossip, not authentication). Extra fields are ignored.
 
 Reply `hello`:
 
@@ -627,6 +629,7 @@ Reply `hello`:
 | `work` | integer | cumulative work of this node's chain: `sum(2^256 // target, over blocks)` |
 | `tip` | 64-hex | this node's tip block hash |
 | `genesis` | 64-hex | genesis block hash; equal genesis is the precondition for any sync |
+| `listen` | string | PLAN N-6: this node's own listening `host:port`, or `""` when it has no listener |
 
 `work` is an arbitrarily large integer; see the JSON-number note in §1 and §17. The consumer
 MUST NOT use the advertised `work` as the decision — it is a hint; the sync compares delivered
@@ -734,14 +737,25 @@ proof-of-work chain (§12.4).
 `checkpoint: null` plus a `reason` (not an error, and never a chunked transfer); the requester
 then syncs without a checkpoint.
 
-### 11.5 `getpeers` / `peers` — one-hop discovery (request/reply)
+### 11.5 `getpeers` / `peers` — address gossip (request/reply, PLAN N-6)
 
 Request: `{"type":"getpeers"}`.
 
-Reply `peers`: `{"type":"peers","peers":["host:port", ...]}` — the peer addresses this node is
-configured with. This is one hop of the peer's own configuration: there is no address gossip, no
-address book, no self-announcement and no bounds guarantee beyond what a node chooses to
-configure. A node not introduced by a peer must be configured by hand.
+Reply `peers`:
+
+| field | type | meaning |
+|---|---|---|
+| `peers` | array of `host:port` strings | the pre-N-6 field: the peer addresses this node is configured with |
+| `addrs` | array of ≤ `DISCOVERY_MAX_ADDRESSES = 64` records | address gossip: `{"address": "host:port", "last_seen": unix seconds or null, "last_success": unix seconds or null}` |
+
+`addrs` records are bucket-diverse (at most two per IPv4 /16, IPv6 /32 or hostname suffix) and
+name only addresses this node has actually reached or is configured with; a node does not
+gossip an address it never verified, and cannot be used to launder an attacker's list. Records
+are **candidates, never authority**: a receiver may only put an address into its own outbound
+set after its own authenticated `hello` to that address returns the receiver's genesis hash
+(`docs/N-6-DISCOVERY.md`). An over-limit or malformed `addrs` list is refused by name; junk in
+the legacy `peers` list is skipped. The listening address in `hello` is how a peer advertises
+itself without a separate message type.
 
 ### 11.6 `inv` — inventory announcement (request → getdata reply)
 
@@ -1087,8 +1101,12 @@ them; a node must validate before applying or relaying.
   padding, no cover traffic and no fixed-size cells.
 - **No rekeying.** Session keys live for one connection; a long-lived streaming session would
   need a rekey rule, which this protocol does not have.
-- **No discovery, routing or address gossip.** `getpeers` is one hop of configured peers; there
-  is no DHT, peer store or address book in the wire protocol.
+- **One request/reply for address gossip, not a routing protocol.** `getpeers` returns a
+  bounded, bucket-diverse set of verified addresses (PLAN N-6); a node keeps a persisted peer
+  store and decides locally whom to dial. There is no DHT, no address routing and no
+  per-peer exchange state on the wire. Seeds (DNS or static) are local configuration and never
+  carry authority: a peer's chain is still verified from genesis and proof of work
+  (`docs/N-6-DISCOVERY.md`).
 - **No fork reconciliation.** The p2p layer can carry a chain; whether/how to adopt it is node
   policy (`docs/CONSENSUS.md`, `docs/N-10-SYNC.md`). A genuine conflict below finality is
   refused, not resolved.
@@ -1191,13 +1209,16 @@ explicit rather than hidden.
    `radix_testnet/checkpoint.py`. This document only carries the envelope and the fields needed
    to inspect it.
 6. **Node policy limits** (dedup windows, verification budgets, message rate, connection cap,
-   serving byte budgets) are local and not negotiated; they are implemented in
-   `radix_testnet/node.py` and described in `docs/GOSSIP.md`. They affect behaviour, never the
-   wire grammar.
+   serving byte budgets, peer-store capacity and eclipse-defence selection) are local and not
+   negotiated; they are implemented in `radix_testnet/node.py` / `radix_testnet/p2p.py` and
+   described in `docs/N-6-DISCOVERY.md`, `docs/GOSSIP.md` and `docs/N-8-DOS-HARDENING.md`. They
+   affect behaviour, never the wire grammar.
 7. **Timeouts and retry/backoff** are local policy. The reference values are in §13.4; a client
    may choose others (it must still not spin on `retry shortly`).
 8. **Connection management** (when to connect, peer selection, reconnect policy) is not part of
-   the protocol; there is no discovery protocol beyond `getpeers`.
+   the protocol. Address discovery is PLAN N-6: seeds and a persisted peer store are local node
+   policy; the wire-visible parts are the optional `listen` field on `hello` and the bounded
+   `addrs` records on a `getpeers` reply.
 9. **Randomness sources** for nonces and ephemeral keys are not specified beyond "fresh per
    connection, unpredictable". Reusing an ephemeral key or nonce breaks the guarantees.
 10. **The `getdata` `blocks` dual meaning** (§11.9) is a real ambiguity a third party must

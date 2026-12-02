@@ -40,13 +40,17 @@ later unless *both* X25519 and ML-KEM-768 fall.
 
 What this is NOT
 ----------------
-- **Not a network with discovery.** There is inventory relay (PLAN N-5, below): a block or
+- **Not a network with mature discovery.** PLAN N-5 added inventory relay (a block or a
   transaction is announced, a peer asks for what it lacks, and the body is pushed, so a
-  chain of nodes propagates without every node talking to every other one. But there is no
-  address discovery, no peer store and no gossip of *addresses*: a node still has to be
-  configured with at least one peer (PLAN N-6). A node trusts whoever it connects to *as an
-  identity* and adopts their chain only if the chain carries more work. That is fine for two
-  machines on a LAN and unacceptable anywhere else.
+  chain of nodes propagates without every node talking to every other one). PLAN N-6 adds
+  the *address* layer: DNS/static seeds, a persisted peer store and one-hop address gossip,
+  with bucket-diverse outbound selection as the eclipse defence. What it still is not: a
+  DHT, a mature peer-exchange with per-peer state, or a network with a launched seed -- the
+  DNS seed list in this build is empty because there is no launched network, and the
+  mechanism is exercised with an injected resolver and loopback listeners. See the
+  "Address discovery" section below and `docs/N-6-DISCOVERY.md`. A node still trusts whoever
+  it connects to *as an identity* and adopts their chain only if the chain carries more
+  work; discovery changes which peers a node sees, never what a peer must prove.
 - **Not TLS, not Noise, and not traffic-analysis resistant.** The session is encrypted with
   AES-256-GCM using a hand-rolled frame format: a handful of standard primitives used
   correctly and explained below, not a standard protocol with a decade of interoperability
@@ -295,8 +299,10 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import struct
@@ -1914,6 +1920,1238 @@ def handshake_server(
     )
 
 
+# ============================================================================
+# Address discovery: seeds, a persisted peer store, and eclipse resistance (PLAN N-6)
+# ============================================================================
+#
+# Before N-6 this module knew addresses only as a list of strings supplied by the operator
+# (`Node.peers`). `discover()` asked one peer for its list and appended whatever came back,
+# with no bound, no liveness and no memory across restarts. That is enough to wire two
+# machines together and not enough to join a network: a node with an empty list had to be
+# configured by hand, and an operator who filled the list once paid to do it again after
+# every restart.
+#
+# **Trust model, stated before the mechanism.** There is no launched network, so the DNS
+# seed list in this build is EMPTY (`DEFAULT_DNS_SEEDS`) and a "seed" is a name an operator
+# configures or a test injects. When a domain does exist, the same code resolves it. The
+# trust model is then:
+#
+#   * **No seed is trusted for consensus.** A seed chooses which peers a node *sees*; it
+#     cannot change what a peer must prove. A peer's chain is adopted only after a genesis
+#     hash comparison, headers-first verification (proof of work, target, links), body
+#     hash checks and (optionally) a signed checkpoint -- all in `Node.sync_from`, none of
+#     it in discovery. A malicious seed can delay or censor; it cannot mint a valid block.
+#   * **A DNS seed can eclipse a brand-new node.** If the only addresses a fresh node ever
+#     sees come from one compromised DNS answer, it sees only that adversary's view. This
+#     is inherent to any seed-based bootstrap and is why the operator override matters.
+#   * **Operator static seeds are the override and they are tried first.** A node started
+#     with `--peer`, `Node(peers=...)`, `RADIX_P2P_SEEDS` or `seeds.json` treats those
+#     addresses as *anchors*: they are dialled before any DNS answer, they occupy reserved
+#     outbound slots that learned addresses cannot take, and they are never evicted from
+#     the store. Configuring a static seed therefore **disables DNS seeding entirely**
+#     (unless a caller asks for `refresh_dns=True`): the operator has made the choice.
+#   * **A DNS address is advisory input, never a slot.** A DNS-resolved or gossiped
+#     address becomes an outbound peer only after this node has completed an authenticated
+#     handshake to it *and* its genesis matched, and it still competes under the bucket cap
+#     below. Address poisoning therefore cannot fill outbound slots; the adversary must
+#     run reachable nodes.
+#   * **Persistence breaks the bootstrap loop.** Peers that answered are saved and
+#     restored on restart, anchors first, so a normal restart dials known peers and does
+#     not ask DNS again. A DNS compromise at time T therefore cannot remove peers learned
+#     before T from a node that restarts.
+#
+# **The eclipse defence, and why this combination.** The attack is: an adversary that can
+# fill every outbound slot with its own nodes makes the victim see only its view of the
+# chain. Four cheap, deterministic rules are used, because each closes one way to fill a
+# slot and none of them is sufficient alone:
+#
+#   1. **A bounded outbound set** (`DISCOVERY_OUTBOUND_SLOTS`). The old code appended every
+#      address it heard; an unbounded set is not a defence at all. This is the enabling fix.
+#   2. **Network-prefix bucketing** (`DISCOVERY_BUCKET_CAP`): at most 2 learned outbound
+#      slots per IPv4 /16, per IPv6 /32, or per registrable-looking hostname suffix. An
+#      adversary with many addresses in few prefixes cannot take more than its share of
+#      the slots, whatever order addresses arrive in. Bucketing is chosen over a fuzzy
+#      "diversity score" because it is deterministic, testable and cannot be gamed by
+#      one extra address.
+#   3. **Operator anchors with reserved slots** (`DISCOVERY_ANCHOR_SLOTS`): static seeds and
+#      configured peers are selected before learned addresses and are exempt from the
+#      bucket cap. This is the trust-model counterpart to DNS: a compromised DNS seed
+#      cannot evict the operator's own entry.
+#   4. **Inbound is not outbound.** A peer that dials us, or advertises a listening address
+#      in `hello`, is recorded as an inbound candidate and never enters the outbound set.
+#      Only a successful outbound dial (an authenticated handshake *we* initiated) can
+#      occupy an outbound slot, so an attacker cannot fill the dial set by connecting.
+#
+# What the rules do NOT do is stated in `docs/N-6-DISCOVERY.md`: an adversary that controls
+# DNS *and* can run nodes from many distinct prefixes can still take every non-anchor slot,
+# and a node whose only seed is DNS has no anchor. The measured simulation with and without
+# the defence, and its limits, are there.
+
+DISCOVERY_DEFAULT_PORT = 8643
+
+#: Resolving seeds must never block a node for an unbounded time: one daemon thread per
+#: name, abandoned after this many seconds, so the caller's wait is bounded even when the
+#: system resolver is not.
+DISCOVERY_DNS_TIMEOUT = 3.0
+DISCOVERY_MAX_DNS_SEEDS = 8
+DISCOVERY_MAX_ADDRESSES_PER_SEED = 16
+DISCOVERY_MAX_STATIC_SEEDS = 64
+
+#: One `getpeers` reply carries at most this many address records and one `getpeers`
+#: request may carry many more than a node will accept. This is a hard wire bound, checked
+#: before any parsing of the rest of the reply.
+DISCOVERY_MAX_ADDRESSES = 64
+
+#: The longest address string accepted (a hostname can be 253 characters plus ":65535").
+DISCOVERY_MAX_ADDRESS_TEXT = 260
+
+#: How many addresses one `discover()` call will *dial*. Gossip is untrusted input; the
+#: number of handshakes one reply can make this node perform has to be bounded.
+DISCOVERY_DIALS_PER_CALL = 8
+
+#: The address table's capacity. This is a cache, not consensus state: bounded, oldest and
+#: worst-first eviction, and a full table refuses a new candidate rather than growing.
+DISCOVERY_STORE_CAPACITY = 512
+
+#: How many inbound-advertised candidates are kept. An attacker can make this node accept
+#: connections and send `listen` on each of them; that must not be able to flush the store.
+DISCOVERY_INBOUND_MAX = 64
+
+#: Outbound slots. This is the number the eclipse test saturates: learned outbound peers
+#: (operator-configured peers are additional and always kept). Eight is the same order as
+#: the peers this codebase's tests already use per node, and small enough that a bucket cap
+#: of two is a meaningful fraction rather than a rounding error.
+DISCOVERY_OUTBOUND_SLOTS = 8
+DISCOVERY_BUCKET_CAP = 2
+
+#: Reserved operator slots. Static seeds / configured peers are selected first, so this
+#: many of the outbound slots are effectively unavailable to learned addresses.
+DISCOVERY_ANCHOR_SLOTS = 2
+
+#: A peer is not removed for being offline once: it is deprioritised after this many
+#: consecutive failed attempts and can be revived by one success. Eviction never removes an
+#: anchor.
+DISCOVERY_DEAD_AFTER = 3
+
+#: Bounds for one `Node.bootstrap()` call: how many candidates are dialled, how long each
+#: dial may take, and how many reachable peers is "done". A seed node that is down must
+#: cost a bounded number of seconds, not minutes.
+DISCOVERY_BOOTSTRAP_ATTEMPTS = 12
+DISCOVERY_BOOTSTRAP_TIMEOUT = 3.0
+DISCOVERY_BOOTSTRAP_TARGET = 2
+
+#: How many reachable peers a bootstrap asks for their address view.
+DISCOVERY_BOOTSTRAP_GOSSIP = 3
+
+#: The on-disk peer store and the operator seed override.
+PEER_STORE_FILE = "peers.json"
+PEER_STORE_VERSION = 1
+SEEDS_FILE = "seeds.json"
+SEED_STATIC_ENV = "RADIX_P2P_SEEDS"
+SEED_DNS_ENV = "RADIX_P2P_DNS_SEEDS"
+
+#: There is no launched network, so no DNS name is published here. These constants are
+#: deliberately empty and the mechanism is exercised with an injected resolver. An
+#: operator points `RADIX_P2P_DNS_SEEDS` or `seeds.json` at real names when one exists;
+#: nothing in this file claims a real seed domain resolves.
+DEFAULT_STATIC_SEEDS: tuple[str, ...] = ()
+DEFAULT_DNS_SEEDS: tuple[str, ...] = ()
+
+_HOST_LABEL = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
+
+#: How strongly a source is trusted as a *label* (not as a chain). Used only to avoid
+#: downgrading an operator entry when a gossip record for the same address arrives.
+_SOURCE_PRIORITY = {
+    "inbound": 0,
+    "hello": 1,
+    "dns": 2,
+    "gossip": 2,
+    "dialed": 3,
+    "static": 4,
+    "operator": 5,
+}
+
+
+def _now_value(now: float | None = None) -> float:
+    return time.time() if now is None else float(now)
+
+
+def _valid_host(host: str) -> bool:
+    """Whether `host` is an IP literal or a syntactically valid DNS name.
+
+    Deliberately strict, because this string is about to be handed to `socket`. Rejecting
+    whitespace, control characters, an empty label and an over-long name is what stops a
+    peer from smuggling something that is not an address into the store.
+    """
+    if not host or len(host) > 253:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return all(_HOST_LABEL.match(label) for label in host.rstrip(".").split("."))
+
+
+def _format_host_port(host: str, port: int) -> str:
+    """Canonical `host:port`, bracketing an IPv6 literal so `host:port` stays parseable."""
+    try:
+        parsed = ipaddress.ip_address(host)
+    except ValueError:
+        return f"{host.lower().rstrip('.')}:{port}"
+    if parsed.version == 6:
+        return f"[{parsed.compressed}]:{port}"
+    return f"{parsed.compressed}:{port}"
+
+
+def parse_peer_address(text) -> str:
+    """Normalise one dialable `host:port`, or raise `PeerError` naming why not.
+
+    This is the ONLY constructor of an address that may enter the peer store, the wire or
+    the dial set. It accepts IPv4, bracketed IPv6 and DNS hostnames; it refuses an empty or
+    over-long string, whitespace/control characters, a missing or non-numeric port, a port
+    outside 1..65535, a malformed hostname and a bracketed non-IP. Normalisation lowercases
+    the name and compresses IP literals, so `EXAMPLE.com:8643` and `example.com:08643` are
+    one store entry, not two.
+    """
+    if not isinstance(text, str):
+        raise PeerError(f"a peer address must be a string, not {type(text).__name__}")
+    candidate = text.strip()
+    if not candidate:
+        raise PeerError("an empty string is not a peer address")
+    if len(candidate) > DISCOVERY_MAX_ADDRESS_TEXT:
+        raise PeerError(
+            f"a peer address of {len(candidate)} characters is over the bound of "
+            f"{DISCOVERY_MAX_ADDRESS_TEXT}"
+        )
+    if any(character.isspace() or ord(character) < 32 for character in candidate):
+        raise PeerError(f"{text!r} contains whitespace or a control character")
+    bracketed = candidate.startswith("[")
+    if bracketed:
+        host, separator, rest = candidate[1:].partition("]")
+        if not separator or not rest.startswith(":"):
+            raise PeerError(f"{text!r} is not a bracketed IPv6 address and port")
+        port_text = rest[1:]
+    else:
+        host, separator, port_text = candidate.rpartition(":")
+        if not separator:
+            raise PeerError(f"a peer address must look like host:port, not {text!r}")
+    if not host:
+        raise PeerError(f"{text!r} has no host")
+    if not port_text.isdigit():
+        raise PeerError(f"{text!r} does not have a numeric port")
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        raise PeerError(f"{text!r} has port {port}, outside 1..65535")
+    try:
+        parsed = ipaddress.ip_address(host)
+    except ValueError:
+        parsed = None
+    if parsed is not None:
+        return _format_host_port(str(parsed), port)
+    if bracketed:
+        raise PeerError(f"{text!r} brackets a host that is not an IP address")
+    lowered = host.rstrip(".").lower()
+    if not _valid_host(lowered):
+        raise PeerError(f"{text!r} is not host:port with a valid hostname")
+    return f"{lowered}:{port}"
+
+
+def split_peer_address(address: str) -> tuple[str, int]:
+    """Split a normalised address into `(host, port)`, unbracketing IPv6."""
+    host, _, port = address.rpartition(":")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    return host, int(port)
+
+
+def address_bucket(address: str) -> str:
+    """The eclipse-defence bucket of one address.
+
+    IPv4: the /16 network. IPv6: the /32 network. Hostname: the last two labels, which is a
+    best-effort stand-in for the registrable domain (there is no public-suffix list in this
+    tree). Two addresses in one bucket are treated as likely to be the same operator for
+    outbound-selection purposes -- which is exactly the assumption an eclipse attacker
+    breaks if it owns few prefixes, and exactly why a /16 bucket is the right granularity
+    for the attack the plan names.
+    """
+    host, _port = split_peer_address(parse_peer_address(address))
+    try:
+        parsed = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.rstrip(".").split(".")
+        return "name:" + ".".join(labels[-2:])
+    prefix = 16 if parsed.version == 4 else 32
+    return str(ipaddress.ip_network(f"{parsed}/{prefix}", strict=False))
+
+
+def parse_seed_name(text, *, default_port: int = DISCOVERY_DEFAULT_PORT) -> str:
+    """Normalise one DNS seed name (or a seed address) to a dialable `host:port`.
+
+    A seed name may be given bare (`seed.example`) or with an explicit port
+    (`seed.example:9643`); a bare name takes `DISCOVERY_DEFAULT_PORT`, which is the
+    shipped `--p2p-port` default. A bare IP is accepted for operator convenience.
+    """
+    if not isinstance(text, str):
+        raise PeerError(f"a DNS seed must be a string, not {type(text).__name__}")
+    candidate = text.strip()
+    if not candidate or len(candidate) > DISCOVERY_MAX_ADDRESS_TEXT:
+        raise PeerError(f"{text!r} is not a usable DNS seed name")
+    if candidate.startswith("["):
+        return parse_peer_address(candidate)
+    host, separator, port_text = candidate.rpartition(":")
+    if separator and port_text.isdigit():
+        return parse_peer_address(candidate)
+    if separator:
+        raise PeerError(f"{text!r} is not a hostname or hostname:port")
+    return parse_peer_address(f"{candidate.rstrip('.').lower()}:{int(default_port)}")
+
+
+def diverse_addresses(
+    addresses,
+    limit: int = DISCOVERY_MAX_ADDRESSES,
+    bucket_cap: int | None = DISCOVERY_BUCKET_CAP,
+) -> list[str]:
+    """Order addresses round-robin by bucket, with at most `bucket_cap` per bucket.
+
+    Used both to choose which gossiped addresses to dial and to answer `getpeers`: a list
+    that is 64 records from one /16 is an eclipse weapon, not an address view, so a node
+    never produces one by accident. `bucket_cap=None` disables the cap (used only by the
+    measurement script to reproduce the pre-N-6 policy).
+    """
+    limit = max(0, int(limit))
+    buckets: "collections.OrderedDict[str, list[str]]" = collections.OrderedDict()
+    for address in addresses:
+        try:
+            bucket = address_bucket(address)
+        except PeerError:
+            continue
+        buckets.setdefault(bucket, []).append(address)
+    ordered: list[str] = []
+    counts: dict[str, int] = {}
+    while len(ordered) < limit:
+        progressed = False
+        for bucket, items in buckets.items():
+            if bucket_cap is not None and counts.get(bucket, 0) >= bucket_cap:
+                continue
+            if not items:
+                continue
+            ordered.append(items.pop(0))
+            counts[bucket] = counts.get(bucket, 0) + 1
+            progressed = True
+            if len(ordered) >= limit:
+                break
+        if not progressed:
+            break
+    return ordered
+
+
+# ----------------------------------------------------------------- DNS seed resolution
+
+
+def _default_dns_resolver(name: str, port: int, timeout: float | None = None) -> list[str]:
+    """Resolve one DNS seed with the system resolver, keeping only public addresses.
+
+    The filter matters: a DNS answer that points at loopback, link-local, private or
+    otherwise non-global space would let a compromised seed steer a node at services that
+    are not peers (including its own localhost). `tests/` inject a resolver instead, which
+    is how the mechanism is exercised without caring about DNS.
+    """
+    found: list[str] = []
+    for info in socket.getaddrinfo(name, port, type=socket.SOCK_STREAM):
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        host = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            parsed = ipaddress.ip_address(host)
+        except ValueError:
+            continue
+        if not parsed.is_global:
+            continue
+        found.append(_format_host_port(str(parsed), int(sockaddr[1] or port)))
+    return found
+
+
+def resolve_dns_seeds(
+    names,
+    *,
+    resolver=None,
+    timeout: float = DISCOVERY_DNS_TIMEOUT,
+    port: int = DISCOVERY_DEFAULT_PORT,
+) -> dict:
+    """Resolve DNS seed names, bounded in count, per-seed results and wall-clock time.
+
+    Returns `{"addresses": [...], "queries": n, "errors": {name: reason}, "refused": n}`.
+    A resolver that hangs is abandoned after `timeout` seconds (a daemon thread), so one
+    bad seed cannot stop a node starting; the caller still learns that it happened. An
+    over-limit name list, or a name that is not a syntactically valid seed, is a
+    `PeerError` -- operator configuration errors are refused by name, not silently dropped.
+    """
+    names = list(names or ())
+    if len(names) > DISCOVERY_MAX_DNS_SEEDS:
+        raise PeerError(
+            f"{len(names)} DNS seeds configured, over the bound of "
+            f"{DISCOVERY_MAX_DNS_SEEDS}"
+        )
+    resolver = resolver or _default_dns_resolver
+    addresses: list[str] = []
+    seen: set[str] = set()
+    errors: dict[str, str] = {}
+    queries = 0
+    refused = 0
+    for name in names:
+        target = parse_seed_name(name, default_port=port)
+        host, target_port = split_peer_address(target)
+        label = str(name)
+        queries += 1
+        box: dict[str, object] = {}
+
+        def run(host=host, target_port=target_port):
+            try:
+                box["found"] = resolver(host, target_port)
+            except BaseException as error:  # noqa: BLE001 - reported, never raised here
+                box["error"] = f"{type(error).__name__}: {error}"
+
+        thread = threading.Thread(target=run, name=f"dns-seed-{queries}", daemon=True)
+        thread.start()
+        thread.join(max(0.05, float(timeout)))
+        if thread.is_alive():
+            errors[label] = f"no answer within {timeout:g}s"
+            continue
+        if "error" in box:
+            errors[label] = str(box["error"])
+            continue
+        found = box.get("found") or []
+        if not isinstance(found, (list, tuple)):
+            errors[label] = "the resolver did not return a list of addresses"
+            continue
+        for raw in list(found)[:DISCOVERY_MAX_ADDRESSES_PER_SEED]:
+            text = str(raw).strip()
+            try:
+                address = parse_peer_address(text)
+            except PeerError:
+                try:
+                    address = parse_peer_address(f"{text}:{target_port}")
+                except PeerError:
+                    refused += 1
+                    continue
+            if address in seen:
+                continue
+            seen.add(address)
+            addresses.append(address)
+    return {
+        "addresses": addresses,
+        "queries": queries,
+        "errors": errors,
+        "refused": refused,
+    }
+
+
+# ------------------------------------------------------- operator seed configuration
+
+
+def _split_seed_text(value) -> list[str]:
+    if isinstance(value, str):
+        return [part for part in re.split(r"[,;\s]+", value) if part]
+    if isinstance(value, (list, tuple)):
+        return [str(part) for part in value]
+    raise PeerError(f"a seed list must be a string or a list, not {type(value).__name__}")
+
+
+def _validate_static_seeds(values) -> list[str]:
+    items = _split_seed_text(values)
+    if len(items) > DISCOVERY_MAX_STATIC_SEEDS:
+        raise PeerError(
+            f"{len(items)} static seeds configured, over the bound of "
+            f"{DISCOVERY_MAX_STATIC_SEEDS}"
+        )
+    validated: list[str] = []
+    for item in items:
+        address = parse_peer_address(item)
+        if address not in validated:
+            validated.append(address)
+    return validated
+
+
+def _validate_dns_seeds(values) -> list[str]:
+    items = _split_seed_text(values)
+    if len(items) > DISCOVERY_MAX_DNS_SEEDS:
+        raise PeerError(
+            f"{len(items)} DNS seeds configured, over the bound of "
+            f"{DISCOVERY_MAX_DNS_SEEDS}"
+        )
+    validated: list[str] = []
+    for item in items:
+        name = parse_seed_name(item)
+        if name not in validated:
+            validated.append(name)
+    return validated
+
+
+def seed_config_from_environment(environ=None) -> tuple[list[str] | None, list[str] | None]:
+    """The operator's environment override for seeds, already validated.
+
+    `RADIX_P2P_SEEDS` is a comma/whitespace-separated list of `host:port` addresses this
+    node will dial; setting it **replaces** DNS seeding, because an operator who names
+    peers has made the choice. `RADIX_P2P_DNS_SEEDS` names DNS seeds used only when no
+    static seed is configured. Both are validated here so a typo is refused by name at
+    start-up instead of becoming one more unreachable address.
+    """
+    environment = os.environ if environ is None else environ
+    static = environment.get(SEED_STATIC_ENV)
+    dns = environment.get(SEED_DNS_ENV)
+    return (
+        _validate_static_seeds(static) if static else None,
+        _validate_dns_seeds(dns) if dns else None,
+    )
+
+
+def _load_seed_file(data_dir) -> tuple[list[str], list[str]]:
+    path = Path(data_dir) / SEEDS_FILE
+    if not path.exists():
+        return [], []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        raise PeerError(f"{path} could not be read: {error}") from None
+    if not isinstance(payload, dict):
+        raise PeerError(f"{path} must contain a JSON object, not {type(payload).__name__}")
+    return (
+        _validate_static_seeds(payload.get("static", [])),
+        _validate_dns_seeds(payload.get("dns", [])),
+    )
+
+
+class SeedConfig:
+    """The operator's seed settings, resolved once and reported in `/api/status`.
+
+    Precedence per source: explicit constructor argument, then environment variable, then
+    `seeds.json` in the data directory, then the (empty) defaults. There is no merging
+    between levels: a level that is set is the whole answer for that source, which makes
+    "which seeds is this node using" answerable from `discover`'s report.
+    """
+
+    __slots__ = ("static", "dns", "sources")
+
+    def __init__(self, static=(), dns=(), sources=None) -> None:
+        self.static = list(static)
+        self.dns = list(dns)
+        self.sources = dict(sources or {})
+
+    @classmethod
+    def load(cls, data_dir=None, *, static=None, dns=None) -> "SeedConfig":
+        file_static, file_dns = _load_seed_file(data_dir) if data_dir is not None else ([], [])
+        env_static, env_dns = seed_config_from_environment()
+        if static is not None:
+            chosen_static = _validate_static_seeds(static)
+            static_source = "argument"
+        elif env_static is not None:
+            chosen_static = env_static
+            static_source = "environment"
+        elif file_static:
+            chosen_static = file_static
+            static_source = "file"
+        else:
+            chosen_static = list(DEFAULT_STATIC_SEEDS)
+            static_source = "default"
+        if dns is not None:
+            chosen_dns = _validate_dns_seeds(dns)
+            dns_source = "argument"
+        elif env_dns is not None:
+            chosen_dns = env_dns
+            dns_source = "environment"
+        elif file_dns:
+            chosen_dns = file_dns
+            dns_source = "file"
+        else:
+            chosen_dns = list(DEFAULT_DNS_SEEDS)
+            dns_source = "default"
+        return cls(chosen_static, chosen_dns, {"static": static_source, "dns": dns_source})
+
+    def resolved(self, *, static=None, dns=None) -> tuple[list[str], list[str], dict]:
+        """This call's effective seeds, with a one-shot override replacing a source."""
+        use_static = _validate_static_seeds(static) if static is not None else list(self.static)
+        use_dns = _validate_dns_seeds(dns) if dns is not None else list(self.dns)
+        sources = dict(self.sources)
+        if static is not None:
+            sources["static"] = "argument"
+        if dns is not None:
+            sources["dns"] = "argument"
+        return use_static, use_dns, sources
+
+    def describe(self) -> dict:
+        return {
+            "static": list(self.static),
+            "dns": list(self.dns),
+            "sources": dict(self.sources),
+        }
+
+
+# ---------------------------------------------------------------- persisted peer store
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write a small local file atomically (same contract as `store.atomic_write`).
+
+    Duplicated rather than imported because `p2p` is imported by `store`'s dependants and
+    must not gain a dependency on the ledger module; the pattern is three lines.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-peers-", text=True)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        leftover = Path(temporary)
+        if leftover.exists():
+            leftover.unlink()
+        raise
+
+
+class PeerStore:
+    """A persisted, bounded address table with liveness and eclipse-resistant selection.
+
+    Entries are candidates, not connections: an address becomes an *outbound* peer only
+    after this node dialled it successfully (see `note_success`), and `select_outbound`
+    is the single function that decides which learned candidates occupy the bounded
+    outbound slots. That split is the security property: untrusted input (DNS answers,
+    `getpeers` records, `hello` announcements) can only ever become a candidate, so the
+    number of handshakes it can force and the number of slots it can occupy are both
+    bounded and both independent of how many addresses it sends.
+
+    Anchors (operator-configured peers and static seeds after a successful hello) are
+    never evicted and are selected before anything learned. The file is a cache: a corrupt
+    or unreadable `peers.json` is reported and ignored, never a start-up refusal, because
+    losing a cache must not brick a node.
+
+    Thread-safe: the listener records inbound announcements while discovery runs.
+    """
+
+    def __init__(
+        self,
+        path=None,
+        *,
+        persist: bool = True,
+        capacity: int = DISCOVERY_STORE_CAPACITY,
+        log=None,
+    ) -> None:
+        self.path = Path(path) if path is not None else None
+        self.persist = bool(persist and self.path is not None)
+        self.capacity = max(1, int(capacity))
+        self._log = log
+        self._lock = threading.Lock()
+        self._entries: dict[str, dict] = {}
+        self._last_evicted: list[str] = []
+        self._refused = {"invalid": 0, "capacity": 0, "inbound": 0, "bucket": 0}
+        self._invalid_on_load = 0
+
+    # ------------------------------------------------------------------ loading
+
+    @classmethod
+    def load(
+        cls,
+        data_dir=None,
+        *,
+        persist: bool = True,
+        capacity: int = DISCOVERY_STORE_CAPACITY,
+        log=None,
+    ) -> "PeerStore":
+        path = Path(data_dir) / PEER_STORE_FILE if (persist and data_dir is not None) else None
+        store = cls(path, persist=persist, capacity=capacity, log=log)
+        store._load_from_disk()
+        return store
+
+    def _log_event(self, event: str, level: str = "info", **fields) -> None:
+        log = self._log
+        if log is None:
+            return
+        try:
+            log.event(event, level=level, **fields)
+        except Exception:  # noqa: BLE001 - a cache must never break the node
+            pass
+
+    @staticmethod
+    def _entry_from_record(record: dict) -> dict | None:
+        if not isinstance(record, dict):
+            return None
+        try:
+            address = parse_peer_address(record.get("address"))
+        except PeerError:
+            return None
+
+        def number(name: str, default=0) -> int:
+            value = record.get(name, default)
+            if value is None:
+                return default
+            try:
+                return max(0, min(int(value), 2**53))
+            except (TypeError, ValueError):
+                return default
+
+        def optional_number(name: str) -> int | None:
+            value = record.get(name)
+            if value is None:
+                return None
+            try:
+                return max(0, min(int(value), 2**53))
+            except (TypeError, ValueError):
+                return None
+
+        source = str(record.get("source") or "gossip")
+        if source not in _SOURCE_PRIORITY:
+            source = "gossip"
+        direction = "inbound" if record.get("direction") == "inbound" else "outbound"
+        return {
+            "address": address,
+            "source": source,
+            "direction": direction,
+            "anchor": bool(record.get("anchor")),
+            "first_seen": number("first_seen"),
+            "last_seen": optional_number("last_seen"),
+            "last_attempt": optional_number("last_attempt"),
+            "last_success": optional_number("last_success"),
+            "last_failure": optional_number("last_failure"),
+            "successes": number("successes"),
+            "failures": number("failures"),
+            "consecutive_failures": number("consecutive_failures"),
+            "last_error": (str(record.get("last_error") or "")[:120] or None),
+        }
+
+    def _load_from_disk(self) -> None:
+        if not self.persist or self.path is None or not self.path.exists():
+            return
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8-sig"))
+            if not isinstance(payload, dict):
+                raise ValueError(f"top-level value is {type(payload).__name__}, not an object")
+            version = payload.get("version")
+            if version != PEER_STORE_VERSION:
+                raise ValueError(
+                    f"version {version!r} is not {PEER_STORE_VERSION}"
+                )
+            records = payload.get("peers")
+            if not isinstance(records, list):
+                raise ValueError("`peers` is not a list")
+        except (OSError, ValueError) as error:
+            self._log_event(
+                "peers.store_unreadable", level="warn", path=str(self.path), reason=str(error)
+            )
+            return
+        for record in records[: self.capacity]:
+            entry = self._entry_from_record(record)
+            if entry is None:
+                self._invalid_on_load += 1
+                continue
+            self._entries[entry["address"]] = entry
+        if self._invalid_on_load:
+            self._log_event(
+                "peers.store_partial", level="warn", invalid=self._invalid_on_load
+            )
+
+    # ------------------------------------------------------------------ writing
+
+    def save(self) -> None:
+        """Atomically persist the table. A failure is raised for the caller to report."""
+        if not self.persist or self.path is None:
+            return
+        with self._lock:
+            records = [dict(entry) for entry in self._entries.values()]
+        records.sort(key=lambda entry: (not entry["anchor"], entry["first_seen"], entry["address"]))
+        payload = {
+            "version": PEER_STORE_VERSION,
+            "updated_at": int(time.time()),
+            "peers": records,
+        }
+        _atomic_write_text(self.path, json.dumps(payload, indent=1, sort_keys=True))
+
+    # ------------------------------------------------------------------ mutation
+
+    def _merge_locked(self, entry: dict, *, source: str, direction: str, anchor: bool, moment: float) -> None:
+        if anchor:
+            entry["anchor"] = True
+            if _SOURCE_PRIORITY.get("operator", 0) > _SOURCE_PRIORITY.get(entry["source"], 0):
+                entry["source"] = "operator"
+        elif _SOURCE_PRIORITY.get(source, 0) > _SOURCE_PRIORITY.get(entry["source"], 0):
+            entry["source"] = source
+        if direction == "outbound":
+            entry["direction"] = "outbound"
+        if source == "inbound" and entry["last_seen"] is None:
+            entry["last_seen"] = moment
+
+    def _ensure_locked(self, address: str, *, source: str, moment: float) -> dict:
+        entry = self._entries.get(address)
+        if entry is not None:
+            return entry
+        entry = {
+            "address": address,
+            "source": source,
+            "direction": "outbound",
+            "anchor": False,
+            "first_seen": moment,
+            "last_seen": None,
+            "last_attempt": None,
+            "last_success": None,
+            "last_failure": None,
+            "successes": 0,
+            "failures": 0,
+            "consecutive_failures": 0,
+            "last_error": None,
+        }
+        self._entries[address] = entry
+        return entry
+
+    def add(
+        self,
+        address,
+        *,
+        source: str = "gossip",
+        direction: str = "outbound",
+        anchor: bool = False,
+        now: float | None = None,
+    ) -> bool:
+        """Record a candidate address. Returns False when the table refused it.
+
+        Refusal reasons are counted (`report()["refused"]`): an invalid address, the
+        capacity bound with only anchors left to evict, or too many inbound candidates.
+        A candidate is NOT a peer; see `note_success` and `select_outbound`.
+        """
+        try:
+            normalised = parse_peer_address(address)
+        except PeerError:
+            with self._lock:
+                self._refused["invalid"] += 1
+            return False
+        moment = _now_value(now)
+        with self._lock:
+            existing = self._entries.get(normalised)
+            if existing is not None:
+                self._merge_locked(
+                    existing, source=source, direction=direction, anchor=anchor, moment=moment
+                )
+                return True
+            if source == "inbound" and sum(
+                1 for entry in self._entries.values() if entry["source"] == "inbound"
+            ) >= DISCOVERY_INBOUND_MAX:
+                self._refused["inbound"] += 1
+                return False
+            if len(self._entries) >= self.capacity and not self._evict_one_locked():
+                self._refused["capacity"] += 1
+                return False
+            entry = self._ensure_locked(normalised, source=source, moment=moment)
+            if anchor:
+                entry["anchor"] = True
+                entry["source"] = "operator"
+            if direction == "inbound":
+                entry["direction"] = "inbound"
+                entry["last_seen"] = moment
+            return True
+
+    def note_success(
+        self,
+        address,
+        *,
+        latency_ms: float | None = None,
+        now: float | None = None,
+    ) -> bool:
+        """Record a completed authenticated handshake to `address` that this node started.
+
+        This is the only transition from candidate to *tried*, and `select_outbound` only
+        considers tried entries, so nothing a peer says about an address can occupy a slot.
+        """
+        try:
+            normalised = parse_peer_address(address)
+        except PeerError:
+            with self._lock:
+                self._refused["invalid"] += 1
+            return False
+        moment = _now_value(now)
+        with self._lock:
+            entry = self._entries.get(normalised)
+            if entry is None:
+                if len(self._entries) >= self.capacity and not self._evict_one_locked():
+                    self._refused["capacity"] += 1
+                    return False
+                entry = self._ensure_locked(normalised, source="dialed", moment=moment)
+            entry["successes"] = min(entry["successes"] + 1, 2**31)
+            entry["consecutive_failures"] = 0
+            entry["last_seen"] = moment
+            entry["last_success"] = moment
+            entry["last_attempt"] = moment
+            entry["last_error"] = None
+            entry["direction"] = "outbound"
+            if entry["source"] == "inbound":
+                entry["source"] = "dialed"
+            return True
+
+    def note_failure(
+        self,
+        address,
+        *,
+        reason: str = "",
+        now: float | None = None,
+    ) -> bool:
+        """Record a failed dial. Enough consecutive failures deprioritise, never delete."""
+        try:
+            normalised = parse_peer_address(address)
+        except PeerError:
+            with self._lock:
+                self._refused["invalid"] += 1
+            return False
+        moment = _now_value(now)
+        with self._lock:
+            entry = self._entries.get(normalised)
+            if entry is None:
+                if len(self._entries) >= self.capacity and not self._evict_one_locked():
+                    self._refused["capacity"] += 1
+                    return False
+                entry = self._ensure_locked(normalised, source="dialed", moment=moment)
+            entry["failures"] = min(entry["failures"] + 1, 2**31)
+            entry["consecutive_failures"] = min(entry["consecutive_failures"] + 1, 2**31)
+            entry["last_failure"] = moment
+            entry["last_attempt"] = moment
+            entry["last_error"] = (str(reason)[:120] or None)
+            return True
+
+    def mark_anchor(self, address, *, now: float | None = None) -> bool:
+        """Promote a verified operator seed to an anchor (never evicted, always selected)."""
+        try:
+            normalised = parse_peer_address(address)
+        except PeerError:
+            return False
+        moment = _now_value(now)
+        with self._lock:
+            entry = self._entries.get(normalised)
+            if entry is None:
+                return False
+            entry["anchor"] = True
+            if _SOURCE_PRIORITY.get("operator", 0) > _SOURCE_PRIORITY.get(entry["source"], 0):
+                entry["source"] = "operator"
+            entry["last_seen"] = entry["last_seen"] or moment
+        return True
+
+    def _evict_one_locked(self) -> bool:
+        """Evict the worst non-anchor entry. Anchors are never evicted."""
+        candidates = [entry for entry in self._entries.values() if not entry["anchor"]]
+        if not candidates:
+            return False
+        worst = min(
+            candidates,
+            key=lambda entry: (
+                entry["successes"] > 0,
+                entry["source"] != "inbound",
+                -entry["consecutive_failures"],
+                entry["last_seen"] or 0,
+                entry["address"],
+            ),
+        )
+        del self._entries[worst["address"]]
+        self._last_evicted.append(worst["address"])
+        self._last_evicted = self._last_evicted[-8:]
+        return True
+
+    # ------------------------------------------------------------------ queries
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._entries)
+
+    def __contains__(self, address) -> bool:
+        try:
+            normalised = parse_peer_address(address)
+        except PeerError:
+            return False
+        with self._lock:
+            return normalised in self._entries
+
+    def get(self, address) -> dict | None:
+        try:
+            normalised = parse_peer_address(address)
+        except PeerError:
+            return None
+        with self._lock:
+            entry = self._entries.get(normalised)
+            return dict(entry) if entry is not None else None
+
+    def is_anchor(self, address) -> bool:
+        entry = self.get(address)
+        return bool(entry and entry["anchor"])
+
+    def _snapshot_locked(self) -> list[dict]:
+        return [dict(entry) for entry in self._entries.values()]
+
+    def _dead(self, entry: dict, now: float) -> bool:
+        if entry["anchor"]:
+            return False
+        if entry["successes"] <= 0:
+            return False
+        return entry["consecutive_failures"] >= DISCOVERY_DEAD_AFTER
+
+    def anchors(self) -> list[str]:
+        with self._lock:
+            entries = self._snapshot_locked()
+        return [
+            entry["address"]
+            for entry in sorted(entries, key=lambda item: (item["first_seen"], item["address"]))
+            if entry["anchor"]
+        ]
+
+    def tried(self, *, live_only: bool = False, now: float | None = None) -> list[str]:
+        moment = _now_value(now)
+        with self._lock:
+            entries = self._snapshot_locked()
+        chosen = [
+            entry
+            for entry in entries
+            if entry["successes"] > 0 and entry["direction"] == "outbound"
+            and not (live_only and self._dead(entry, moment))
+        ]
+        chosen.sort(key=lambda entry: (-entry["successes"], -(entry["last_success"] or 0), entry["address"]))
+        return [entry["address"] for entry in chosen]
+
+    def candidates(self, *, limit: int = DISCOVERY_BOOTSTRAP_ATTEMPTS, now: float | None = None) -> list[str]:
+        """Untried, non-inbound, non-dead candidates in bucket-diverse order."""
+        moment = _now_value(now)
+        with self._lock:
+            entries = self._snapshot_locked()
+        usable = [
+            entry
+            for entry in entries
+            if entry["successes"] == 0
+            and entry["direction"] == "outbound"
+            and entry["source"] != "inbound"
+            and entry["consecutive_failures"] < DISCOVERY_DEAD_AFTER
+        ]
+        usable.sort(key=lambda entry: (entry["consecutive_failures"], entry["first_seen"], entry["address"]))
+        return diverse_addresses(
+            [entry["address"] for entry in usable], limit=max(0, int(limit))
+        )
+
+    def select_outbound(
+        self,
+        *,
+        slots: int = DISCOVERY_OUTBOUND_SLOTS,
+        bucket_cap: int | None = DISCOVERY_BUCKET_CAP,
+        now: float | None = None,
+    ) -> list[str]:
+        """Choose the learned outbound peers for the bounded slot set.
+
+        Anchors first (reserved, exempt from the bucket cap), then tried peers by liveness,
+        each bucket capped at `bucket_cap`. `bucket_cap=None` exists for the N-6
+        measurement script, which compares this policy against the pre-N-6 one; the node
+        never passes it. The result is deterministic for a given table.
+        """
+        moment = _now_value(now)
+        slots = max(0, int(slots))
+        with self._lock:
+            entries = self._snapshot_locked()
+        anchors = sorted(
+            (entry for entry in entries if entry["anchor"]),
+            key=lambda entry: (entry["first_seen"], entry["address"]),
+        )
+        chosen: list[str] = []
+        counts: dict[str, int] = {}
+        for entry in anchors:
+            if len(chosen) >= slots:
+                break
+            # Anchors are exempt from the bucket cap: they are the operator's trust input,
+            # not something the adversary's addresses compete with. They are also not counted
+            # toward a bucket, so a learned candidate in the same prefix still gets its share.
+            chosen.append(entry["address"])
+        learned = [
+            entry
+            for entry in entries
+            if not entry["anchor"]
+            and entry["successes"] > 0
+            and entry["direction"] == "outbound"
+            and not self._dead(entry, moment)
+        ]
+        learned.sort(
+            key=lambda entry: (
+                -entry["successes"],
+                -(entry["last_success"] or 0),
+                entry["address"],
+            )
+        )
+        for entry in learned:
+            if len(chosen) >= slots:
+                break
+            bucket = address_bucket(entry["address"])
+            if bucket_cap is not None and counts.get(bucket, 0) >= bucket_cap:
+                continue
+            chosen.append(entry["address"])
+            counts[bucket] = counts.get(bucket, 0) + 1
+        return chosen
+
+    def gossip_entries(
+        self,
+        *,
+        exclude=(),
+        limit: int = DISCOVERY_MAX_ADDRESSES,
+        now: float | None = None,
+    ) -> list[dict]:
+        """Records this node is willing to hand a peer.
+
+        Anchors and tried-live peers only: a node does not gossip an address it has never
+        verified, so an attacker cannot use an honest node to launder its address list. The
+        reply is also bucket-diverse, capped at two per bucket (`diverse_addresses`), so a
+        node cannot hand out an eclipse-shaped list either. `last_seen`/`last_success` are
+        included so a receiver can prefer addresses someone actually reached -- never
+        trusted, but cheap to use.
+        """
+        moment = _now_value(now)
+        excluded = set()
+        for address in exclude:
+            try:
+                excluded.add(parse_peer_address(address))
+            except PeerError:
+                continue
+        with self._lock:
+            entries = self._snapshot_locked()
+        ordered: list[dict] = []
+        seen: set[str] = set()
+        anchors = sorted(
+            (entry for entry in entries if entry["anchor"]),
+            key=lambda entry: (entry["first_seen"], entry["address"]),
+        )
+        tried = [
+            entry
+            for entry in entries
+            if not entry["anchor"]
+            and entry["successes"] > 0
+            and not self._dead(entry, moment)
+        ]
+        tried.sort(key=lambda entry: (-entry["successes"], -(entry["last_success"] or 0), entry["address"]))
+        for entry in anchors + tried:
+            address = entry["address"]
+            if address in excluded or address in seen:
+                continue
+            seen.add(address)
+            ordered.append(
+                {
+                    "address": address,
+                    "last_seen": int(entry["last_seen"]) if entry["last_seen"] else None,
+                    "last_success": int(entry["last_success"]) if entry["last_success"] else None,
+                }
+            )
+        diverse = diverse_addresses([item["address"] for item in ordered], limit=limit)
+        by_address = {item["address"]: item for item in ordered}
+        return [by_address[address] for address in diverse]
+
+    def report(self, *, now: float | None = None) -> dict:
+        moment = _now_value(now)
+        with self._lock:
+            entries = self._snapshot_locked()
+            refused = dict(self._refused)
+            evicted = list(self._last_evicted)
+        tried = [entry for entry in entries if entry["successes"] > 0]
+        dead = [entry for entry in tried if self._dead(entry, moment)]
+        inbound = [entry for entry in entries if entry["direction"] == "inbound"]
+        buckets = {address_bucket(entry["address"]) for entry in tried}
+        return {
+            "file": self.path.name if self.path is not None else None,
+            "persisted": self.persist,
+            "addresses": len(entries),
+            "capacity": self.capacity,
+            "anchors": sum(1 for entry in entries if entry["anchor"]),
+            "tried": len(tried),
+            "live": sum(1 for entry in tried if not self._dead(entry, moment)),
+            "dead": len(dead),
+            "inbound": len(inbound),
+            "tried_buckets": len(buckets),
+            "outbound_slots": DISCOVERY_OUTBOUND_SLOTS,
+            "bucket_cap": DISCOVERY_BUCKET_CAP,
+            "anchor_slots": DISCOVERY_ANCHOR_SLOTS,
+            "selected": self.select_outbound(now=moment),
+            "refused": refused,
+            "last_evicted": evicted,
+        }
+
+
+# ------------------------------------------------------------- address wire records
+
+
+def decode_peer_reply(reply) -> list[dict]:
+    """Parse a `peers` reply into bounded address records.
+
+    Two accepted shapes, so address gossip is additive on a protocol-5 message instead of
+    a version bump:
+
+    * `addrs`: the N-6 records, a list of `{"address": "host:port", "last_seen": int|null,
+      "last_success": int|null}`. Over the bound, or a malformed record, refuses the whole
+      reply by name: a peer that cannot encode an address within the documented shape is
+      not one this node should be dialling from.
+    * `peers`: the pre-N-6 list of `host:port` strings, tolerated and deduplicated. Junk in
+      this legacy field is skipped rather than refusing, because it is what old nodes send
+      and a v5 node must still learn from them.
+
+    Records are candidates. Parsing a reply never dials or admits anything.
+    """
+    if not isinstance(reply, dict):
+        raise PeerError(f"a peers reply must be an object, not {type(reply).__name__}")
+    kind = reply.get("type")
+    if kind not in ("peers", None):
+        raise PeerError(f"expected a 'peers' reply, got {kind!r}")
+    records: list[dict] = []
+    seen: set[str] = set()
+
+    raw_records = reply.get("addrs", [])
+    if raw_records is None:
+        raw_records = []
+    if not isinstance(raw_records, list):
+        raise PeerError("a peers reply's `addrs` is not a list")
+    if len(raw_records) > DISCOVERY_MAX_ADDRESSES:
+        raise PeerError(
+            f"a peers reply carries {len(raw_records)} addresses, over the bound of "
+            f"{DISCOVERY_MAX_ADDRESSES}"
+        )
+    for item in raw_records:
+        candidate = item.get("address") if isinstance(item, dict) else item
+        if not isinstance(candidate, str):
+            raise PeerError("a peers reply has an address record without an address")
+        address = parse_peer_address(candidate)
+        if address in seen:
+            continue
+        seen.add(address)
+
+        def optional(value) -> int | None:
+            if value is None:
+                return None
+            try:
+                return max(0, int(value))
+            except (TypeError, ValueError):
+                raise PeerError(
+                    "a peers reply has a non-integer timestamp in an address record"
+                ) from None
+
+        last_seen = optional(item.get("last_seen")) if isinstance(item, dict) else None
+        last_success = optional(item.get("last_success")) if isinstance(item, dict) else None
+        records.append(
+            {"address": address, "last_seen": last_seen, "last_success": last_success}
+        )
+
+    raw_peers = reply.get("peers", [])
+    if raw_peers is None:
+        raw_peers = []
+    if not isinstance(raw_peers, list):
+        raise PeerError("a peers reply's `peers` is not a list")
+    for item in raw_peers[:DISCOVERY_MAX_ADDRESSES]:
+        if not isinstance(item, str):
+            continue
+        try:
+            address = parse_peer_address(item)
+        except PeerError:
+            continue
+        if address in seen:
+            continue
+        seen.add(address)
+        records.append({"address": address, "last_seen": None, "last_success": None})
+    return records
+
+
 # ----------------------------------------------------------------------- client side
 
 
@@ -1945,10 +3183,17 @@ class Peer:
         key: NodeKey | None = None,
         trust: TrustPolicy | None = None,
     ) -> "Peer":
-        host, _, port = text.rpartition(":")
-        if not host or not port.isdigit():
-            raise PeerError(f"a peer must look like host:port, not {text!r}")
-        return cls(host=host, port=int(port), timeout=timeout, key=key, trust=trust)
+        # PLAN N-6: addresses are normalised through the one parser the discovery layer
+        # uses, and an IPv6 literal is unbracketed for `socket` (`[::1]:8643` -> `::1`).
+        try:
+            address = parse_peer_address(text)
+        except PeerError:
+            host, _, port = text.rpartition(":")
+            if not host or not port.isdigit():
+                raise PeerError(f"a peer must look like host:port, not {text!r}") from None
+            return cls(host=host, port=int(port), timeout=timeout, key=key, trust=trust)
+        host, port = split_peer_address(address)
+        return cls(host=host, port=port, timeout=timeout, key=key, trust=trust)
 
     def connect(self) -> socket.socket:
         try:

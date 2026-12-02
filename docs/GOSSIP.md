@@ -223,8 +223,12 @@ cost (e.g. a 120 KB block costs >100 ms at one hop), the design sketch is:
 * **No per-peer inventory/bloom filters.** Every accepted item is announced to every configured
   peer; a peer that already has it costs one round trip to say so. Fine at testnet scale; a
   real network wants per-peer state.
-* **No compact blocks** (measured above), no address gossip (`N-6`), no block bodies over a
-  `getdata` pull (push-only), no relay of `getmempool` results (a syncing node pulls).
+* **No compact blocks** (measured above). Address gossip and the persisted peer store are
+  **not** part of inventory relay: PLAN N-6 added them on the same `getpeers`/`peers` message
+  pair (additive `addrs` records), with the eclipse defence and its measurements in
+  `docs/N-6-DISCOVERY.md`. This document covers blocks and transactions only.
+* **No block bodies over a `getdata` pull (push-only)** for relay (N-10 lifted this for bounded
+  sync pulls only), no relay of `getmempool` results (a syncing node pulls), no orphan pool.
 * **Relay is best effort, and N-8 made that explicit.** A full relay queue drops the
   announcement (counted, logged) rather than blocking the thread that just accepted the item;
   the peer then needs the next announcement or a sync. Similarly, `broadcast_block(wait=False)`

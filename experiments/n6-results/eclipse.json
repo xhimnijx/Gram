@@ -1,0 +1,120 @@
+{
+ "conclusion": "Without a bound, or with slots but no bucket cap, the adversary fills every outbound slot (100% eclipsed). Bucketing alone caps the adversary to 2 slots per /16 but does not create an honest slot, so a DNS-only node is still eclipsed. The operator anchor is what keeps an honest route when the seed is hostile, and it holds even against an adversary with many prefixes because anchor slots are reserved. The honest limit: a node whose ONLY seed is DNS and that has no operator anchor can still be eclipsed, and an adversary controlling both keys and many prefixes can take every non-anchor slot.",
+ "constants": {
+  "anchor_slots": 2,
+  "bucket_cap": 2,
+  "dead_after": 3,
+  "honest_anchor": "198.51.100.10:8643",
+  "outbound_slots": 8
+ },
+ "generated_by": "experiments/n6_eclipse.py",
+ "plan_item": "N-6",
+ "protocol": 5,
+ "seed": 20261202,
+ "trials": 200,
+ "variants": {
+  "bucket_only_few_prefixes": {
+   "description": "slots + /16 cap, no anchor, adversary owns 3 prefixes",
+   "eclipsed_rate": 1.0,
+   "eclipsed_trials": 200,
+   "max_adversary_slots": 6,
+   "mean_adversary_slots": 6.0,
+   "mean_honest_slots": 0.0,
+   "mean_total_slots": 6.0,
+   "policy": {
+    "adversary_prefixes": 3,
+    "bounded_slots": true,
+    "bucket_cap": 2,
+    "operator_anchor": false,
+    "outbound_slots": 8
+   },
+   "trials": 200
+  },
+  "bucket_only_many_prefixes": {
+   "description": "slots + /16 cap, no anchor, adversary owns 16 prefixes",
+   "eclipsed_rate": 1.0,
+   "eclipsed_trials": 200,
+   "max_adversary_slots": 8,
+   "mean_adversary_slots": 8.0,
+   "mean_honest_slots": 0.0,
+   "mean_total_slots": 8.0,
+   "policy": {
+    "adversary_prefixes": 16,
+    "bounded_slots": true,
+    "bucket_cap": 2,
+    "operator_anchor": false,
+    "outbound_slots": 8
+   },
+   "trials": 200
+  },
+  "defended": {
+   "description": "shipped policy: slots + /16 cap + operator anchor, 3 adversary prefixes",
+   "eclipsed_rate": 0.0,
+   "eclipsed_trials": 0,
+   "max_adversary_slots": 6,
+   "mean_adversary_slots": 6.0,
+   "mean_honest_slots": 1.0,
+   "mean_total_slots": 7.0,
+   "policy": {
+    "adversary_prefixes": 3,
+    "bounded_slots": true,
+    "bucket_cap": 2,
+    "operator_anchor": true,
+    "outbound_slots": 8
+   },
+   "trials": 200
+  },
+  "defended_many_prefixes": {
+   "description": "shipped policy against 16 adversary prefixes (the cap cannot bite)",
+   "eclipsed_rate": 0.0,
+   "eclipsed_trials": 0,
+   "max_adversary_slots": 7,
+   "mean_adversary_slots": 7.0,
+   "mean_honest_slots": 1.0,
+   "mean_total_slots": 8.0,
+   "policy": {
+    "adversary_prefixes": 16,
+    "bounded_slots": true,
+    "bucket_cap": 2,
+    "operator_anchor": true,
+    "outbound_slots": 8
+   },
+   "trials": 200
+  },
+  "legacy_fifo": {
+   "description": "pre-N-6: unbounded dial list, no bucket cap, no anchor",
+   "eclipsed_rate": 1.0,
+   "eclipsed_trials": 200,
+   "max_adversary_slots": 640,
+   "mean_adversary_slots": 448.88,
+   "mean_honest_slots": 0.0,
+   "mean_total_slots": 448.88,
+   "policy": {
+    "adversary_prefixes": 16,
+    "bounded_slots": false,
+    "bucket_cap": null,
+    "operator_anchor": false,
+    "outbound_slots": 8
+   },
+   "trials": 200
+  },
+  "slots_only": {
+   "description": "bounded outbound slots, no bucket cap, no anchor",
+   "eclipsed_rate": 1.0,
+   "eclipsed_trials": 200,
+   "max_adversary_slots": 8,
+   "mean_adversary_slots": 8.0,
+   "mean_honest_slots": 0.0,
+   "mean_total_slots": 8.0,
+   "policy": {
+    "adversary_prefixes": 16,
+    "bounded_slots": true,
+    "bucket_cap": 2,
+    "operator_anchor": false,
+    "outbound_slots": 8
+   },
+   "trials": 200
+  }
+ },
+ "what_this_is": "A selection-scenario simulation over the shipped PeerStore policy, not a multi-machine network. The measured quantity is whether any outbound slot is an honest peer when a DNS seed is adversary-controlled; work comparison and chain adoption are out of scope."
+}

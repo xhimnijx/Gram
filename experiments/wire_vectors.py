@@ -685,13 +685,18 @@ def messages_section() -> list[dict]:
         {
             "type": "hello",
             "direction": "request",
-            "request_fields": {},
+            "request_fields": {
+                "listen": "optional host:port; the requester's own listening address, for "
+                          "address gossip (PLAN N-6). Malformed values are ignored",
+            },
             "reply_type": "hello",
             "reply_fields": {
                 "height": "non-negative integer, this node's chain height",
                 "work": "integer, cumulative work of this node's chain",
                 "tip": "64 lowercase hex characters: this node's tip block hash",
                 "genesis": "64 lowercase hex characters: genesis block hash",
+                "listen": "host:port string, this node's own listening address, or empty "
+                          "string when it has no listener (PLAN N-6)",
             },
             "bounds": "none beyond MAX_MESSAGE; extra request fields are ignored",
         },
@@ -743,8 +748,15 @@ def messages_section() -> list[dict]:
             "direction": "request",
             "request_fields": {},
             "reply_type": "peers",
-            "reply_fields": {"peers": "list of host:port strings this node is configured with"},
-            "bounds": "no address gossip: one hop of the peer's own configuration",
+            "reply_fields": {
+                "peers": "list of host:port strings this node is configured with (the "
+                         "pre-N-6 field, kept so a protocol-5 peer still learns them)",
+                "addrs": "list of <= 64 address records: {address: host:port, last_seen: "
+                         "unix seconds or null, last_success: unix seconds or null}, "
+                         "bucket-diverse, only addresses this node has reached (PLAN N-6)",
+            },
+            "bounds": "an over-limit or malformed `addrs` list is refused by name; addresses "
+                      "are gossip candidates, never authority",
         },
         {
             "type": "inv",
@@ -844,8 +856,11 @@ def messages_section() -> list[dict]:
             "direction": "reply only (to getpeers)",
             "request_fields": {},
             "reply_type": None,
-            "reply_fields": {"peers": "list of host:port strings"},
-            "bounds": "no protocol cap; the peer's own configuration",
+            "reply_fields": {
+                "peers": "list of host:port strings",
+                "addrs": "list of address records (see getpeers)",
+            },
+            "bounds": f"at most {p2p.DISCOVERY_MAX_ADDRESSES} address records",
         },
         {
             "type": "mempool",
@@ -930,10 +945,14 @@ def not_specified() -> list[str]:
         "The checkpoint state schema and its signature rule are specified in "
         "docs/S-7-SIGNED-CHECKPOINTS.md and radix_testnet/checkpoint.py, not repeated here.",
         "Node policy limits (dedup windows, verification byte budgets, message rate limits, "
-        "peer storage) are local policy, not wire protocol: they are documented in "
-        "docs/GOSSIP.md and docs/N-8-DOS-HARDENING.md and are not negotiated.",
+        "peer storage and eclipse-defence selection) are local policy, not wire protocol: "
+        "they are documented in docs/N-6-DISCOVERY.md, docs/GOSSIP.md and "
+        "docs/N-8-DOS-HARDENING.md and are not negotiated.",
         "Connection management (when to reconnect, backoff, peer selection) is left to the "
-        "implementation; there is no discovery protocol beyond getpeers' one-hop list.",
+        "implementation. Address discovery is PLAN N-6: seeds and a persisted peer store are "
+        "local node policy, and the only wire-visible parts are the optional `listen` field "
+        "on hello and the bounded, bucket-diverse `addrs` records on a getpeers reply. There "
+        "is no address-routing protocol beyond that single request/reply.",
         "Frame sizes, timing and direction are visible to an observer; there is no padding, "
         "no cover traffic and no rekey, so this is not traffic-analysis resistant.",
         "The 64-bit sequence number is never renegotiated or wrapped: a session that reaches "
