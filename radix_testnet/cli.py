@@ -19,6 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
 from . import prover
@@ -53,15 +54,18 @@ def _print_banner() -> None:
 
 
 def command_node(args: argparse.Namespace) -> int:
-    from .node import Node, serve
+    from .node import WALLET_FILE, Node, serve
 
     # --data-dir is a top-level option, so it has to be honoured here or a systemd
     # unit would silently write to the default directory instead of the one it names.
     node = Node(data_dir=args.data_dir, peers=args.peer) if args.data_dir or args.peer else None
     if node is not None and node.wallet_created:
-        print("NEW WALLET - write these words down, they are the only backup:")
-        print(f"    {node.faucet.phrase}")
-        print()
+        # Never print the phrase: this stdout is the systemd journal in the shipped deployment
+        # (deploy/radix-node.service), and a phrase in a journal is a wallet key in every log
+        # shipper and every journal reader's copy (AUDIT-3 M-2). Fingerprint + file path only.
+        print("NEW WALLET - the recovery phrase is NOT printed here.")
+        print(f"It is stored in {node.data_dir / WALLET_FILE} (plain text, 0600 where the")
+        print("platform has POSIX modes) and is the only backup. Read that file directly.")
         print(f"wallet fingerprint {node.faucet.fingerprint}")
     p2p_port = 0 if args.p2p_port == 0 else (None if args.p2p_port < 0 else args.p2p_port)
     serve(host=args.host, port=args.port, node=node, p2p_port=p2p_port or 0)
@@ -146,8 +150,11 @@ def command_wallet(args: argparse.Namespace) -> int:
             M.to_entropy(cleaned)
         except M.MnemonicError as error:
             raise SystemExit(f"that phrase is not valid: {error}") from None
-        data_dir.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((cleaned + "\n").encode("utf-8"))
+        # Atomic (temp file + rename, fsynced) and mode 0600: `tempfile.mkstemp` creates the
+        # temporary file 0600, and the rename preserves it. The old `write_bytes` truncated the
+        # only backup of the phrase on a crash and left the result world-readable under a
+        # permissive umask (AUDIT-3 M-2).
+        store.atomic_write(path, cleaned + "\n")
         wallet = Wallet.from_mnemonic(cleaned, parameters)
         print(f"restored wallet {wallet.fingerprint} to {path}")
         return 0
@@ -163,12 +170,15 @@ def command_wallet(args: argparse.Namespace) -> int:
     print(f"fingerprint  {wallet.fingerprint}")
     print(f"file         {path}")
     print(f"accounts     {len(wallet.accounts)}")
+    # The phrase is never printed, not even with --show: under the shipped systemd unit this
+    # stdout is the journal, and a phrase in a journal is a wallet key in every log shipper and
+    # every journal reader's copy (AUDIT-3 M-2). The file is the backup; read it directly.
+    print(f"phrase       {path} (never printed: stdout may be recorded)")
     if args.show:
         print()
-        print("WARNING: anyone who sees this phrase owns the wallet.")
-        print(f"phrase       {wallet.phrase}")
-    else:
-        print("phrase       hidden (pass --show to print it)")
+        print("the phrase is NOT printed to stdout, even with --show, because stdout may be a log.")
+        print("Open the file above directly on the machine that owns the wallet (0600 on POSIX).")
+        print("WARNING: anyone who sees that phrase owns the wallet.")
     return 0
 
 
@@ -185,7 +195,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="A valueless local testnet for the Candidate-B proof.",
     )
     parser.add_argument("--url", default=DEFAULT_URL, help=f"node URL (default {DEFAULT_URL})")
-    parser.add_argument("--data-dir", default=None, help="where the chain and wallet live")
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="where the chain and wallet live",
+    )
     parser.add_argument(
         "--backend",
         default="rust",
@@ -231,7 +246,11 @@ def build_parser() -> argparse.ArgumentParser:
     send.set_defaults(func=command_send)
 
     wallet = sub.add_parser("wallet", help="inspect or restore the wallet beside the chain")
-    wallet.add_argument("--show", action="store_true", help="print the recovery phrase")
+    wallet.add_argument(
+        "--show",
+        action="store_true",
+        help="confirm where the phrase is stored (it is deliberately never printed to stdout)",
+    )
     wallet.add_argument("--restore", metavar="PHRASE", help="install a recovery phrase")
     wallet.add_argument("--force", action="store_true", help="replace an existing wallet")
     wallet.set_defaults(func=command_wallet)

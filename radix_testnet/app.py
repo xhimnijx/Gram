@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
 from . import prover
-from .node import Node, StateError, make_server
+from .node import MAX_PEER_CONNECTIONS, Node, StateError, make_server
 from . import store
 
 
@@ -102,22 +102,28 @@ def main(argv: list[str] | None = None) -> int:
     if p2p_port:
         from . import p2p
 
-        peer_server = p2p.Server(node, host=host, port=p2p_port)
+        peer_server = p2p.Server(
+            node, host=host, port=p2p_port, max_connections=MAX_PEER_CONNECTIONS
+        )
         bound = peer_server.start()
         node.address = f"{host}:{bound}"
         print(f"peers    {node.address}")
 
     print(TESTNET_BANNER)
     print()
+    phrase_file = data_dir / "wallet.mnemonic"
     if node.wallet_created:
-        print("NEW WALLET - write these twelve words down. They are the only way to")
-        print("restore this wallet on another device, and nothing else stores them:")
-        print()
-        print(f"    {node.faucet.phrase}")
-        print()
-        print(f"(also saved to {data_dir / 'wallet.mnemonic'})")
+        # The recovery phrase is deliberately NOT printed. This process is normally started by a
+        # service manager whose stdout is the systemd journal (deploy/radix-node.service), so a
+        # phrase written here is a wallet key in the journal, in every log shipper and in every
+        # backup of them (AUDIT-3 M-2). The phrase already lives, once, in the wallet file; print
+        # the non-secret fingerprint and the path, and let the operator display it at a terminal.
+        print("NEW WALLET - the recovery phrase is NOT printed here.")
+        print(f"It is stored in {phrase_file} (plain text, 0600 where the platform has POSIX")
+        print("modes) and is the only backup. Read that file directly on this machine.")
         print()
     print(f"wallet   {node.faucet.fingerprint}")
+    print(f"phrase   {phrase_file} (not printed: stdout may be a service log)")
     print(f"node     {url}")
     print(f"data     {data_dir}")
     print(f"accounts {len(node.faucet.accounts)}")

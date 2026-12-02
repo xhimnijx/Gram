@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
 import json
 import os
+import socket
 import threading
+import time
 import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,9 +34,89 @@ STATIC = Path(__file__).with_name("static")
 #: this file owns the wallet, which is why it is written 0600 and excluded from git.
 WALLET_FILE = "wallet.mnemonic"
 
+#: This node's long-term p2p identity (PLAN N-2), stored beside the chain. The public half
+#: is the name an allowlist uses; the private half is a secret, written 0600 where the
+#: platform has POSIX modes. Copying a data directory copies the identity -- two nodes that
+#: share this file are the same peer to the transport.
+NODE_KEY_FILE = "node.key"
+
 #: How often a node snapshots its own state for checkpointed replay. Every hundred
 #: blocks keeps the snapshot fresh without paying for it on each block.
 CHECKPOINT_INTERVAL = 100
+
+#: The largest HTTP request body the RPC will read. The biggest legal payload is a relayed
+#: spend (a tagged proof blob is ~22 KiB), so 1 MiB leaves an order of magnitude of headroom
+#: while making the cost of a request a function of a bound rather than of the attacker's
+#: Content-Length (AUDIT-3 H-4: a 20 MiB body to an unknown route was fully read).
+MAX_REQUEST_BODY = 1024 * 1024
+
+#: A request must arrive within this many seconds. It is the per-socket read timeout and the
+#: deadline for a whole body, so a client that promises a body and never sends it -- the
+#: audit's slowloris reproduction, 40 held threads -- releases its worker instead of holding
+#: it forever (AUDIT-3 H-4).
+REQUEST_TIMEOUT = 15.0
+
+#: Concurrent HTTP connections. Beyond this the server closes a connection before serving it,
+#: rather than growing one thread per socket without limit (AUDIT-3 H-4).
+MAX_HTTP_CONNECTIONS = 64
+
+#: Concurrent peer connections, for the shipped listener. Same reasoning at the p2p port: one
+#: thread per accepted socket with no cap let 60 silent peers create 62 threads in the node
+#: process while it kept accepting more (AUDIT-3 H-2).
+MAX_PEER_CONNECTIONS = 64
+
+#: Host header values that can only mean this loopback listener. A browser driven by
+#: DNS rebinding reaches the loopback API through the attacker's hostname, so refusing any
+#: other Host stops a page from both calling and READING the API (AUDIT-3 H-4).
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+#: `Sec-Fetch-Site` values that do not indicate a cross-site caller. `none` is a typed URL,
+#: a bookmark or a non-browser client; `same-origin` is the GUI itself.
+SAFE_FETCH_SITES = frozenset({"same-origin", "none"})
+
+#: The routes that change state. Everything that can move funds, mine, write the address book
+#: or write settings is in this set, and every one of them requires the anti-CSRF checks.
+STATE_CHANGING_ROUTES = frozenset(
+    {"/api/send", "/api/mine", "/api/tx", "/api/addressbook", "/api/settings"}
+)
+
+#: How many peer-relayed transactions may trigger a REAL proof verification, and over what
+#: window. Verification costs ~100-200 ms of CPU and runs under `node.lock`, so an unauthenticated
+#: or merely open-enrollment peer that sends crafted spends one after another can starve the
+#: wallet (AUDIT-3 H-2 measured 1.26 s of CPU for six messages). The rate is bounded BEFORE the
+#: expensive work; a throttled relay is cheap and the sender can retry.
+PEER_VERIFY_BURST = 2
+PEER_VERIFY_INTERVAL = 10.0
+
+
+class _TokenBucket:
+    """A monotonic token bucket: at most `burst` events, refilled over `interval` seconds.
+
+    Used to bound peer-triggered proof verification. Local work (the operator's own wallet, the
+    HTTP API) is deliberately not routed through it: the policy is about a REMOTE peer's ability
+    to make this node spend CPU, not about rate-limiting the owner.
+    """
+
+    def __init__(self, burst: int, interval: float) -> None:
+        self.burst = max(1, int(burst))
+        self.interval = max(0.001, float(interval))
+        self._tokens = float(self.burst)
+        self._updated = time.monotonic()
+        self._lock = threading.Lock()
+
+    def take(self) -> bool:
+        """Consume one token if one is available. Never blocks."""
+        with self._lock:
+            now = time.monotonic()
+            self._tokens = min(
+                float(self.burst),
+                self._tokens + (now - self._updated) * self.burst / self.interval,
+            )
+            self._updated = now
+            if self._tokens < 1.0:
+                return False
+            self._tokens -= 1.0
+            return True
 
 
 class StateError(RuntimeError):
@@ -51,6 +134,8 @@ class Node:
         persist: bool = True,
         config: dict | None = None,
         peers: list[str] | None = None,
+        node_key=None,
+        allowed_node_keys=None,
     ) -> None:
         self.parameters = P.parameters()
         self.data_dir = Path(data_dir) if data_dir is not None else store.default_data_dir()
@@ -83,17 +168,52 @@ class Node:
         self.peers: list[str] = list(peers or [])
         #: This node's own p2p address, so discovery never adds itself.
         self.address: str = ""
-        #: Shared secret for p2p authentication, from the environment. Without it the
-        #: transport is open: a peer on the path can read and alter messages and the
-        #: receiver cannot tell. Set RADIX_P2P_SECRET on every node that should talk
-        #: to the others, and they will refuse unauthenticated peers.
-        secret_text = os.environ.get("RADIX_P2P_SECRET", "")
-        self.secret: bytes | None = secret_text.encode("utf-8") if secret_text else None
+        # PLAN N-2: a peer is an identity, not a password.
+        #
+        # The node key is this node's long-term Ed25519 identity. The transport handshake
+        # proves possession of it and derives a per-connection session key, so every
+        # message is attributable to the key that sent it. `p2p_trust` is the allowlist of
+        # node keys this node will talk to. **An empty allowlist is open enrollment** --
+        # every peer is authenticated and identified, none is authorised -- and that policy
+        # is named in the startup log and in /api/status rather than left implicit. Set
+        # RADIX_P2P_ALLOWED_KEYS (or the allowed_node_keys= argument) on every node for a
+        # real boundary; see radix_testnet/p2p.py::TrustPolicy.
+        from . import p2p
+
+        self.p2p_key = node_key if node_key is not None else self._load_or_create_node_key()
+        self.p2p_trust = (
+            p2p.TrustPolicy(allowed_node_keys)
+            if allowed_node_keys is not None
+            else p2p.trust_from_environment()
+        )
+        if os.environ.get(p2p.LEGACY_SECRET_ENV):
+            # Read only so the operator is told, loudly, that the variable no longer does
+            # anything: silently ignoring a security setting is how a real one gets missed.
+            self.log.event(
+                "p2p.legacy_secret_ignored",
+                level="warn",
+                variable=p2p.LEGACY_SECRET_ENV,
+                reason=(
+                    "shared-secret p2p authentication was retired (PLAN N-2); set "
+                    f"{p2p.ALLOWED_KEYS_ENV} to the peers' node keys instead"
+                ),
+            )
+        self.log.event(
+            "p2p.identity",
+            identity=self.p2p_key.public_hex,
+            policy=self.p2p_trust.describe(),
+            allowed_keys=len(self.p2p_trust.allowed),
+        )
         #: Transaction keys already seen, so relay does not loop. Keyed by a hash of
         #: the wire payload rather than by the id `chain.submit` returns, because the
         #: loop has to be broken BEFORE submitting: a second submission of the same
         #: transaction is an error, and an error reply per relay hop is noise.
         self.seen_txs: set[str] = set()
+        #: A budget over REAL proof verifications triggered by a PEER (AUDIT-3 H-2). A peer
+        #: could otherwise send crafted spends back to back and make this node burn ~100-200 ms
+        #: of CPU per message while holding `node.lock`. This node's own sends and the local
+        #: HTTP API are not limited -- the policy is about remote work.
+        self.peer_verify_budget = _TokenBucket(PEER_VERIFY_BURST, PEER_VERIFY_INTERVAL)
         #: A snapshot of our own state, refreshed every CHECKPOINT_INTERVAL blocks, so
         #: a sync that shares our prefix can replay from here instead of from genesis.
         self._checkpoint: dict | None = None
@@ -161,26 +281,78 @@ class Node:
         # is exactly what the genesis constant exists to prevent.
         wallet = P.genesis_wallet(params)
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((wallet.phrase + "\n").encode("utf-8"))
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            # Windows has no POSIX mode bits; the directory permissions apply instead.
-            pass
+        # Atomic, and 0600 on POSIX: `tempfile.mkstemp` creates 0600 and the rename keeps it.
+        # The old `write_bytes` truncated the only backup of the phrase on a crash, and the
+        # mode depended on a chmod that Windows silently ignores (AUDIT-3 M-2).
+        store.atomic_write(path, wallet.phrase + "\n")
         return wallet, True
 
+    def _load_or_create_node_key(self):
+        """This node's p2p identity, from `node.key` or freshly generated (PLAN N-2).
+
+        The key is long-term: its public half is the name peers put in their allowlists,
+        and its private half proves this node's identity in every handshake. Losing it is
+        not losing funds -- there is no on-disk state tied to it -- but every peer that
+        allowlisted the old key will refuse this node until the new public key is added
+        there, which is why a corrupt key file is an error rather than a silent re-key.
+
+        A node that is not persisted gets a fresh in-memory key: it is a testnet instance
+        with no identity to keep. A persisted node writes `node.key` atomically, 0600 where
+        the platform has POSIX modes (on Windows the data directory's ACL applies instead).
+        """
+        from . import p2p
+
+        if not self.persist:
+            return p2p.NodeKey.generate()
+
+        path = self.data_dir / NODE_KEY_FILE
+        if path.exists():
+            try:
+                return p2p.NodeKey.load(path)
+            except (OSError, ValueError) as error:
+                raise StateError(
+                    f"{path} could not be read as a node key ({error}). Move it aside only "
+                    "if you accept a new peer identity: peers' allowlists name the old key, "
+                    "so they will refuse this node until the new one is added."
+                ) from None
+
+        key = p2p.NodeKey.generate()
+        key.save(path)
+        self.log.event("p2p.identity_created", path=str(path), identity=key.public_hex)
+        return key
+
     # ------------------------------------------------------------ peer to peer
-    def handle_p2p(self, message: dict) -> dict:
+    def _peer(self, peer_text: str, timeout: float = 30.0):
+        """A client for one configured peer, authenticated with this node's key.
+
+        One helper for every outbound message, so relay, broadcast, discovery and sync can
+        never again disagree about whether they are authenticated (the S-05 defect was
+        exactly one call site omitting the credential).
+        """
+        from . import p2p
+
+        return p2p.Peer.parse(
+            peer_text, timeout=timeout, key=self.p2p_key, trust=self.p2p_trust
+        )
+
+    def handle_p2p(self, message: dict, peer: bytes | None = None) -> dict:
         """Answer one peer message. The protocol lives in `p2p.py`; the decisions here.
 
         A peer is trusted to propose a chain. It is not trusted to have a valid one:
         every block goes through `Chain.append`, which checks the height, the link to
         our tip and the proof of work before anything is applied.
+
+        `peer` is the authenticated node key of the sender, when the message arrived over
+        the transport (`p2p.Server` supplies it; a direct call leaves it None). It exists
+        so the audit log can say *which* key proposed a block or relayed a transaction --
+        the old transport could only say "peer".
         """
         from . import chain as C
         from . import p2p
 
+        peer_label = peer.hex() if isinstance(peer, (bytes, bytearray)) else "unknown"
         kind = message.get("type")
+
 
         if kind == "hello":
             return {
@@ -213,11 +385,26 @@ class Node:
             key = self.transaction_key(payload)
             if key in self.seen_txs:
                 return {"type": "ok", "known": True}
+            # Bound the work BEFORE verification, not after it: `submit_raw` runs the real
+            # 1024-member proof check under `node.lock` (~100-200 ms each), so an unbounded peer
+            # could turn a stream of crafted spends into a CPU burn and stall the wallet
+            # (AUDIT-3 H-2). A throttled message is refused cheaply, and because the key is not
+            # added to `seen_txs` the sender's later retry is still accepted.
+            if not self.peer_verify_budget.take():
+                self.log.event("tx.throttled", level="warn", route="relay", peer=peer_label)
+                return {
+                    "type": "error",
+                    "reason": (
+                        "this node is already verifying as many relayed transactions as it "
+                        "will; retry shortly"
+                    ),
+                }
             self.seen_txs.add(key)
             try:
                 result = self.submit_raw(payload)
             except Exception as error:  # noqa: BLE001 - a peer must not kill the server
-                self.log.event("tx.rejected", reason=str(error), route="relay")
+                self.log.event("tx.rejected", reason=str(error), route="relay",
+                               peer=peer_label)
                 return {"type": "error", "reason": str(error)}
             return {"type": "ok", "id": result["id"]}
 
@@ -232,11 +419,13 @@ class Node:
                 with self.lock:
                     self.chain.append(block, verify_transactions=True)
             except (C.ChainError, KeyError, TypeError, ValueError) as error:
-                self.log.event("block.rejected", reason=str(error))
+                self.log.event("block.rejected", reason=str(error), peer=peer_label)
                 return {"type": "error", "reason": str(error)}
             self._persist()
+            # The authenticated node key, not the string "peer": a bad block is now
+            # attributable to an identity rather than to a password holder.
             self.log.event("block.accepted", height=self.chain.height,
-                     source="peer", hash=block.block_hash().hex()[:16])
+                     peer=peer_label, hash=block.block_hash().hex()[:16])
             return {"type": "ok", "height": self.chain.height}
 
         raise p2p.PeerError(f"unknown message type {kind!r}")
@@ -251,7 +440,7 @@ class Node:
         """
         from . import p2p
 
-        reply = p2p.Peer.parse(peer_text, secret=self.secret).call({"type": "getpeers"})
+        reply = self._peer(peer_text).call({"type": "getpeers"})
         heard = [str(entry) for entry in reply.get("peers", []) if entry]
         added = []
         for candidate in heard:
@@ -320,7 +509,7 @@ class Node:
         from . import chain as C
         from . import p2p
 
-        peer = p2p.Peer.parse(peer_text, secret=self.secret)
+        peer = self._peer(peer_text)
         hello = peer.call({"type": "hello"})
         # A peer on a different genesis is on a different network, whatever its work.
         # The allocation is part of the chain, so adopting without this check would
@@ -461,7 +650,7 @@ class Node:
         results = {}
         for peer_text in self.peers:
             try:
-                results[peer_text] = p2p.Peer.parse(peer_text, secret=self.secret).call(
+                results[peer_text] = self._peer(peer_text).call(
                     {"type": "block", "block": block.to_wire()}
                 ).get("type")
             except (p2p.PeerError, OSError) as error:
@@ -593,6 +782,16 @@ class Node:
                 ),
             },
             "pool": len(self.chain.pool),
+            # PLAN N-2: the node's own identity, and whether it authorises by allowlist.
+            # The public key is public; it is what peers put in their allowlists, so an
+            # operator needs to be able to read it without opening a key file.
+            "p2p": {
+                "protocol": 2,
+                "identity": self.p2p_key.public_hex,
+                "policy": self.p2p_trust.describe(),
+                "allowed_keys": len(self.p2p_trust.allowed),
+                "identity_file": NODE_KEY_FILE,
+            },
             "wallet": {
                 "fingerprint": self.faucet.fingerprint,
                 "fresh": self.wallet_created,
@@ -699,11 +898,11 @@ class Node:
         results = {}
         for peer_text in self.peers:
             try:
-                # The secret must be passed here too. It was omitted, so with
-                # RADIX_P2P_SECRET set, block broadcast was authenticated and transaction
-                # relay was not -- the peer rejected every relayed transaction and the
-                # sender saw only "unreachable". Silent in both directions.
-                reply = p2p.Peer.parse(peer_text, secret=self.secret).call(
+                # Every outbound message goes through `_peer`, which carries this node's
+                # key. Before N-2 this call site omitted the shared secret entirely, so
+                # relay silently failed whenever a secret was configured (S-05); one
+                # authenticated helper is what makes that class of omission impossible.
+                reply = self._peer(peer_text).call(
                     {"type": "tx", "payload": payload}
                 )
                 results[peer_text] = reply.get("type")
@@ -728,8 +927,121 @@ class Node:
 class Handler(BaseHTTPRequestHandler):
     node: Node
 
+    #: Bounds every socket read in a request. `socketserver` applies it in `setup()`, so a
+    #: client that opens a connection and sends nothing releases the worker after this long
+    #: instead of pinning a thread forever (AUDIT-3 H-4 slowloris).
+    timeout = REQUEST_TIMEOUT
+
     def log_message(self, format: str, *args) -> None:  # noqa: A002 - stdlib signature
         pass  # the GUI polls; the console stays readable
+
+    # ---------------------------------------------------------------- defences
+    def _host_allowed(self) -> bool:
+        """Whether the Host header names this listener (or a loopback name for it).
+
+        A page driven by DNS rebinding reaches the loopback API through the attacker's own
+        hostname, so the browser sends that hostname in Host. Refusing anything that is not
+        this bound address or a loopback name stops both calling and reading the API.
+        """
+        header = self.headers.get("Host", "")
+        if not header:
+            return False
+        try:
+            host = (urllib.parse.urlsplit("//" + header).hostname or "").lower()
+        except ValueError:
+            return False
+        if host in LOOPBACK_HOSTS:
+            return True
+        try:
+            bound = str(self.server.server_address[0]).lower()
+        except (AttributeError, IndexError, TypeError):  # pragma: no cover - exotic servers
+            bound = ""
+        if host == bound:
+            return True
+        if bound in ("0.0.0.0", "::"):
+            # Wildcard bind: a literal address (including a LAN one) is a deliberate operator
+            # choice, but a DNS name is exactly the shape a rebinding attack uses.
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                return False
+            return True
+        return False
+
+    def _state_change_refusal(self) -> str | None:
+        """Refuse a state-changing request that came from somewhere other than the GUI.
+
+        Two independent browser-level checks, neither of which a non-browser client trips
+        (curl, the CLI and the tests send no Origin and no Sec-Fetch-Site, and must keep
+        working). `Content-Type` is enforced separately by `do_POST`.
+
+        * `Sec-Fetch-Site`, when present, must be `same-origin` or a user-typed navigation.
+        * `Origin`, when present, must be this listener's own origin. A foreign `Origin` is
+          exactly what a cross-origin `fetch` sends; browsers always send it on a POST.
+        """
+        site = self.headers.get("Sec-Fetch-Site")
+        if not self._host_allowed():
+            return (
+                "unexpected Host header: this API answers only its own local host name, so a "
+                "DNS-rebinding page cannot call it"
+            )
+        if site is not None and site.strip().lower() not in SAFE_FETCH_SITES:
+            return "cross-site request refused"
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            parts = urllib.parse.urlsplit(origin)
+            if parts.scheme not in ("http", "https") or not parts.netloc:
+                return "cross-origin request refused: an opaque Origin is not this GUI"
+            if parts.netloc.lower() != (self.headers.get("Host") or "").lower():
+                return "cross-origin request refused"
+        return None
+
+    def _body_size(self) -> tuple[int, int, str]:
+        """Validate Content-Length before any of the body is read.
+
+        Returns `(length, error_code, error_message)`; `error_code` is 0 for a valid request.
+        The size is checked from the header, so an oversized body is refused without reading
+        a byte of it (AUDIT-3 H-4: the old code read whatever Content-Length claimed, and
+        `rfile.read(-1)` read to EOF for a negative one).
+        """
+        if self.headers.get("Transfer-Encoding"):
+            return 0, 400, "chunked request bodies are not supported"
+        raw = self.headers.get("Content-Length")
+        if raw is None:
+            return 0, 411, "a request with a body needs a Content-Length header"
+        try:
+            length = int(raw.strip())
+        except (TypeError, ValueError):
+            return 0, 400, "Content-Length is not a number"
+        if length < 0:
+            return 0, 400, "Content-Length must not be negative"
+        if length > MAX_REQUEST_BODY:
+            return 0, 413, f"request body is larger than the {MAX_REQUEST_BODY}-byte limit"
+        return length, 0, ""
+
+    def _read_body(self, length: int) -> bytes:
+        """Read exactly `length` bytes, bounded by one deadline for the whole body.
+
+        A per-read socket timeout is not enough against a trickle: shrinking the timeout to
+        the time left before a fixed deadline makes the whole body arrive within the deadline
+        or the request fails (AUDIT-3 H-4). The deadline is `Handler.timeout` (the same
+        per-request bound socketserver applies), so a test can shorten both together.
+        """
+        deadline = time.monotonic() + (self.timeout or REQUEST_TIMEOUT)
+        chunks: list[bytes] = []
+        remaining = length
+        while remaining:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise socket.timeout("request body deadline exceeded")
+            self.connection.settimeout(left)
+            chunk = self.rfile.read1(min(remaining, 64 * 1024))
+            if not chunk:
+                raise ConnectionError("the client closed before sending the whole body")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        self.connection.settimeout(self.timeout or REQUEST_TIMEOUT)
+        return b"".join(chunks)
 
     # ---------------------------------------------------------------- plumbing
     def _send(self, code: int, body: bytes, content_type: str) -> None:
@@ -737,8 +1049,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except OSError:
+            # The client hung up before reading the reply (a timed-out or refused request).
+            # Nothing is left to send; do not turn it into a server-side traceback.
+            pass
 
     def _json(self, code: int, payload: dict) -> None:
         self._send(code, json.dumps(payload).encode(), "application/json")
@@ -748,6 +1066,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         path = self.path.split("?")[0]
+        if not self._host_allowed():
+            self._error(
+                403,
+                "unexpected Host header: this API answers only its own local host name, so a "
+                "DNS-rebinding page cannot read it",
+            )
+            return
         try:
             if path in ("/", "/index.html"):
                 page = STATIC / "index.html"
@@ -788,11 +1113,44 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib naming
         path = self.path.split("?")[0]
-        length = int(self.headers.get("Content-Length", "0"))
+        # Anti-CSRF/DNS-rebinding checks first: they must not be reached only after the body
+        # has been read and parsed.
+        refusal = self._state_change_refusal()
+        if refusal is not None:
+            self.node.log.event("request.refused", level="warn", route=path, reason=refusal)
+            self._error(403, refusal)
+            return
+        # A cross-origin page can send `Content-Type: text/plain` without a CORS preflight; the
+        # old server ignored the type and parsed the JSON anyway. Requiring JSON forces a
+        # preflight (which this server does not answer) and rejects the simple-request bypass.
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._error(415, "state-changing requests require Content-Type: application/json")
+            return
+        length, code, message = self._body_size()
+        if code:
+            self._error(code, message)
+            return
         try:
-            payload = json.loads(self.rfile.read(length) or b"{}")
+            raw = self._read_body(length)
+        except (socket.timeout, TimeoutError):
+            self._error(408, "the request body did not arrive in time")
+            return
+        except (ConnectionError, OSError):
+            self._error(400, "the request body ended before its Content-Length")
+            return
+        if path not in STATE_CHANGING_ROUTES:
+            # Refused after the bounded read above, so an unknown route can no longer make the
+            # server read an unbounded body before answering 404.
+            self._error(404, "no such route")
+            return
+        try:
+            payload = json.loads(raw or b"{}")
         except json.JSONDecodeError:
             self._error(400, "the body is not JSON")
+            return
+        if not isinstance(payload, dict):
+            self._error(400, "the body must be a JSON object")
             return
         try:
             if path == "/api/send":
@@ -830,12 +1188,60 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(
-    host: str = "127.0.0.1", port: int = 8642, node: Node | None = None
-) -> tuple[ThreadingHTTPServer, "Node"]:
+    host: str = "127.0.0.1", port: int = 8642, node: Node | None = None,
+    max_connections: int | None = None,
+) -> tuple["BoundedThreadingHTTPServer", "Node"]:
     """Build the server without starting it, for the launcher and the tests."""
     node = node or Node()
     handler = type("BoundHandler", (Handler,), {"node": node})
-    return ThreadingHTTPServer((host, port), handler), node
+    return BoundedThreadingHTTPServer(
+        (host, port), handler, max_connections=max_connections
+    ), node
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """A `ThreadingHTTPServer` with a hard cap on concurrent connections.
+
+    `ThreadingHTTPServer` grows one thread per accepted socket without a limit, so a local or
+    LAN attacker could hold an arbitrary number of threads with half-open requests (AUDIT-3
+    H-4 measured 42 threads from 40 held connections, and still accepting). A connection
+    beyond the cap is closed before it is served and never becomes a thread.
+    """
+
+    #: 0 or None means "no cap" (kept explicit so a test can exercise the unbounded behaviour).
+    max_connections: int = MAX_HTTP_CONNECTIONS
+
+    def __init__(self, *args, max_connections: int | None = None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        if max_connections is None:
+            max_connections = MAX_HTTP_CONNECTIONS
+        self.max_connections = max(0, int(max_connections))
+        if self.max_connections:
+            self._connection_slots: threading.BoundedSemaphore | None = (
+                threading.BoundedSemaphore(self.max_connections)
+            )
+        else:  # pragma: no cover - diagnostics only
+            self._connection_slots = None
+
+    def process_request(self, request, client_address) -> None:  # noqa: D102 - stdlib hook
+        slots = self._connection_slots
+        if slots is not None and not slots.acquire(blocking=False):
+            # Over the cap: close immediately, without reading a frame or starting a thread.
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            if slots is not None:
+                slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:  # noqa: D102
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if self._connection_slots is not None:
+                self._connection_slots.release()
 
 
 def serve(
@@ -856,7 +1262,10 @@ def serve(
     server, node = make_server(host, port, node)
     peer_server = None
     if p2p_port:
-        peer_server = p2p.Server(node, host=p2p_host or host, port=p2p_port)
+        peer_server = p2p.Server(
+            node, host=p2p_host or host, port=p2p_port,
+            max_connections=MAX_PEER_CONNECTIONS,
+        )
         bound = peer_server.start()
         node.address = f"{p2p_host or host}:{bound}"
         print(f"peer listener on {node.address}")

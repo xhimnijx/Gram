@@ -60,9 +60,25 @@ def test_a_chain_of_hard_blocks_beats_a_longer_chain_of_easy_ones():
 
 
 def test_relay_authenticates_like_everything_else():
-    source = inspect.getsource(N.Node.relay_tx)
-    assert "secret=self.secret" in source, (
-        "transaction relay omits the p2p secret, so it silently fails whenever the secret is set"
+    """S-05, restated for N-2: relay must use the same authenticated transport as the rest.
+
+    The old assertion checked that `relay_tx` passed the shared secret, which encoded the
+    retired RADIX_P2P_SECRET model. Since N-2 every outbound message is built by one
+    helper, `Node._peer`, which carries this node's key and the allowlist policy. The
+    equivalent invariant is therefore that all four outbound paths use it -- one call site
+    that builds its own unauthenticated client is exactly how S-05 happened.
+    """
+    for name in ("relay_tx", "broadcast_block", "sync_from", "discover"):
+        source = inspect.getsource(getattr(N.Node, name))
+        assert "self._peer(" in source, (
+            f"{name} does not use the one authenticated peer helper"
+        )
+        assert "Peer.parse" not in source, (
+            f"{name} builds its own peer client instead of using the authenticated helper"
+        )
+    relay = inspect.getsource(N.Node.relay_tx)
+    assert "self.secret" not in relay and "RADIX_P2P_SECRET" not in relay, (
+        "relay_tx still refers to the retired shared secret"
     )
 
 

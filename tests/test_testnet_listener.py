@@ -71,20 +71,22 @@ def test_the_listener_reports_its_own_genesis():
 
 
 def test_relayed_transactions_pass_authentication():
-    """S-05 / N-4: relay must work when the shared secret is set.
+    """S-05 / N-2: relay must work over the node-key-authenticated transport.
 
-    A bogus payload is relayed deliberately. What is being tested is not that the transaction
-    is accepted -- it should not be -- but that the *reply* is about the transaction rather
-    than about authentication. Before the fix, the relay omitted the secret, so every relayed
+    The old version of this test set one shared secret on both nodes. That model is
+    retired: what makes relay authenticated now is the handshake with each node's own key,
+    so the test configures each node to allow the other's key. A bogus payload is relayed
+    deliberately. What is being tested is not that the transaction is accepted -- it
+    should not be -- but that the *reply* is about the transaction rather than about
+    authentication. Before S-05, the relay omitted the credential, so every relayed
     transaction was refused with an auth error and the sender saw only "unreachable".
     """
     import tempfile
 
-    secret = b"a shared secret for the relay test"
     sender = N.Node(data_dir=pathlib.Path(tempfile.mkdtemp()), persist=True, peers=[])
     receiver = N.Node(data_dir=pathlib.Path(tempfile.mkdtemp()), persist=True, peers=[])
-    sender.secret = secret
-    receiver.secret = secret
+    sender.p2p_trust = p2p.TrustPolicy({receiver.p2p_key})
+    receiver.p2p_trust = p2p.TrustPolicy({sender.p2p_key})
 
     server = p2p.Server(receiver, host="127.0.0.1", port=0)
     port = server.start()
@@ -93,10 +95,14 @@ def test_relayed_transactions_pass_authentication():
         results = sender.relay_tx({"v": 1, "anchor": "00", "signatures": []})
         reply = results[sender.peers[0]]
         # The payload is deliberately invalid, so a payload-level complaint is the success
-        # case here. What must NOT appear is an authentication failure -- that is what the
-        # missing secret produced, and it is the reason the defect was invisible.
+        # case here. What must NOT appear is an authentication or identity failure -- that
+        # is what a missing/untrusted credential produces, and it is the reason the defect
+        # was invisible.
         assert "authentication" not in str(reply).lower(), (
-            f"the relayed message failed authentication, so the secret is still not passed: {reply}"
+            f"the relayed message failed authentication, so relay is not using the node key: {reply}"
+        )
+        assert "allowlist" not in str(reply).lower(), (
+            f"the relayed message was refused as an unknown identity: {reply}"
         )
         assert "ring_indices" in str(reply) or "error" in str(reply).lower(), (
             f"the peer produced neither a payload error nor an auth error: {reply}"

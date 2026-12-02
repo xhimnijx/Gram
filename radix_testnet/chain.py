@@ -414,9 +414,14 @@ def admit(mempool: dict, identifier: bytes, payload: dict, fee: int, size: int,
         mempool[identifier] = payload
         return None
 
+    # Size the existing entries with the SAME measure the caller used for the incoming one
+    # (`len(canonical_payload(payload))`). `len(str(payload))` was a different, Python-repr-
+    # dependent number, so the comparison ranked a wire payload against a debug string. Found
+    # by audit A3-LOW.
     cheapest = min(mempool, key=lambda key: fee_rate(int(mempool[key].get("fee", 0)),
-                                                     len(str(mempool[key]))))
-    existing_rate = fee_rate(int(mempool[cheapest].get("fee", 0)), len(str(mempool[cheapest])))
+                                                     len(canonical_payload(mempool[key]))))
+    existing_rate = fee_rate(int(mempool[cheapest].get("fee", 0)),
+                            len(canonical_payload(mempool[cheapest])))
     if fee_rate(fee, size) <= existing_rate:
         raise ChainError(
             f"mempool is full and this fee rate is not better than the cheapest "

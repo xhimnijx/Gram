@@ -74,10 +74,14 @@ def signed_block():
         target=tip.target,
         coinbase=tip.coinbase,
     )
+    # The header commits to the state root the block leaves behind (docs/HEADER-COMMITMENTS.md
+    # §2), and `append` refuses an empty root, so the fixture must carry the real one. Compute it
+    # exactly as `Chain.mine` does -- apply to a snapshot, read the root, roll back -- and carry it
+    # through the nonce loop (a block rebuilt without it would silently lose the commitment).
+    block = chain._with_prospective_state_root(Block(nonce=0, **fields))
     # Mine the nonce: `append` checks the proof of work before anything else.
-    block = Block(nonce=0, **fields)
     while not block.meets_power():
-        block = Block(nonce=block.nonce + 1, **fields)
+        block = Block(nonce=block.nonce + 1, state_root=block.state_root, **fields)
         if block.nonce > 1 << 32:
             raise AssertionError("could not mine the test block")
     return chain, block

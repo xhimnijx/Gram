@@ -17,14 +17,23 @@ from radix_testnet.node import Node
 
 @pytest.fixture
 def two_nodes(tmp_path):
-    """Two nodes on the same genesis, so a transaction valid at one is valid at the other."""
+    """Two nodes on the same genesis, so a transaction valid at one is valid at the other.
+
+    The shipped genesis allocation is burned (`params.genesis_allocations`), so a fresh node's
+    faucet holds nothing and `Node.send` has no note to spend. Both nodes are therefore funded
+    from the same shared wallet, which gives them one identical spendable genesis: a spend built
+    on one is valid on the other, which is the property this file tests.
+    """
     from radix_testnet import mnemonic as M
     from radix_testnet import params as P
     from radix_testnet.wallet import Wallet
+    from support import fund_node
 
     shared = Wallet.from_mnemonic(M.new_phrase(128), P.parameters())
-    first = Node(data_dir=tmp_path / "a", persist=True, peers=[], faucet=shared)
-    second = Node(data_dir=tmp_path / "b", persist=True, peers=[], faucet=shared)
+    first = fund_node(Node(data_dir=tmp_path / "a", persist=True, peers=[], faucet=shared))
+    second = fund_node(Node(data_dir=tmp_path / "b", persist=True, peers=[], faucet=shared))
+    assert first.chain.blocks[0].block_hash() == second.chain.blocks[0].block_hash()
+    assert first.faucet.balance > 0
     first_server = p2p.Server(first, port=0)
     second_server = p2p.Server(second, port=0)
     first_port = first_server.start()
