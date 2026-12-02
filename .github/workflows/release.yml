@@ -5,6 +5,20 @@ name: release
 # PyInstaller cannot cross-compile, so each artefact is built on its own native
 # runner. A macOS binary built on Windows would not run, so it is not attempted.
 #
+# Reproducibility (O-1): the build environment is pinned here and in
+# packaging/requirements/*.lock, SOURCE_DATE_EPOCH is derived from the commit
+# every machine is building, and `packaging/build.py` refuses to run with the
+# wrong PyInstaller version. See docs/REPRODUCIBILITY.md. The
+# `reproducible-build` workflow builds the same commit on two independent
+# runners and compares the bytes; run it before trusting a release.
+#
+# Signing is operator-supplied - no key is invented or committed here:
+#   * set the RELEASE_GPG_PRIVATE_KEY secret and RELEASE_GPG_KEY_ID variable to
+#     have the `sign` job attach GPG detached signatures, or
+#   * set the COSIGN_KEYLESS repository variable to "true" to sign with Sigstore
+#     keyless (public repository only; requires actions id-token).
+# With neither configured the job prints a notice and the release is unsigned.
+#
 # To cut a release:
 #   git tag v0.1.0
 #   git push origin v0.1.0
@@ -23,10 +37,46 @@ on:
 permissions:
   contents: write
 
+env:
+  # Keep these in sync with packaging/requirements/build.lock,
+  # docs/REPRODUCIBILITY.md and .github/workflows/reproducible-build.yml.
+  PYTHON_VERSION: "3.12.10"
+  PIP_VERSION: "26.2.1"
+  PIP_AUDIT_VERSION: "2.10.1"
+
 jobs:
+  preflight:
+    name: sbom and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: The SBOM must match the locked dependency set
+        run: python scripts/generate_sbom.py --check
+
+      - name: Audit the locked dependency sets
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet "pip-audit==${PIP_AUDIT_VERSION}"
+          for lock in runtime build test; do
+            echo "::group::pip-audit packaging/requirements/${lock}.lock"
+            python -m pip_audit -r "packaging/requirements/${lock}.lock" \
+              --progress-spinner off --desc on
+            echo "::endgroup::"
+          done
+
   build:
     name: build (${{ matrix.os }})
+    needs: preflight
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -47,25 +97,41 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          # Exact patch: the embedded CPython and its stdlib bytecode are part
+          # of the executable, so "3.12" is not reproducible across time.
+          python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: install
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e .
-          python -m pip install pyinstaller
-
-      - name: build the app
-        run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging/radix-testnet.spec
-
-      - name: smoke test the artefact
+      - name: Install the pinned toolchain
         shell: bash
         run: |
           set -euo pipefail
-          case "${{ runner.os }}" in
-            Windows) BIN="dist/${{ matrix.binary }}" ;;
-            *)       BIN="dist/${{ matrix.binary }}" ;;
-          esac
+          python -m pip install --upgrade "pip==${PIP_VERSION}"
+          # --only-binary prevents pip from compiling cryptography/cffi from an
+          # sdist with whatever compiler the runner has: the wheel hash is part
+          # of the reproducible input set.
+          python -m pip install --only-binary=:all: \
+            -r packaging/requirements/runtime.lock \
+            -r packaging/requirements/build.lock
+          python -m pip install --no-deps -e .
+
+      - name: Fix SOURCE_DATE_EPOCH to the commit timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Build the app deterministically
+        run: python packaging/build.py --only binary
+
+      - name: Show the artefact hash
+        shell: bash
+        run: cat dist/SHA256SUMS
+
+      - name: Smoke test the artefact
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="dist/${{ matrix.binary }}"
           test -f "$BIN"
           "$BIN" --no-browser --port 8666 --data-dir "$RUNNER_TEMP/radix" &
           PID=$!
@@ -81,7 +147,49 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: dist/${{ matrix.binary }}
+          path: |
+            dist/${{ matrix.binary }}
+            dist/SHA256SUMS
+            dist/build-manifest.json
+          if-no-files-found: error
+
+  wheel:
+    name: build (wheel)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the pinned toolchain
+        run: |
+          python -m pip install --upgrade "pip==${PIP_VERSION}"
+          python -m pip install --only-binary=:all: \
+            -r packaging/requirements/runtime.lock \
+            -r packaging/requirements/build.lock
+
+      - name: Fix SOURCE_DATE_EPOCH to the commit timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Build the wheel deterministically
+        run: python packaging/build.py --only wheel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RadixTestnet-wheel
+          path: |
+            dist/*.whl
+            dist/SHA256SUMS
+            dist/build-manifest.json
           if-no-files-found: error
 
   android:
@@ -100,6 +208,11 @@ jobs:
       # No setup-android action: the ubuntu-latest image already ships the Android
       # SDK and sets ANDROID_HOME. The action failed on this runner and there is
       # nothing it was adding that the image does not provide.
+      #
+      # The APK is debug-signed with a debug keystore that Gradle generates per
+      # machine, so it is NOT reproducible and is not covered by the O-1 claim.
+      # Release signing needs an operator-supplied keystore; see
+      # docs/REPRODUCIBILITY.md.
       - name: build the APK
         working-directory: android
         run: |
@@ -125,9 +238,13 @@ jobs:
 
   publish:
     name: publish release
-    needs: [build, android]
+    needs: [build, wheel, android]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -140,8 +257,22 @@ jobs:
           cp artifacts/RadixTestnet-macos/RadixTestnet         release/RadixTestnet-macos
           cp artifacts/RadixTestnet-linux/RadixTestnet         release/RadixTestnet-linux
           cp artifacts/RadixTestnet-android/RadixTestnet-android.apk release/RadixTestnet-android.apk
+          cp artifacts/RadixTestnet-wheel/*.whl                release/
+          cp artifacts/RadixTestnet-windows/build-manifest.json release/RadixTestnet-windows-x64.build-manifest.json
+          cp artifacts/RadixTestnet-macos/build-manifest.json   release/RadixTestnet-macos.build-manifest.json
+          cp artifacts/RadixTestnet-linux/build-manifest.json   release/RadixTestnet-linux.build-manifest.json
+          cp artifacts/RadixTestnet-wheel/build-manifest.json   release/radix_core-0.1.0.build-manifest.json
+          cp sbom/*.cdx.json                                   release/
           chmod +x release/RadixTestnet-macos release/RadixTestnet-linux
           ls -la release
+
+      - name: hash every release asset
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum -- * > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
 
       - name: create the release
         env:
@@ -169,7 +300,113 @@ jobs:
 
           Or run from source: `python -m pip install -e . && python -m radix_testnet`
 
+          **Verifying this release**
+
+          - Hash manifest: `SHA256SUMS`
+            - Linux: `sha256sum -c SHA256SUMS`
+            - macOS: `shasum -a 256 -c SHA256SUMS`
+            - Windows: `Get-FileHash <file> -Algorithm SHA256` and compare
+          - SBOM: `radix-core-0.1.0.cdx.json` (CycloneDX 1.5) lists the locked dependencies.
+          - Signatures: `SHA256SUMS.asc` (GPG) or `*.bundle` (Sigstore cosign) when
+            this release was signed. See `docs/REPRODUCIBILITY.md` for the exact
+            verification commands.
+          - Reprocessing: with the same Python patch version and
+            `packaging/requirements/*.lock`, `python packaging/build.py` must
+            produce a byte-identical binary for your platform. The hashes and
+            toolchain are recorded in `*.build-manifest.json`.
+
           What it does and does not do: see README.md and `vault/`.
           NOTES
           gh release create "$TAG" release/* --title "$TAG" --notes-file notes.md || \
             gh release upload "$TAG" release/* --clobber
+
+  sign:
+    name: sign release assets
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Sigstore keyless needs an OIDC token from the workflow.
+      id-token: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      # Secrets cannot be used in `if:` directly, so they are lifted into env and
+      # the steps branch on emptiness. Empty means "operator has not configured
+      # signing"; that is a notice, not a release failure.
+      GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+      GPG_KEY_ID: ${{ vars.RELEASE_GPG_KEY_ID }}
+    steps:
+      - name: download the release assets
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          gh release download "$TAG" --repo "$GH_REPO" --dir assets --clobber
+          ls -la assets
+
+      - name: write the signing policy note
+        run: |
+          {
+            echo "### Release signing"
+            echo ""
+            if [ -n "${GPG_PRIVATE_KEY}" ]; then
+              echo "GPG detached signatures will be attached (\`.asc\`)."
+            elif [ "${{ vars.COSIGN_KEYLESS }}" = "true" ]; then
+              echo "Sigstore keyless signatures will be attached (\`.bundle\`)."
+            else
+              echo "No signing key is configured: this release is **unsigned**."
+              echo "Set the \`RELEASE_GPG_PRIVATE_KEY\` secret (+ \`RELEASE_GPG_KEY_ID\`"
+              echo "variable), or set the \`COSIGN_KEYLESS\` variable to \`true\`, then"
+              echo "re-run this workflow. See \`docs/REPRODUCIBILITY.md\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # --- operator-supplied GPG key --------------------------------------- #
+      - name: sign with the operator-supplied GPG key
+        if: env.GPG_PRIVATE_KEY != ''
+        run: |
+          set -euo pipefail
+          if [ -z "$GPG_KEY_ID" ]; then
+            echo "::error::RELEASE_GPG_PRIVATE_KEY is set but RELEASE_GPG_KEY_ID is empty; set the variable to the fingerprint of the signing key"
+            exit 1
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          for file in assets/RadixTestnet-* assets/radix_core-*.whl assets/radix-core-*.cdx.json assets/SHA256SUMS; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              *.asc) continue ;;  # a previous run's signature
+            esac
+            gpg --batch --yes --local-user "$GPG_KEY_ID" --armor \
+              --detach-sign --output "${file}.asc" "$file"
+            echo "signed: ${file}.asc"
+          done
+          # Verify before uploading: never publish a signature that does not check.
+          gpg --verify assets/SHA256SUMS.asc assets/SHA256SUMS
+          gpg --list-keys --fingerprint "$GPG_KEY_ID"
+          gh release upload "$TAG" assets/*.asc --repo "$GH_REPO" --clobber
+
+      # --- Sigstore keyless (no long-lived key) ---------------------------- #
+      - uses: sigstore/cosign-installer@v3
+        if: env.GPG_PRIVATE_KEY == '' && vars.COSIGN_KEYLESS == 'true'
+
+      - name: sign with Sigstore keyless
+        if: env.GPG_PRIVATE_KEY == '' && vars.COSIGN_KEYLESS == 'true'
+        run: |
+          set -euo pipefail
+          for file in assets/RadixTestnet-* assets/radix_core-*.whl assets/radix-core-*.cdx.json assets/SHA256SUMS; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              *.bundle) continue ;;  # a previous run's signature
+            esac
+            cosign sign-blob --yes --bundle "${file}.bundle" "$file"
+            echo "signed: ${file}.bundle"
+          done
+          cosign verify-blob \
+            --bundle assets/SHA256SUMS.bundle \
+            --certificate-identity-regexp "https://github.com/${GH_REPO}/.github/workflows/release.yml@.+" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            assets/SHA256SUMS
+          gh release upload "$TAG" assets/*.bundle --repo "$GH_REPO" --clobber

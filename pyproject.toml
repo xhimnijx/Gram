@@ -1,5 +1,7 @@
 [build-system]
-requires = ["setuptools>=68"]
+# Pinned for reproducible wheel metadata and byte-identical rebuilds; the same
+# version is pinned in packaging/requirements/build.lock. See docs/REPRODUCIBILITY.md.
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,13 +10,19 @@ version = "0.1.0"
 description = "Experimental, non-value research prototype: a post-quantum private payment network (Candidate B, lattice ring signatures)"
 readme = "README.md"
 requires-python = ">=3.11"
+# Runtime dependencies are exactly pinned: two builds must embed the same bytes,
+# and an audit must describe the same versions that a release actually ships.
+# The full closure (cffi, pycparser) lives in packaging/requirements/runtime.lock
+# and the SBOM in sbom/ is generated from it. Ranges are not permitted here.
 dependencies = [
   "cryptography==50.0.2",
-  "segno>=1.6",  # QR codes, pure Python, no transitive deps
+  "segno==1.6.6",  # QR codes, pure Python, no transitive deps
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "pytest-xdist>=3.5"]
+# Pinned for the same reason: the release gate must not change when upstream
+# tools release. Transitive closure: packaging/requirements/test.lock.
+test = ["pytest==9.1.1", "pytest-xdist==3.8.0"]
 
 [tool.setuptools.packages.find]
 # Only the shipped package is built. `archive/` (Candidate A, Candidate C and the

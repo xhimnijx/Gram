@@ -1,0 +1,21 @@
+# Test-toolchain closure, pinned exactly.
+#
+# The fast suite is part of the release gate, so its tooling is pinned for the
+# same reason the runtime is: a pytest-xdist upgrade must not be able to change
+# how a tag is judged. Install with:
+#   python -m pip install -e . -r packaging/requirements/test.lock
+#
+# colorama is a Windows-only pytest dependency. The `# requires:` comments feed
+# sbom/radix-core-0.1.0.cdx.json.
+#
+# Pygments is 2.20.0, not 2.19.2, because pip-audit reports PYSEC-2026-2987 for
+# 2.19.2 (fixed in 2.20.0). It is test-toolchain only, but the release gate
+# audits every lock file and a red audit is not an acceptable release gate.
+colorama==0.4.6; sys_platform == "win32"
+execnet==2.1.2
+iniconfig==2.3.0
+packaging==24.2
+pluggy==1.6.0
+Pygments==2.20.0
+pytest==9.1.1  # requires: colorama, iniconfig, packaging, pluggy, Pygments
+pytest-xdist==3.8.0  # requires: execnet, pytest

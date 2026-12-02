@@ -1,0 +1,505 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "pkg:pypi/altgraph@0.17.5",
+      "name": "altgraph",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/altgraph@0.17.5",
+      "scope": "excluded",
+      "type": "library",
+      "version": "0.17.5"
+    },
+    {
+      "bom-ref": "pkg:pypi/cffi@2.1.1",
+      "name": "cffi",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "runtime"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "shipped in the wheel and the PyInstaller executable"
+        }
+      ],
+      "purl": "pkg:pypi/cffi@2.1.1",
+      "scope": "required",
+      "type": "library",
+      "version": "2.1.1"
+    },
+    {
+      "bom-ref": "pkg:pypi/colorama@0.4.6",
+      "name": "colorama",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        },
+        {
+          "name": "radix:environment-marker",
+          "value": "sys_platform == \"win32\""
+        }
+      ],
+      "purl": "pkg:pypi/colorama@0.4.6",
+      "scope": "excluded",
+      "type": "library",
+      "version": "0.4.6"
+    },
+    {
+      "bom-ref": "pkg:pypi/cryptography@50.0.2",
+      "name": "cryptography",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "runtime"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "shipped in the wheel and the PyInstaller executable"
+        }
+      ],
+      "purl": "pkg:pypi/cryptography@50.0.2",
+      "scope": "required",
+      "type": "library",
+      "version": "50.0.2"
+    },
+    {
+      "bom-ref": "pkg:pypi/execnet@2.1.2",
+      "name": "execnet",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/execnet@2.1.2",
+      "scope": "excluded",
+      "type": "library",
+      "version": "2.1.2"
+    },
+    {
+      "bom-ref": "pkg:pypi/iniconfig@2.3.0",
+      "name": "iniconfig",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/iniconfig@2.3.0",
+      "scope": "excluded",
+      "type": "library",
+      "version": "2.3.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/packaging@24.2",
+      "name": "packaging",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/packaging@24.2",
+      "scope": "excluded",
+      "type": "library",
+      "version": "24.2"
+    },
+    {
+      "bom-ref": "pkg:pypi/packaging@24.2",
+      "name": "packaging",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/packaging@24.2",
+      "scope": "excluded",
+      "type": "library",
+      "version": "24.2"
+    },
+    {
+      "bom-ref": "pkg:pypi/pefile@2024.8.26",
+      "name": "pefile",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        },
+        {
+          "name": "radix:environment-marker",
+          "value": "sys_platform == \"win32\""
+        }
+      ],
+      "purl": "pkg:pypi/pefile@2024.8.26",
+      "scope": "excluded",
+      "type": "library",
+      "version": "2024.8.26"
+    },
+    {
+      "bom-ref": "pkg:pypi/pluggy@1.6.0",
+      "name": "pluggy",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/pluggy@1.6.0",
+      "scope": "excluded",
+      "type": "library",
+      "version": "1.6.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/pycparser@2.22",
+      "name": "pycparser",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "runtime"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "shipped in the wheel and the PyInstaller executable"
+        }
+      ],
+      "purl": "pkg:pypi/pycparser@2.22",
+      "scope": "required",
+      "type": "library",
+      "version": "2.22"
+    },
+    {
+      "bom-ref": "pkg:pypi/pygments@2.20.0",
+      "name": "Pygments",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/pygments@2.20.0",
+      "scope": "excluded",
+      "type": "library",
+      "version": "2.20.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/pyinstaller-hooks-contrib@2026.10",
+      "name": "pyinstaller-hooks-contrib",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/pyinstaller-hooks-contrib@2026.10",
+      "scope": "excluded",
+      "type": "library",
+      "version": "2026.10"
+    },
+    {
+      "bom-ref": "pkg:pypi/pyinstaller@6.22.3",
+      "name": "pyinstaller",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/pyinstaller@6.22.3",
+      "scope": "excluded",
+      "type": "library",
+      "version": "6.22.3"
+    },
+    {
+      "bom-ref": "pkg:pypi/pytest-xdist@3.8.0",
+      "name": "pytest-xdist",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/pytest-xdist@3.8.0",
+      "scope": "excluded",
+      "type": "library",
+      "version": "3.8.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/pytest@9.1.1",
+      "name": "pytest",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "test"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "test toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/pytest@9.1.1",
+      "scope": "excluded",
+      "type": "library",
+      "version": "9.1.1"
+    },
+    {
+      "bom-ref": "pkg:pypi/pywin32-ctypes@0.2.3",
+      "name": "pywin32-ctypes",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        },
+        {
+          "name": "radix:environment-marker",
+          "value": "sys_platform == \"win32\""
+        }
+      ],
+      "purl": "pkg:pypi/pywin32-ctypes@0.2.3",
+      "scope": "excluded",
+      "type": "library",
+      "version": "0.2.3"
+    },
+    {
+      "bom-ref": "pkg:pypi/segno@1.6.6",
+      "name": "segno",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "runtime"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "shipped in the wheel and the PyInstaller executable"
+        }
+      ],
+      "purl": "pkg:pypi/segno@1.6.6",
+      "scope": "required",
+      "type": "library",
+      "version": "1.6.6"
+    },
+    {
+      "bom-ref": "pkg:pypi/setuptools@84.2.1",
+      "name": "setuptools",
+      "properties": [
+        {
+          "name": "radix:dependency-group",
+          "value": "build"
+        },
+        {
+          "name": "radix:group-scope",
+          "value": "build toolchain, not shipped in the product"
+        }
+      ],
+      "purl": "pkg:pypi/setuptools@84.2.1",
+      "scope": "excluded",
+      "type": "library",
+      "version": "84.2.1"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/altgraph@0.17.5"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/pycparser@2.22"
+      ],
+      "ref": "pkg:pypi/cffi@2.1.1"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/colorama@0.4.6"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/cffi@2.1.1"
+      ],
+      "ref": "pkg:pypi/cryptography@50.0.2"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/execnet@2.1.2"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/iniconfig@2.3.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/packaging@24.2"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/pefile@2024.8.26"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/pluggy@1.6.0"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/pycparser@2.22"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/pygments@2.20.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/packaging@24.2"
+      ],
+      "ref": "pkg:pypi/pyinstaller-hooks-contrib@2026.10"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/altgraph@0.17.5",
+        "pkg:pypi/packaging@24.2",
+        "pkg:pypi/pefile@2024.8.26",
+        "pkg:pypi/pyinstaller-hooks-contrib@2026.10",
+        "pkg:pypi/pywin32-ctypes@0.2.3",
+        "pkg:pypi/setuptools@84.2.1"
+      ],
+      "ref": "pkg:pypi/pyinstaller@6.22.3"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/execnet@2.1.2",
+        "pkg:pypi/pytest@9.1.1"
+      ],
+      "ref": "pkg:pypi/pytest-xdist@3.8.0"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/colorama@0.4.6",
+        "pkg:pypi/iniconfig@2.3.0",
+        "pkg:pypi/packaging@24.2",
+        "pkg:pypi/pluggy@1.6.0",
+        "pkg:pypi/pygments@2.20.0"
+      ],
+      "ref": "pkg:pypi/pytest@9.1.1"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/pywin32-ctypes@0.2.3"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/segno@1.6.6"
+    },
+    {
+      "dependsOn": [],
+      "ref": "pkg:pypi/setuptools@84.2.1"
+    },
+    {
+      "dependsOn": [
+        "pkg:pypi/cffi@2.1.1",
+        "pkg:pypi/cryptography@50.0.2",
+        "pkg:pypi/pycparser@2.22",
+        "pkg:pypi/segno@1.6.6"
+      ],
+      "ref": "radix-core@0.1.0"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "radix-core@0.1.0",
+      "name": "radix-core",
+      "type": "application",
+      "version": "0.1.0"
+    },
+    "properties": [
+      {
+        "name": "radix:python-requires",
+        "value": ">=3.11"
+      },
+      {
+        "name": "radix:build-requires",
+        "value": "setuptools==84.2.1"
+      },
+      {
+        "name": "radix:lock:runtime.lock:sha256",
+        "value": "337c65e07714f3009054e6754cfa3292b69aa14c8d2a4a74835849ba063a267c"
+      },
+      {
+        "name": "radix:lock:build.lock:sha256",
+        "value": "9e3aafb2511313db4107600b083fb1abef23339c955bfb045907285b30e53e77"
+      },
+      {
+        "name": "radix:lock:test.lock:sha256",
+        "value": "56dad6e36b4b10adfc186b6989895e48c0ae71dec6f05da61a42b7d23eef2823"
+      }
+    ],
+    "timestamp": "1980-01-01T00:00:00Z",
+    "tools": [
+      {
+        "name": "radix-sbom-generator",
+        "vendor": "radix",
+        "version": "1"
+      }
+    ]
+  },
+  "serialNumber": "urn:uuid:92b39456-f8ff-5fe0-9291-6e8b746c6198",
+  "specVersion": "1.5",
+  "version": 1
+}

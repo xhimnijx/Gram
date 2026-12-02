@@ -22,7 +22,12 @@ from radix_core.candidate_b.lattice.params import SMILE
 from .codec import decode_proof
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_BINARY = REPO_ROOT / "proof_rust" / "target" / "release" / "prove_request.exe"
+#: The binary name depends on the platform. This was hardcoded to `.exe`, so on Linux
+#: `available()` was always False and every test in `tests/test_testnet_rust_backend.py` SKIPPED --
+#: including the CI job whose whole purpose is to check the seam. A job that skips is a job that
+#: passes without testing anything, which is the same false green this project keeps finding.
+_BINARY_NAME = "prove_request.exe" if os.name == "nt" else "prove_request"
+DEFAULT_BINARY = REPO_ROOT / "proof_rust" / "target" / "release" / _BINARY_NAME
 
 
 class RustProverError(RuntimeError):
@@ -146,7 +151,7 @@ def prove(
 
         try:
             result = subprocess.run(
-                [str(binary), str(request_path), str(proof_path), str(seed)],
+                [str(binary), str(request_path), str(proof_path), str(_prover_seed(seed))],
                 capture_output=True,
                 timeout=600,
                 check=False,

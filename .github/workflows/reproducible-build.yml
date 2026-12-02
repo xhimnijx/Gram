@@ -1,0 +1,136 @@
+name: reproducible-build
+
+# O-1 acceptance check: build the same commit on two independent GitHub-hosted
+# runners of the same OS and compare the bytes.
+#
+# This is deliberately separate from release.yml: a release builds each artefact
+# once, this workflow builds it twice, on different machines, and fails when the
+# hashes differ. The two jobs of a platform get fresh runners, so a difference
+# proves that the build depends on something outside the repository (runner
+# image, clock, path, locale, ...).
+#
+# Expected outcome today: Windows and Linux match. macOS is not in the matrix
+# yet because PyInstaller ad-hoc code-signs the macOS binary and we have not
+# measured whether that is deterministic; docs/REPRODUCIBILITY.md tracks the
+# remaining gaps. Cross-OS hashes are NOT expected to match - a PE executable
+# and an ELF executable are different artefacts by design.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly, so a new runner image or a rebuilt dependency shows up as a
+    # failed reproducibility run instead of a surprise in a release.
+    - cron: "17 3 * * 1"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12.10"
+  PIP_VERSION: "26.2.1"
+
+jobs:
+  build:
+    name: build (${{ matrix.os }}, attempt ${{ matrix.attempt }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        attempt: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade "pip==${PIP_VERSION}"
+          python -m pip install --only-binary=:all: \
+            -r packaging/requirements/runtime.lock \
+            -r packaging/requirements/build.lock
+          python -m pip install --no-deps -e .
+
+      - name: Fix SOURCE_DATE_EPOCH to the commit timestamp
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The commit time is identical on every machine that builds this commit,
+          # which is exactly what a reproducible timestamp needs.
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: python packaging/build.py --only binary
+
+      - name: Record the hash on one line
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.os }}-${{ matrix.attempt }}
+          path: |
+            dist/RadixTestnet
+            dist/RadixTestnet.exe
+            dist/SHA256SUMS
+            dist/build-manifest.json
+          if-no-files-found: error
+
+  compare:
+    name: compare (${{ matrix.os }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binary-${{ matrix.os }}-*
+          path: downloaded
+          merge-multiple: false
+
+      - name: Two independent machines must produce identical bytes
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          import sys
+
+          os_name = "${{ matrix.os }}"
+          root = os.path.join("downloaded")
+          attempts = sorted(os.listdir(root))
+          if len(attempts) != 2:
+              sys.exit(f"expected 2 attempts, found {attempts}")
+
+          def artefact(directory):
+              for name in ("RadixTestnet.exe", "RadixTestnet"):
+                  path = os.path.join(directory, name)
+                  if os.path.isfile(path):
+                      with open(path, "rb") as handle:
+                          return name, hashlib.sha256(handle.read()).hexdigest()
+              sys.exit(f"no binary in {directory}")
+
+          results = {attempt: artefact(os.path.join(root, attempt)) for attempt in attempts}
+          for attempt, (name, digest) in sorted(results.items()):
+              print(f"{os_name} {attempt}: {digest}  {name}")
+          if len({digest for _, digest in results.values()}) != 1:
+              sys.exit(f"NOT reproducible on {os_name}: {results}")
+          print(f"reproducible on {os_name}: both independent builds are byte-identical")
+          PY

@@ -1,0 +1,14 @@
+# Runtime dependency closure for radix-core 0.1.0, pinned exactly.
+#
+# This is the set that ships inside the PyInstaller executable and the wheel:
+# the two direct dependencies from pyproject.toml plus their transitive closure.
+# Every entry is `==`-pinned. The `# requires:` comment records the dependency
+# edge so sbom/ can be generated deterministically without resolving the index.
+#
+# Changing a pin here without regenerating the SBOM makes CI fail:
+#   python scripts/generate_sbom.py          # regenerate
+#   python scripts/generate_sbom.py --check  # what CI runs
+cffi==2.1.1  # requires: pycparser
+cryptography==50.0.2  # requires: cffi
+pycparser==2.22
+segno==1.6.6
