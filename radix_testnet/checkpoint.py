@@ -26,6 +26,40 @@ now routes every suffix block through `Chain.append`, and it refuses to replay a
 without the block history the suffix builds on, because the required target and the median
 timestamp are functions of the blocks below it.
 
+Signed checkpoints (S-7)
+------------------------
+A checkpoint may be **signed**, so it verifies against a signer set instead of being trusted
+because of where it came from. Signatures are Ed25519, made with the same node keys as
+`p2p.NodeKey`, and they cover `digest(state)` -- which is the *whole* state: the height, the tip
+block (and therefore the tip's state root), the allocations, the ledger and the four supply
+counters. A checkpoint whose supply figures were edited is exactly as damaging as one pointing
+at a different chain, and both fail verification. `signatures` is a mapping from Ed25519 public
+key to signature; it is excluded from the digest, because a signature attests to the content
+and not to itself.
+
+Verification is the **restorer's policy**, passed to `restore(signers=, threshold=)` and
+`replay_from(signers=, threshold=)`:
+
+* a configured signer set requires signatures -- an unsigned checkpoint is refused;
+* present signatures require a configured signer set -- a checkpoint this node cannot verify is
+  refused, because "I cannot verify this" is not "this is fine";
+* with neither, an unsigned checkpoint restores exactly as before (development nodes, and the
+  checkpoints this repository already has).
+
+The threshold defaults to **every configured signer**: adding a key to the signer set must never
+quietly lower the bar, and a stricter default fails closed (pass `threshold=` explicitly to
+accept a quorum). A threshold below one, or above the number of configured signers, is refused
+as a configuration error rather than clamped.
+
+What signatures do NOT do: they do not make a checkpoint a consensus rule, and they do not add
+freshness -- an old checkpoint that was validly signed is still valid, so a rollback to an
+earlier checkpoint is not detected here. Who the signers are, how their keys are distributed
+and revocation are the operator's policy. The signatures are classical Ed25519 (the node
+identity primitive), unlike the chain's post-quantum ring signatures; a post-quantum checkpoint
+signature would be an additive field with its own scheme identifier, not a claim this one makes.
+Nor do signatures protect the blocks *after* the checkpoint: the suffix is ordinary peer input
+and `replay_from` validates it under every ordinary rule.
+
 The checkpoint file holds the state, not the history: the blocks are not included, only
 the digest of the state they produced. The caller supplies the blocks it already has.
 """
@@ -39,6 +73,7 @@ from radix_core.candidate_b.lattice import ring
 from radix_core.candidate_b.lattice.params import SMILE
 from radix_core.candidate_b.lattice.spend import Output
 
+from . import p2p
 from .chain import Block, Chain, ChainError
 
 #: Snapshot schema version.
@@ -48,6 +83,13 @@ from .chain import Block, Chain, ChainError
 #: every reward-paying chain then fails its very next conservation check, and if that check were
 #: relaxed the supply cap would restart from zero (AUDIT-2 H-2). Old checkpoints are refused
 #: rather than restored with invented counters.
+#:
+#: Signatures (S-7) do **not** bump this version: `signatures` is an optional, additive field
+#: excluded from `digest()`, so an unsigned checkpoint is byte-for-byte what it was and every
+#: checkpoint already on disk still restores. The version names the *state schema*, not who has
+#: attested to it -- a checkpoint signed later describes exactly the same state. A verifier with a
+#: configured signer set refuses a checkpoint whose signatures were stripped, so the downgrade is
+#: closed by policy rather than by a version stamp; see `restore`.
 VERSION = 2
 #: The decoy pool is derived from a fixed seed, so it is not stored: only the coins
 #: added after it need to be. Storing 1024 decoys per checkpoint would be 2 MB of
@@ -114,9 +156,180 @@ def snapshot(chain: Chain) -> dict:
 
 
 def digest(state: dict) -> str:
-    """A digest of the state, so a checkpoint can be compared without shipping it."""
-    canonical = json.dumps(state, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    """A digest of the state, so a checkpoint can be compared without shipping it.
+
+    Everything the checkpoint claims is covered: `height`, the stored `tip` (whose `state_root`
+    commits the ledger), the allocations, the ledger and the four supply counters. The optional
+    `signatures` field is *excluded*: a signature attests to the content, not to itself, so
+    signing a checkpoint does not change its digest and a signed checkpoint compares equal to
+    the unsigned one it was made from.
+    """
+    content = {key: value for key, value in state.items() if key != "signatures"}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def _signing_message(state: dict) -> bytes:
+    """The exact bytes an Ed25519 checkpoint signature covers: the digest's 32 raw bytes.
+
+    No label is mixed in and the signature is over the digest itself, so a verifier holding the
+    checkpoint recomputes the message from `digest()` alone -- there is no second encoding to get
+    wrong, and an independent implementation can check a signature with only this file's digest
+    rule. (The digest is over canonical JSON, so it is already a domain of its own.)
+    """
+    return bytes.fromhex(digest(state))
+
+
+def _public(entry) -> bytes:
+    """A signer entry as a raw 32-byte Ed25519 public key.
+
+    `p2p._key_bytes` is reused deliberately: in this codebase node keys have exactly one set of
+    accepted forms (`NodeKey`, raw bytes or hex), and a checkpoint signer is a node key.
+    """
+    try:
+        return p2p._key_bytes(entry)
+    except (TypeError, ValueError) as error:
+        raise CheckpointError(f"a checkpoint signer key is not usable: {error}") from None
+
+
+def _label(public: bytes) -> str:
+    """A short name for a key in an error message: enough to identify, never a whole key."""
+    return public[:8].hex()
+
+
+def sign(state: dict, *signers) -> dict:
+    """Return a copy of `state` signed by each signer, an Ed25519 node key (`p2p.NodeKey`).
+
+    Signing an already-signed checkpoint adds the new signatures and keeps the old ones, so a
+    k-of-n checkpoint can be assembled one signer at a time without one machine ever holding
+    every key. The signatures are over `digest(state)`, which excludes them, so the order in
+    which signers sign does not matter.
+
+    This is the producer side; whether the result is accepted is the restorer's policy, set by
+    `restore(..., signers=, threshold=)`. `sign` does not modify `state`.
+    """
+    if not isinstance(state, dict):
+        raise CheckpointError("a checkpoint must be a JSON object (mapping)")
+    existing = state.get("signatures")
+    if existing is None:
+        signatures = {}
+    elif isinstance(existing, dict):
+        signatures = dict(existing)
+    else:
+        raise CheckpointError("the checkpoint's signatures field is not a mapping")
+
+    message = _signing_message(state)
+    for signer in signers:
+        if not isinstance(signer, p2p.NodeKey):
+            raise TypeError(
+                f"a checkpoint signer is a p2p.NodeKey, not {type(signer).__name__}; "
+                "reusing the node identity keeps one key type in the system"
+            )
+        signatures[signer.public_hex] = signer.sign(message).hex()
+
+    if not signatures:
+        return dict(state)
+    signed = dict(state)
+    signed["signatures"] = signatures
+    return signed
+
+
+def verify_signatures(state: dict, signer_keys, threshold: int | None = None) -> frozenset[bytes]:
+    """Verify a checkpoint's signatures against `signer_keys`, returning the keys that signed.
+
+    `signer_keys` is the trusted signer set (`NodeKey`s, raw 32-byte public keys or hex strings);
+    `threshold` is how many *distinct configured* signers must have signed, defaulting to **all
+    of them**. Raises `CheckpointError` for every refusal: no signer set, no signatures, an empty
+    signature set, a key outside the signer set, a signature that does not verify, a threshold
+    that is impossible (below one or above the size of the set), and fewer signatures than the
+    threshold.
+
+    A signature from a key *outside* the configured set is a refusal rather than something
+    silently ignored: the file is not what this policy expects, and an unauthenticated extra
+    attestation on a trust anchor is exactly the kind of thing not to gloss over.
+    """
+    if not isinstance(state, dict):
+        raise CheckpointError("a checkpoint must be a JSON object (mapping)")
+    if signer_keys is None:
+        raise CheckpointError(
+            "no signer set was configured, so there is nothing to verify a checkpoint's "
+            "signatures against"
+        )
+    if isinstance(signer_keys, (p2p.NodeKey, bytes, bytearray, str)):
+        signer_keys = (signer_keys,)
+    try:
+        signers = frozenset(_public(entry) for entry in signer_keys)
+    except TypeError:
+        raise CheckpointError("the signer set is not an iterable of Ed25519 public keys") from None
+    if not signers:
+        raise CheckpointError(
+            "the configured signer set is empty; no checkpoint can be verified against it"
+        )
+
+    if threshold is None:
+        # Unanimity by default: see the module docstring and docs/S-7-SIGNED-CHECKPOINTS.md.
+        threshold = len(signers)
+    if isinstance(threshold, bool) or not isinstance(threshold, int):
+        raise CheckpointError(f"the signature threshold is {threshold!r}, not an integer")
+    if threshold < 1:
+        raise CheckpointError(
+            f"the signature threshold is {threshold}; a threshold below one would accept a "
+            "checkpoint that no signer signed"
+        )
+    if threshold > len(signers):
+        raise CheckpointError(
+            f"the signature threshold is {threshold} but the signer set has {len(signers)} "
+            "key(s); it can never be met"
+        )
+
+    if "signatures" not in state:
+        raise CheckpointError(
+            "the checkpoint carries no signatures, but a signer set is configured: an unsigned "
+            "checkpoint cannot satisfy a signature policy"
+        )
+    signatures = state["signatures"]
+    if signatures is None:
+        raise CheckpointError("the checkpoint's signatures field is null")
+    if not isinstance(signatures, dict):
+        raise CheckpointError(
+            "the checkpoint's signatures field is not a mapping of Ed25519 public keys to "
+            "signatures"
+        )
+    if not signatures:
+        raise CheckpointError("the checkpoint carries an empty signature set")
+
+    message = _signing_message(state)
+    verified = set()
+    for key_text, signature_text in signatures.items():
+        public = _public(key_text)
+        if public not in signers:
+            raise CheckpointError(
+                f"a signature names key {_label(public)}, which is not in the configured signer set"
+            )
+        if not isinstance(signature_text, str):
+            raise CheckpointError(f"the signature from {_label(public)} is not a hex string")
+        try:
+            signature = bytes.fromhex(signature_text)
+        except ValueError:
+            raise CheckpointError(f"the signature from {_label(public)} is not valid hex") from None
+        if len(signature) != p2p.ED25519_SIGNATURE_BYTES:
+            raise CheckpointError(
+                f"the signature from {_label(public)} is {len(signature)} bytes, not "
+                f"{p2p.ED25519_SIGNATURE_BYTES}"
+            )
+        if not p2p._verify(public, signature, message):
+            raise CheckpointError(
+                f"the signature from {_label(public)} does not verify over the checkpoint digest; "
+                "the checkpoint was changed after it was signed, or it is not the one that was signed"
+            )
+        verified.add(public)
+
+    if len(verified) < threshold:
+        raise CheckpointError(
+            f"the checkpoint has {len(verified)} valid signature(s) from the configured signer set, "
+            f"below the threshold of {threshold} of {len(signers)}"
+        )
+    return frozenset(verified)
 
 
 def _history_ending_at(history, tip: Block) -> list[Block]:
@@ -156,7 +369,8 @@ def _history_ending_at(history, tip: Block) -> list[Block]:
     return blocks
 
 
-def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=None) -> Chain:
+def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=None,
+            signers=None, threshold: int | None = None) -> Chain:
     """Build a chain whose state is exactly this snapshot, with no blocks replayed.
 
     The state is checked against the tip's own commitments before it is trusted: the tip's
@@ -168,7 +382,25 @@ def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=N
     caller's own, so difficulty, finality and persistence all work, and `replay_from` can validate
     a suffix. Without it the result is a state-only view with `None` in place of the missing blocks;
     every rule that needs history refuses explicitly rather than crash on `None`.
+
+    A checkpoint that carries `signatures`, or a call that configures `signers=`, must satisfy the
+    signature policy before any of that state is trusted. `signers` is the trusted set of Ed25519
+    public keys (`NodeKey`s, raw keys or hex), and `threshold` is how many distinct configured
+    signers must have signed -- defaulting to all of them. An unsigned checkpoint with a
+    configured signer set is refused; a signed checkpoint with no signer set is refused, because a
+    checkpoint this call cannot verify is not accepted on the grounds that nothing checked it.
+    With neither, an unsigned checkpoint restores exactly as before.
     """
+    if not isinstance(state, dict):
+        raise CheckpointError("a checkpoint must be a JSON object (mapping)")
+    if signers is not None or "signatures" in state:
+        # Authenticate the trust anchor before any of its content is believed or interpreted.
+        verify_signatures(state, signers, threshold)
+    elif threshold is not None:
+        raise CheckpointError(
+            "a signature threshold was configured without a signer set; add signers= or omit "
+            "threshold="
+        )
     if state.get("version") != VERSION:
         raise CheckpointError(f"unsupported checkpoint version {state.get('version')}")
 
@@ -254,7 +486,8 @@ def restore(state: dict, parameters=None, depth: int = 2, verify=None, history=N
 
 
 def replay_from(state: dict, blocks: list, parameters=None, depth: int = 2, verify=None,
-                verify_transactions: bool = True, history=None) -> Chain:
+                verify_transactions: bool = True, history=None, signers=None,
+                threshold: int | None = None) -> Chain:
     """Restore a checkpoint, then validate and apply only the blocks after it.
 
     Every suffix block goes through `Chain.append`, the same validation a block arriving from a
@@ -264,6 +497,9 @@ def replay_from(state: dict, blocks: list, parameters=None, depth: int = 2, veri
 
     `history` is required whenever there is a suffix to replay (see `_history_ending_at`). A suffix
     is never applied on a state-only restore.
+
+    `signers` and `threshold` are passed through to `restore`: a signed checkpoint is verified
+    against them, and a checkpoint this call cannot verify is refused before any suffix is applied.
     """
     if blocks and history is None:
         raise CheckpointError(
@@ -271,7 +507,8 @@ def replay_from(state: dict, blocks: list, parameters=None, depth: int = 2, veri
             "the required target and the median timestamp are functions of the blocks below the "
             "suffix, so a chain that does not have them cannot validate it"
         )
-    chain = restore(state, parameters=parameters, depth=depth, verify=verify, history=history)
+    chain = restore(state, parameters=parameters, depth=depth, verify=verify, history=history,
+                    signers=signers, threshold=threshold)
     for block in blocks:
         if block.height != chain.height + 1:
             raise CheckpointError(
