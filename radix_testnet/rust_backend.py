@@ -39,8 +39,54 @@ def binary_path() -> Path:
     return Path(override) if override else DEFAULT_BINARY
 
 
+#: Files whose mtime the binary must be newer than. The binary is a build of these sources.
+_SOURCE_DIR = REPO_ROOT / "proof_rust" / "src"
+_SOURCE_SUFFIXES = (".rs", ".toml")
+
+
+def stale() -> str | None:
+    """A reason the binary is older than the sources it implements, or None if it is current.
+
+    This exists because a stale binary is invisible in the worst possible way: it fails with a PROOF
+    error deep inside the algorithm ("the secret does not open the claimed ring member"), which reads
+    as a cryptographic defect rather than as a build artifact that predates the change being tested.
+
+    Three separate investigations this session chased that message. A binary older than its sources
+    cannot be evidence about those sources, so the seam is not "available" -- it is unbuilt.
+    """
+    binary = binary_path()
+    if not binary.exists():
+        return None
+    try:
+        built = binary.stat().st_mtime
+        sources = [
+            p.stat().st_mtime
+            for p in _SOURCE_DIR.rglob("*")
+            if p.is_file() and p.suffix in _SOURCE_SUFFIXES
+        ]
+        manifest = REPO_ROOT / "proof_rust" / "Cargo.toml"
+        if manifest.exists():
+            sources.append(manifest.stat().st_mtime)
+    except OSError:
+        return None
+    if not sources:
+        return None
+    newest = max(sources)
+    if built < newest:
+        behind = newest - built
+        return (
+            f"{binary.name} is older than the Rust sources it implements by {behind/86400:.1f} days "
+            f"({binary.stat().st_mtime_ns and __import__('datetime').datetime.fromtimestamp(built):%Y-%m-%d} "
+            f"vs {__import__('datetime').datetime.fromtimestamp(newest):%Y-%m-%d}). A stale binary cannot "
+            "be evidence about current sources, and its failures look like proof defects rather than "
+            "build problems. Run: cargo build --release (in proof_rust/)."
+        )
+    return None
+
+
 def available() -> bool:
-    return binary_path().exists()
+    """True only when the binary exists AND is not older than the sources it implements."""
+    return binary_path().exists() and stale() is None
 
 
 def _encode_polys(polys) -> bytes:
