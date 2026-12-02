@@ -8,8 +8,8 @@ T-3 asks for a corpus and a fuzz harness on four surfaces. The proof decoder alr
 ``tests/test_adversarial_parsing.py``; this file adds the two that read *peer and client bytes*
 directly and were otherwise covered only by hand-written cases:
 
-* the p2p frame and handshake parser (``radix_testnet/p2p.py``) -- protocol v3, Ed25519 node
-  identities, hybrid X25519 + ML-KEM-768 session keys;
+* the p2p frame and handshake parser (``radix_testnet/p2p.py``) -- protocol v4, Ed25519 node
+  identities, hybrid X25519 + ML-KEM-768 session keys, AES-256-GCM session frames;
 * the HTTP request surface (``radix_testnet/node.py``) -- both the versioned A-1 contract under
   ``/rpc/v1`` and the legacy, unauthenticated ``/api`` GUI protocol.
 
@@ -27,8 +27,10 @@ p2p
     bare ``ValueError`` (the two known exceptions are pinned below); an announced length above
     the applicable cap is refused from the four-byte header alone (the fake socket records that
     the payload was never asked for); a refused handshake is never answered with a signed
-    welcome; post-handshake frames obey the MAC and the per-direction sequence counter; a valid
-    frame decodes to a dict, and a refusal frame is never handed to business code as an answer.
+    welcome; post-handshake frames are AES-256-GCM sealed (the whole body, including ``type``)
+    and obey the per-direction sequence counter, so a cleartext, tampered, wrong-session or
+    out-of-order frame is refused before it reaches business code; a valid frame decodes to a
+    dict, and a refusal frame is never handed to business code as an answer.
 
 RPC
     every documented refusal class either returns its documented status and error code -- never
@@ -147,9 +149,11 @@ WALL_BUDGET_SECONDS = 20.0
 _IDENTITY = p2p.NodeKey.generate()
 _MLKEM_PUBLIC = p2p.kem_ephemeral_public(p2p.new_kem_ephemeral())
 
-#: The session receive key for crafted post-handshake frames. Using a known key is what lets the
-#: harness make frames that pass (and deliberately fail) the real MAC check.
+#: The session receive key and transcript for crafted post-handshake frames. Using a known pair
+#: is what lets the harness produce frames the real receiver accepts (and deliberately fail:
+#: another key, another session's transcript, a tampered tag, a stale sequence).
 _RECEIVE_KEY = b"r" * 32
+_TRANSCRIPT = b"t" * 32
 
 _AUTH = {"Authorization": f"Bearer {rpc_support.TOKEN}"}
 
@@ -225,7 +229,7 @@ def _session(data: bytes) -> p2p.Session:
         peer_identity=b"\x01" * p2p.ED25519_PUBLIC_BYTES,
         send_key=b"s" * 32,
         receive_key=_RECEIVE_KEY,
-        transcript=b"t" * 32,
+        transcript=_TRANSCRIPT,
     )
 
 
@@ -472,13 +476,16 @@ def _handshake_server_table():
         ("first frame has no type", _json_frame(_hello_minus("type")), p2p.OPEN, "refuse", "no type"),
         ("first frame type is not a string", _json_frame(_valid_hello(type=5)), p2p.OPEN, "refuse", "no type"),
         ("protocol 2", _json_frame(_valid_hello(proto=2)), p2p.OPEN, "refuse", "protocol"),
-        ("protocol 4", _json_frame(_valid_hello(proto=4)), p2p.OPEN, "refuse", "protocol"),
-        ("protocol is a string", _json_frame(_valid_hello(proto="3")), p2p.OPEN, "refuse", "protocol"),
+        # v3 is the immediately previous wire format (authenticated, unencrypted frames), so it
+        # is refused by name exactly like v1 and v2 -- that is the N-3 version bump.
+        ("protocol 3", _json_frame(_valid_hello(proto=3)), p2p.OPEN, "refuse", "protocol"),
+        ("protocol 5", _json_frame(_valid_hello(proto=5)), p2p.OPEN, "refuse", "protocol"),
+        ("protocol is a string", _json_frame(_valid_hello(proto=str(p2p.PROTOCOL_VERSION))), p2p.OPEN, "refuse", "protocol"),
         ("protocol is null", _json_frame(_valid_hello(proto=None)), p2p.OPEN, "refuse", "protocol"),
         ("protocol is a bool", _json_frame(_valid_hello(proto=True)), p2p.OPEN, "refuse", "protocol"),
-        # Numeric equality means the JSON number 3.0 passes the version comparison. No field is
+        # Numeric equality means the JSON number 4.0 passes the version comparison. No field is
         # used as an int afterwards, so this is lenient, not exploitable; pinned so it is visible.
-        ("protocol 3.0 is numerically equal", _json_frame(_valid_hello(proto=3.0)), p2p.OPEN, "welcome", None),
+        ("protocol 4.0 is numerically equal", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 0.0)), p2p.OPEN, "welcome", None),
         ("classical-only kex", _json_frame(_valid_hello(kex="x25519")), p2p.OPEN, "refuse", "key exchange"),
         ("empty kex", _json_frame(_valid_hello(kex="")), p2p.OPEN, "refuse", "key exchange"),
         ("missing kex", _json_frame(_hello_minus("kex")), p2p.OPEN, "refuse", "key exchange"),
@@ -638,7 +645,8 @@ def _client_reply_table():
         ("not a handshake reply", _json_frame({"type": "hello"}), p2p.OPEN, "refuse", "does not speak"),
         ("first reply claims p2p.client", _json_frame(_valid_server_reply(type="p2p.client")), p2p.OPEN, "refuse", "does not speak"),
         ("protocol 2", _json_frame(_valid_server_reply(proto=2)), p2p.OPEN, "refuse", "protocol"),
-        ("protocol is a string", _json_frame(_valid_server_reply(proto="3")), p2p.OPEN, "refuse", "protocol"),
+        ("protocol 3", _json_frame(_valid_server_reply(proto=3)), p2p.OPEN, "refuse", "protocol"),
+        ("protocol is a string", _json_frame(_valid_server_reply(proto=str(p2p.PROTOCOL_VERSION))), p2p.OPEN, "refuse", "protocol"),
         ("classical-only kex", _json_frame(_valid_server_reply(kex="x25519")), p2p.OPEN, "refuse", "key exchange"),
         ("identity is not hex", _json_frame(_valid_server_reply(identity="zz")), p2p.OPEN, "refuse", "not hex"),
         ("identity is 16 bytes", _json_frame(_valid_server_reply(identity="11" * 16)), p2p.OPEN, "refuse", "not 32"),
@@ -736,55 +744,105 @@ def test_p2p_handshake_client_mutations_never_escape_the_refusal_contract(capsys
 # ============================================================================ p2p: session receive
 
 
-def _authed_frame(extra: dict | None = None, seq: int = 1) -> bytes:
-    body = {"type": "hello"}
-    if extra:
-        body.update(extra)
-    body["seq"] = seq
-    body["mac"] = p2p._frame_mac(_RECEIVE_KEY, body)
-    return _json_frame(body)
+def _sealed(
+    message,
+    seq: int = 1,
+    *,
+    key: bytes = _RECEIVE_KEY,
+    transcript: bytes = _TRANSCRIPT,
+) -> bytes:
+    """One real protocol-4 session frame; ``message`` may be any JSON-serialisable value."""
+    return p2p._seal_frame(key, transcript, seq, message)
 
 
 def _session_receive_table():
+    """Post-handshake probes: (label, bytes, outcome, message fragment).
+
+    The wire format changed in protocol 4 (PLAN N-3): a session frame is no longer JSON with a
+    MAC, it is a cleartext sequence number plus AES-256-GCM ciphertext. Every row below is the
+    same *property* the v3 table asserted -- only a correctly authenticated, in-order frame is
+    accepted, and a refusal is raised rather than returned -- expressed against the encrypted
+    frame, plus the new confidentiality boundary: cleartext (v3-shaped) frames are refused.
+    """
+    valid = _sealed({"type": "hello"})
+    tampered_tag = valid[:-1] + bytes([valid[-1] ^ 0x01])
+    sequence_altered = valid[:5] + bytes([valid[5] ^ 0x01]) + valid[6:]
     rows = [
         ("empty stream", b"", "gone", None),
         ("two-byte header", b"\x00\x00", "gone", None),
-        ("malformed JSON", _frame(b"{oops"), "refuse", "malformed JSON"),
-        ("JSON list", _frame(b"[1]"), "refuse", "no type"),
-        ("no type", _frame(b'{"a":1}'), "refuse", "no type"),
-        ("type not a string", _frame(b'{"type":5}'), "refuse", "no type"),
+        ("too short to be an encrypted frame", _frame(b"hello"), "refuse", "v4 session frame"),
         (
-            "unsigned refusal is raised, never returned",
+            "cleartext refusal frame is refused, never returned",
             _json_frame({"type": "p2p.refused", "reason": "stop"}),
             "refuse",
-            "refused",
+            "cleartext",
+        ),
+        (
+            "cleartext business frame is refused",
+            _json_frame({"type": "hello"}),
+            "refuse",
+            "cleartext",
         ),
     ]
     for kind in ("p2p.client", "p2p.server", "p2p.finish"):
         rows.append(
             (
-                f"handshake frame {kind} on an established session",
-                _json_frame({"type": kind, "signature": "00" * 64}),
+                f"sealed handshake frame {kind} on an established session",
+                _sealed({"type": kind, "signature": "00" * 64}),
                 "refuse",
                 "established session",
             )
         )
     rows += [
-        ("no MAC", _json_frame({"type": "hello", "seq": 1}), "refuse", "MAC"),
-        ("MAC is not a string", _json_frame({"type": "hello", "seq": 1, "mac": 5}), "refuse", "MAC"),
-        ("no sequence number", _json_frame({"type": "hello", "mac": "00" * 32}), "refuse", "sequence number"),
-        ("sequence is a bool", _json_frame({"type": "hello", "seq": True, "mac": "00" * 32}), "refuse", "sequence number"),
-        ("sequence is a string", _json_frame({"type": "hello", "seq": "1", "mac": "00" * 32}), "refuse", "sequence number"),
-        ("sequence is a float", _json_frame({"type": "hello", "seq": 1.0, "mac": "00" * 32}), "refuse", "sequence number"),
-        ("MAC is wrong", _json_frame({"type": "hello", "seq": 1, "mac": "00" * 32}), "refuse", "authentication failed"),
-        ("sequence zero is replayed", _authed_frame(seq=0), "refuse", "replayed"),
-        ("sequence two is out of order", _authed_frame(seq=2), "refuse", "replayed"),
-        ("sequence 10^9 is out of order", _authed_frame(seq=10**9), "refuse", "replayed"),
+        (
+            "sealed refusal is raised, never returned",
+            _sealed({"type": "p2p.refused", "reason": "stop"}),
+            "refuse",
+            "refused",
+        ),
+        ("sealed JSON list has no type", _sealed([1, 2, 3]), "refuse", "no type"),
+        ("sealed body has no type", _sealed({"a": 1}), "refuse", "no type"),
+        ("sealed type is not a string", _sealed({"type": 5}), "refuse", "no type"),
+        ("tampered tag", tampered_tag, "refuse", "authentication failed"),
+        (
+            "sealed under another key",
+            _sealed({"type": "hello"}, key=b"x" * 32),
+            "refuse",
+            "authentication failed",
+        ),
+        (
+            "sealed under another session's transcript",
+            _sealed({"type": "hello"}, transcript=b"u" * 32),
+            "refuse",
+            "authentication failed",
+        ),
+        ("cleartext sequence altered", sequence_altered, "refuse", "replayed"),
+        # Sequence 0 is not a frame any real session can produce (the counter starts at 1), so
+        # it is crafted by hand: the receiver must refuse the counter, not try the ciphertext.
+        (
+            "sequence zero is replayed",
+            _frame(p2p.SEQUENCE.pack(0) + b"\x00" * p2p.AEAD_TAG_BYTES),
+            "refuse",
+            "replayed",
+        ),
+        ("sequence two is out of order", _sealed({"type": "hello"}, seq=2), "refuse", "replayed"),
+        (
+            "sequence 10^9 is out of order",
+            _sealed({"type": "hello"}, seq=10**9),
+            "refuse",
+            "replayed",
+        ),
         # The parser is type-agnostic by design: an unknown business type is a valid transport
         # frame and is delivered; Node.handle_p2p is the layer that refuses it. The frame probe
         # below pins that boundary so the parser cannot start rejecting business types.
-        ("unknown business type is delivered", _authed_frame({"kind": "zzz"}), "accept", None),
-        ("valid authenticated frame", _authed_frame(), "accept", None),
+        ("unknown business type is delivered", _sealed({"type": "zzz"}), "accept", None),
+        ("valid sealed frame", valid, "accept", None),
+        (
+            "valid sealed frame with extra fields",
+            _sealed({"type": "hello", "kind": "zzz"}),
+            "accept",
+            None,
+        ),
     ]
     return rows
 
@@ -812,7 +870,7 @@ def test_p2p_session_receive_probes_refuse_exactly():
 
 
 def test_p2p_session_receive_fuzz(capsys):
-    """320 crafted post-handshake frames: only a correctly MACed, in-order business frame passes."""
+    """320 crafted post-handshake frames: only a correctly sealed, in-order business frame passes."""
     rng = random.Random(FUZZ_SEED ^ 0x5E55)
     values = (None, True, 0, 1, -1, 1.5, "", "x", [], {}, [1, 2], {"a": 1}, 10**9)
     accepted = refused = 0
@@ -821,16 +879,23 @@ def test_p2p_session_receive_fuzz(capsys):
         mode = rng.randrange(4)
         if mode == 0:  # arbitrary bytes behind an honest prefix
             data = _frame(rng.randbytes(rng.randrange(128)))
-        elif mode == 1:  # a valid MAC with a random (possibly out-of-order) sequence
-            body = {"type": "hello", "value": rng.choice(values), "seq": rng.choice((1, 2, 0, 10**6))}
-            body["mac"] = p2p._frame_mac(_RECEIVE_KEY, body)
-            data = _json_frame(body)
-        elif mode == 2:  # a wrong MAC
-            data = _json_frame({"type": "hello", "seq": 1, "mac": rng.randbytes(32).hex()})
+        elif mode == 1:  # a real seal with a random (possibly out-of-order) sequence
+            data = _sealed(
+                {"type": "hello", "value": rng.choice(values)},
+                seq=rng.choice((1, 2, 10**6)),
+            )
+        elif mode == 2:  # a tampered seal: flip one bit of the sequence or the ciphertext
+            data = bytearray(_sealed({"type": "hello", "value": rng.choice(values)}))
+            position = rng.randrange(p2p.HEADER.size, len(data))
+            data[position] ^= 1 << rng.randrange(8)
+            data = bytes(data)
         else:  # the accept path, guaranteed to be reached by the budget
-            body = {"type": rng.choice(("hello", "getchain", "block")), "value": rng.choice(values), "seq": 1}
-            body["mac"] = p2p._frame_mac(_RECEIVE_KEY, body)
-            data = _json_frame(body)
+            data = _sealed(
+                {
+                    "type": rng.choice(("hello", "getchain", "block")),
+                    "value": rng.choice(values),
+                }
+            )
         session = _session(data)
         try:
             message = session.receive()
@@ -848,8 +913,8 @@ def test_p2p_session_receive_fuzz(capsys):
             f"\np2p session-receive fuzz: {CASES_SESSION_RECEIVE} cases in {elapsed:.2f}s "
             f"({accepted} accepted/{refused} refused)"
         )
-    # The replay defence is stateful: the same authenticated frame twice must be refused.
-    session = _session(_authed_frame() + _authed_frame())
+    # The replay defence is stateful: the same sealed frame twice must be refused.
+    session = _session(_sealed({"type": "hello"}) + _sealed({"type": "hello"}))
     assert session.receive()["type"] == "hello"
     with pytest.raises(p2p.PeerError, match="replayed|reordered"):
         session.receive()

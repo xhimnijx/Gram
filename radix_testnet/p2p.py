@@ -1,22 +1,25 @@
-"""A deliberately minimal peer-to-peer layer: make two nodes agree, over an authenticated channel.
+"""A deliberately minimal peer-to-peer layer: make two nodes agree, over an encrypted channel.
 
 What this is
 ------------
-Framed, length-prefixed JSON messages over TCP. Before any business message is exchanged
-the two nodes run a signed handshake in which each side proves possession of its long-term
-Ed25519 **node key** and they agree an ephemeral **hybrid X25519 + ML-KEM-768** session
-key. Every message after the handshake carries a per-direction sequence number and a MAC
-under that session key, so it is attributable to the peer whose handshake produced the
-session, and a captured frame cannot be replayed. A node is identified by its public key;
-when the node is configured with an allowlist of keys, a peer key that is not on it is
-refused.
+Framed, length-prefixed messages over TCP. Before any business message is exchanged the two
+nodes run a signed handshake in which each side proves possession of its long-term Ed25519
+**node key** and they agree an ephemeral **hybrid X25519 + ML-KEM-768** session key. Every
+message after the handshake is sealed with **AES-256-GCM** under a direction-specific key
+derived from that hybrid secret, so it is attributable to the peer whose handshake produced
+the session and *unreadable to anyone else*: a passive observer sees a length, a cleartext
+sequence number and ciphertext, not the message type, a block or a transaction. Each
+ciphertext is bound to its sequence number and to its session, so a captured frame cannot be
+replayed -- neither later in the same session nor into another one. A node is identified by
+its public key; when the node is configured with an allowlist of keys, a peer key that is
+not on it is refused.
 
 Why the key exchange is hybrid (PLAN C-14)
 ------------------------------------------
 The chain's signatures are post-quantum (module-lattice ring signatures), but before C-14
 the transport's session key came from X25519 alone. An adversary who recorded a handshake
-could recover that session key with a future quantum computer. The v3 handshake therefore
-combines two independent key exchanges and derives the session key from both:
+could recover that session key with a future quantum computer. The hybrid handshake
+therefore combines two independent key exchanges and derives the session key from both:
 
 * **X25519** -- cheap, classical and conservative: secure unless elliptic-curve discrete
   logarithm becomes practical;
@@ -30,17 +33,26 @@ not drop the classical assumption, it removes the single point of failure. The M
 public key and ciphertext are part of the transcript both Ed25519 signatures cover, so an
 on-path attacker who alters either one invalidates a signature instead of silently
 steering the session key; and because a peer that does not offer the hybrid suite is
-refused, the property cannot be negotiated away.
+refused, the property cannot be negotiated away. The AEAD keys of N-3 are derived from the
+same hybrid secret with the same HKDF (one per direction), so the confidentiality of the
+traffic inherits the same property: an observer who records a handshake cannot read it
+later unless *both* X25519 and ML-KEM-768 fall.
 
 What this is NOT
 ----------------
 - **Not a network.** There is no discovery, no gossip, no address book. A node trusts
   whoever it connects to *as an identity* and adopts their chain only if the chain carries
   more work. That is fine for two machines on a LAN and unacceptable anywhere else.
-- **Not encrypted.** The session authenticates messages and binds them to a session; it
-  does not hide their content. The hybrid key exchange gives the session a post-quantum
-  secret to encrypt under, but adding an AEAD to the frame is a separate decision (and a
-  separate item), so the bytes on the wire remain readable.
+- **Not TLS, not Noise, and not traffic-analysis resistant.** The session is encrypted with
+  AES-256-GCM using a hand-rolled frame format: a handful of standard primitives used
+  correctly and explained below, not a standard protocol with a decade of interoperability
+  testing and side-channel analysis. Frame *lengths*, their timing and their direction stay
+  visible, there is no padding, and the handshake itself is cleartext JSON (it carries only
+  public keys, nonces and signatures). See `docs/TRANSPORT-ENCRYPTION.md` for the precise
+  claim and its limits.
+- **Not rekeyed.** The session keys live exactly as long as one connection. Connections here
+  are request/response and short-lived; a long-lived streaming session would need a rekey
+  rule, which this protocol does not have.
 - **Not fork resolution.** A genuine fork (two chains of equal or greater work that
   diverge below the tip) is detected and refused, not reconciled. Reconciliation needs
   an undo journal that the chain does not have. `docs/CONSENSUS.md` §6 specifies fork
@@ -55,27 +67,72 @@ What this is NOT
   message was a ~150k-guesses/s/core offline dictionary target. That model is gone; see
   the protocol section below for what replaced it and why the old attacks fail.
 
-Wire protocol, version 3 (***breaking change***)
+Transport encryption, protocol version 4 (PLAN N-3)
+----------------------------------------------------
+Handshake frames are cleartext JSON: they carry only public keys, nonces and signatures, and
+they are what *creates* the session. Everything after the handshake uses this frame:
+
+    4-byte big-endian length | 8-byte big-endian sequence | AES-256-GCM ciphertext | 16-byte tag
+
+The length prefix counts the sequence field and the ciphertext, so the framing of v1-v3 is
+still readable and a peer can still tell where one frame ends; everything inside it is not.
+The whole body -- including its ``type`` -- is encrypted, which is what N-3 asks for: an
+observer cannot even see which message kinds are flowing.
+
+**Why AES-256-GCM.** It is the AEAD with the widest independent review, it has a 128-bit tag
+and a 128-bit key, and the platforms this prototype targets accelerate it in hardware (AES-NI
+on x86-64, the ARMv8 crypto extensions), so the confidentiality is cheap enough to be the
+default rather than an option. ChaCha20-Poly1305 is the right choice for platforms without
+AES hardware, but this codebase already uses AES-256-GCM for note-hint sealing
+(`radix_testnet/stealth.py`), so picking it keeps one cipher, one dependency and one set of
+timing assumptions instead of two.
+
+**Nonce rule.** The 12-byte AES-GCM nonce is the 8-byte big-endian sequence number,
+zero-extended, so it is the 12-byte big-endian encoding of the counter. It cannot repeat
+under a key: each key is used for exactly one direction of exactly one connection (fresh
+ephemerals per connection, HKDF info ``c2s``/``s2c``), the counter starts at 1 and increases
+by exactly one, and the receiver refuses any sequence number that is not exactly the next
+one. Nothing is random, so there is no collision to bound; a repeated nonce would be a
+counter bug.
+
+**Associated data.** ``"radix/p2p/frame/v4\\x00" || transcript || sequence``. The transcript
+is the SHA-256 both handshake signatures cover, so the ciphertext is bound to this session
+(and through it to both identities, both ephemeral keys, both nonces and both KEM values);
+the sequence number is bound too, so the cleartext counter in the header cannot be altered
+without failing the tag. A captured frame replayed into another session fails the AEAD check
+(no plaintext is released before the tag verifies), and a captured frame replayed within the
+same session is refused by the counter check **before any decryption is attempted**.
+
+**What the version bump invalidates.** A v4 node cannot talk to a v1, v2 or v3 node, and the
+handshake refuses the wrong version **by number, before it signs or parses any session
+frame** -- v1 and v2 (the shared-password transport and the classical X25519-only handshake)
+and v3 (authenticated but unencrypted frames with a MAC) are all refused, with no downgrade
+path: a fallback would be a way for an on-path attacker to strip either the post-quantum key
+exchange (C-14) or the encryption (N-3). Both nodes must be upgraded together. Tooling that
+read v3 session frames as ``{"type": ..., "seq": ..., "mac": ...}`` is invalidated: after the
+handshake the wire is no longer JSON, and `encode_frame`/`read_frame` are now only the
+handshake codec. What is *not* invalidated: the length-prefix framing, `HANDSHAKE_MAX`,
+`MAX_MESSAGE`, the handshake's shape, node keys and allowlists, and the on-disk formats. A
+session frame costs 24 bytes more than the v3 one (8-byte sequence, 16-byte tag).
+
+Wire protocol, version 4 (***breaking change***)
 ------------------------------------------------
-The length-prefix framing is unchanged: 4-byte big-endian length, then that many bytes of
-UTF-8 JSON. What changed is the handshake: **a v3 node cannot talk to a v1 or a v2 node**,
-and a v3 node refuses a peer that does not offer the hybrid key exchange. There is no
-downgrade path. A protocol with a fallback to classical X25519 would be a protocol whose
-post-quantum property an on-path attacker could strip -- exactly the record-now,
-decrypt-later attack C-14 removes -- so anything other than ``x25519-mlkem768`` is
-refused, not negotiated. As with the earlier v1 -> v2 change, both nodes must be upgraded
-together.
+The handshake is the v3 hybrid handshake with the version number and every domain separator
+bumped (so no v3 signature, transcript or key can be reinterpreted as v4). A v4 node refuses
+a peer that does not offer the hybrid key exchange, and there is no downgrade path: a
+protocol with a fallback to classical X25519 or to plaintext frames would be a protocol whose
+post-quantum or confidentiality property an on-path attacker could strip. As with every
+earlier wire change, both nodes must be upgraded together.
 
-Handshake (all frames are JSON, capped at `HANDSHAKE_MAX` because none of it is
-authenticated yet -- a stranger cannot make this node read a 64 MiB body before it has
-proved anything). The client's ML-KEM public key and the server's ML-KEM ciphertext are
-part of the signed transcript, and the ciphertext's exact 1,088-byte length is checked on
-arrival:
+Handshake (all frames are cleartext JSON, capped at `HANDSHAKE_MAX` because a stranger cannot
+make this node read a 64 MiB body before it has proved anything). The client's ML-KEM public
+key and the server's ML-KEM ciphertext are part of the signed transcript, and the
+ciphertext's exact 1,088-byte length is checked on arrival:
 
-    client -> server  {"type": "p2p.client", "proto": 3, "kex": "x25519-mlkem768",
+    client -> server  {"type": "p2p.client", "proto": 4, "kex": "x25519-mlkem768",
                        "identity": <hex 32>, "ephemeral": <hex 32>,
                        "mlkem": <hex 1184>, "nonce": <hex 32>}
-    server -> client  {"type": "p2p.server", "proto": 3, "kex": "x25519-mlkem768",
+    server -> client  {"type": "p2p.server", "proto": 4, "kex": "x25519-mlkem768",
                        "identity": <hex 32>, "ephemeral": <hex 32>,
                        "kem_ciphertext": <hex 1088>, "nonce": <hex 32>,
                        "signature": <hex 64>}
@@ -86,39 +143,37 @@ nonces || ML-KEM public key || ML-KEM ciphertext)`; each signature is Ed25519 ov
 role-labelled transcript. The server signs its own hello only *after* it has checked the
 client key against its allowlist and encapsulated to the client's ML-KEM public key; the
 client verifies that signature (which is what authenticates the ciphertext) before sending
-its own. A failed handshake is answered with an **unsigned** `p2p.refused` frame -- this
-node never signs a reply to a peer it has not authenticated (the old code signed errors
-for strangers, which handed an on-path attacker valid node-signed bytes to replay).
+its own. A failed handshake is answered with an **unsigned cleartext** `p2p.refused` frame --
+this node never signs a reply to a peer it has not authenticated (the old code signed errors
+for strangers, which handed an on-path attacker valid node-signed bytes to replay). A
+refusal *after* the handshake is encrypted under the session like any other frame.
 
-Post-handshake frames are the old business envelope plus exactly two transport fields:
-
-    {"type": <business type>, ..., "seq": 1, "mac": "<hex hmac>"}
-
-`mac` is HMAC-SHA256 under a direction-specific key derived from the hybrid shared secret
-(X25519 secret || ML-KEM-768 secret) with HKDF (salt = transcript, info = "c2s"/"s2c").
-`seq` starts at 1 per direction and must increase by exactly one; a duplicate or
-out-of-order frame is refused. Because the session keys are derived from fresh ephemeral
-keys on *every connection*, a frame captured from one session does not verify in any other
-session, which is what makes the audit's "replay the same bytes three times, and into a
-second node" reproduction fail.
+The receiver refuses, in order: a frame too short to be an encrypted frame, a sequence
+number that is not exactly the next one, a tag that does not verify, a decrypted refusal
+(raised, never returned to business code as if it were the peer's answer), a handshake type
+on an established session, and a body that is not a JSON object with a string type. `mac` is
+gone: the AEAD tag is the one and only authentication check on a session frame, so there are
+not two authentication paths that could disagree.
 
 Key material
 ------------
 The node key is long-term and stored in the node's data directory (`node.key`, written
-0600 where the platform has POSIX modes). The session keys are ephemeral and live only as
-long as one connection: every connection generates a fresh X25519 key pair *and* a fresh
-ML-KEM-768 key pair, neither of which is persisted or reused. See `NodeKey` for the
-on-disk format and `radix_testnet/node.py` for where the file is created.
+0600 where the platform has POSIX modes). The session keys -- one AES-256-GCM key per
+direction -- are ephemeral and live only as long as one connection: every connection
+generates a fresh X25519 key pair *and* a fresh ML-KEM-768 key pair, neither of which is
+persisted or reused. See `NodeKey` for the on-disk format and `radix_testnet/node.py` for
+where the file is created.
 
-The honest summary: two nodes can reach the same tip, a chain that *forks* is rejected
-rather than resolved, a peer is an identity rather than a password, and the session key is
-post-quantum hybrid -- secret if either X25519 or ML-KEM-768 holds.
+The honest summary: two nodes can reach the same tip over a **confidential, replay-resistant**
+post-quantum-hybrid session; a chain that *forks* is rejected rather than resolved; a peer is
+an identity rather than a password; and the traffic is encrypted with a standard AEAD but not
+with a standard protocol -- frame lengths and timing are still visible, there is no rekeying,
+and the composition has not been independently audited.
 """
 
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import os
 import secrets
@@ -127,7 +182,7 @@ import struct
 import tempfile
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -141,12 +196,29 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
     X25519PublicKey,
 )
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-#: A message is a 4-byte big-endian length followed by that many bytes of JSON.
+#: A frame is a 4-byte big-endian length followed by that many bytes. In protocol 4 those
+#: bytes are UTF-8 JSON for a handshake frame and ``sequence || AEAD ciphertext`` for a
+#: post-handshake ``Session`` frame.
 HEADER = struct.Struct(">I")
 MAX_MESSAGE = 64 * 1024 * 1024
+
+#: A session frame's cleartext sequence number and its AES-GCM tag. The length prefix counts
+#: both, so the framing survives in cleartext while the body does not.
+SEQUENCE = struct.Struct(">Q")
+SEQUENCE_BYTES = SEQUENCE.size
+
+#: AES-256-GCM (NIST SP 800-38D): 12-byte nonce, 16-byte tag, 32-byte key. The tag is the only
+#: authentication check on a session frame; there is no second MAC.
+AEAD_NONCE_BYTES = 12
+AEAD_TAG_BYTES = 16
+AEAD_KEY_BYTES = 32
+
+#: Per-frame wire overhead over the plaintext body: sequence number plus tag.
+FRAME_OVERHEAD = SEQUENCE_BYTES + AEAD_TAG_BYTES
 
 #: Nothing before the handshake completes may exceed this. Authentication belongs before
 #: the first large read, not after it: the audit measured a 64 MiB body read and parsed
@@ -161,10 +233,11 @@ MAX_MESSAGE = 64 * 1024 * 1024
 HANDSHAKE_MAX = 8 * 1024
 
 #: The protocol version. Bumping it is a breaking wire change: a node of a different
-#: version must be refused rather than guessed at. See the module docstring.
-PROTOCOL_VERSION = 3
+#: version must be refused rather than guessed at. Version 4 adds AES-256-GCM to the
+#: post-handshake frame (PLAN N-3); see the module docstring.
+PROTOCOL_VERSION = 4
 
-#: The only key-exchange suite in protocol 3: X25519 combined with ML-KEM-768. The field
+#: The only key-exchange suite in protocol 4: X25519 combined with ML-KEM-768. The field
 #: exists so a peer can *state* its offer and be refused explicitly; it is never
 #: negotiated. See the module docstring and `_require_hybrid_kex`.
 HYBRID_KEX = "x25519-mlkem768"
@@ -196,14 +269,14 @@ X25519_SHARED_SECRET_BYTES = 32
 #: share. The order is part of the protocol (both ends use this function).
 HYBRID_SHARED_SECRET_BYTES = X25519_SHARED_SECRET_BYTES + MLKEM_SHARED_SECRET_BYTES
 
-# v3 tags. Every domain separator is versioned so bytes made by one protocol version can
+# v4 tags. Every domain separator is versioned so bytes made by one protocol version can
 # never be reinterpreted by another.
-_HANDSHAKE_TAG = b"radix/p2p/transcript/v3\x00"
-_CLIENT_AUTH_LABEL = b"radix/p2p/client-auth/v3\x00"
-_SERVER_AUTH_LABEL = b"radix/p2p/server-auth/v3\x00"
-_SESSION_INFO_CLIENT = b"radix/p2p/c2s/v3"
-_SESSION_INFO_SERVER = b"radix/p2p/s2c/v3"
-_FRAME_TAG = b"radix/p2p/frame/v3\x00"
+_HANDSHAKE_TAG = b"radix/p2p/transcript/v4\x00"
+_CLIENT_AUTH_LABEL = b"radix/p2p/client-auth/v4\x00"
+_SERVER_AUTH_LABEL = b"radix/p2p/server-auth/v4\x00"
+_SESSION_INFO_CLIENT = b"radix/p2p/c2s/v4"
+_SESSION_INFO_SERVER = b"radix/p2p/s2c/v4"
+_FRAME_AAD_TAG = b"radix/p2p/frame/v4\x00"
 
 
 class PeerError(RuntimeError):
@@ -361,7 +434,7 @@ class TrustPolicy:
     """Which peer node keys this node is willing to talk to.
 
     **The empty policy is OPEN ENROLLMENT, stated here rather than left implicit:** with no
-    allowed keys a v3 node still *authenticates* every peer (the handshake proves which key
+    allowed keys a node still *authenticates* every peer (the handshake proves which key
     it holds, and that identity appears in the log), but it *authorises* everyone. That is
     the testnet default -- two nodes with no configuration must still sync -- and it is not
     a security boundary. It is also not silent: `Node` logs the policy at startup as
@@ -405,24 +478,18 @@ def trust_from_environment() -> TrustPolicy:
     return parse_allowlist(os.environ.get(ALLOWED_KEYS_ENV, ""))
 
 
-# ----------------------------------------------------------------- framing (unchanged)
+# ------------------------------------- framing (handshake frames: cleartext JSON)
 
 
-def encode_frame(message: dict, limit: int = MAX_MESSAGE) -> bytes:
-    """Frame one JSON message. The envelope and length prefix are unchanged from v1."""
+def _encode_body(message: dict, limit: int) -> bytes:
     payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
     if len(payload) > limit:
         raise PeerError(f"message too large: {len(payload)} bytes")
-    return HEADER.pack(len(payload)) + payload
+    return payload
 
 
-def read_frame(connection: socket.socket, limit: int = MAX_MESSAGE) -> dict:
-    """Read exactly one framed JSON message."""
-    header = _read_exactly(connection, HEADER.size)
-    (length,) = HEADER.unpack(header)
-    if length > limit:
-        raise PeerError(f"peer announced an absurd message: {length} bytes")
-    payload = _read_exactly(connection, length)
+def _decode_body(payload: bytes) -> dict:
+    """Decode one JSON message body, translating every peer-input failure into PeerError."""
     try:
         message = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -441,6 +508,31 @@ def read_frame(connection: socket.socket, limit: int = MAX_MESSAGE) -> dict:
     if not isinstance(message, dict) or not isinstance(message.get("type"), str):
         raise PeerError("peer sent a message with no type")
     return message
+
+
+def encode_frame(message: dict, limit: int = MAX_MESSAGE) -> bytes:
+    """Frame one **cleartext** JSON message: a handshake frame or an unsigned refusal.
+
+    This is the pre-session codec. A protocol-4 session frame is not JSON on the wire --
+    `Session.seal` encrypts the body -- so using this function after the handshake would send
+    plaintext, which is exactly what N-3 removed. Both codecs share the 4-byte length prefix.
+    """
+    payload = _encode_body(message, limit)
+    return HEADER.pack(len(payload)) + payload
+
+
+def _read_payload(connection: socket.socket, limit: int) -> bytes:
+    """Read the length prefix and exactly that many payload bytes, refusing an absurd claim."""
+    header = _read_exactly(connection, HEADER.size)
+    (length,) = HEADER.unpack(header)
+    if length > limit:
+        raise PeerError(f"peer announced an absurd message: {length} bytes")
+    return _read_exactly(connection, length)
+
+
+def read_frame(connection: socket.socket, limit: int = MAX_MESSAGE) -> dict:
+    """Read exactly one cleartext JSON frame: a handshake frame or an unsigned refusal."""
+    return _decode_body(_read_payload(connection, limit))
 
 
 def _read_exactly(connection: socket.socket, count: int) -> bytes:
@@ -587,13 +679,14 @@ def server_auth_message(transcript: bytes) -> bytes:
 
 
 def _session_keys(shared: bytes, transcript: bytes) -> tuple[bytes, bytes]:
-    """Two 32-byte HMAC keys from the 64-byte hybrid secret: one per direction.
+    """Two 32-byte AES-256-GCM keys from the 64-byte hybrid secret: one per direction.
 
     ``shared`` is X25519 secret || ML-KEM-768 secret (see `hybrid_shared_secret`); the
     transcript is the HKDF salt, so the keys are bound to both identities, both nonces and
     both KEM values as well as to both key-exchange secrets. Fresh ephemeral keys per
-    connection are what make cross-session replay fail; the direction split is what stops
-    a captured request from being reflected as a reply.
+    connection are what make cross-session replay fail; the direction split means the two
+    directions can never share a nonce space, which is what makes the per-frame nonce derived
+    from a counter safe.
     """
     def derive(info: bytes) -> bytes:
         return HKDF(
@@ -620,7 +713,7 @@ def _require_hybrid_kex(frame: dict, role: str) -> None:
     """Refuse anything but the one hybrid suite. Checked at the earliest stage.
 
     There is deliberately no negotiation: ``kex`` states the peer's offer, and only the
-    hybrid suite is accepted. A v3 peer that offers classical X25519 (or no suite at all)
+    hybrid suite is accepted. A peer that offers classical X25519 (or no suite at all)
     is refused *before* any signature is verified or any session key is derived, so a
     classical-only handshake can never complete against this node.
     """
@@ -650,35 +743,91 @@ def _check_identity(identity: bytes, trust: TrustPolicy, role: str, handshake: s
     )
 
 
-# ------------------------------------------------------------------------- MAC
+# ------------------------------------------------------------------------- AEAD
 
 
-def _canonical(message: dict) -> bytes:
-    return json.dumps(message, sort_keys=True, separators=(",", ":")).encode("utf-8")
+def _frame_nonce(sequence: int) -> bytes:
+    """The 12-byte AES-GCM nonce for one frame: the sequence number, zero-extended.
+
+    Uniqueness is structural, not probabilistic. Each key is used for exactly one direction
+    of exactly one connection (the HKDF info labels and fresh per-connection ephemerals make
+    that so), the counter starts at 1 and increases by exactly one, and the receiver refuses
+    any frame whose sequence is not the next one -- so one key can never encrypt two frames
+    with the same nonce. There is no random nonce to collide and therefore no birthday bound
+    to argue about; a repeat would be a counter bug, not bad luck.
+    """
+    if not 0 < sequence <= 0xFFFFFFFFFFFFFFFF:
+        raise PeerError(f"frame sequence number {sequence} is out of range")
+    return sequence.to_bytes(AEAD_NONCE_BYTES, "big")
 
 
-def _frame_mac(key: bytes, body: dict) -> str:
-    """HMAC over the canonical frame body (the `mac` field itself excluded)."""
-    return hmac.new(key, _FRAME_TAG + _canonical(body), hashlib.sha256).hexdigest()
+def _frame_aad(transcript: bytes, sequence: int) -> bytes:
+    """The AEAD associated data: this session's transcript and the cleartext sequence.
+
+    ``transcript`` is the SHA-256 both handshake signatures cover, so the ciphertext is
+    cryptographically bound to this session -- and through it to both peers' identities, both
+    ephemeral keys, both nonces and both KEM values. Binding the sequence number as well
+    means the cleartext counter in the frame header cannot be altered without failing the
+    tag.
+    """
+    return _FRAME_AAD_TAG + transcript + SEQUENCE.pack(sequence)
+
+
+def _seal_frame(key: bytes, transcript: bytes, sequence: int, message) -> bytes:
+    """One encrypted session frame: length prefix, cleartext sequence, ciphertext and tag.
+
+    ``message`` is any JSON-serialisable value. `Session.seal` additionally requires a dict
+    with a string ``type``; keeping that check at the session boundary lets a test seal a
+    valid ciphertext that decrypts to a badly shaped body and prove the receiver still
+    refuses it.
+    """
+    plaintext = _encode_body(message, MAX_MESSAGE - FRAME_OVERHEAD)
+    ciphertext = AESGCM(key).encrypt(
+        _frame_nonce(sequence), plaintext, _frame_aad(transcript, sequence)
+    )
+    payload = SEQUENCE.pack(sequence) + ciphertext
+    return HEADER.pack(len(payload)) + payload
+
+
+def _open_frame(key: bytes, transcript: bytes, sequence: int, ciphertext: bytes) -> dict:
+    """Verify and decrypt one session frame body (the cleartext sequence already stripped)."""
+    if len(ciphertext) < AEAD_TAG_BYTES:
+        raise PeerError("the peer sent a session frame shorter than the AES-GCM tag")
+    try:
+        plaintext = AESGCM(key).decrypt(
+            _frame_nonce(sequence), ciphertext, _frame_aad(transcript, sequence)
+        )
+    except InvalidTag:
+        raise PeerError(
+            "message authentication failed: this frame was not produced by this "
+            "session's peer (a replay from another session or direction, a forgery, or a "
+            "v3 plaintext frame)"
+        ) from None
+    return _decode_body(plaintext)
 
 
 # ------------------------------------------------------------------ session frames
 
 
 class Session:
-    """One authenticated connection: a session key, a peer identity and a sequence counter.
+    """One encrypted, replay-resistant connection: AEAD keys, a peer and two counters.
 
     Created only by `handshake_client` / `handshake_server`. The object owns both
     directions' keys and counters; `seal` is public because a test (or a future streaming
     sync) may want the exact bytes a frame would occupy, but ordinary callers should use
     `send` / `receive` / `request`.
 
-    `receive` refuses, in order: an unsigned refusal frame (raised, never returned as an
-    answer), a handshake frame on an established session, a frame with no sequence number
-    or MAC, a frame whose MAC does not verify under this session's key, and a frame whose
-    sequence number is not exactly the next one. The last two are the replay defences: a
-    captured frame fails the MAC in every other session, and a duplicate within the same
-    session fails the counter.
+    Wire format per frame: ``4-byte length | 8-byte big-endian sequence | AES-GCM ciphertext
+    and 16-byte tag``. The length counts the sequence and the ciphertext; the nonce and the
+    associated data are derived from the sequence and the session transcript, so nothing
+    else is transmitted. The plaintext is the JSON body -- the whole body, including its
+    ``type``.
+
+    `receive` refuses, in order: a frame too short to be an encrypted frame, a sequence
+    number that is not exactly the next one (before any decryption -- the same-session
+    replay defence), a tag that does not verify (another session's frame, a forgery, or an
+    old plaintext frame), a refusal frame (raised, never returned as an answer), a
+    handshake frame on an established session, and a body with no string type.
     """
 
     def __init__(
@@ -695,6 +844,7 @@ class Session:
         self.local_identity = local_identity
         self.peer_identity = peer_identity
         self.session_id = transcript.hex()
+        self._transcript = transcript
         self._send_key = send_key
         self._receive_key = receive_key
         self._send_seq = 0
@@ -703,17 +853,16 @@ class Session:
     # ------------------------------------------------------------------- outgoing
 
     def seal(self, message: dict) -> bytes:
-        """Authenticate and frame one message, consuming the next sequence number."""
+        """Encrypt and frame one message, consuming the next sequence number."""
         if not isinstance(message, dict) or not isinstance(message.get("type"), str):
             raise PeerError("a peer message must be a dict with a type")
-        for reserved in ("mac", "seq"):
+        for reserved in ("seq", "mac"):
             if reserved in message:
-                raise PeerError(f"a peer message may not set the transport field {reserved!r}")
+                raise PeerError(
+                    f"a peer message may not set the retired transport field {reserved!r}"
+                )
         self._send_seq += 1
-        body = dict(message)
-        body["seq"] = self._send_seq
-        body["mac"] = _frame_mac(self._send_key, body)
-        return encode_frame(body, MAX_MESSAGE)
+        return _seal_frame(self._send_key, self._transcript, self._send_seq, message)
 
     def send(self, message: dict) -> None:
         try:
@@ -721,49 +870,63 @@ class Session:
         except OSError as error:
             raise PeerError(f"the peer connection failed: {error}") from None
 
+    def send_refusal(self, reason: str) -> None:
+        """Refuse over the established session, encrypted like every other frame.
+
+        A refusal sent *before* the handshake is deliberately unsigned and cleartext (see
+        the module-level `send_refusal`); once a session exists it can and must be
+        encrypted, because this node is talking to an authenticated peer and a cleartext
+        frame would be both readable and trivially forgeable. Sending is best-effort: the
+        caller is about to drop the connection anyway.
+        """
+        try:
+            self.send({"type": "p2p.refused", "reason": reason})
+        except (OSError, PeerError):
+            pass
+
     # ------------------------------------------------------------------- incoming
 
     def receive(self) -> dict:
-        frame = read_frame(self._connection, MAX_MESSAGE)
+        payload = _read_payload(self._connection, MAX_MESSAGE)
+        if len(payload) < FRAME_OVERHEAD:
+            raise PeerError(
+                f"the peer sent a {len(payload)}-byte frame: a protocol v4 session frame "
+                f"needs at least {FRAME_OVERHEAD} bytes (an 8-byte sequence number and a "
+                "16-byte AEAD tag), so a cleartext v3 frame or any unauthenticated frame "
+                "is refused"
+            )
+        if payload[:1] == b"{":
+            # A v3 session frame was cleartext JSON, which always starts with '{'. A v4
+            # sequence number is never that large, so this is a certain protocol mismatch,
+            # not a guess -- and the version bump is supposed to fail loudly, not feed
+            # v3 bytes to the AES-GCM verifier and report a generic tag failure.
+            raise PeerError(
+                "the peer sent a cleartext JSON frame: protocol v3 session frames are "
+                "unencrypted and refused by a v4 node. Both nodes must be upgraded "
+                "together; a v4 session frame is AES-256-GCM encrypted and starts with an "
+                "8-byte sequence number, never with '{'"
+            )
+        (sequence,) = SEQUENCE.unpack(payload[:SEQUENCE_BYTES])
+        expected = self._receive_seq + 1
+        if sequence != expected:
+            raise PeerError(
+                f"refusing a replayed or reordered frame: sequence {sequence} arrived "
+                f"where {expected} was expected"
+            )
+        frame = _open_frame(
+            self._receive_key, self._transcript, sequence, payload[SEQUENCE_BYTES:]
+        )
         kind = frame["type"]
-
-        # An unsigned refusal is a transport-level answer from a peer that did not
-        # authenticate this frame. It is never returned to business code as if it were
-        # the peer's authentic reply (H-1 item 4).
         if kind == "p2p.refused":
+            # A refusal is a transport-level answer. It is raised, never returned to
+            # business code as if it were the peer's authentic reply (H-1 item 4).
             raise PeerError(
                 f"the peer refused the message: {frame.get('reason', 'no reason given')}"
             )
         if kind in ("p2p.client", "p2p.server", "p2p.finish"):
             raise PeerError("the peer sent a handshake frame on an established session")
-
-        mac = frame.get("mac")
-        seq = frame.get("seq")
-        if not isinstance(mac, str):
-            raise PeerError(
-                "the peer sent an unauthenticated message: every post-handshake frame "
-                "needs a MAC"
-            )
-        if isinstance(seq, bool) or not isinstance(seq, int):
-            raise PeerError(
-                "the peer sent a message with no sequence number: replay protection is "
-                "not optional"
-            )
-        body = {key: value for key, value in frame.items() if key != "mac"}
-        if not hmac.compare_digest(mac, _frame_mac(self._receive_key, body)):
-            raise PeerError(
-                "message authentication failed: this frame was not produced by this "
-                "session's peer (a replay from another session, or a forgery)"
-            )
-        expected = self._receive_seq + 1
-        if seq != expected:
-            raise PeerError(
-                f"refusing a replayed or reordered frame: sequence {seq} arrived where "
-                f"{expected} was expected"
-            )
-        self._receive_seq = seq
-        body.pop("seq")
-        return body
+        self._receive_seq = sequence
+        return frame
 
     def request(self, message: dict) -> dict:
         self.send(message)
@@ -774,7 +937,11 @@ class Session:
 
 
 def send_refusal(connection: socket.socket, reason: str) -> None:
-    """Send an **unsigned** refusal. Never sign an error for an unauthenticated peer.
+    """Send an **unsigned cleartext** refusal, for the pre-handshake path only.
+
+    Once a session exists, use `Session.send_refusal`: after the handshake a cleartext frame
+    would be readable and trivially forgeable. Never sign an error for an unauthenticated
+    peer.
 
     This is deliberately a distinct type from the business ``error`` envelope: a client
     must be able to tell "the peer said it will not talk to me" from "the authenticated
@@ -794,7 +961,7 @@ def handshake_client(
 ) -> Session:
     """Prove our key to the server, verify its key, and return the established session.
 
-    Raises `PeerError` if the server is not a v3 node, does not offer the hybrid key
+    Raises `PeerError` if the server is not a v4 node, does not offer the hybrid key
     exchange, refuses us, is not on our allowlist, or cannot prove the identity it claimed.
     """
     trust = trust or OPEN
@@ -829,8 +996,9 @@ def handshake_client(
     if reply.get("proto") != PROTOCOL_VERSION:
         raise PeerError(
             f"the peer speaks p2p protocol {reply.get('proto')!r}; this node speaks "
-            f"{PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the classical "
-            "X25519-only handshake) are refused; upgrade both nodes."
+            f"protocol {PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the "
+            "classical X25519-only handshake) and v3 (authenticated but unencrypted "
+            "frames) are refused; upgrade both nodes."
         )
     # The suite is not negotiated: refuse a classical-only offer before looking at any
     # signature, so a downgrade is never even half a handshake.
@@ -912,8 +1080,9 @@ def handshake_server(
     if hello.get("proto") != PROTOCOL_VERSION:
         raise PeerError(
             f"the peer speaks p2p protocol {hello.get('proto')!r}; this node speaks "
-            f"{PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the classical "
-            "X25519-only handshake) are refused; upgrade both nodes."
+            f"protocol {PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the "
+            "classical X25519-only handshake) and v3 (authenticated but unencrypted "
+            "frames) are refused; upgrade both nodes."
         )
     # Refuse a classical-only offer before parsing the rest of the hello or signing
     # anything: there is no downgrade path, and the earliest refusal is the clearest one.
@@ -1212,16 +1381,17 @@ class Server:
                 except PeerGone:
                     return
                 except PeerError as error:
-                    # The frame failed authentication, or was a replay. Nothing this
-                    # connection sends from here is signed: refuse and drop it.
+                    # The frame failed authentication, or was a replay. The refusal is
+                    # encrypted under the established session like every other frame: a
+                    # cleartext one would be readable, forgeable, and framed like ciphertext.
                     self._log("p2p.refused", level="warn", peer=remote,
                               identity=identity, reason=str(error))
-                    send_refusal(connection, str(error))
+                    session.send_refusal(str(error))
                     return
                 except Exception as error:  # noqa: BLE001
                     self._log("p2p.refused", level="warn", peer=remote,
                               reason=f"{type(error).__name__}: {error}")
-                    send_refusal(connection, f"{type(error).__name__}: {error}")
+                    session.send_refusal(f"{type(error).__name__}: {error}")
                     return
                 try:
                     reply = self.node.handle_p2p(

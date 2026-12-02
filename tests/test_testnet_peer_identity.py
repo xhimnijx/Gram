@@ -130,7 +130,7 @@ def test_a_replayed_authenticated_frame_is_refused(tmp_path):
     try:
         with open_client(address) as connection:
             session = p2p.handshake_client(connection, p2p.NodeKey.generate())
-            captured = session.seal({"type": "hello"})  # seq 1, valid MAC
+            captured = session.seal({"type": "hello"})  # seq 1, valid AEAD tag
             connection.sendall(captured)
             assert session.receive()["type"] == "hello"
 
