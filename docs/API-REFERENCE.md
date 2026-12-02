@@ -281,7 +281,8 @@ state. Top-level keys (all present):
 | `fees` | the fee policy: `{atoms_per_unit, minimum_fee_atoms, recommended_fee_atoms, market: false, inclusion, ordering, mempool: {...}, replacement: {...}}` |
 | `p2p` | `{protocol, identity, policy, allowed_keys, identity_file}` |
 | `wallet` | `{fingerprint, fresh, keystore_file, encrypted, legacy_phrase_file, passphrase_source, unattended}` |
-| `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `rtxm1...` meta-address |
+| `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `rtxm1...` meta-address. **This is the node's wallet under a historical name, not a disbursement service.** |
+| `testnet_faucet` | `{enabled, route, ...}`: the PLAN A-6 faucet. When enabled: `testnet_only`, `network`, `policy`, `source`, `budget`, `what_limits_this`, `what_this_does_not_stop`. When not: `{enabled: false, route: "/api/faucet", why}`. See [`FAUCET.md`](FAUCET.md) |
 | `backend` | `"python"` or `"rust"` |
 | `parameters` | `{q, depth, tag_rows, ring}` |
 | `api` | `{version: "v1", contract: 1, auth: {scheme: "bearer", configured: bool}, tls: {enabled: bool}}` |
@@ -698,11 +699,21 @@ action (`node-only` means the route has no command and a reason, see `docs/CLI.m
 | POST | `/api/replace` | `replace` | replace a pending transaction with a higher-fee one that spends the same tags, or cancel it by paying it back to this wallet (the old one is evicted) |
 | POST | `/api/mine` | `mine` | mine the mempool into a block |
 | POST | `/api/tx` | `tx` | submit an already-built wire transaction |
+| GET | `/api/faucet` | `faucet` | testnet-only faucet: report its policy and budget, or request one fixed payout to an address (enabled by faucet.json; no value, no security claim) |
+| POST | `/api/faucet` | `faucet` | testnet-only faucet: report its policy and budget, or request one fixed payout to an address (enabled by faucet.json; no value, no security claim) |
 
 Two write routes are loopback-only by the A-2 rule: `/api/send` and
 `/api/replace`. They are refused with `403` on any listener that is not bound to a
 loopback address, because they sign from the node's wallet without authentication.
 The authenticated `/rpc/v1/send` and `/rpc/v1/replace` are the remote path.
+
+`/api/faucet` (PLAN A-6) is the deliberate exception: it is unauthenticated and
+reachable on a network bind because a public testnet faucet cannot be loopback-only.
+It signs from a **separate funded faucet wallet** (or an explicitly opted-in node
+wallet), pays one fixed amount to a caller-named meta-address, and is bounded by a
+persisted budget and per-IP limits. It answers `404` unless `faucet.json` enables it,
+and `403 not_testnet` on any network that is not testnet/devnet. Full policy:
+[`FAUCET.md`](FAUCET.md); exchange guidance: [`EXCHANGE-INTEGRATION.md`](EXCHANGE-INTEGRATION.md).
 
 ---
 
@@ -714,9 +725,15 @@ The authenticated `/rpc/v1/send` and `/rpc/v1/replace` are the remote path.
 * No client-side signing path in this contract. A transaction is signed by the
   node's wallet (or built elsewhere and submitted as a wire object to
   `POST /rpc/v1/tx`).
-* No faucet and no amount confidentiality today. The chain publishes amounts
-  (`privacy.confidential == false`) and the genesis allocation is burned; see
-  `docs/QUICKSTART.md` for funding a development node.
+* A **testnet faucet** exists as an opt-in `/api` route (PLAN A-6): `POST /api/faucet`
+  pays one fixed amount to a caller's meta-address from a separately funded wallet,
+  gated to testnet/devnet and rate-limited/budgeted. It is not part of the `/rpc/v1`
+  contract and it is not a production funding path: [`FAUCET.md`](FAUCET.md) has the
+  policy and [`EXCHANGE-INTEGRATION.md`](EXCHANGE-INTEGRATION.md) the integration
+  guidance. Amount confidentiality is still absent: the chain publishes amounts
+  (`privacy.confidential == false`) and the genesis allocation is burned; a node on a
+  fresh chain has no coins until a faucet operator funds one, and the faucet can only
+  spend what it was funded with.
 * No promise of value. This is a testnet with no value and no security claim.
 
 ## 12. Tests that keep this document honest

@@ -30,13 +30,28 @@ properly later: `pip install -e sdk/python`.
 
 The shipped node starts with a **burned** genesis: nobody, including the operator,
 can spend the genesis coins, and `POST /rpc/v1/mine` refuses to mine an empty
-mempool. That means a stock fresh node has **no way to obtain its first coin
-through the API**. This is a real gap in the testnet, stated here rather than
-hidden.
+mempool. A stock fresh node therefore has **no coins and no way to mine the first
+one**. That gap is closed by the **testnet faucet** (`PLAN A-6`): an opt-in,
+testnet-only service that pays a fixed amount to an address from a separately funded
+wallet ([`FAUCET.md`](FAUCET.md), and [`EXCHANGE-INTEGRATION.md`](EXCHANGE-INTEGRATION.md)
+for an exchange's view).
 
-The development launcher in the Python SDK exists for exactly this. It creates a
-disposable data directory whose genesis pays the node's own wallet, writes a
-bearer token and `rpc.json`, and mines pending transactions automatically:
+**If you are joining a network that runs a faucet**, start your node, read your
+address (step 3), and ask the operator's faucet for coins:
+
+```bash
+python -m radix_testnet.cli --url http://127.0.0.1:8642 faucet --to rtxm1...
+# paid 1000 atoms (fee 1) to rtxm1...
+# confirmed   block 12 (1 confirmation(s))
+```
+
+The faucet payout is a real on-chain transaction; when it is confirmed your wallet
+has its first spendable coins and you can skip to step 2.
+
+**For a purely local, disposable chain you still need a chain with coins.** The
+development launcher in the Python SDK exists for exactly this. It creates a
+disposable data directory whose genesis pays the node's own wallet, writes a bearer
+token and `rpc.json`, and mines pending transactions automatically:
 
 ```bash
 python sdk/python/examples/dev_node.py --data-dir .radix-demo
@@ -65,8 +80,10 @@ python -m radix_testnet.cli node --data-dir .radix-node
 ```
 
 That node starts with **zero balance** and will prompt for a wallet passphrase on
-a fresh directory. It also does not mine by itself; you will need coins from
-somewhere and a miner.
+a fresh directory. It also does not mine by itself. To run its own faucet (for a
+network you operate), put a `faucet.json` beside the chain and fund the faucet
+wallet first — [`FAUCET.md`](FAUCET.md) is the operator guide, including why a
+fresh isolated chain still needs someone to hold coins before a faucet can pay.
 
 ---
 
@@ -110,9 +127,13 @@ the data directory and restart it.
 
 ## 3. Fund a wallet and read the address (1 minute)
 
-You already have coins: the launcher's genesis pays account 0 (`4000` atoms).
-"Funding a wallet" in this prototype means exactly that -- genesis allocation for a
-disposable chain, an incoming payment for a real one. There is no faucet route.
+You already have coins after step 1: either the faucet paid your wallet, or the
+disposable launcher's genesis paid account 0 (`4000` atoms). "Funding a wallet" in
+this prototype means exactly an incoming payment -- a faucet payout on a testnet, a
+genesis allocation for a disposable chain. The API route is the faucet:
+`POST /api/faucet` / `cli faucet --to rtxm1...` (see [`FAUCET.md`](FAUCET.md));
+the `/rpc/v1` contract itself has no funding route, and a stock fresh node has no
+coins to send.
 
 Read the wallet accounts. **`address` is the deposit address to publish**; it is a
 `rtxm1...` meta-address (5010 characters -- long, and that is expected):
@@ -244,7 +265,7 @@ invalid_cursor`: restart from the first page rather than guessing. `limit` is
 | Step | Who does it | How you see it |
 |---|---|---|
 | token | operator writes `rpc.json` + a 0600 token file | `GET /rpc/v1` reports `auth.configured: true` |
-| fund | genesis allocation (dev launcher) or an incoming payment | `GET /rpc/v1/accounts` -> `balance` |
+| fund | a **testnet faucet** payout (`cli faucet --to rtxm1...`), a genesis allocation on the dev launcher's disposable chain, or an incoming payment | `GET /rpc/v1/accounts` -> `balance` |
 | deposit address | the node's wallet derives a meta-address | `GET /rpc/v1/accounts` -> `address`; verify locally with the SDK's `verify_address` |
 | send | **the node** selects notes, signs, submits | `POST /rpc/v1/send`; the SDKs only request it |
 | mine | the operator or the dev launcher's auto-miner | `POST /rpc/v1/mine`; `status.mempool` drops |
@@ -270,6 +291,10 @@ or a direction. The SDK helpers `wait_for_deposit` / `waitForDeposit` poll
 | `400 rejected: nothing to mine` | mempool empty | normal; wait for a transfer or use the dev launcher's auto-miner |
 | `400 rejected: ...insufficient...` | the node's wallet has no coins | fund it: dev launcher, or send it coins from a funded node |
 | `400 invalid_cursor` | live list moved under a cursor | restart pagination from page one |
+| `refused: the per-IP faucet limit ... retry after N s` | too many faucet requests from one IP | wait `Retry-After` (see [`FAUCET.md`](FAUCET.md)) |
+| `refused: the faucet's budget ... is spent` | the faucet's window budget is exhausted | wait for the window, or ask the operator |
+| `refused: the faucet cannot pay right now` | the faucet's source wallet is empty | the operator must fund it; the genesis cannot |
+| 404 on `/api/faucet` | no `faucet.json` with `"enabled": true` on this node | the node has no faucet; use a network that runs one |
 | `InsecureTransport` / "refusing ... cleartext" | token over plain HTTP to a non-loopback host | use `https://`, a loopback address, or a tunnel (SSH port-forward) |
 | GUI/CLI `--url` auth missing | the shipped CLI needs `--token-file` (or `RADIX_RPC_TOKEN`) to use `/rpc/v1` | pass it; without it the CLI speaks the unauthenticated `/api` surface |
 | slow `send` (1-2 minutes) | Python prover backend | build the Rust prover (`cd proof_rust && cargo build --release --bin prove_request --bin verify_request`) or accept the wait |
@@ -334,12 +359,16 @@ python -m pytest -q -o addopts="" \
 **Feedback from writing this against the actual code** (the things a first-time
 developer trips over, kept here instead of in a private note):
 
-1. **There is no faucet and the genesis is burned.** A fresh node has zero coins
-   and cannot mine an empty block, so the very first "fund a wallet" step is
-   impossible through the API alone. The dev launcher is the workaround, and the
-   real fix is a separately deployed faucet or a documented genesis tool.
-2. **Funded-node setup is not one command in the shipped CLI.** The launcher lives
-   in the SDK examples; the node itself has no `--fund` flag, deliberately.
+1. **A fresh node has zero coins even though the faucet exists.** The genesis is
+   burned, so a new node cannot mine its first block and there is no coin to spend.
+   The fix is the opt-in testnet faucet (`PLAN A-6`, [`FAUCET.md`](FAUCET.md)): it
+   pays a real on-chain payment from a separately funded wallet, but someone has to
+   operate one with coins. A purely local, isolated chain still needs the dev
+   launcher's disposable genesis until such a network is deployed.
+2. **Funded-node setup is not one command in the shipped CLI.** A faucet operator
+   writes `faucet.json` and supplies a funded source wallet (or runs the SDK
+   launcher for a disposable chain); the node itself deliberately has no `--fund`
+   flag that would mint coins.
 3. **A deposit address is 5010 characters.** Copy/paste is error-prone, and a
    single typo is only caught if the client verifies the checksum -- which is why
    all three SDKs expose `verify_address` before spending.

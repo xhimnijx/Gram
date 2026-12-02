@@ -91,6 +91,90 @@ def _print_banner() -> None:
     print()
 
 
+def _faucet_request(url: str, payload: dict | None = None) -> dict:
+    """One call to the testnet faucet route (PLAN A-6).
+
+    Deliberately NOT `_request`: the faucet is the one route a remote developer must be able to
+    call without the node's bearer token, so this never rewrites `/api/faucet` to `/rpc/v1` and
+    never attaches the token -- the token authorises the node's whole wallet, which is not what
+    a coin request should carry. The faucet's own limits are the access control.
+    """
+    target = url.rstrip("/") + "/api/faucet"
+    data = None if payload is None else json.dumps(payload).encode()
+    request = urllib.request.Request(
+        target,
+        data=data,
+        headers={"Content-Type": "application/json"} if data else {},
+        method="POST" if data is not None else "GET",
+    )
+    try:
+        # Generous: a payout builds a real proof (~0.5-2 s Rust, 1-2 minutes Python) and then
+        # usually mines the block that confirms it.
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        try:
+            body = json.loads(error.read())
+            detail = body.get("error", str(error)) if isinstance(body, dict) else str(error)
+            if isinstance(detail, dict):
+                detail = detail.get("message", str(error))
+        except Exception:  # noqa: BLE001 - a non-JSON refusal is still a refusal
+            detail = str(error)
+        raise SystemExit(f"refused: {detail}") from None
+    except urllib.error.URLError:
+        raise SystemExit(f"no node at {url} -- start one with: node") from None
+
+
+def command_faucet(args: argparse.Namespace) -> int:
+    """`faucet` -- show the node's testnet faucet, or ask it for coins.
+
+    `POST /api/faucet` takes one address and returns a real payment. Without `--to` this prints
+    the policy, the budget and the source, so a developer learns the limits before asking and an
+    operator can see why a request was refused.
+    """
+    if args.to:
+        receipt = _faucet_request(args.url, {"address": args.to})
+        if args.json:
+            print(json.dumps(receipt, indent=2, sort_keys=True))
+            return 0
+        print(
+            f"paid {receipt['amount']} atoms (fee {receipt['fee']}) to {receipt['address']}"
+        )
+        print(f"txid        {receipt['txid']}")
+        if receipt.get("confirmed"):
+            print(
+                f"confirmed   block {receipt['height']} "
+                f"({receipt['confirmations']} confirmation(s))"
+            )
+        else:
+            print("pending     mine a block with `mine`, then check `history`")
+        print("TESTNET ONLY - no value, and the amount is public on chain")
+        return 0
+    status = _faucet_request(args.url)
+    if args.json:
+        print(json.dumps(status, indent=2, sort_keys=True))
+        return 0
+    policy = status["policy"]
+    budget = status["budget"]
+    source = status["source"]
+    print(f"faucet        ENABLED - {status['network']} only, TESTNET - NO VALUE")
+    print(f"route         {status['route']}")
+    print(f"request       {status['request']}")
+    print(f"payout        {policy['payout_atoms']} atoms, fee {policy['fee_atoms']}")
+    print(
+        f"budget        {budget['remaining_in_window_atoms']} of {policy['budget_atoms']} "
+        f"atoms left in this {policy['budget_window_seconds']} s window"
+    )
+    print(f"per IP        {policy['per_ip_requests']} request(s) per {policy['per_ip_window_seconds']} s")
+    print(
+        f"source        {source['kind']} {source['short']}, balance {source['balance_atoms']} "
+        f"atoms ({source['balance_note']})"
+    )
+    print(f"already paid  {budget['total_spent_atoms']} atoms in total")
+    print("ask for one:  faucet --to <rtxm1... full meta-address>")
+    return 0
+
+
 # ------------------------------------------------------- PLAN A-1 (versioned RPC)
 
 #: The environment variable the node reads for an ephemeral bearer token. It must match
@@ -1124,6 +1208,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     address = sub.add_parser("address", help="the faucet address")
     address.set_defaults(func=command_address)
+
+    faucet = sub.add_parser(
+        "faucet",
+        help="request testnet coins from the node's faucet, or show its policy (PLAN A-6)",
+    )
+    faucet.add_argument(
+        "--to",
+        default=None,
+        metavar="ADDRESS",
+        help=(
+            "full rtxm1... meta-address to pay; without it, print the faucet's policy and "
+            "budget. A payout is a real transaction and is usually confirmed by the time the "
+            "command prints"
+        ),
+    )
+    faucet.set_defaults(func=command_faucet)
 
     mine = sub.add_parser("mine", help="mine the mempool into a block")
     mine.add_argument("--watch", action="store_true", help="keep mining")

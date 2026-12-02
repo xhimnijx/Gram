@@ -60,6 +60,7 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 | `/api/replace` | POST | `replace` | replace a pending transaction with a higher-fee one, or cancel it back to the wallet (W-8) |
 | `/api/mine` | POST | `mine` | mine the mempool into a block |
 | `/api/tx` | POST | `tx` | submit an already-built wire transaction |
+| `/api/faucet` | GET, POST | `faucet` | testnet-only faucet: show its policy and budget, or request one fixed payout (PLAN A-6; enabled by `faucet.json`) |
 
 ### Endpoints with no CLI equivalent, and why
 
@@ -235,6 +236,33 @@ replacement rule (`--fee` must be strictly above the original's), the full-mempo
 rate, and paying the miner. A transaction is actually un-stuck by mining a block — or, in the
 stale-anchor case, by sending it again (`send`/`tx`); it cannot be replaced because it is no
 longer pending. [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md) is the full account.
+
+## Faucet
+
+The testnet faucet (`PLAN A-6`) is the one route the CLI always speaks on the **unversioned**
+surface: it is deliberately unauthenticated — a developer asking a public faucet for testnet coins
+cannot be handed the node's bearer token, because that token can spend the node's whole wallet.
+`--token-file` therefore has no effect on this command; see [`FAUCET.md`](FAUCET.md) for the
+policy, the budget and the honest limits (a caller with many IPs can spend the whole window
+budget).
+
+| Command | Endpoint | Notes |
+|---|---|---|
+| `faucet` | `/api/faucet` (GET) | prints whether the faucet is enabled, the network (testnet/devnet only), the fixed payout, the remaining window budget, the per-IP limit, and the source wallet's balance with the time it was measured. A node without `faucet.json` answers 404, and the CLI says so. |
+| `faucet --to ADDRESS` | `/api/faucet` (POST) | requests the fixed payout to a full `rtxm1...` meta-address (`accounts --full` prints those; the short id is refused). Prints the amount, fee, txid and whether the payout is already confirmed in a block. `--json` prints the raw receipt. |
+
+```text
+$ python -m radix_testnet.cli faucet --to rtxm1...
+paid 1000 atoms (fee 1) to rtxm1...
+txid        3f0c...
+confirmed   block 12 (1 confirmation(s))
+TESTNET ONLY - no value, and the amount is public on chain
+```
+
+The request is a real signed transaction from the faucet's funded source wallet and costs a real
+proof, so it can take seconds (Rust prover) to minutes (Python oracle). A refusal exits non-zero
+with the node's reason: `refused: the per-IP faucet limit ... retry after N s`, or
+`refused: the faucet's budget ... is spent`, or `refused: the faucet cannot pay right now: ...`.
 
 ## Queries
 

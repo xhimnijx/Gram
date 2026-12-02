@@ -25,6 +25,7 @@ from pathlib import Path
 from . import __version__
 from . import chain as C
 from . import explorer
+from . import faucet as F
 from . import mnemonic as M
 from . import params as P
 from . import prover, store
@@ -130,6 +131,14 @@ REPLACE_ROUTE = "/api/replace"
 #: Every unauthenticated route that makes this node sign with its wallet. The A-2 rule is a
 #: property of signing, not of one path, so it is stated over the set: a second signing route
 #: added later is covered by adding it here rather than by remembering to duplicate a check.
+#:
+#: The testnet faucet (PLAN A-6, `FAUCET_ROUTE`) signs too, and is deliberately NOT in this set.
+#: A-2 exists because an unauthenticated route that signs from the node's wallet hands a network
+#: caller the wallet; a public faucet whose entire purpose is to be reached from another machine
+#: cannot be loopback-only, so it is built to be safe instead: it signs from a SEPARATE funded
+#: wallet (or an explicitly chosen node wallet), pays one fixed amount to a caller-named address,
+#: and is bounded by a persisted budget and per-IP limits. That substitution -- narrow payout
+#: rule for bind rule -- is documented in `docs/FAUCET.md`; it is not a loophole in A-2.
 SIGNING_ROUTES = frozenset({SEND_ROUTE, REPLACE_ROUTE})
 
 #: Why the block explorer's routes (PLAN A-3) have no CLI command, for the `why` rule above.
@@ -283,6 +292,18 @@ RPC_ENDPOINTS = {
         "methods": ("POST",),
         "cli": "tx",
         "purpose": "submit an already-built wire transaction",
+    },
+    # PLAN A-6: the testnet faucet. Served only when `faucet.json` enables it (GET answers 404
+    # otherwise). Deliberately NOT in `SIGNING_ROUTES`: see the note above that set. The route is
+    # documented in `docs/FAUCET.md` and the exchange-facing `docs/EXCHANGE-INTEGRATION.md`.
+    F.FAUCET_ROUTE: {
+        "methods": ("GET", "POST"),
+        "cli": "faucet",
+        "faucet": True,
+        "purpose": (
+            "testnet-only faucet: report its policy and budget, or request one fixed payout "
+            "to an address (enabled by faucet.json; no value, no security claim)"
+        ),
     },
 }
 
@@ -701,7 +722,13 @@ def chain_anchor_hex(chain) -> str | None:
 
 
 class Node:
-    """A chain, a faucet wallet, and the operations the HTTP layer exposes."""
+    """A chain, a wallet, and the operations the HTTP layer exposes.
+
+    The wallet attribute is called `faucet` for historical reasons (before the genesis was
+    burned it was the wallet the disbursement grew out of); it is not a faucet service. The
+    optional testnet faucet, if `faucet.json` enables one, is `testnet_faucet`
+    (`radix_testnet/faucet.py`, PLAN A-6) and pays from its own funded source.
+    """
 
     def __init__(
         self,
@@ -871,6 +898,24 @@ class Node:
             outputs=len(self.chain.outputs),
             pool=len(self.chain.pool),
         )
+        # PLAN A-6: the testnet faucet, if and only if `faucet.json` turns it on. It is built
+        # AFTER the chain and the wallet because it reads both, and a refusal here (a mainnet
+        # build, a missing source phrase, a corrupt budget file) is a startup refusal: a faucet
+        # running with half a policy is worse than a node that says why it will not start.
+        self.testnet_faucet: F.Faucet | None = None
+        try:
+            self.testnet_faucet = F.for_node(self)
+        except (F.FaucetError, F.FaucetRefused) as error:
+            raise StateError(f"the testnet faucet is misconfigured: {error}") from None
+        if self.testnet_faucet is not None:
+            self.log.event(
+                "faucet.enabled",
+                level="warn",
+                route=F.FAUCET_ROUTE,
+                network=F.current_network(),
+                policy=self.testnet_faucet.config.describe(),
+                warning="TESTNET ONLY - a faucet is a chain-funding primitive",
+            )
 
     def _wallet_password(self, *, confirm: bool, action: str) -> bytes:
         """Resolve the wallet passphrase for one create/unlock/migrate operation (PLAN W-3)."""
@@ -1986,7 +2031,12 @@ class Node:
                 "balance": self.faucet.balance,
                 "notes": sum(len(account.notes) for account in self.faucet.accounts),
                 "accounts": len(self.faucet.accounts),
+                # The name `faucet` predates the burn (docs/GENESIS.md): this is the NODE'S
+                # WALLET, not a disbursement service. The testnet faucet, when one is enabled,
+                # is reported separately under `testnet_faucet` (PLAN A-6).
+                "role": "node wallet (historical name; not a disbursement service)",
             },
+            "testnet_faucet": self._faucet_status(),
             "backend": prover.BACKEND.value,
             "parameters": {
                 "q": 4294966337,
@@ -1995,6 +2045,28 @@ class Node:
                 "ring": 32 ** P.DEPTH,
             },
         }
+
+    def _faucet_status(self) -> dict:
+        """The faucet's status for `/api/status`, never an exception.
+
+        `/api/status` is the node's health route; a faucet that has become unavailable (for
+        example a build that now signs for another network) must be REPORTED there, not make
+        the whole status request fail. The dedicated `GET /api/faucet` still answers with the
+        refusal and its status code.
+        """
+        if self.testnet_faucet is None:
+            return {
+                "enabled": False,
+                "route": F.FAUCET_ROUTE,
+                "why": (
+                    f'no {F.FAUCET_CONFIG_FILE} with "enabled": true in the data directory; '
+                    "see docs/FAUCET.md"
+                ),
+            }
+        try:
+            return self.testnet_faucet.status()
+        except F.FaucetRefused as error:
+            return {"enabled": False, "route": F.FAUCET_ROUTE, "why": str(error), "code": error.code}
 
     def blocks(self) -> list[dict]:
         return [
@@ -2077,15 +2149,31 @@ class Node:
 
     # ---------------------------------------------------------------- writes
     def send(self, recipient: str, amount: int, fee: int) -> dict:
-        """Build a real tagged spend and submit it. Slow: ~1-2 minutes."""
+        """Build a real tagged spend from THIS NODE'S WALLET and submit it. Slow: ~1-2 minutes."""
+        return self.send_from(self.faucet, recipient, amount, fee)
+
+    def send_from(self, wallet: Wallet, recipient: str, amount: int, fee: int) -> dict:
+        """Build and submit a real tagged spend from `wallet` against this node's chain.
+
+        One implementation for both signing routes: `/api/send` (and `/rpc/v1/send`) pass the
+        node's wallet, and the testnet faucet (PLAN A-6) passes its own funded source wallet so a
+        faucet payout cannot spend anything the node owns by accident. Everything that makes a
+        send real -- the wallet's scan, the chain's verification, the mempool admission, the
+        persist and the relay -- is deliberately not duplicated at the faucet call site.
+        """
         with self.lock:
-            self.faucet.scan(self.chain)
-            spend, indices = self.faucet.build_spend(self.chain, recipient, amount, fee)
+            wallet.scan(self.chain)
+            spend, indices = wallet.build_spend(self.chain, recipient, amount, fee)
             identifier = self.chain.submit(spend, indices)
             self._persist()
             self.log.event("tx.accepted", id=identifier.hex()[:16], fee=fee, amount=amount)
             payload = C.spend_to_wire(spend, indices)
-            result = {"id": identifier.hex()[:16], "fee": fee, "amount": amount}
+            result = {
+                "id": identifier.hex()[:16],
+                "txid": identifier.hex(),
+                "fee": fee,
+                "amount": amount,
+            }
         # Outside the lock, and after the spend is safely in our own mempool: a peer
         # that is slow or dead must not turn a successful send into a failure.
         self.seen_txs.add(self.transaction_key(payload))
@@ -2781,6 +2869,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"addressbook": self.node.addressbook})
             elif path == "/api/settings":
                 self._json(200, {"settings": self.node.settings})
+            # PLAN A-6: the testnet faucet's policy/budget. Answering 404 when none is
+            # configured is deliberate: the route exists only on a node that opted in.
+            elif path == "/api/faucet":
+                service = self.node.testnet_faucet
+                if service is None:
+                    self._error(
+                        404,
+                        f"no testnet faucet on this node: {F.FAUCET_CONFIG_FILE} is absent or "
+                        f'does not say "enabled": true (see docs/FAUCET.md)',
+                    )
+                else:
+                    self._json(200, service.status())
             # PLAN A-3: the block explorer. All read-only; `explorer.py` owns the policy and
             # every refusal, and `docs/EXPLORER.md` is the document it implements.
             elif path == "/explorer":
@@ -2835,6 +2935,15 @@ class Handler(BaseHTTPRequestHandler):
             body = {"error": str(error)}
             body.update(error.extra)
             self._json(error.status, body)
+        except F.FaucetRefused as error:
+            # PLAN A-6: the faucet status route re-checks the network on every read too (a
+            # testnet-only service must not keep reporting itself after the build changes).
+            if error.retry_after is not None:
+                self._extra_headers = {"Retry-After": str(error.retry_after)}
+            self._json(
+                error.status,
+                {"error": {"code": error.code, "message": str(error)}},
+            )
         except Exception as error:  # noqa: BLE001 - a demo server must not die
             traceback.print_exc()
             self._error(500, str(error))
@@ -2920,6 +3029,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.node.mine())
             elif path == "/api/tx":
                 self._json(200, self.node.submit_raw(payload))
+            # PLAN A-6: the testnet faucet's one write. A fixed payout to a caller-named
+            # address; the only body it accepts is {"address": "<rtxm1...>"}. The refusals are
+            # caught below with their own codes (429/503/400) so a client can tell "come back
+            # later" from "that address is wrong" without parsing the sentence.
+            elif path == "/api/faucet":
+                service = self.node.testnet_faucet
+                if service is None:
+                    self._error(
+                        404,
+                        f"no testnet faucet on this node: {F.FAUCET_CONFIG_FILE} is absent or "
+                        f'does not say "enabled": true (see docs/FAUCET.md)',
+                    )
+                else:
+                    unknown = sorted(set(payload) - {"address"})
+                    if unknown:
+                        self._error(
+                            400,
+                            f"unknown faucet parameter(s) {unknown}: the faucet accepts only "
+                            '"address" (the payout amount is the operator\'s policy, not the '
+                            "caller's choice)",
+                        )
+                    else:
+                        self._json(
+                            200,
+                            service.request(payload.get("address"), self.client_address[0]),
+                        )
             elif path == "/api/replace":
                 # W-8: one implementation, shared with the authenticated `/rpc/v1/replace`.
                 self._json(200, replace_transaction(self.node, payload))
@@ -2940,6 +3075,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"settings": self.node.settings})
             else:
                 self._error(404, "no such route")
+        # PLAN A-6: a faucet refusal carries its own status and error code (429 with
+        # `Retry-After` for a limit, 503 for an empty source or an exhausted budget, 400 for a
+        # bad address). It is checked before the generic `ValueError` clause because those
+        # statuses are the contract a faucet client branches on.
+        except F.FaucetRefused as error:
+            self.node.log.event(
+                "faucet.refused",
+                level="warn",
+                code=error.code,
+                reason=str(error),
+                client=str(self.client_address[0])[:64],
+            )
+            if error.retry_after is not None:
+                self._extra_headers = {"Retry-After": str(error.retry_after)}
+            self._json(
+                error.status,
+                {"error": {"code": error.code, "message": str(error)}},
+            )
         # TypeError belongs here: int(payload["amount"]) on a JSON array or object raises it, and a
         # client typing its own request wrongly is a 400, not a server fault. Without this clause the
         # broad handler below answered 500 -- which docs/RPC.md defines as a bug. Found by T-3.
@@ -2992,6 +3145,23 @@ def make_server(
             route=REPLACE_ROUTE,
             bind=str(server.server_address[0]),
             reason=replace_refusal,
+        )
+    # PLAN A-6: say out loud that this listener funds strangers. A loopback faucet serves the
+    # local GUI only; any other bind is a public faucet and is reported as one at startup, not
+    # discovered later from a drained source wallet.
+    if node.testnet_faucet is not None:
+        bound = str(server.server_address[0])
+        node.log.event(
+            "faucet.listening",
+            level="warn",
+            route=F.FAUCET_ROUTE,
+            bind=bound,
+            public=not is_loopback_bind(bound),
+            network=F.current_network(),
+            warning=(
+                "TESTNET ONLY: anyone who can reach this listener can spend the faucet budget, "
+                "up to its limits. See docs/FAUCET.md."
+            ),
         )
     return server, node
 
@@ -3074,6 +3244,19 @@ def serve(
     print(f"block explorer on {rpc_url_scheme(node)}://{host}:{port}/explorer")
     # PLAN A-1: whether the versioned RPC can authenticate anyone, said out loud at startup.
     rpc_print_startup(node)
+    if node.testnet_faucet is not None:
+        # PLAN A-6: the faucet is the one unauthenticated route on this listener that signs a
+        # transaction, so the startup output names it, its network and its payout. An operator
+        # who did not mean to run a faucet sees this before anyone drains it.
+        print(
+            f"TESTNET FAUCET ENABLED at {F.FAUCET_ROUTE}: pays "
+            f"{node.testnet_faucet.config.payout_atoms} atoms per request to a caller's address "
+            f"({F.current_network()} only, budget "
+            f"{node.testnet_faucet.config.budget_atoms} atoms per "
+            f"{node.testnet_faucet.config.budget_window_seconds} s)"
+        )
+        print(f"  CLI: python -m radix_testnet.cli faucet --to <rtxm1...>")
+        print("  NO VALUE - anyone who can reach the port can spend the budget; see docs/FAUCET.md")
     print("TESTNET - NO VALUE - NO SECURITY CLAIM")
     try:
         server.serve_forever()

@@ -183,13 +183,15 @@ Rings travel as **pool indices**, not keys: a depth-2 ring is 1024 lattice keys
   measured without a real network of independent miners is propagation and orphan rate.
 * **No persistence of trust.** The chain file is trusted on load and is not
   re-verified; do not share a data directory between machines.
-* **No economic layer.** The faucet is funded at genesis from nothing.
-* **The faucet seed is a public constant.** Anyone running this harness can derive
-  the same keys and spend the same units. That is deliberate — a faucet nobody can
-  use is not a faucet — and it is why there is no encrypted keystore: encrypting a
-  seed that is printed in the source would imply a security property the harness
-  does not have. `radix_core/wallet_keystore.py` has the sealed-key machinery if a
-  real wallet ever needs it.
+* **No economic layer.** The genesis allocation is **burned** (`docs/GENESIS.md`): it
+  pays hash-to-key outputs no secret opens, so no node -- not even the operator -- can
+  spend it. Coins enter only through mining rewards. A fresh node's wallet therefore
+  starts empty, and `POST /api/mine` refuses an empty mempool.
+* **The faucet is a separate, opt-in, funded service.** `docs/FAUCET.md`: an operator
+  funds a source wallet and enables `faucet.json` on a testnet-only node; `POST
+  /api/faucet` pays a fixed amount to a caller's address. There is no public faucet
+  seed and no genesis-funded disbursement. (The node's `/api/status` field named
+  `faucet` is the node's own wallet, a historical name, not a disbursement service.)
 * **One key per account.** Spending an account burns it; change moves to the next.
 * **Trivial proof of work.** `POW_BITS = 10`, for block shape, not security.
 * **Deterministic parameters.** A fixed seed so node, wallet and tests agree; a real
