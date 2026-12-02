@@ -356,8 +356,14 @@ EXPECTED_GENESIS_ENV = "RADIX_EXPECTED_GENESIS_HASH"
 **Hunk 2** — in `Node.__init__`, immediately after the block that creates genesis (currently
 `self.chain.genesis(P.genesis_allocations(self.parameters))`) and before
 `self.faucet.scan(self.chain)`. This point is deliberate: the check runs after a loaded chain or a
-fresh genesis exists, and **before** `_persist()` can write anything, so refusing leaves the data
-directory untouched.
+fresh genesis exists, and **before** `_persist()` can write any CHAIN state.
+
+**What "untouched" means, corrected by the X-4 abort drill:** a refused start does NOT leave the data
+directory empty. The node has already created `node.key`, `wallet.keystore`, `wallet-nonces.sqlite3`
+and `node.log` by then, and with a wrong seed the wallet phrase is derived from that seed. So the
+guarantee is "no persisted CHAIN", not "an empty directory" -- and the recovery procedure reseats a
+whole new data directory rather than assuming the old one is virgin. `tests/test_genesis_publication.py`
+asserts the correct claim.
 
 ```python
         # PLAN X-2 (LOCAL genesis identity). `sync_from` refuses a PEER whose genesis differs; this
