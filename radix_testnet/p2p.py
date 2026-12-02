@@ -71,8 +71,13 @@ What this is NOT
   message was a ~150k-guesses/s/core offline dictionary target. That model is gone; see
   the protocol section below for what replaced it and why the old attacks fail.
 
-Transport encryption, protocol version 4 (PLAN N-3)
-----------------------------------------------------
+Transport encryption, protocol version 5 (PLAN N-3; renumbered by PLAN N-10)
+-----------------------------------------------------------------------------
+The frame format, cipher, nonce rule and handshake below are the ones PLAN N-3 introduced as
+protocol 4, unchanged. PLAN N-10 renamed the whole protocol to **5** because it replaced the
+chain-catch-up messages (see "Chain sync, protocol 5" below); a v4 node is refused by number in
+the handshake. The `v4` domain separators were bumped to `v5` with the number, so no v4 frame,
+signature or transcript can be reinterpreted as v5.
 Handshake frames are cleartext JSON: they carry only public keys, nonces and signatures, and
 they are what *creates* the session. Everything after the handshake uses this frame:
 
@@ -99,7 +104,7 @@ by exactly one, and the receiver refuses any sequence number that is not exactly
 one. Nothing is random, so there is no collision to bound; a repeated nonce would be a
 counter bug.
 
-**Associated data.** ``"radix/p2p/frame/v4\\x00" || transcript || sequence``. The transcript
+**Associated data.** ``"radix/p2p/frame/v5\\x00" || transcript || sequence``. The transcript
 is the SHA-256 both handshake signatures cover, so the ciphertext is bound to this session
 (and through it to both identities, both ephemeral keys, both nonces and both KEM values);
 the sequence number is bound too, so the cleartext counter in the header cannot be altered
@@ -107,23 +112,26 @@ without failing the tag. A captured frame replayed into another session fails th
 (no plaintext is released before the tag verifies), and a captured frame replayed within the
 same session is refused by the counter check **before any decryption is attempted**.
 
-**What the version bump invalidates.** A v4 node cannot talk to a v1, v2 or v3 node, and the
+**What the version bumps invalidate.** A v5 node cannot talk to a v1, v2, v3 or v4 node, and the
 handshake refuses the wrong version **by number, before it signs or parses any session
-frame** -- v1 and v2 (the shared-password transport and the classical X25519-only handshake)
-and v3 (authenticated but unencrypted frames with a MAC) are all refused, with no downgrade
-path: a fallback would be a way for an on-path attacker to strip either the post-quantum key
-exchange (C-14) or the encryption (N-3). Both nodes must be upgraded together. Tooling that
-read v3 session frames as ``{"type": ..., "seq": ..., "mac": ...}`` is invalidated: after the
-handshake the wire is no longer JSON, and `encode_frame`/`read_frame` are now only the
-handshake codec. What is *not* invalidated: the length-prefix framing, `HANDSHAKE_MAX`,
-`MAX_MESSAGE`, the handshake's shape, node keys and allowlists, and the on-disk formats. A
-session frame costs 24 bytes more than the v3 one (8-byte sequence, 16-byte tag).
+frame** -- v1 and v2 (the shared-password transport and the classical X25519-only handshake),
+v3 (authenticated but unencrypted frames with a MAC) and v4 (the N-3/N-5 era) are all refused,
+with no downgrade path: a fallback would be a way for an on-path attacker to strip either the
+post-quantum key exchange (C-14) or the encryption (N-3). Both nodes must be upgraded together.
+Tooling that read v3 session frames as ``{"type": ..., "seq": ..., "mac": ...}`` is invalidated:
+after the handshake the wire is no longer JSON, and `encode_frame`/`read_frame` are now only the
+handshake codec. **PLAN N-10 additionally invalidates** the whole-chain `getchain` message (now
+bounded to a small chain, see below), block bodies being push-only, and the v4 sync flow: a v4
+node cannot sync from a v5 node at all, by version. What is *not* invalidated: the length-prefix
+framing, `HANDSHAKE_MAX`, `MAX_MESSAGE`, the handshake's shape, node keys and allowlists, the
+on-disk formats, and the inventory/relay messages N-5 introduced. A session frame costs 24 bytes
+more than the v3 one (8-byte sequence, 16-byte tag).
 
-Wire protocol, version 4 (***breaking change***)
+Wire protocol, version 5 (***breaking change***)
 ------------------------------------------------
 The handshake is the v3 hybrid handshake with the version number and every domain separator
-bumped (so no v3 signature, transcript or key can be reinterpreted as v4). A v4 node refuses
-a peer that does not offer the hybrid key exchange, and there is no downgrade path: a
+bumped (so no v3 or v4 signature, transcript or key can be reinterpreted as v5). A v5 node
+refuses a peer that does not offer the hybrid key exchange, and there is no downgrade path: a
 protocol with a fallback to classical X25519 or to plaintext frames would be a protocol whose
 post-quantum or confidentiality property an on-path attacker could strip. As with every
 earlier wire change, both nodes must be upgraded together.
@@ -133,10 +141,10 @@ make this node read a 64 MiB body before it has proved anything). The client's M
 key and the server's ML-KEM ciphertext are part of the signed transcript, and the
 ciphertext's exact 1,088-byte length is checked on arrival:
 
-    client -> server  {"type": "p2p.client", "proto": 4, "kex": "x25519-mlkem768",
+    client -> server  {"type": "p2p.client", "proto": 5, "kex": "x25519-mlkem768",
                        "identity": <hex 32>, "ephemeral": <hex 32>,
                        "mlkem": <hex 1184>, "nonce": <hex 32>}
-    server -> client  {"type": "p2p.server", "proto": 4, "kex": "x25519-mlkem768",
+    server -> client  {"type": "p2p.server", "proto": 5, "kex": "x25519-mlkem768",
                        "identity": <hex 32>, "ephemeral": <hex 32>,
                        "kem_ciphertext": <hex 1088>, "nonce": <hex 32>,
                        "signature": <hex 64>}
@@ -159,17 +167,17 @@ on an established session, and a body that is not a JSON object with a string ty
 gone: the AEAD tag is the one and only authentication check on a session frame, so there are
 not two authentication paths that could disagree.
 
-Gossip relay, still protocol 4 (PLAN N-5)
------------------------------------------
+Gossip relay (PLAN N-5; protocol 5 since N-10)
+----------------------------------------------
 The transport above is **unchanged**: every message below is a session frame sealed by
 `Session.send` and opened by `Session.receive`, under the same AEAD key, nonce rule,
 sequence check and refusal contract. There is one framing and one authentication path, and
-this section adds message *types*, not bytes on the wire. `PROTOCOL_VERSION` therefore stays
-4: a v4 node that predates this item answers an unknown type with a transport-level `error`,
-and the announcer falls back to the direct `block`/`tx` push it sent before N-5 -- a mixed
-network still moves blocks and transactions, it just does not get multi-hop relay until both
-ends are upgraded. **What a v4 node without N-5 cannot do:** understand `inv`, `getdata`,
-`getmempool`, `mempool` or `data`; fetch a mempool; or forward a block it did not receive.
+this section adds message *types*, not bytes on the wire. N-5 introduced these as v4 message
+types without changing the transport; N-10's protocol bump moved the number to 5 for the sync
+change below. A node that does not understand a type answers with a transport-level `error`;
+the announcer falls back to the direct `block`/`tx` push it sent before N-5. **What a v4 node
+cannot do with a v5 node:** connect at all (the version is refused), so the mixed-network
+fallback N-5 described no longer applies across the v5 boundary.
 
 The relay is inventory-based, because pushing every block and transaction to every peer does
 not extend past one hop and duplicates work on a network:
@@ -197,13 +205,65 @@ constant rather than by what the message claims: at most `INV_MAX_BLOCKS` hashes
 `INV_MAX_TXS` ids per announcement, at most `GETDATA_MAX_BLOCKS` block hashes and
 `GETDATA_MAX_TXS` ids in one `getdata`, at most `GETDATA_MAX_BYTES` of bodies served per
 request, and at most `MEMPOOL_SYNC_MAX` ids in a `mempool` reply. An over-limit message is
-refused by name; it is not truncated silently. Blocks are push-only bodies -- `getdata`
-serves transactions, which is what mempool sync needs; catching up a *chain* stays
-`getchain`/`sync_from`'s job. The receiver of an `inv` keeps no state pending a body (a peer
-that announces and then sends nothing simply costs one `getdata` reply), so a peer cannot
-make this node wait for a body it never sends. Serving inventory is metered by the node (a
-token bucket for `getdata`, bounded seen-sets for dedup); the exact bounds live in
-`radix_testnet/node.py` and `docs/GOSSIP.md`.
+refused by name; it is not truncated silently. Blocks are announced and pushed for relay, and
+a **sync pull** may also fetch block bodies by height over `getdata` (PLAN N-10, below), which
+is what makes a bounded incremental chain sync possible. The receiver of an `inv` keeps no
+state pending a body (a peer that announces and then sends nothing simply costs one `getdata`
+reply), so a peer cannot make this node wait for a body it never sends. Serving inventory is
+metered by the node (a token bucket for `getdata`, bounded seen-sets for dedup); the exact
+bounds live in `radix_testnet/node.py` and `docs/GOSSIP.md`.
+
+Chain sync, protocol 5 (PLAN N-10)
+----------------------------------
+The old way to catch up was one `getchain` message carrying the whole chain. A chain is capped
+at `MAX_MESSAGE` (64 MiB) and a one-transaction block is ~56 KB of wire, so a new node could not
+sync a chain older than ~1,201 blocks -- a measured showstopper (`docs/HARDWARE.md`). N-10
+replaced that path with two primitives used in sequence, each bounded per message:
+
+    getheaders  start: <height>, count: <n>     (ask for up to n headers from `start`)
+                -> headers  headers: [header wire dict], height: <peer height>, more: bool
+    getcheckpoint  (empty)                      (ask for the peer's signed checkpoint)
+                -> checkpoint  checkpoint: <state dict or null>, height: int, reason: str
+    getdata     blocks: [<height>, ...]         (ask for block bodies by height)
+                -> data     blocks: [block wire dict], missing: [<height>, ...]
+    getchain    (empty)                         (bounded: a small chain, one round trip)
+
+A **header** is the block header as its own message: `version`, `height`, `previous`, `anchor`,
+`nonce`, `timestamp`, `target`, `coinbase`, `transaction_root`, `state_root`. It carries the
+transaction root explicitly (a block header commits to it, and the node's `Block.header()`
+derives it from the transaction list), so a peer can verify the header's hash, proof of work,
+target and timestamps without any body. `getheaders` is answered for at most
+`SYNC_HEADER_MAX` headers per message, each `getdata` for at most `GETDATA_MAX_BLOCKS` heights
+and `GETDATA_MAX_BYTES` of bodies. A node that has more to send is asked again; nothing is
+silently truncated (an over-limit request is refused by name).
+
+The sync is **headers first**: fetch headers, verify the chain (parent links, version, required
+target, proof of work, median timestamp, future drift), and only then fetch bodies for the
+blocks whose headers were verified. A peer that lies about its height, serves headers that do
+not link, or serves fewer than it advertised is detected before any body is fetched, and the
+amount fetched is bounded by the advertised height and by a per-call cap. Bodies served for a
+pull are verified against the header hash they must have, so a peer cannot substitute a
+different block; the bodies are then validated through `Chain.append` exactly like a pushed
+block.
+
+**`getchain` is no longer a whole-chain message.** It survives only as a bounded small-chain
+convenience (at most `GETCHAIN_MAX_BLOCKS` blocks and `GETCHAIN_MAX_BYTES` of wire), and it
+refuses by name, naming `getheaders`, rather than serving a big chain. The sync uses it only
+when the peer's advertised chain fits in that bound; otherwise it uses the batched messages
+above. The 64 MiB single-message path, and with it the ~1,201-block sync ceiling, is gone.
+
+**Checkpoint sync.** A peer may serve its latest checkpoint (`getcheckpoint`) and the receiver
+may start from it instead of replaying from genesis -- but only through `checkpoint.replay_from`,
+which re-verifies the checkpoint (signatures, state root, supply accounting), rejects a suffix
+block that fails any ordinary rule, and validates every suffix block through `Chain.append`.
+An **unsigned** snapshot is never adopted: the tip's `state_root` commits to the notes and spent
+tags but not to the treasury, immature rewards, ring-pool tail or the supply counters
+(AUDIT-2 I-1), so an unsigned snapshot is a claim a receiver cannot verify. A signed checkpoint
+whose signatures do not verify against the receiver's configured signer set is refused, and the
+sync falls back to the full validated replay. The header chain is still fetched and verified, so
+the checkpoint's block hash is pinned to a proof-of-work chain from the receiver's own genesis;
+the signature authenticates the state that hash commits to, and the header chain is what makes
+the suffix's difficulty and timestamp rules checkable. See `docs/N-10-SYNC.md`.
 
 Key material
 ------------
@@ -223,6 +283,7 @@ and the composition has not been independently audited.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import os
@@ -230,6 +291,8 @@ import secrets
 import socket
 import struct
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
@@ -250,7 +313,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-#: A frame is a 4-byte big-endian length followed by that many bytes. In protocol 4 those
+#: A frame is a 4-byte big-endian length followed by that many bytes. In protocol 5 those
 #: bytes are UTF-8 JSON for a handshake frame and ``sequence || AEAD ciphertext`` for a
 #: post-handshake ``Session`` frame.
 HEADER = struct.Struct(">I")
@@ -283,11 +346,14 @@ FRAME_OVERHEAD = SEQUENCE_BYTES + AEAD_TAG_BYTES
 HANDSHAKE_MAX = 8 * 1024
 
 #: The protocol version. Bumping it is a breaking wire change: a node of a different
-#: version must be refused rather than guessed at. Version 4 adds AES-256-GCM to the
-#: post-handshake frame (PLAN N-3); see the module docstring.
-PROTOCOL_VERSION = 4
+#: version must be refused rather than guessed at. Version 4 added AES-256-GCM to the
+#: post-handshake frame (PLAN N-3). Version 5 (PLAN N-10) replaced the whole-chain `getchain`
+#: catch-up path with bounded headers-first sync: `getheaders`/`headers`, block bodies over a
+#: `getdata` pull, `getcheckpoint`/`checkpoint`, and a bounded `getchain`. Every domain
+#: separator below is bumped with it, so no v4 frame, signature or transcript is reinterpreted.
+PROTOCOL_VERSION = 5
 
-#: The only key-exchange suite in protocol 4: X25519 combined with ML-KEM-768. The field
+#: The only key-exchange suite in protocol 5: X25519 combined with ML-KEM-768. The field
 #: exists so a peer can *state* its offer and be refused explicitly; it is never
 #: negotiated. See the module docstring and `_require_hybrid_kex`.
 HYBRID_KEX = "x25519-mlkem768"
@@ -314,12 +380,18 @@ INV_MAX_TXS = 256
 #: How many items a node will ask for in one `getdata` request (and therefore how many it
 #: will accept back in one `data` reply). A peer that announces more than this is asked for
 #: the rest on a later exchange, so one announcement cannot trigger an unbounded fetch.
-GETDATA_MAX_BLOCKS = 16
+#:
+#: PLAN N-10 lifted this from 16 for the block-body pull: a chain sync asks for block bodies
+#: by height in batches, and 16 was an arbitrary ceiling that made a catch-up need one round
+#: trip per 16 blocks. The count cap alone still does not bound a reply -- `GETDATA_MAX_BYTES`
+#: is the real bound for bodies -- so a larger batch cannot make one message unbounded.
+GETDATA_MAX_BLOCKS = 64
 GETDATA_MAX_TXS = 128
 
 #: The largest number of body bytes one `getdata` request may be answered with. Entry caps
 #: alone are not enough: a block body is allowed to be `MAX_BLOCK_BYTES` and a transaction
-#: payload is dominated by its ~22-32 KiB proof and 1,024 ring references, so a count bound
+#: payload is dominated by its ~30,000-character base64url proof and 1,024 ring references
+#: (about 109 KB for a 2-in/2-out spend), so a count bound
 #: still permits a multi-megabyte reply. The rest is reported as `missing`; the requester
 #: asks again for it.
 GETDATA_MAX_BYTES = 4 * 1024 * 1024
@@ -328,6 +400,59 @@ GETDATA_MAX_BYTES = 4 * 1024 * 1024
 #: is `chain.MEMPOOL_MAX` (64) today, so this is well above what an honest peer returns; it
 #: exists so the bound is the protocol's and not an assumption about the peer's policy.
 MEMPOOL_SYNC_MAX = 256
+
+# --------------------------------------------------------------- chain sync (PLAN N-10)
+#
+# These bound the catch-up messages added by N-10. Like every other protocol cap they are
+# checked on the incoming message BEFORE any lookup, serialisation or allocation whose size
+# the peer chose, and an over-limit request is refused by name (never truncated silently).
+
+#: How many headers one `headers` reply may carry. A header is ~4.6 KB of wire JSON (the
+#: coinbase key is 2,048 bytes, hex-encoded), so 256 is about 1.2 MB: well under a block
+#: body's 64 MiB-class message and small enough that a peer cannot make one reply enormous.
+SYNC_HEADER_MAX = 256
+
+#: The largest block count a single `sync_from` call will fetch headers for. It is the
+#: per-call bound on a peer that advertises an implausible chain: the advertised height is
+#: refused above this before a single header is read. At 720 blocks/day that is 1,000,000
+#: blocks -- nearly four years of chain -- and it is a policy bound on one call, not a claim
+#: that this implementation can hold a chain that large (it cannot; see docs/HARDWARE.md).
+SYNC_MAX_HEADERS = 1_000_000
+
+#: How many header batches one sync may make. Redundant with the height cap on an honest
+#: peer, but it is the bound that holds for a peer that keeps sending valid batches forever:
+#: without it a lying peer that mines headers could make the sync loop run without end.
+SYNC_MAX_HEADER_BATCHES = (SYNC_MAX_HEADERS // SYNC_HEADER_MAX) + 2
+
+#: How many body rounds (one `getdata` request each) one sync may make before naming the peer
+#: broken. A real chain needs `blocks / GETDATA_MAX_BLOCKS` rounds; the slack covers a peer
+#: that reports a few bodies `missing` on each pass.
+SYNC_MAX_BODY_ROUNDS = (SYNC_MAX_HEADERS // GETDATA_MAX_BLOCKS) + 64
+
+#: How long one sync request may wait for a reply. A body reply is up to `GETDATA_MAX_BYTES`
+#: (4 MiB), which is ~4 s on a 10 Mbit/s link and well under this; a peer that has not
+#: answered by then is treated as broken, not slow. The sync reuses ONE session for all
+#: messages, so the socket timeout applies to each frame, not to the whole catch-up.
+SYNC_TIMEOUT = 60.0
+
+#: The bounded `getchain` convenience. It used to serve the whole chain, capped only by the
+#: 64 MiB `MAX_MESSAGE` -- the measured showstopper (1,201 blocks max). It now serves a small
+#: chain and refuses by name beyond the bound, naming `getheaders`. Blocks AND wire bytes are
+#: both bounded: a 256-block chain of one-transaction blocks is ~30 MB of wire, so the byte
+#: cap is what actually stops it.
+GETCHAIN_MAX_BLOCKS = 256
+GETCHAIN_MAX_BYTES = 512 * 1024
+
+#: The largest checkpoint state one `checkpoint` reply may carry. A checkpoint is the whole
+#: ledger state (every output key is 2 KB, hex on the wire), so this is a real bound on what a
+#: peer will serve in one message; a larger state is refused by name and the sync falls back
+#: to a full validated replay. Chunked snapshot transfer is NOT implemented -- see
+#: docs/N-10-SYNC.md, "what is not done".
+CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
+
+#: The checkpoint state's signature field covers the checkpoint digest, so a `checkpoint`
+#: message is the same JSON object the checkpoint file holds. That is why the cap above is
+#: compared against the encoded size BEFORE the reply is sent.
 
 #: How long the client side waits on one *inventory* request (announce, mempool ids, body
 #: fetch) before treating the peer as gone. The replies are cheap -- id lists and serialised
@@ -371,14 +496,14 @@ X25519_SHARED_SECRET_BYTES = 32
 #: share. The order is part of the protocol (both ends use this function).
 HYBRID_SHARED_SECRET_BYTES = X25519_SHARED_SECRET_BYTES + MLKEM_SHARED_SECRET_BYTES
 
-# v4 tags. Every domain separator is versioned so bytes made by one protocol version can
+# v5 tags. Every domain separator is versioned so bytes made by one protocol version can
 # never be reinterpreted by another.
-_HANDSHAKE_TAG = b"radix/p2p/transcript/v4\x00"
-_CLIENT_AUTH_LABEL = b"radix/p2p/client-auth/v4\x00"
-_SERVER_AUTH_LABEL = b"radix/p2p/server-auth/v4\x00"
-_SESSION_INFO_CLIENT = b"radix/p2p/c2s/v4"
-_SESSION_INFO_SERVER = b"radix/p2p/s2c/v4"
-_FRAME_AAD_TAG = b"radix/p2p/frame/v4\x00"
+_HANDSHAKE_TAG = b"radix/p2p/transcript/v5\x00"
+_CLIENT_AUTH_LABEL = b"radix/p2p/client-auth/v5\x00"
+_SERVER_AUTH_LABEL = b"radix/p2p/server-auth/v5\x00"
+_SESSION_INFO_CLIENT = b"radix/p2p/c2s/v5"
+_SESSION_INFO_SERVER = b"radix/p2p/s2c/v5"
+_FRAME_AAD_TAG = b"radix/p2p/frame/v5\x00"
 
 
 class PeerError(RuntimeError):
@@ -391,6 +516,36 @@ class PeerGone(PeerError):
     A subclass rather than a plain message check, because "the peer hung up" and "the peer
     sent a frame that failed authentication" are different events: the first is how every
     successful one-shot `Peer.call` ends, the second is a refusal and must be visible.
+    """
+
+
+class QueueFull(PeerError):
+    """Bounded work was refused before any work was done (PLAN N-8 backpressure).
+
+    This is the *cheap* refusal: it is raised by a full queue, a byte bound, or the per-peer
+    in-flight cap, before the expensive operation starts. The caller (the peer-reply path)
+    turns it into an immediate ``error`` reply. It is not a ban: the item was not marked seen,
+    so a later retry is accepted when the node has capacity again.
+    """
+
+
+class QueueTimeout(PeerError):
+    """Queued work did not finish within the caller's bound.
+
+    Kept distinct from a validation refusal: the work may still complete on the worker (the
+    caller gave up waiting, it did not cancel anything), so the reply says "still queued,
+    retry" rather than pretending the item was rejected.
+    """
+
+
+class PeerAbuse(PeerError):
+    """A peer kept exceeding a bound after being refused; the transport drops the session.
+
+    The difference from `QueueFull` matters. A single refusal is backpressure and is answered
+    with an error frame; repetition at the same peer is a flood, and the honest answer to a
+    flood is to stop talking to it (`p2p.Server` closes the connection after the refusal is
+    sent). It is deliberately an exception the *node* raises from `handle_p2p`, because the
+    node is what knows the budget history; the transport only knows how to close.
     """
 
 
@@ -662,6 +817,233 @@ def encode_inventory(items) -> list[str]:
     name back to bytes only to hex it again would be a place for the two forms to disagree.
     """
     return [item if isinstance(item, str) else bytes(item).hex() for item in items]
+
+
+# --------------------------------------------------- chain-sync wire codec (PLAN N-10)
+#
+# A header is a block header on its own: the block's own `to_wire` needs the transaction list
+# (the header commits to a root OF that list), so a header-only message has to carry the root
+# explicitly. `header_hash` below is the consensus hash of those fields, byte for byte what
+# `chain.Block.header()` hashes; it is duplicated HERE because `p2p.py` must not import the
+# chain (the dependency runs chain -> nothing, node -> chain, node -> p2p). The equality is
+# not left as a comment: `tests/test_testnet_sync_redesign.py` asserts, on really mined blocks,
+# that `header_hash(encode_header(block)) == block.block_hash()`.
+
+#: The fields of one header. `transaction_root` is the block's `transaction_root()`, carried
+#: because a receiver without the bodies cannot compute it.
+HEADER_FIELDS = (
+    "version",
+    "height",
+    "previous",
+    "anchor",
+    "nonce",
+    "timestamp",
+    "target",
+    "coinbase",
+    "transaction_root",
+    "state_root",
+)
+
+#: The largest coinbase a header decoder will accept. The consensus rule is "empty or exactly
+#: one encoded key" (2,048 bytes); this codec does not know the parameter set, so it allows up
+#: to twice that and leaves the exact rule to the node's header verification. The bound exists
+#: so a peer-chosen coinbase cannot make one header arbitrarily large before the message cap
+#: would have stopped it anyway.
+MAX_HEADER_COINBASE_BYTES = 4096
+
+
+def _header_integer(payload: dict, name: str, width: int) -> int:
+    """One unsigned integer header field, refused by name if it is not an exact ``width`` fit."""
+    value = payload.get(name)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PeerError(f"header field {name!r} is {type(value).__name__}, not an integer")
+    if value < 0 or value >= (1 << (8 * width)):
+        raise PeerError(
+            f"header field {name!r} is {value}, outside the {width}-byte range this protocol "
+            "encodes"
+        )
+    return value
+
+
+def _header_bytes(payload: dict, name: str, *, length: int) -> bytes:
+    value = payload.get(name)
+    if not isinstance(value, str):
+        raise PeerError(f"header field {name!r} is {type(value).__name__}, not a hex string")
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError:
+        raise PeerError(f"header field {name!r} is not hex") from None
+    if len(raw) != length:
+        raise PeerError(
+            f"header field {name!r} is {len(raw)} bytes, not {length}"
+        )
+    return raw
+
+
+def encode_header(block) -> dict:
+    """One block's header as the wire dict `getheaders`/`headers` carry."""
+    return {
+        "version": block.version,
+        "height": block.height,
+        "previous": block.previous.hex(),
+        "anchor": block.anchor.hex(),
+        "nonce": block.nonce,
+        "timestamp": block.timestamp,
+        "target": block.target,
+        "coinbase": block.coinbase.hex(),
+        "transaction_root": block.transaction_root().hex(),
+        "state_root": block.state_root.hex(),
+    }
+
+
+def decode_header(payload, position: int = 0) -> dict:
+    """Decode one header wire dict into typed fields, refusing malformed input by name.
+
+    The fields are returned with `previous`, `anchor`, `coinbase`, `transaction_root` and
+    `state_root` as bytes and the rest as integers. Every length and type is checked here,
+    before any hashing or arithmetic on peer-chosen values.
+    """
+    where = f"header {position}" if position else "the header"
+    if not isinstance(payload, dict):
+        raise PeerError(f"{where} is {type(payload).__name__}, not an object")
+    coinbase = payload.get("coinbase", "")
+    if not isinstance(coinbase, str):
+        raise PeerError(f"{where}: field 'coinbase' is {type(coinbase).__name__}, not a hex string")
+    try:
+        coinbase_bytes = bytes.fromhex(coinbase)
+    except ValueError:
+        raise PeerError(f"{where}: field 'coinbase' is not hex") from None
+    if len(coinbase_bytes) > MAX_HEADER_COINBASE_BYTES:
+        raise PeerError(
+            f"{where}: field 'coinbase' is {len(coinbase_bytes)} bytes, over the header "
+            f"limit of {MAX_HEADER_COINBASE_BYTES}"
+        )
+    state_root = _header_bytes(payload, "state_root", length=32) if payload.get("state_root") else b""
+    if state_root and len(state_root) != 32:  # _header_bytes already checked, kept for clarity
+        raise PeerError(f"{where}: field 'state_root' is not 32 bytes")
+    return {
+        "version": _header_integer(payload, "version", 2),
+        "height": _header_integer(payload, "height", 8),
+        "previous": _header_bytes(payload, "previous", length=32),
+        "anchor": _header_bytes(payload, "anchor", length=32),
+        "nonce": _header_integer(payload, "nonce", 8),
+        "timestamp": _header_integer(payload, "timestamp", 8),
+        "target": _header_integer(payload, "target", 8),
+        "coinbase": coinbase_bytes,
+        "transaction_root": _header_bytes(payload, "transaction_root", length=32),
+        "state_root": state_root,
+    }
+
+
+def header_hash(fields: dict) -> bytes:
+    """The consensus block hash of one decoded header.
+
+    Byte-for-byte the layout of `chain.Block.header()` with its `transaction_root()` supplied:
+    little-endian version (2), height (8), previous (32), anchor (32), nonce (8), timestamp (8),
+    target (8), coinbase, transaction root (32), state root (32). A wrong encoding here would
+    reject honest blocks or -- worse -- accept headers whose hash the chain never committed to,
+    which is why the test suite pins it against `Block.block_hash()` on mined blocks.
+    """
+    return hashlib.sha256(
+        fields["version"].to_bytes(2, "little")
+        + fields["height"].to_bytes(8, "little")
+        + fields["previous"]
+        + fields["anchor"]
+        + fields["nonce"].to_bytes(8, "little")
+        + fields["timestamp"].to_bytes(8, "little")
+        + fields["target"].to_bytes(8, "little")
+        + fields["coinbase"]
+        + fields["transaction_root"]
+        + fields["state_root"]
+    ).digest()
+
+
+def decode_header_batch(message: dict) -> list[dict]:
+    """Decode a `headers` reply: bounded list of headers plus the peer's tip height.
+
+    Returns ``(headers, height, more)``. The list length is capped by `SYNC_HEADER_MAX` and
+    each header is decoded by `decode_header`; `height` is the peer's chain height (a hint the
+    caller bounds and never trusts for a decision -- it only stops the loop) and `more` says
+    whether the peer had more headers after this batch.
+    """
+    headers = message.get("headers")
+    if headers is None:
+        headers = []
+    if not isinstance(headers, (list, tuple)):
+        raise PeerError(
+            f"the peer sent 'headers' as {type(headers).__name__}, not a list"
+        )
+    if len(headers) > SYNC_HEADER_MAX:
+        raise PeerError(
+            f"the peer sent {len(headers)} headers in one reply, over the limit of "
+            f"{SYNC_HEADER_MAX}; a node that has more sends another batch"
+        )
+    height = message.get("height")
+    if isinstance(height, bool) or not isinstance(height, int) or height < 0:
+        raise PeerError(f"the peer sent 'height' as {height!r}, not a non-negative integer")
+    more = message.get("more", False)
+    if not isinstance(more, bool):
+        raise PeerError(f"the peer sent 'more' as {more!r}, not a boolean")
+    return [decode_header(item, position + 1) for position, item in enumerate(headers)], height, more
+
+
+def decode_getheaders(message: dict) -> tuple[int, int]:
+    """Decode a `getheaders` request into ``(start, count)``; both bounded before any work."""
+    start = message.get("start")
+    if isinstance(start, bool) or not isinstance(start, int) or start < 0:
+        raise PeerError(f"a getheaders request needs a non-negative integer 'start', not {start!r}")
+    count = message.get("count", SYNC_HEADER_MAX)
+    if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+        raise PeerError(f"a getheaders request needs a positive integer 'count', not {count!r}")
+    if count > SYNC_HEADER_MAX:
+        raise PeerError(
+            f"a getheaders request asks for {count} headers, over the limit of "
+            f"{SYNC_HEADER_MAX} per message; ask again for the rest"
+        )
+    return start, count
+
+
+def decode_block_pull(message: dict) -> list[int]:
+    """Decode the `blocks` half of a `getdata` pull: bounded block **heights**.
+
+    A sync pull already holds verified headers, so it names the blocks it wants by height and
+    checks the returned body's block hash against the header it verified. Naming by height is
+    what makes serving O(1) for the peer (a hash lookup would mean hashing the chain, or an
+    unbounded index); the hash check on the client is what stops a peer substituting a
+    different block. The relay's `inv` reply still names hashes -- those are answered by the
+    announcer pushing the body, not by this pull, so the two shapes never mix on one message.
+    """
+    entries = message.get("blocks")
+    if entries is None:
+        entries = []
+    if not isinstance(entries, (list, tuple)):
+        raise PeerError(f"the peer sent 'blocks' as {type(entries).__name__}, not a list")
+    if len(entries) > GETDATA_MAX_BLOCKS:
+        raise PeerError(
+            f"the peer asked for {len(entries)} block bodies in one getdata, over the limit "
+            f"of {GETDATA_MAX_BLOCKS}; ask again for the rest"
+        )
+    heights: list[int] = []
+    for position, item in enumerate(entries):
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise PeerError(
+                f"entry {position} of 'blocks' is {type(item).__name__}, not a block height; "
+                "a block pull names the height of each body it wants"
+            )
+        if item < 0:
+            raise PeerError(f"entry {position} of 'blocks' is a negative height {item}")
+        heights.append(item)
+    return heights
+
+
+def encode_header_batch(blocks, *, height: int, more: bool) -> dict:
+    """The `headers` reply for the slice a node was asked for."""
+    return {
+        "type": "headers",
+        "headers": [encode_header(block) for block in blocks],
+        "height": height,
+        "more": bool(more),
+    }
 
 
 def encode_frame(message: dict, limit: int = MAX_MESSAGE) -> bytes:
@@ -1044,20 +1426,20 @@ class Session:
         payload = _read_payload(self._connection, MAX_MESSAGE)
         if len(payload) < FRAME_OVERHEAD:
             raise PeerError(
-                f"the peer sent a {len(payload)}-byte frame: a protocol v4 session frame "
+                f"the peer sent a {len(payload)}-byte frame: a protocol v5 session frame "
                 f"needs at least {FRAME_OVERHEAD} bytes (an 8-byte sequence number and a "
                 "16-byte AEAD tag), so a cleartext v3 frame or any unauthenticated frame "
                 "is refused"
             )
         if payload[:1] == b"{":
-            # A v3 session frame was cleartext JSON, which always starts with '{'. A v4
+            # A v3 session frame was cleartext JSON, which always starts with '{'. A v5
             # sequence number is never that large, so this is a certain protocol mismatch,
             # not a guess -- and the version bump is supposed to fail loudly, not feed
             # v3 bytes to the AES-GCM verifier and report a generic tag failure.
             raise PeerError(
                 "the peer sent a cleartext JSON frame: protocol v3 session frames are "
-                "unencrypted and refused by a v4 node. Both nodes must be upgraded "
-                "together; a v4 session frame is AES-256-GCM encrypted and starts with an "
+                "unencrypted and refused by a v5 node. Both nodes must be upgraded "
+                "together; a v5 session frame is AES-256-GCM encrypted and starts with an "
                 "8-byte sequence number, never with '{'"
             )
         (sequence,) = SEQUENCE.unpack(payload[:SEQUENCE_BYTES])
@@ -1115,7 +1497,7 @@ def handshake_client(
 ) -> Session:
     """Prove our key to the server, verify its key, and return the established session.
 
-    Raises `PeerError` if the server is not a v4 node, does not offer the hybrid key
+    Raises `PeerError` if the server is not a v5 node, does not offer the hybrid key
     exchange, refuses us, is not on our allowlist, or cannot prove the identity it claimed.
     """
     trust = trust or OPEN
@@ -1151,8 +1533,8 @@ def handshake_client(
         raise PeerError(
             f"the peer speaks p2p protocol {reply.get('proto')!r}; this node speaks "
             f"protocol {PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the "
-            "classical X25519-only handshake) and v3 (authenticated but unencrypted "
-            "frames) are refused; upgrade both nodes."
+            "classical X25519-only handshake), v3 (authenticated but unencrypted frames) "
+            "and v4 (the N-3/N-5 era) are refused; upgrade both nodes."
         )
     # The suite is not negotiated: refuse a classical-only offer before looking at any
     # signature, so a downgrade is never even half a handshake.
@@ -1235,8 +1617,8 @@ def handshake_server(
         raise PeerError(
             f"the peer speaks p2p protocol {hello.get('proto')!r}; this node speaks "
             f"protocol {PROTOCOL_VERSION}. There is no downgrade path: v1 and v2 (the "
-            "classical X25519-only handshake) and v3 (authenticated but unencrypted "
-            "frames) are refused; upgrade both nodes."
+            "classical X25519-only handshake), v3 (authenticated but unencrypted frames) "
+            "and v4 (the N-3/N-5 era) are refused; upgrade both nodes."
         )
     # Refuse a classical-only offer before parsing the rest of the hello or signing
     # anything: there is no downgrade path, and the earliest refusal is the clearest one.
@@ -1380,7 +1762,399 @@ class Peer:
         return reply
 
 
+# ------------------------------------------------------- bounded work queues (PLAN N-8)
+#
+# N-8's requirements are two queues with different obligations, so they are two instances of
+# ONE class rather than two ad-hoc mechanisms:
+#
+# * the **verification queue** is a *lossless-priority* queue: its worker is the only thread
+#   that applies peer blocks and admits peer transactions, so chain order is preserved; a
+#   submission that cannot be queued is refused to its sender immediately (`QueueFull`) rather
+#   than silently dropped, because the sender has not been acknowledged yet;
+# * the **relay queues** are *lossy* queues: relaying is best effort and an item that cannot
+#   be queued is dropped and counted, because blocking the thread that just accepted a block
+#   would let a slow downstream peer stall the whole node (the shipped depth-first relay's
+#   defect, measured by F-4).
+#
+# Both are bounded by an item count AND a byte count, both cap how many items ONE peer may
+# have in flight (fairness: a single peer cannot fill the node's queue), and both start their
+# daemon workers lazily and let them exit after an idle timeout, so a fleet of short-lived test
+# nodes does not accumulate threads. `Job` carries the result a waiting caller blocks on; the
+# verification path uses that to keep the protocol's synchronous acknowledgement
+# ("ok" means applied, and a rejection still names its reason), while the relay path does not
+# wait at all unless a caller explicitly asks.
+
+class Job:
+    """One unit of queued work, with a result a waiting thread can block on.
+
+    ``data`` is whatever the queue's handler needs; ``run`` is the alternative shape (used by
+    the relay queues, where the unit of work is a closure that announces to one peer). ``size``
+    is charged against the queue's byte bound, ``units`` against the caller's work budget.
+    """
+
+    __slots__ = (
+        "kind",
+        "label",
+        "peer",
+        "size",
+        "units",
+        "data",
+        "run",
+        "queue",
+        "submitted_at",
+        "started_at",
+        "finished_at",
+        "outcome",
+        "error",
+        "_event",
+        "_callbacks",
+    )
+
+    def __init__(
+        self,
+        kind: str,
+        *,
+        label: str = "",
+        peer=None,
+        size: int = 0,
+        units: float = 1.0,
+        data=None,
+        run=None,
+        on_complete=None,
+    ) -> None:
+        self.kind = kind
+        self.label = label
+        self.peer = peer
+        self.size = max(0, int(size))
+        self.units = max(0.0, float(units))
+        self.data = data
+        self.run = run
+        self.queue = None
+        self.submitted_at = 0.0
+        self.started_at = 0.0
+        self.finished_at = 0.0
+        self.outcome = None
+        self.error = None
+        self._event = threading.Event()
+        self._callbacks = []
+        if on_complete is not None:
+            self._callbacks.append(on_complete)
+
+    @property
+    def done(self) -> bool:
+        return self._event.is_set()
+
+    @property
+    def cpu_ms(self) -> float:
+        if not self.finished_at or not self.started_at:
+            return 0.0
+        return (self.finished_at - self.started_at) * 1000.0
+
+    def wait(self, timeout: float | None = None):
+        """Block until the handler finished; return its outcome or re-raise its failure.
+
+        A timeout raises `QueueTimeout` and does NOT cancel the queued work: the node's
+        decision was never "reject", so the caller must not report one.
+        """
+        if not self._event.wait(timeout):
+            raise QueueTimeout(
+                f"the {self.kind} work item was still queued or in flight after "
+                f"{timeout if timeout is not None else 0:g} s"
+            )
+        if self.error is not None:
+            raise self.error
+        return self.outcome
+
+    # Internal: completed exactly once by the worker. Callbacks run on the worker thread, so
+    # they must stay cheap (the node uses one to drop the pending-dedup entry).
+    def _complete(self, outcome, error) -> None:
+        self.outcome = outcome
+        self.error = error
+        self.finished_at = time.perf_counter()
+        self._event.set()
+        for callback in self._callbacks:
+            try:
+                callback(self)
+            except Exception:  # noqa: BLE001 - a callback must not kill the worker
+                pass
+
+
+class WorkQueue:
+    """A bounded FIFO work queue with lazy daemon workers and per-peer fairness.
+
+    Two policies are the whole point (PLAN N-8):
+
+    * **Admission is bounded before the work.** A full item count, a full byte count, or a peer
+      with too many items already in flight raises `QueueFull` at `submit` time, cheaply. The
+      expensive operation never starts, so a flood costs a dict lookup and a refusal.
+    * **Workers are in order and leave when idle.** The verification queue uses one worker, so
+      chain state is mutated by exactly one thread in arrival order. Workers exit after
+      `idle_timeout` with an empty queue and are respawned by the next `submit`, so the queue
+      does not pin a thread per node for the life of the process.
+
+    `stats()` is the CPU accounting: submitted/processed/failed/refused counts, queue depth and
+    high-water marks, total and mean wall-clock cost of the handler (which is the CPU-time
+    proxy for work that releases the GIL around its own subprocess), and a bounded per-peer
+    table. The node reports it in `/api/status`.
+    """
+
+    def __init__(
+        self,
+        handler,
+        *,
+        name: str,
+        capacity: int,
+        workers: int = 1,
+        byte_capacity: int | None = None,
+        max_per_peer: int | None = None,
+        idle_timeout: float = 2.0,
+        log=None,
+    ) -> None:
+        self.handler = handler
+        self.name = name
+        self.capacity = max(1, int(capacity))
+        self.workers = max(1, int(workers))
+        self.byte_capacity = max(1, int(byte_capacity)) if byte_capacity else None
+        self.max_per_peer = max(1, int(max_per_peer)) if max_per_peer else None
+        self.idle_timeout = max(0.05, float(idle_timeout))
+        self._log_sink = log
+        self._cond = threading.Condition(threading.Lock())
+        self._items: collections.deque[Job] = collections.deque()
+        self._bytes = 0
+        self._active = 0
+        self._live_workers = 0
+        self._threads: set[threading.Thread] = set()
+        self._closed = False
+        self._per_peer_pending: dict = {}
+        #: Counters. `refused` is the backpressure count: work the node declined cheaply.
+        self.submitted = 0
+        self.processed = 0
+        self.failed = 0
+        self.refused = 0
+        self.total_cpu_ms = 0.0
+        self.peak_depth = 0
+        self.peak_bytes = 0
+        #: Bounded per-peer table; eviction is oldest-first like `_BoundedSet`, so an attacker
+        #: sending from many identities cannot grow the accounting structure.
+        self.peer_stats: collections.OrderedDict = collections.OrderedDict()
+        self.peer_stats_max = 128
+
+    # ------------------------------------------------------------------ admission
+
+    def submit(self, job: Job) -> Job:
+        """Queue one item. Raises `QueueFull` (cheaply) when a bound is reached."""
+        with self._cond:
+            if self._closed:
+                self.refused += 1
+                raise QueueFull(f"the {self.name} queue is closed")
+            if len(self._items) >= self.capacity:
+                self.refused += 1
+                raise QueueFull(
+                    f"the {self.name} queue is full ({self.capacity} items); retry shortly"
+                )
+            if self.byte_capacity and self._bytes + job.size > self.byte_capacity:
+                self.refused += 1
+                raise QueueFull(
+                    f"the {self.name} queue is holding {self._bytes} bytes of work (bound "
+                    f"{self.byte_capacity}); retry shortly"
+                )
+            if self.max_per_peer:
+                pending = self._per_peer_pending.get(job.peer, 0)
+                if pending >= self.max_per_peer:
+                    self.refused += 1
+                    raise QueueFull(
+                        f"peer already has {pending} items queued for {self.name}; at most "
+                        f"{self.max_per_peer} per peer so one peer cannot fill the queue"
+                    )
+                self._per_peer_pending[job.peer] = pending + 1
+            job.queue = self
+            job.submitted_at = time.perf_counter()
+            self._items.append(job)
+            self._bytes += job.size
+            self.submitted += 1
+            self.peak_depth = max(self.peak_depth, len(self._items))
+            self.peak_bytes = max(self.peak_bytes, self._bytes)
+            if self._live_workers < self.workers:
+                self._spawn_locked()
+            self._cond.notify()
+        return job
+
+    def _spawn_locked(self) -> None:
+        thread = threading.Thread(
+            target=self._run, name=f"radix-{self.name}", daemon=True
+        )
+        self._live_workers += 1
+        self._threads.add(thread)
+        thread.start()
+
+    # --------------------------------------------------------------------- worker
+
+    def _run(self) -> None:
+        current = threading.current_thread()
+        while True:
+            with self._cond:
+                while not self._items:
+                    if self._closed:
+                        self._live_workers -= 1
+                        self._threads.discard(current)
+                        return
+                    if not self._cond.wait(self.idle_timeout):
+                        if not self._items:
+                            self._live_workers -= 1
+                            self._threads.discard(current)
+                            return
+                job = self._items.popleft()
+                self._active += 1
+                job.started_at = time.perf_counter()
+            error = None
+            outcome = None
+            try:
+                outcome = self.handler(job)
+            except Exception as exc:  # noqa: BLE001 - one bad item must not kill the worker
+                error = exc
+            elapsed_ms = (time.perf_counter() - job.started_at) * 1000.0
+            job.finished_at = time.perf_counter()
+            job._complete(outcome, error)
+            with self._cond:
+                # The item's bytes are held until the work finishes, not merely until it is
+                # popped: an in-flight item is still peer-chosen data in the process, and the
+                # byte bound's job is to bound that memory.
+                self._bytes -= job.size
+                self._active -= 1
+                self.processed += 1
+                self.total_cpu_ms += elapsed_ms
+                if error is not None:
+                    self.failed += 1
+                pending = self._per_peer_pending.get(job.peer, 1) - 1
+                if pending <= 0:
+                    self._per_peer_pending.pop(job.peer, None)
+                else:
+                    self._per_peer_pending[job.peer] = pending
+                self._note_peer_locked(job.peer, elapsed_ms, error is not None)
+                self._cond.notify_all()
+            if error is not None:
+                self._log(
+                    "queue.failed",
+                    level="warn",
+                    queue=self.name,
+                    kind=job.kind,
+                    peer=_peer_label(job.peer),
+                    reason=f"{type(error).__name__}: {error}",
+                )
+
+    def _note_peer_locked(self, peer, elapsed_ms: float, failed: bool) -> None:
+        key = _peer_label(peer)
+        stats = self.peer_stats.get(key)
+        if stats is None:
+            stats = {"processed": 0, "failed": 0, "cpu_ms": 0.0, "refused": 0}
+            self.peer_stats[key] = stats
+            while len(self.peer_stats) > self.peer_stats_max:
+                self.peer_stats.popitem(last=False)
+        else:
+            self.peer_stats.move_to_end(key)
+        stats["processed"] += 1
+        stats["cpu_ms"] += elapsed_ms
+        if failed:
+            stats["failed"] += 1
+
+    def _log(self, event: str, level: str = "info", **fields) -> None:
+        if self._log_sink is not None:
+            self._log_sink.event(event, level=level, **fields)
+
+    # -------------------------------------------------------------------- lifecycle
+
+    def wait_idle(self, timeout: float | None = None) -> bool:
+        """Wait until nothing is queued or in flight. Returns False on timeout."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._cond:
+            while self._items or self._active:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    return False
+                self._cond.wait(remaining if remaining is not None else 0.1)
+            return True
+
+    def close(self, timeout: float = 2.0) -> None:
+        """Stop accepting work and let the workers exit (used by tests and teardown)."""
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+            threads = list(self._threads)
+        deadline = time.monotonic() + max(0.0, timeout)
+        for thread in threads:
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
+
+    @property
+    def depth(self) -> int:
+        with self._cond:
+            return len(self._items)
+
+    @property
+    def closed(self) -> bool:
+        with self._cond:
+            return self._closed
+
+    def stats(self, peers: int = 8) -> dict:
+        """The queue's accounting, JSON-safe, bounded in size."""
+        with self._cond:
+            depth = len(self._items)
+            active = self._active
+            submitted = self.submitted
+            processed = self.processed
+            failed = self.failed
+            refused = self.refused
+            total_cpu_ms = self.total_cpu_ms
+            peak_depth = self.peak_depth
+            peak_bytes = self.peak_bytes
+            held_bytes = self._bytes
+            workers = self._live_workers
+            per_peer = sorted(
+                self.peer_stats.items(), key=lambda item: -item[1]["cpu_ms"]
+            )[:peers]
+            peer_table = [
+                {
+                    "peer": key,
+                    "processed": value["processed"],
+                    "failed": value["failed"],
+                    "cpu_ms": round(value["cpu_ms"], 1),
+                }
+                for key, value in per_peer
+            ]
+        return {
+            "name": self.name,
+            "capacity": self.capacity,
+            "byte_capacity": self.byte_capacity,
+            "max_per_peer": self.max_per_peer,
+            "workers": self.workers,
+            "worker_threads": workers,
+            "depth": depth,
+            "active": active,
+            "held_bytes": held_bytes,
+            "peak_depth": peak_depth,
+            "peak_bytes": peak_bytes,
+            "submitted": submitted,
+            "processed": processed,
+            "failed": failed,
+            "refused": refused,
+            "cpu_ms_total": round(total_cpu_ms, 1),
+            "cpu_ms_mean": (
+                round(total_cpu_ms / processed, 1) if processed else None
+            ),
+            "top_peers_by_cpu": peer_table,
+        }
+
+
+def _peer_label(peer) -> str:
+    """A JSON/log-safe name for a peer key (bytes id, string label, or None)."""
+    if isinstance(peer, (bytes, bytearray)):
+        return bytes(peer).hex()
+    if peer is None:
+        return "unknown"
+    return str(peer)
+
+
 # ----------------------------------------------------------------------- server side
+
 
 
 class Server:
@@ -1547,10 +2321,42 @@ class Server:
                               reason=f"{type(error).__name__}: {error}")
                     session.send_refusal(f"{type(error).__name__}: {error}")
                     return
+                # PLAN N-8: the transport enforces the per-peer MESSAGE-COUNT bound the node
+                # computes, so even a flood of cheap messages cannot be free. It is checked
+                # before the handler, not inside it: an over-rate peer is refused and the
+                # connection is closed, because a peer the node has stopped listening to
+                # cannot be helped by keeping the socket open. (PLAN N-10's sync is many small
+                # requests by design; it fits inside this budget -- the bound that limits a
+                # large catch-up is the byte budget on the bodies, not the message count.)
+                admitted = getattr(self.node, "allow_peer_message", None)
+                if admitted is not None:
+                    problem = admitted(session.peer_identity)
+                    if problem:
+                        self._log(
+                            "p2p.message_throttled",
+                            level="warn",
+                            peer=remote,
+                            identity=identity,
+                            reason=problem,
+                        )
+                        session.send_refusal(problem)
+                        return
                 try:
                     reply = self.node.handle_p2p(
                         message, peer=session.peer_identity
                     )
+                except PeerAbuse as error:
+                    # A repeated bound violation is a flood, not backpressure: say why and
+                    # close. The refusal is encrypted under the session like any other frame.
+                    self._log(
+                        "p2p.abuse",
+                        level="warn",
+                        peer=remote,
+                        identity=identity,
+                        reason=str(error),
+                    )
+                    session.send_refusal(str(error))
+                    return
                 except PeerError as error:
                     reply = {"type": "error", "reason": str(error)}
                 except Exception as error:  # noqa: BLE001

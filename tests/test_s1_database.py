@@ -1,0 +1,557 @@
+"""PLAN S-1: the incremental database store, its migration and its invariants.
+
+What this module is for
+-----------------------
+The item's done-when has two halves: **crash recovery to a consistent tip** (exercised for real in
+`tests/test_chaos.py`, where a child process is killed inside the write transaction) and **block
+apply/persist being O(block), not O(chain)**. This module pins the properties the move to a
+database must not change:
+
+* **the state root is untouched.** For one history, the ledger and therefore every block hash and
+  the state root are identical whether it is loaded from the database, from the v8 JSON document,
+  or replayed from the wire. If a store change altered the root formula, every block hash would
+  change and the chain would be a different chain; `test_the_state_root_is_hash_for_hash_unchanged`
+  is that claim, block by block.
+* **the migration is lossless and reversible.** A v8 `chain.json` migrates to the database with
+  every block, output id, hint, tag, pool reference, reward, treasury entry and mempool entry
+  preserved, the original bytes kept as `chain.json.v8.bak`, and the same state root.
+* **the per-block path is incremental**, and a save with nothing to write does nothing (that is
+  what removes the whole-state rewrite `Node.__init__` performed on every startup).
+* **a caller that breaks the store's assumptions** gets a full reconcile, not a wrong delta --
+  the safety net behind the incremental writer.
+* **a failed transaction changes nothing**, and the delta it owed is retried.
+* **a startup query does not load the ledger.**
+* **the backup/restore path is format-aware**: a snapshot of a JSON-era directory restores and
+  migrates, and restoring the migration backup over a live database is refused by name.
+
+Everything here runs the real paths: `Chain.submit`/`Chain.mine` build the history through
+`spend_to_wire`, and the store's own writer/loader are what is tested. The proof blob is a
+correctly sized placeholder (22,528 bytes) and difficulty is lifted to `MAX_TARGET` -- the
+established techniques in this suite (`tests/test_s5_pruning.py`, `tests/test_chaos.py`) -- so the
+bytes and the ledger are real while proving time is not; proving time is F-4's measurement.
+"""
+
+import json
+import pathlib
+import random
+import sqlite3
+import time
+
+import pytest
+
+from radix_core.candidate_b.lattice import ring, ring_signature as RS
+from radix_core.candidate_b.lattice.spend import Output
+from radix_testnet import chain as C
+from radix_testnet import params as P
+from radix_testnet import store
+from radix_testnet.chain import Chain
+from radix_testnet.tagged import TaggedSpend
+
+PROOF_BYTES = 22_528
+VERIFY = lambda *arguments, **keywords: True  # noqa: E731 - a test seam, not library code
+
+
+@pytest.fixture(autouse=True)
+def stub_codec_and_regtest_difficulty(monkeypatch):
+    monkeypatch.setattr(C, "SIGNATURE_ENCODER", lambda signature: b"\x00" * PROOF_BYTES)
+    monkeypatch.setattr(C, "SIGNATURE_DECODER", lambda blob, depth, rows: None)
+    monkeypatch.setattr(C, "GENESIS_TARGET", C.MAX_TARGET)
+
+
+class FundedChain:
+    """A small chain with real one-input blocks and real transaction envelopes.
+
+    One transaction per block, one change output plus the block's coinbase: enough ledger
+    categories (outputs, tags, pool keys, immature rewards, treasury) that a store which dropped
+    or mangled any of them would show it in the state root.
+    """
+
+    def __init__(self, blocks: int = 4) -> None:
+        self.rng = random.Random(20261202)
+        self.parameters = P.parameters()
+        self.chain = Chain(parameters=self.parameters, depth=P.DEPTH, verify=VERIFY)
+        self.secret, self.public = RS.keygen(self.parameters, self.rng)
+        self.chain.genesis([(self.public, 1_000)])
+        self.chain.miner_key = P.burned_key(500)
+        self.source_key = self.public
+        self.value = 1_000
+        for index in range(blocks):
+            self.mine_one(index + 1)
+
+    def transaction(self, tag_fill: int):
+        """A spend of the tracked note to a fresh key, submitted to the mempool (not mined)."""
+        indices = self.chain.ring_for(self.source_key, self.rng)
+        ring_keys = tuple(self.chain.pool[position] for position in indices)
+        change = Output(key=P.burned_key(3_000 + tag_fill), value=self.value - 10)
+        spend = TaggedSpend(
+            anchor=self.chain.anchor,
+            input_values=(self.value,),
+            rings=(ring_keys,),
+            outputs=(change,),
+            fee=10,
+            signatures=(None,),
+            tags=((ring.constant(tag_fill),),),
+        )
+        identifier = self.chain.submit(spend, indices)
+        return identifier, spend, indices, change
+
+    def mine_one(self, tag_fill: int):
+        identifier, spend, indices, change = self.transaction(tag_fill)
+        block = self.chain.mine(timestamp=self.chain.tip.timestamp + C.TARGET_INTERVAL)
+        self.source_key = change.key
+        self.value -= 10
+        return block
+
+
+def _document(chain: Chain, version: int) -> dict:
+    document = store.chain_to_dict(chain)
+    document["version"] = version
+    return document
+
+
+def _write_legacy(directory: pathlib.Path, chain: Chain, version: int = 8) -> pathlib.Path:
+    path = directory / store.STATE_FILE
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(_document(chain, version), indent=1, sort_keys=True), encoding="utf-8"
+    )
+    return path
+
+
+def _ledger(chain: Chain) -> dict:
+    """Every ledger value a store must round-trip, as comparable plain data."""
+    return {
+        "height": chain.height,
+        "blocks": [block.block_hash() for block in chain.blocks],
+        "state_root": chain.state_root(),
+        "tip_state_root": chain.tip.state_root,
+        "outputs": {identifier: note for identifier, note in chain.outputs.items()},
+        "spent_tags": set(chain.spent_tags),
+        "pool": list(chain.pool),
+        "immature": dict(chain.immature),
+        "treasury": dict(chain.treasury),
+        "minted": chain.minted,
+        "spent_atoms": chain.spent_atoms,
+        "created_atoms": chain.created_atoms,
+        "burned_atoms": chain.burned_atoms,
+        "supply": chain.total_supply(),
+        "mempool": {identifier: payload for identifier, payload in chain.mempool.items()},
+        "pending_tags": set(chain.pending_tags),
+        "genesis_allocations": chain.genesis_allocations,
+    }
+
+
+# =====================================================================================
+# 1. The property that must not break: the state root
+# =====================================================================================
+
+
+def test_the_state_root_is_hash_for_hash_unchanged(tmp_path):
+    """The database round trip reproduces every block hash and the state root exactly.
+
+    This is the constraint the item cannot violate. The root is computed from the in-memory objects
+    (keys, values, hints, spent tags) -- never from the file encoding -- so the store's job is to
+    return identical objects. Every block's hash, the ledger, and the committed root are compared,
+    not merely the tip.
+    """
+    fixture = FundedChain(blocks=4)
+    chain = fixture.chain
+    before = _ledger(chain)
+    data_dir = tmp_path / "node"
+
+    store.save_chain(chain, data_dir)
+    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+
+    assert loaded is not None
+    after = _ledger(loaded)
+    assert after["blocks"] == before["blocks"], "a block hash changed across the database round trip"
+    assert after["state_root"] == before["state_root"], "the state root changed"
+    assert after["state_root"] == loaded.tip.state_root, "the loaded ledger does not match its tip"
+    assert after == before, "the database lost or altered ledger state"
+
+    # Replaying the loaded blocks from genesis (the real `Chain.rebuild` path) reaches the same
+    # state root: the bodies are complete, not just the header fields.
+    replayed = Chain.rebuild(
+        fixture.parameters,
+        P.DEPTH,
+        chain.genesis_allocations,
+        loaded.blocks,
+        verify=VERIFY,
+    )
+    assert [block.block_hash() for block in replayed.blocks] == before["blocks"]
+    assert replayed.state_root() == before["state_root"]
+
+
+def test_the_migrated_json_document_is_the_same_ledger(tmp_path):
+    """A v8 JSON document and the database it migrates to describe one ledger, root included.
+
+    The document is the v8/v9 migration and export format; the database is the canonical store. The
+    comparison is exact: the re-exported document (with the version field reconciled) is byte-equal
+    as a Python value, which pins every field, every output id and every pool reference.
+    """
+    fixture = FundedChain(blocks=3)
+    chain = fixture.chain
+    data_dir = tmp_path / "legacy"
+    _write_legacy(data_dir, chain, version=8)
+    original_document = json.loads((data_dir / store.STATE_FILE).read_text(encoding="utf-8"))
+
+    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+
+    assert loaded is not None
+    assert loaded.state_root() == chain.state_root()
+    assert loaded.tip.block_hash() == chain.tip.block_hash()
+    migrated_document = store.chain_to_dict(loaded)
+    assert migrated_document["version"] == store.STATE_VERSION == 9
+    # Compare through a JSON round trip, because that is what the v8 document *is* (its treasury
+    # and immature maps serialise their integer keys as strings).
+    exported = json.loads(json.dumps(_document(loaded, version=8), sort_keys=True))
+    assert exported == original_document, (
+        "the migrated ledger does not re-export to the document it came from"
+    )
+    # The original bytes are kept beside the database, because an operator must be able to get the
+    # pre-migration file back.
+    backup = data_dir / store.MIGRATION_BACKUP_FILE
+    assert backup.exists()
+    assert json.loads(backup.read_text(encoding="utf-8"))["version"] == 8
+
+
+# =====================================================================================
+# 2. The incremental write
+# =====================================================================================
+
+
+def test_a_new_block_is_persisted_as_a_delta_not_a_whole_state_rewrite(tmp_path):
+    """The per-block save takes the delta path, and its bytes do not scale with the chain.
+
+    The structural check is deterministic: the whole-state writer (`_write_full`, and the only
+    caller of `_insert_outputs`) is made to raise, and a save after mining one block still
+    succeeds. The byte check compares the incremental cost at two chain sizes: a whole-file writer
+    would grow linearly with the ledger; a delta write does not.
+    """
+    fixture = FundedChain(blocks=3)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+
+    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert loaded is not None
+    fixture.chain = loaded
+    fixture.source_key = P.burned_key(3_000 + 3)  # the fixture's last change output
+    fixture.value = 1_000 - 10 * 3
+
+    # Force the incremental path to be the only one available.
+    def no_full_write(*arguments, **keywords):
+        raise AssertionError("a one-block save used the whole-state writer")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "_write_full", no_full_write)
+        patch.setattr(store, "_insert_outputs", no_full_write)
+        height_before = loaded.height
+        fixture.mine_one(4)
+        store.save_chain(loaded, data_dir)
+        assert loaded.height == height_before + 1
+        assert not loaded._ledger_journal, "a committed save must consume the delta"
+
+    reloaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert reloaded.tip.block_hash() == loaded.tip.block_hash()
+    assert reloaded.state_root() == loaded.state_root()
+
+
+def test_a_save_with_nothing_to_write_writes_nothing(tmp_path):
+    """The startup rewrite is gone: `Node.__init__`'s `_persist` is a no-op, not a document save.
+
+    Every write primitive is made to raise. A save of a freshly loaded, unmodified chain must still
+    succeed and return the profile -- because the plan is `noop`. This is the half of S-1's win that
+    the crash tests do not show: a restart used to re-serialise the whole chain.
+    """
+    fixture = FundedChain(blocks=2)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert loaded is not None
+
+    def refuse(*arguments, **keywords):
+        raise AssertionError("an unchanged chain was written back")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "_write_full", refuse)
+        patch.setattr(store, "_write_delta", refuse)
+        patch.setattr(store, "_write_meta", refuse)
+        profile = store.save_chain(loaded, data_dir)
+    assert profile["height"] == loaded.height
+    assert profile["state_format"] == "sqlite-wal"
+
+
+def test_the_database_is_an_incremental_store_not_a_document(tmp_path):
+    """The persisted form is a database: no whole-file JSON, WAL journaling, per-block rows.
+
+    This pins the *choice* rather than a number: the file starts with SQLite's magic, is in WAL
+    mode, and its block bodies are stored compactly (no `indent=1`, no per-line CRLF, no decimal
+    integer arrays for keys), which is why the measured bytes per block in `docs/S-1-DATABASE.md`
+    are lower than the document's.
+    """
+    fixture = FundedChain(blocks=4)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+    state = data_dir / store.STATE_FILE
+    assert state.read_bytes()[:16] == store.SQLITE_MAGIC
+
+    info = store.state_info(data_dir)
+    assert info["format"] == "state-database-wal"
+    assert info["journal_mode"] == "wal"
+    assert info["schema_version"] == store.STATE_VERSION
+
+    with sqlite3.connect(state) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert {
+            "meta",
+            "blocks",
+            "outputs",
+            "spent_tags",
+            "pool",
+            "immature",
+            "treasury",
+            "mempool",
+        } <= tables
+        # Bodies are compact JSON, not the `indent=1` document: a transaction body is stored with
+        # separators=(",", ":"), so it contains no newline at all.
+        bodies = [row[0] for row in connection.execute("SELECT body FROM blocks")]
+        assert all(body is not None for body in bodies)
+        assert all(b"\n" not in body for body in bodies)
+        # A key is 2,048 bytes of binary, not ~8,700 bytes of indented decimal integers.
+        key_blob = connection.execute("SELECT key FROM outputs LIMIT 1").fetchone()[0]
+        assert len(key_blob) == 2_048
+
+
+# =====================================================================================
+# 3. The safety net: a broken assumption gets a reconcile, never a wrong delta
+# =====================================================================================
+
+
+def test_a_replaced_ledger_forces_a_full_reconcile(tmp_path):
+    """A caller that mutates the ledger outside `_apply` gets the slow-but-correct path.
+
+    The incremental writer trusts the `Chain`'s journal only after checking its counts against the
+    live ledger. Replacing `outputs` (what the checkpoint path and several tests do) breaks that
+    arithmetic, so the writer must notice and rewrite everything rather than write a delta that
+    leaves the database disagreeing with the chain.
+    """
+    fixture = FundedChain(blocks=3)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert loaded is not None
+
+    original_outputs = dict(loaded.outputs)
+    removed = next(iter(loaded.outputs))
+    loaded.outputs = {identifier: note for identifier, note in original_outputs.items()
+                      if identifier != removed}
+
+    calls = {"full": 0}
+    original_full = store._write_full
+
+    def counting_full(connection, chain):
+        calls["full"] += 1
+        return original_full(connection, chain)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "_write_full", counting_full)
+        store.save_chain(loaded, data_dir)
+    assert calls["full"] == 1, "the store trusted a delta it should not have trusted"
+
+    reloaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert removed not in reloaded.outputs
+    assert reloaded.outputs == loaded.outputs
+    assert reloaded.state_root() == loaded.state_root()
+
+
+def test_an_error_inside_the_transaction_rolls_back_and_retries_the_delta(tmp_path):
+    """Atomicity: a failure after the rows are written but before COMMIT changes nothing.
+
+    The failure is raised from inside the open transaction (`_write_meta` runs in the same
+    transaction as the block and its ledger rows). The committed tip must stay put, the delta must
+    remain owed, and the retry must apply it once -- no duplicate rows, no half-block.
+    """
+    fixture = FundedChain(blocks=2)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+    loaded = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert loaded is not None
+    saved_height = loaded.height
+    saved_tip = loaded.tip.block_hash()
+    saved_root = loaded.state_root()
+
+    fixture.chain = loaded
+    fixture.source_key = P.burned_key(3_000 + 2)
+    fixture.value = 1_000 - 10 * 2
+    fixture.mine_one(3)
+    assert loaded.height == saved_height + 1
+    assert loaded._ledger_journal
+
+    original_write_meta = store._write_meta
+
+    def refuse_commit(connection, chain, **keywords):
+        raise RuntimeError("injected failure between row writes and COMMIT")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "_write_meta", refuse_commit)
+        with pytest.raises(RuntimeError, match="injected failure"):
+            store.save_chain(loaded, data_dir)
+
+    on_disk = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert on_disk.height == saved_height, "a failed transaction reached the committed state"
+    assert on_disk.tip.block_hash() == saved_tip
+    assert on_disk.state_root() == saved_root
+    assert loaded._ledger_journal, "the failed save dropped the delta it owed"
+
+    store.save_chain(loaded, data_dir)
+    after = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert after.height == loaded.height
+    assert after.tip.block_hash() == loaded.tip.block_hash()
+    assert after.state_root() == loaded.state_root()
+    assert store.check_state(data_dir)["ok"]
+
+
+# =====================================================================================
+# 4. Startup and lazy queries
+# =====================================================================================
+
+
+def test_a_startup_query_does_not_load_the_ledger(tmp_path):
+    """The tip answer is a `meta` read: no output row is decoded, no `Chain` is built.
+
+    This is the "startup that does not load the entire ledger to answer one query" half of S-1.
+    `_output_from_row` is made to raise, so any attempt to materialise the note set would fail;
+    `info()`, the tip hash, a header and a single block must all still work -- they read the
+    metadata table and one block row, not the ledger.
+    """
+    fixture = FundedChain(blocks=3)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+    expected_tip = fixture.chain.tip.block_hash()
+
+    def refuse_output_decode(*arguments, **keywords):
+        raise AssertionError("a tip query decoded the ledger's outputs")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "_output_from_row", refuse_output_decode)
+        with store.open_store(data_dir) as database:
+            info = database.info()
+            assert info["height"] == fixture.chain.height
+            assert info["tip"] == expected_tip.hex()
+            assert info["state_version"] == store.STATE_VERSION
+            assert info["schema_version"] == store.STATE_VERSION
+            assert database.tip_hash == expected_tip
+            assert database.counts()["outputs"] == len(fixture.chain.outputs)
+            header = database.header(1)
+            assert header["height"] == 1
+            assert header["transactions"] == len(fixture.chain.blocks[1].transactions)
+            block = database.block(1)
+            assert block.block_hash() == fixture.chain.blocks[1].block_hash()
+
+
+def test_a_database_from_another_application_is_refused_by_name(tmp_path):
+    """A SQLite file at the state path that is not this node's state is not guessed at."""
+    data_dir = tmp_path / "node"
+    data_dir.mkdir()
+    with sqlite3.connect(data_dir / store.STATE_FILE) as connection:
+        connection.execute("CREATE TABLE notes (body TEXT)")
+        connection.execute("INSERT INTO notes(body) VALUES ('not a chain')")
+        connection.commit()
+
+    with pytest.raises(store.StateVersionError, match="not this node's state|not a readable state"):
+        store.load_chain(data_dir, P.parameters(), VERIFY)
+    with pytest.raises(store.StateVersionError):
+        store.state_info(data_dir)
+
+
+# =====================================================================================
+# 5. The migration backup and the rollback refusal
+# =====================================================================================
+
+
+def test_restoring_the_migration_backup_is_refused_by_name(tmp_path):
+    """Copying `chain.json.v8.bak` over the live database must not silently roll the chain back.
+
+    That copy destroys the database and leaves an old JSON document at the state path. Migrating it
+    automatically would present an older ledger as the node's chain with no warning, so the store
+    refuses and names the deliberate escape hatch (remove the marker) and the proper tool
+    (`chain_tool restore`). The refusal is a `ValueError`, so node startup reports it as
+    "could not be read" and leaves the file untouched.
+    """
+    fixture = FundedChain(blocks=2)
+    data_dir = tmp_path / "node"
+    _write_legacy(data_dir, fixture.chain, version=8)
+    migrated = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert migrated is not None
+    assert (data_dir / store.DB_MARKER_FILE).exists()
+
+    backup = data_dir / store.MIGRATION_BACKUP_FILE
+    (data_dir / store.STATE_FILE).write_bytes(backup.read_bytes())
+
+    with pytest.raises(store.StateVersionError) as caught:
+        store.load_chain(data_dir, fixture.parameters, VERIFY)
+    message = str(caught.value)
+    assert "ROLL THE CHAIN BACK" in message or "roll" in message.lower()
+    assert store.DB_MARKER_FILE in message
+    assert "restore" in message.lower()
+
+    from radix_testnet.node import Node, StateError
+
+    with pytest.raises(StateError):
+        Node(data_dir=data_dir, persist=True, peers=[])
+
+    # The documented recovery for an intentional rollback: remove the marker deliberately, then
+    # the next start migrates the JSON again and re-creates both the database and the marker.
+    (data_dir / store.DB_MARKER_FILE).unlink()
+    recovered = store.load_chain(data_dir, fixture.parameters, VERIFY)
+    assert recovered is not None
+    assert recovered.tip.block_hash() == fixture.chain.tip.block_hash()
+    assert recovered.state_root() == fixture.chain.state_root()
+    assert store.state_info(data_dir)["format"] == "state-database-wal"
+    assert (data_dir / store.DB_MARKER_FILE).exists()
+
+
+def test_the_legacy_writer_refuses_to_overwrite_a_database(tmp_path):
+    """The v8 whole-document writer is evidence and export, never a fallback write path."""
+    fixture = FundedChain(blocks=1)
+    data_dir = tmp_path / "node"
+    store.save_chain(fixture.chain, data_dir)
+    before = (data_dir / store.STATE_FILE).read_bytes()
+    with pytest.raises(store.StateVersionError, match="refusing to overwrite the state database"):
+        store.save_chain_document(fixture.chain, data_dir)
+    assert (data_dir / store.STATE_FILE).read_bytes() == before
+
+
+def test_a_snapshot_of_a_json_era_directory_restores_and_migrates(tmp_path):
+    """Backup/restore is format-aware: a JSON-era snapshot verifies, installs and migrates.
+
+    S-6's tool promised a verified backup and a restore that verifies before touching live data.
+    That must survive the format change in both directions: a snapshot taken from a legacy JSON
+    directory is still a valid snapshot, `install_snapshot` clears the database marker so the
+    restored JSON can be migrated, and the chain the node ends up with is the snapshot's chain.
+    """
+    fixture = FundedChain(blocks=2)
+    legacy_dir = tmp_path / "legacy"
+    _write_legacy(legacy_dir, fixture.chain, version=8)
+    snapshot = tmp_path / "snapshot.json"
+    result = store.backup_state(legacy_dir, snapshot)
+    assert result["format"] == "legacy-json-document"
+    assert result["sha256"]
+
+    live = tmp_path / "live"
+    store.save_chain(fixture.chain, live)  # a database is already here
+    assert store.state_file_format(live / store.STATE_FILE) == "sqlite"
+
+    store.install_snapshot(live, snapshot)
+    info = store.state_info(live)
+    assert info["format"] == "legacy-json-document"
+    assert info["database_marker"] is False
+
+    restored = store.load_chain(live, fixture.parameters, VERIFY)
+    assert restored is not None
+    assert restored.tip.block_hash() == fixture.chain.tip.block_hash()
+    assert restored.state_root() == fixture.chain.state_root()
+    assert store.check_state(live)["ok"]

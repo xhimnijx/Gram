@@ -74,7 +74,16 @@ def counting_verifier(calls, verdict=False):
 
 
 def test_a_peer_cannot_make_the_node_verify_unbounded_crafted_spends(node):
-    """The audit's six crafted messages verify at most `PEER_VERIFY_BURST` times, not six."""
+    """The audit's six crafted messages verify at most `PEER_VERIFY_BURST` times, not six.
+
+    PLAN N-8 made the budget a work-unit budget (one transaction = 1 unit, a block = one unit
+    per transaction) with BOTH a node-wide bound and a per-peer share. A direct in-process call
+    has no authenticated peer, so it is accounted under the shared ``unknown`` key and the
+    per-peer bucket (8 units / 20 s) is the one that refuses here -- one unit per message means
+    it runs out exactly when the node-wide burst does. What the test pins is unchanged: the
+    real verifier started exactly `PEER_VERIFY_BURST` times, and every later message was
+    refused CHEAPLY with a retryable error before any proof work.
+    """
     calls = []
     node.chain.verify = counting_verifier(calls)
     payloads = crafted_payloads(node, PEER_VERIFY_BURST + 6)
@@ -86,13 +95,15 @@ def test_a_peer_cannot_make_the_node_verify_unbounded_crafted_spends(node):
         "the rate must be bounded before the expensive work"
     )
     assert all(reply["type"] == "error" for reply in replies)
-    throttled = [reply for reply in replies if "relayed transactions" in reply["reason"]]
+    throttled = [reply for reply in replies if "retry shortly" in reply["reason"]]
     assert len(throttled) == len(payloads) - PEER_VERIFY_BURST
     assert node.chain.mempool == {}, "a crafted spend must not be admitted"
 
 
 def test_a_throttled_relay_is_cheap_and_retries_later(node):
     """Throttling must not be a permanent ban: the key is not marked seen on a refusal."""
+    from radix_testnet.node import _PeerBudgets, _TokenBucket
+
     calls = []
     node.chain.verify = counting_verifier(calls)
     payloads = crafted_payloads(node, PEER_VERIFY_BURST + 1)
@@ -103,8 +114,11 @@ def test_a_throttled_relay_is_cheap_and_retries_later(node):
     assert node.handle_p2p({"type": "tx", "payload": last})["type"] == "error"
     assert node.transaction_key(last) not in node.seen_txs
 
-    # Once the bucket refills, the same transaction is accepted for processing again.
+    # Once the budget refills, the same transaction is accepted for processing again. Both
+    # the node-wide bucket and the per-peer ledger have to be reset: the refusal came from
+    # whichever bound ran out first (N-8 checks the per-peer share first).
     node.peer_verify_budget = _TokenBucket(1, 0.05)
+    node.peer_budgets = _PeerBudgets()
     calls.clear()
     node.handle_p2p({"type": "tx", "payload": last})
     assert len(calls) == 1, "a throttled transaction was never retried"

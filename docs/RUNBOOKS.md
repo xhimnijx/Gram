@@ -9,8 +9,10 @@ mean it was run.
 
 The three numbers to know before reading anything else:
 
-- **`p2p` wire protocol is version 4** (`radix_testnet/p2p.py::PROTOCOL_VERSION`). A v4 node
-  refuses an older peer and refuses a classical-only key exchange. There is no downgrade.
+- **`p2p` wire protocol is version 5** (`radix_testnet/p2p.py::PROTOCOL_VERSION`; N-10 bumped it
+  from 4 for the headers-first sync redesign -- the transport frames are unchanged, every
+  refusal is by version number, and there is no downgrade). A v5 node refuses a v1-v4 peer and
+  refuses a classical-only key exchange.
 - **The chain state file is schema version 7** (`radix_testnet/store.py::STATE_VERSION`). A
   build can *read* an older database (migrations 1→…→7) but refuses a *newer* one, so a
   code downgrade after a schema bump is a restore-from-backup operation, not a swap. A v6 or
@@ -448,15 +450,21 @@ An upgrade is a code swap **only when these versions do not move**:
 
 | Compatibility surface | Where | Consequence if it moves |
 |---|---|---|
-| p2p transport `PROTOCOL_VERSION` | `radix_testnet/p2p.py` (= **3**) | Breaking wire change. A mismatch is refused; there is no downgrade. **Both nodes must be upgraded together**, and no node may mine/relay across the window. |
+| p2p transport `PROTOCOL_VERSION` | `radix_testnet/p2p.py` (= **5**) | Breaking wire change. A mismatch is refused; there is no downgrade. **Both nodes must be upgraded together**, and no node may mine/relay across the window. |
 | block format `PROTOCOL_VERSION` / `MIN_PROTOCOL_VERSION` | `radix_testnet/chain.py` (= **1**/1) | A node refuses a block whose version it does not know, in either direction. **Same rule: every node upgrades together.** |
 | on-disk state `STATE_VERSION` | `radix_testnet/store.py` (= **7**) | New code can migrate an older database forward; **old code refuses a newer database**. A rollback after a schema bump needs the backup, not the old binary (R5). |
 | genesis `GENESIS_VERSION` / `RADIX_GENESIS_SEED` / allocation | `radix_testnet/params.py` | Different block zero = different chain. Not an "upgrade": a network change. Existing `chain.json` still loads, but two nodes with different genesis are separate chains (`sync_from` checks genesis, but sync is not reachable — R6). |
 
-`/api/status` cannot be used to check the peer protocol: it reports `p2p.protocol: 2` while the
-wire is version 3 (hard-coded at `radix_testnet/node.py:960`). While that bug is open, the only
-reliable evidence of a version mismatch is the refusal itself, which the refusing node writes
-to its log, for example (observed by sending a v2 handshake to a v3 node):
+**Update (N-10):** the `/api/status` `p2p.protocol` field no longer lies -- it reads
+`p2p.PROTOCOL_VERSION` directly (currently **5**), so it CAN be used to check the peer protocol
+and an operator should read it first. The paragraph and rehearsal below are the historical
+record from the v3 era, when the field was hard-coded; the refusal *shape* is still exactly the
+same, with the current version number substituted.
+
+`/api/status` previously could not be used to check the peer protocol: it reported
+`p2p.protocol: 2` while the wire was version 3 (hard-coded at `radix_testnet/node.py:960`). The
+refusal itself, which the refusing node writes to its log, was the reliable evidence, for
+example (observed by sending a v2 handshake to a v3 node):
 
 ```json
 {"event": "p2p.refused", "peer": "127.0.0.1:54389", "reason": "the peer speaks p2p protocol 2; this node speaks 3. There is no downgrade path: v1 and v2 (the classical X25519-only handshake) are refused; upgrade both nodes.", "ts": "..."}

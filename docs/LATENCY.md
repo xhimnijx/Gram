@@ -600,13 +600,17 @@ wallet request open).
    **Delivered by N-8**, together with capacity-scaled budgets (item 3 below): see
    `docs/N-8-DOS-HARDENING.md` for the design, the safety invariant and the before/after
    measurement. The short version, because it changes how this document's projections must be
-   read: the relay is now an asynchronous bounded queue, the announcing node no longer blocks,
-   and the peer-path mempool budget no longer caps T-2. **It does not remove validation from a
-   line's critical path**, and by the safety rule N-8 adopts (a node never relays a block it
-   would itself reject) it cannot: each hop on a line must verify before forwarding, so a
-   50-node line remains `49 x per-hop validation` whatever the relay scheduling. The §7.1
-   projection of ~0.75 s assumed optimistic forwarding (relay before verify); N-8 rejects that
-   and measures the verified-relay result instead.
+   read: the relay is now an asynchronous bounded queue, the announcing node no longer blocks
+   (35.8 s → 2 ms for a one-spend block; 120.1 s → 20 ms for a full one), and the peer-path
+   mempool budget no longer caps T-2 (0.256 → 1.975 tx/s; mempool sync 0.276 → 1.868 tx/s — both
+   now MET). **It does not remove validation from a line's critical path**, and by the safety
+   rule N-8 adopts (a node never relays a block it would itself reject) it cannot: each hop on a
+   line must verify before forwarding, so a 50-node line remains `49 x per-hop validation`
+   whatever the relay scheduling. The §7.1 projection of ~0.75 s assumed optimistic forwarding
+   (relay before verify); N-8 rejects that, and the measured one-spend line after this work is
+   26.3–26.8 s, of which the relay's own overhead is under 1 s (the rest is the per-hop append
+   cost this document decomposes in §4.1, now cheaper for reasons outside N-8 — see
+   `N-8-DOS-HARDENING.md` §6.0).
 2. Batch/parallel proof verification and the ring-index/value-binding glue removal (F-3 and
    the concrete costs above).
 3. ~~Capacity-scaled peer budgets and a bulk mempool-sync path.~~ Delivered by N-8 (the peer

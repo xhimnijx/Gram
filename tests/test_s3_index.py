@@ -380,18 +380,26 @@ def test_a_reloaded_chain_resolves_with_the_persisted_references(tmp_path):
     mine_one(chain, spend, indices)
 
     store.save_chain(chain, tmp_path)
-    on_disk = json.loads((tmp_path / store.STATE_FILE).read_text(encoding="utf-8"))
-    assert on_disk["version"] == store.STATE_VERSION
-    entries = on_disk["extra_pool"]
+    info = store.state_info(tmp_path)
+    assert info["format"] == "state-database-wal"
+    assert info["schema_version"] == store.STATE_VERSION
+    # The persisted pool carries the same `{key, hash}` information the v6 document recorded,
+    # now as binary rows; its shape is pinned through the document projection.
+    entries = store.pool_to_wire(chain)
     assert entries and all(set(entry) == {"key", "hash"} for entry in entries)
     assert len(entries) == len(chain.pool) - chain.decoy_count
 
     loaded = store.load_chain(tmp_path, chain.parameters, chain.verify)
     assert set(loaded.pool) == set(chain.pool)
     assert loaded.pool.by_hash == chain.pool.by_hash
-    for entry in entries:
-        key = store.key_from_wire(entry["key"])
-        assert loaded.pool.hash_of(key).hex() == entry["hash"]
+    with store.open_store(tmp_path) as database:
+        rows = database.connection.execute(
+            "SELECT key, reference FROM pool ORDER BY position"
+        ).fetchall()
+        assert len(rows) == len(entries)
+        for key_blob, reference in rows:
+            key = store.key_from_blob(bytes(key_blob))
+            assert loaded.pool.hash_of(key) == bytes(reference)
     resolved, _ = C.spend_from_wire(payload, loaded.pool, loaded.depth, loaded.rows)
     assert resolved.rings == spend.rings
 

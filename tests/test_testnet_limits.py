@@ -71,8 +71,8 @@ def test_an_oversized_block_is_refused_with_its_own_error():
 
 def test_an_oversized_proof_is_refused_with_its_own_error():
     chain = fresh_chain()
-    # Hex on the wire: two characters per proof byte.
-    oversized = "ab" * (C.MAX_PROOF_BYTES + 1)
+    # Version 5 carries proofs as unpadded base64url: 4 characters per 3 bytes.
+    oversized = C.b64url_encode(b"\xab" * (C.MAX_PROOF_BYTES + 1))
     block = next_block(chain, [{"v": 1, "signatures": [oversized]}])
 
     with pytest.raises(ChainError, match="proof bytes, over the limit"):
@@ -85,7 +85,7 @@ def test_a_block_at_the_limits_is_accepted():
     block = next_block(chain, [{"v": 1, "n": index} for index in range(C.MAX_TRANSACTIONS)])
     C.check_limits(block)          # must not raise
 
-    proof = "ab" * C.MAX_PROOF_BYTES
+    proof = C.b64url_encode(b"\xab" * C.MAX_PROOF_BYTES)
     block = next_block(chain, [{"v": 1, "signatures": [proof]}])
     C.check_limits(block)          # must not raise
 
@@ -117,7 +117,10 @@ def test_the_sizes_are_measured_not_guessed():
         C.canonical_payload({"v": 1, "fee": 3})
     )
     assert C.block_byte_size(block) == expected
-    assert C.transaction_proof_bytes({"signatures": ["abcd", "ef"]}) == 3
+    # Version 5 proof blobs are unpadded base64url: 4 characters carry 3 bytes, not 2.
+    assert C.transaction_proof_bytes(
+        {"signatures": [C.b64url_encode(b"abcd"), C.b64url_encode(b"ef")]}
+    ) == 6
 
 
 def test_a_received_oversized_block_is_refused_over_the_wire():

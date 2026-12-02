@@ -314,7 +314,9 @@ def test_two_nodes_still_sync_over_the_encrypted_transport(tmp_path):
     try:
         first.peers = [f"127.0.0.1:{second_server.port}"]
         block = mine_empty(first)
-        results = first.broadcast_block(block)
+        # PLAN N-8: relaying is asynchronous by default; this test asks for the blocking form
+        # because it asserts delivery at a point in time.
+        results = first.broadcast_block(block, wait=True)
         assert list(results.values()) == ["ok"], results
         assert second.chain.height == 1
         assert second.chain.tip.block_hash() == block.block_hash()
@@ -333,13 +335,14 @@ def test_two_nodes_still_sync_over_the_encrypted_transport(tmp_path):
 
 
 def test_protocol_3_is_refused_by_name_at_both_ends(tmp_path):
-    """The N-3 wire change is loud: a v3 peer is refused with the version in the reason.
+    """The wire change is loud: an older peer is refused with the version in the reason.
 
     Both ends decide the mismatch in the handshake, before any session frame is parsed, so a
     mixed deployment gets an explicit "upgrade both nodes" instead of a JSON parse error on
-    ciphertext.
+    ciphertext. PLAN N-10 bumped the current protocol to 5 (headers-first sync), so v3 and v4
+    are both refused now; this test pins the current number and the v3 refusal text.
     """
-    assert p2p.PROTOCOL_VERSION == 4, "a protocol bump must edit this test too"
+    assert p2p.PROTOCOL_VERSION == 5, "a protocol bump must edit this test too"
 
     listening_node = node(tmp_path)
     server, address = serve(listening_node)

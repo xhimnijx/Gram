@@ -1,17 +1,17 @@
-# Sync redesign: headers-first, verified checkpoint sync (PLAN N-10)
+﻿# Sync redesign: headers-first, verified checkpoint sync (PLAN N-10)
 
 **Status: implemented, tested, not independently audited.** The code is
 `radix_testnet/node.py` (`Node.sync_from` and its helpers, `handle_p2p`'s new branches) and
 `radix_testnet/p2p.py` (protocol version, caps, header codec); the tests are
-`tests/test_testnet_sync_redesign.py` (16 tests) plus the existing checkpoint/audit modules,
+`tests/test_testnet_sync_redesign.py` (19 tests) plus the existing checkpoint/audit modules,
 which are unchanged in what they assert. The measurement is
-`experiments/n10_sync.py` → `experiments/n10-results/sync.json`.
+`experiments/n10_sync.py` â†’ `experiments/n10-results/sync.json`.
 
 ## The showstopper this fixes
 
 `handle_p2p` answered `getchain` with the **whole chain in one p2p message**. That message was
 capped only by `p2p.MAX_MESSAGE` (64 MiB), and at the measured 55,860 wire bytes per
-one-transaction block that is **1,201 blocks = 1.67 days of chain** (`docs/HARDWARE.md` §5).
+one-transaction block that is **1,201 blocks = 1.67 days of chain** (`docs/HARDWARE.md` Â§5).
 Beyond that a new node could not sync at all: one oversized frame is transport-terminal, and no
 machine purchase fixes a protocol limit. That was the first limit in the hardware analysis, and
 it made "minimum full node" a protocol question before a hardware question.
@@ -29,13 +29,13 @@ signature or transcript can be reinterpreted as v5.
 
 | message | direction | payload | reply | purpose |
 |---|---|---|---|---|
-| `getheaders` | syncer → peer | `start` (height), `count` | `headers` | bounded batch of headers |
-| `headers` | peer → syncer | `headers`: header dicts, `height`, `more` | -- | the peer's headers and chain height |
-| `getcheckpoint` | syncer → peer | -- | `checkpoint` | the peer's latest checkpoint (state snapshot) |
-| `checkpoint` | peer → syncer | `checkpoint` (state or null), `height`, `reason`/`size_bytes` | -- | signed snapshot for checkpoint sync |
-| `getdata` | syncer → peer | `blocks`: **heights** | `data` | bounded block-body pull (PLAN N-10 lifted the old "push-only" refusal) |
-| `data` | peer → syncer | `blocks`: block dicts, `missing`: heights not served | -- | the bodies, bounded by bytes |
-| `getchain` | syncer → peer | -- | `chain` | **bounded** small-chain convenience only |
+| `getheaders` | syncer â†’ peer | `start` (height), `count` | `headers` | bounded batch of headers |
+| `headers` | peer â†’ syncer | `headers`: header dicts, `height`, `more` | -- | the peer's headers and chain height |
+| `getcheckpoint` | syncer â†’ peer | -- | `checkpoint` | the peer's latest checkpoint (state snapshot) |
+| `checkpoint` | peer â†’ syncer | `checkpoint` (state or null), `height`, `reason`/`size_bytes` | -- | signed snapshot for checkpoint sync |
+| `getdata` | syncer â†’ peer | `blocks`: **heights** | `data` | bounded block-body pull (PLAN N-10 lifted the old "push-only" refusal) |
+| `data` | peer â†’ syncer | `blocks`: block dicts, `missing`: heights not served | -- | the bodies, bounded by bytes |
+| `getchain` | syncer â†’ peer | -- | `chain` | **bounded** small-chain convenience only |
 
 `hello`, `inv`, `getdata`/`data` for transactions, `getmempool`/`mempool`, `getpeers`/`peers`,
 `block`, `tx` and `error` are unchanged from N-5.
@@ -50,8 +50,8 @@ version, height, previous, anchor, nonce, timestamp, target, coinbase,
 transaction_root, state_root
 ```
 
-and its hash is `SHA-256(version‖height‖previous‖anchor‖nonce‖timestamp‖target‖coinbase‖
-transaction_root‖state_root)`, byte-for-byte what `chain.Block.header()` hashes. That equality
+and its hash is `SHA-256(versionâ€–heightâ€–previousâ€–anchorâ€–nonceâ€–timestampâ€–targetâ€–coinbaseâ€–
+transaction_rootâ€–state_root)`, byte-for-byte what `chain.Block.header()` hashes. That equality
 is pinned by a test on really mined blocks, because the duplicate encoding is the one place a
 desync between `p2p.py` and `chain.py` could make an honest header unverifiable.
 
@@ -201,7 +201,7 @@ rounds -- each frame bounded.
 
 **Projection to a node 1,000,000 blocks behind** (estimated, arithmetic on the measured header
 size and the documented one-transaction block size; see the JSON's `projection_1m_blocks`):
-3,907 header batches + 15,625 body batches ≈ **19,534 requests, 56.2 GiB (4.5 GiB headers,
+3,907 header batches + 15,625 body batches â‰ˆ **19,534 requests, 56.2 GiB (4.5 GiB headers,
 55.9 GiB bodies), 13.4 h on a 10 Mbit/s link or 16.0 h at the 8 MiB/2 MiB/s node-wide serving
 budget's per-peer share**. The protocol no longer stops at a block count; bandwidth does.
 
@@ -243,7 +243,7 @@ suite (`tests/test_consensus_audit2_checkpoint.py`) is unchanged and still passe
   any signed session frame, and there is no downgrade path. This includes N-5's mixed-network
   relay fallback: both ends must be upgraded together.
 * **The whole-chain `getchain` sync path is gone.** `getchain` survives only as a bounded
-  small-chain convenience (≤256 blocks, ≤512 KiB) that refuses by name beyond that, naming
+  small-chain convenience (â‰¤256 blocks, â‰¤512 KiB) that refuses by name beyond that, naming
   `getheaders`. `sync_from` uses it only when the peer advertises a chain that fits.
 * **Block bodies are no longer push-only.** A `getdata` with `blocks` (heights) fetches bodies;
   a message mixing block and transaction bodies is refused.
@@ -281,7 +281,7 @@ suite (`tests/test_consensus_audit2_checkpoint.py`) is unchanged and still passe
 
 ## Test map
 
-`tests/test_testnet_sync_redesign.py` (16 tests, ~2.5 min, most of it really mining the fixture):
+`tests/test_testnet_sync_redesign.py` (19 tests, ~3 min, most of it really mining the fixture):
 
 * wire codec: header hash equals the mined block hash; malformed header/batch/request fields
   refused by name;
@@ -304,3 +304,4 @@ refused) instead of the old push-only refusal. `tests/test_testnet_transport_enc
 the current protocol number (5). The audit regression modules for H-1 (advertised work) and
 AUDIT-2 H-2 (checkpoint replay) are **unchanged** and still pass: the bounded `getchain` path is
 what they exercise, and the new path keeps the same measured-work and finality ordering.
+

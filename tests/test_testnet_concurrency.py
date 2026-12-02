@@ -27,21 +27,34 @@ def fresh_node():
 
 
 def test_every_mutating_path_holds_the_lock():
-    """Named paths, asserted by source, because the defect was an omission at a call site."""
-    for name in ("handle_p2p", "submit_raw", "mine"):
-        source = inspect.getsource(getattr(Node, name))
-        if name == "handle_p2p":
-            # Only the two branches that touch the chain need the lock; the read-only replies
-            # are excluded deliberately.
-            for marker in ('if kind == "getchain"', 'if kind == "block"'):
-                start = source.index(marker)
-                rest = source[start + len(marker) :]
-                # The branch runs until the next top-level `if kind ==`, not for a fixed width.
-                end = rest.find('if kind == "')
-                branch = rest if end == -1 else rest[:end]
-                assert "with self.lock:" in branch, f"{name}: {marker} is not under the lock"
-        else:
-            assert "with self.lock:" in source, f"{name} mutates the chain without the lock"
+    """Named paths, asserted by source, because the defect was an omission at a call site.
+
+    PLAN N-8 moved peer-supplied state transitions onto the node's verification worker, so the
+    invariant is stated where it now lives and is strictly stronger than "the handler holds the
+    lock": the peer REQUEST thread must not touch the chain at all (it can only queue), and the
+    two worker paths that do mutate (`_verify_block_work` appends, `_verify_tx_work` admits)
+    must hold `node.lock`. Before N-8 the block branch held the lock itself; asserting the new
+    split is what keeps a future edit from appending on the socket thread again.
+    """
+    source = inspect.getsource(Node.handle_p2p)
+    for marker in ('if kind == "block"', 'if kind == "tx"'):
+        start = source.index(marker)
+        rest = source[start + len(marker) :]
+        # The branch runs until the next top-level `if kind ==`, not for a fixed width.
+        end = rest.find('if kind == "')
+        branch = rest if end == -1 else rest[:end]
+        assert "chain.append" not in branch, f"{marker}: the socket thread mutates the chain"
+        assert "with self.lock:" not in branch, (
+            f"{marker}: the socket thread holds the chain lock; work belongs on the queue"
+        )
+    assert "_accept_peer_block" in source, "the block branch must queue its verification"
+    assert "_accept_relayed_transaction" in source, "the tx branch must queue its verification"
+    for name in ("_verify_block_work", "_verify_tx_work", "submit_raw", "mine"):
+        worker = inspect.getsource(getattr(Node, name))
+        assert "with self.lock:" in worker, f"{name} mutates the chain without the lock"
+    assert "verify_transactions=True" in inspect.getsource(Node._verify_block_work), (
+        "the peer block path must verify transactions on the worker"
+    )
 
 
 def test_a_concurrent_reader_and_miner_do_not_tear():

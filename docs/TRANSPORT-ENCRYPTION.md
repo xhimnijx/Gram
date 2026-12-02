@@ -1,11 +1,20 @@
 # Transport encryption (PLAN N-3)
 
-**Status: implemented in protocol 4, tested, not independently audited.** This note records the
+**Status: implemented, tested, not independently audited.** This note records the
 claim precisely, the wire format, the nonce and associated-data rules, what the version bump
 invalidates, what a passive observer still learns, and the limits. The code is
 `radix_testnet/p2p.py`; the property tests are
 `tests/test_testnet_transport_encryption.py` with parser/fuzz coverage in
 `tests/test_io_fuzz.py`.
+
+> **N-10 update: the CURRENT protocol version is 5, not 4.** The transport described below is
+> unchanged byte-for-byte from the N-3 version-4 design (frame format, AES-256-GCM, hybrid
+> handshake, nonce/AAD rules); PLAN N-10 bumped the version *number* because it replaced the
+> chain-catch-up messages, and with the number every domain separator moved to `v5`. So: read
+> "protocol 4" below as "the transport design up to and including protocol 4", and
+> `p2p.PROTOCOL_VERSION` as **5** today. What the v5 bump invalidates (v1-v4 peers refused by
+> number) is stated in `docs/N-10-SYNC.md`; the frames, handshake shape and limits here are
+> current.
 
 ## The gap this closes
 
@@ -115,11 +124,16 @@ exists is encrypted under that session like any other frame (`Session.send_refus
 still raised as an error, never handed to business code as if it were a peer's authentic
 answer.
 
-## The version bump: protocol 3 -> 4
+## The version bump: protocol 3 -> 4 (historical), and 4 -> 5 (N-10)
 
-`p2p.PROTOCOL_VERSION` is 4 and every domain separator (transcript tag, client/server auth
-labels, HKDF info strings, frame AAD tag) is bumped to v4, so no v3 signature, transcript or
-key can be reinterpreted as v4.
+This section records the N-3 bump 3 -> 4. **PLAN N-10 then bumped 4 -> 5 for the sync
+redesign**, with the same rule and the separators moved to `v5`; the text below is kept as the
+N-3 record, so substitute v5 for v4 if you are matching it against current code.
+
+`p2p.PROTOCOL_VERSION` was 4 for N-3 (5 today) and every domain separator (transcript tag,
+client/server auth labels, HKDF info strings, frame AAD tag) was bumped to v4, so no v3
+signature, transcript or key could be reinterpreted as v4. The v5 bump did the same again with
+all separators moved to v5.
 
 The handshake refuses any other protocol version **by number, before parsing a session frame or
 signing anything**:

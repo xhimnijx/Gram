@@ -94,4 +94,12 @@ def test_a_real_spend_relays_between_nodes(two_nodes):
 
     assert "id" in result
     assert len(first.chain.mempool) == before + 1
+    # PLAN N-8: the send path no longer waits for the relay, so wait for the peer to admit it.
+    # The relay itself is real cryptography on the receiver (~seconds), hence the generous
+    # bound; the assertion is about delivery, not latency (F-4 measures latency).
+    import time
+
+    deadline = time.monotonic() + 120.0
+    while time.monotonic() < deadline and len(second.chain.mempool) == before:
+        time.sleep(0.05)
     assert len(second.chain.mempool) == before + 1, "the spend did not relay"

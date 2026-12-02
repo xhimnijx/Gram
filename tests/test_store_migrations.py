@@ -72,7 +72,8 @@ def test_a_v1_database_migrates_forward_and_round_trips():
 
     with tempfile.TemporaryDirectory() as work:
         directory = pathlib.Path(work)
-        write_payload(directory, downgrade_to_v1(current))
+        path = write_payload(directory, downgrade_to_v1(current))
+        original = path.read_bytes()
 
         loaded = store.load_chain(directory, parameters, lambda *a, **k: True)
 
@@ -80,11 +81,21 @@ def test_a_v1_database_migrates_forward_and_round_trips():
         assert loaded.height == chain.height, "the migrated chain lost blocks"
         assert loaded.minted == 0, "v1 had no accounting, so it migrates as zero minted"
 
-        # The migration was written back, so the next load is already current.
-        on_disk = json.loads((directory / store.STATE_FILE).read_text(encoding="utf-8"))
-        assert on_disk["version"] == store.STATE_VERSION
-        assert on_disk["minted"] == 0
-        assert on_disk["blocks"][0]["state_root"] == ""
+        # The migration was written back as the state database (PLAN S-1). The JSON document
+        # survives as the export/migration format, so the same claims are checked through it.
+        info = store.state_info(directory)
+        assert info["format"] == "state-database-wal"
+        assert info["schema_version"] == store.STATE_VERSION
+        reopened = store.load_chain(directory, parameters, lambda *a, **k: True)
+        document = store.chain_to_dict(reopened)
+        assert document["minted"] == 0
+        assert document["blocks"][0]["state_root"] == ""
+        assert document["blocks"] == store.chain_to_dict(loaded)["blocks"]
+        # The original file is preserved by name, byte for byte, because an operator must be able
+        # to get back to the file a migration replaced.
+        backup = directory / store.MIGRATION_BACKUP_FILE
+        assert backup.exists()
+        assert backup.read_bytes() == original
 
 
 def test_a_newer_database_is_refused_with_both_versions_named():
@@ -156,11 +167,18 @@ def test_an_interrupted_write_leaves_the_original_database_intact(monkeypatch):
         # And the file is untouched: still v1, still byte-identical.
         assert path.read_bytes() == before, "an interrupted migration corrupted the original file"
         assert json.loads(before)["version"] == 1
+        assert not (directory / store.MIGRATION_BACKUP_FILE).exists(), (
+            "an interrupted migration left a partial backup behind"
+        )
 
-        # With the write fixed, the next load migrates and persists.
+        # With the write fixed, the next load migrates and persists as the database.
         monkeypatch.undo()
         store.load_chain(directory, parameters, lambda *a, **k: True)
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == store.STATE_VERSION
+        info = store.state_info(directory)
+        assert info["format"] == "state-database-wal"
+        assert info["schema_version"] == store.STATE_VERSION
+        assert (directory / store.MIGRATION_BACKUP_FILE).read_bytes() == before
+        assert store.load_chain(directory, parameters, lambda *a, **k: True).height == chain.height
 
 
 def test_no_temporary_file_is_left_behind_after_an_interrupted_write(monkeypatch):
@@ -326,4 +344,56 @@ def test_a_v6_database_with_no_transactions_migrates():
     payload["blocks"] = []
     migrated = store.migrate(payload)
     assert migrated["version"] == store.STATE_VERSION
+
+
+def test_a_v8_document_migrates_to_v9_losslessly():
+    """PLAN S-1's bump changes the store, not the chain: the v9 document is the v8 document."""
+    chain, _parameters = real_chain(blocks=2)
+    current = store.chain_to_dict(chain)
+    v8 = {key: value for key, value in current.items()}
+    v8["version"] = 8
+    migrated = store.migrate(v8)
+    assert migrated == {**v8, "version": 9}
+    assert (8, 9) in {(start, end) for start, end, _function in store.MIGRATIONS}
+
+
+def test_a_newer_database_schema_is_refused_by_name(tmp_path):
+    """A database from a future build must be named, never coerced or half-read."""
+    import sqlite3
+
+    chain, parameters = real_chain(blocks=1)
+    store.save_chain(chain, tmp_path)
+    with sqlite3.connect(tmp_path / store.STATE_FILE) as connection:
+        connection.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+            (str(store.STATE_VERSION + 1),),
+        )
+        connection.commit()
+
+    with pytest.raises(store.StateVersionError) as caught:
+        store.load_chain(tmp_path, parameters, lambda *a, **k: True)
+    message = str(caught.value)
+    assert str(store.STATE_VERSION + 1) in message, "the file's schema version must be named"
+    assert str(store.STATE_VERSION) in message, "the build's schema version must be named"
+    assert "newer" in message.lower()
+
+
+def test_an_older_database_schema_is_refused_with_the_json_migration_path_named(tmp_path):
+    """There is no database-to-database migration: pre-S-1 state is JSON and migrates there."""
+    import sqlite3
+
+    chain, parameters = real_chain(blocks=1)
+    store.save_chain(chain, tmp_path)
+    with sqlite3.connect(tmp_path / store.STATE_FILE) as connection:
+        connection.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+            (str(store.STATE_VERSION - 1),),
+        )
+        connection.commit()
+
+    with pytest.raises(store.StateVersionError) as caught:
+        store.load_chain(tmp_path, parameters, lambda *a, **k: True)
+    message = str(caught.value)
+    assert "older" in message.lower()
+    assert "JSON" in message, "the refusal must name the migration that does exist"
 

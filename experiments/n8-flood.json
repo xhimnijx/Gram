@@ -1,0 +1,86 @@
+﻿{
+  "budgets": {
+    "PEER_VERIFY_BURST": 8,
+    "PEER_VERIFY_INTERVAL_s": 10.0
+  },
+  "chain_height": 1,
+  "client_errors": [],
+  "client_refusals": 4,
+  "fake_verify_ms": 200.0,
+  "flood_seconds": 10.0,
+  "messages_per_verification": 5.4,
+  "messages_sent": 76,
+  "mine_after_recovery": {
+    "hash": "0003c369ccbbed6e3303631c8a22b79efeb11e4515b4475359ef812f00a7bcb3",
+    "height": 1,
+    "transactions": 2
+  },
+  "mine_after_recovery_error": null,
+  "mine_after_recovery_ms": 1755.7,
+  "operator_status_errors": [],
+  "operator_status_ms": {
+    "max": 209.5,
+    "mean": 1.5,
+    "min": 0.2,
+    "n": 173,
+    "p50": 0.2,
+    "p95": 0.3
+  },
+  "operator_submit_error": null,
+  "operator_submit_ms": 529.4,
+  "peers": 4,
+  "recovery_attempts": 1,
+  "recovery_ms": 485.7,
+  "recovery_reply": {
+    "id": "ca3356d926f05da9",
+    "type": "ok"
+  },
+  "total_supply_consistent": true,
+  "verifications_started": 14,
+  "verify_queue": {
+    "active": 0,
+    "byte_capacity": 16777216,
+    "capacity": 64,
+    "cpu_ms_mean": 471.2,
+    "cpu_ms_total": 5654.3,
+    "depth": 0,
+    "failed": 0,
+    "held_bytes": 0,
+    "max_per_peer": 4,
+    "name": "verify",
+    "peak_bytes": 2097152,
+    "peak_depth": 3,
+    "processed": 12,
+    "refused": 0,
+    "submitted": 12,
+    "top_peers_by_cpu": [
+      {
+        "cpu_ms": 1820.0,
+        "failed": 0,
+        "peer": "63f2dce715039ff8d75816d984c548557ccc7c3cce62658bbe08cc08818bdefb",
+        "processed": 4
+      },
+      {
+        "cpu_ms": 1554.2,
+        "failed": 0,
+        "peer": "678062d1dd53b59235f446e51f9b9def7b5fae49a5fa6580a9410b754e756ff4",
+        "processed": 3
+      },
+      {
+        "cpu_ms": 1386.2,
+        "failed": 0,
+        "peer": "f561f62327d765aa5c3b4de43e3b0afa50026379bdbed841c8eedbceafe6ebe7",
+        "processed": 3
+      },
+      {
+        "cpu_ms": 893.9,
+        "failed": 0,
+        "peer": "6a6a187ef23e50b1d8f2182731997795154c09b9924a7c16d5b143c96c66a9a9",
+        "processed": 2
+      }
+    ],
+    "worker_threads": 0,
+    "workers": 1
+  },
+  "wall_s": 10.02
+}

@@ -449,16 +449,36 @@ def test_measure_storage_projects_both_modes_from_one_history(tmp_path):
     assert result["saved_written_bytes"] > keeps_seven["saved_written_bytes"]
     assert keeps_seven["saved_written_bytes"] > 0
 
-    # The measurement is the real writer's byte count, not a model: a real save of the same
-    # history in the same mode serialises to exactly the measured size (read_text translates the
-    # Windows CRLF write back to the '\n' the encoder produced).
+    # The real writer agrees with the measurement in the property that matters: dropping bodies
+    # makes the persisted state smaller, and a deeper window saves more. Exact JSON byte equality
+    # was a document-era claim; since PLAN S-1 the store's bytes are a database's (binary keys,
+    # compact bodies), so the document measurement and the on-disk database are compared as
+    # ordering, and docs/S-1-DATABASE.md measures both encodings side by side.
+    archival_dir = tmp_path / "archival-mode"
+    archival_dir.mkdir()
+    pruned_dir = tmp_path / "pruned-mode"
+    pruned_dir.mkdir()
+    deeper_dir = tmp_path / "deeper-window"
+    deeper_dir.mkdir()
     store.save_chain(
-        fixture.chain,
-        tmp_path,
+        _roundtrip(fixture.chain),
+        archival_dir,
+        policy=store.StoragePolicy(store.ARCHIVAL, 0, "explicit"),
+    )
+    store.save_chain(
+        _roundtrip(fixture.chain),
+        pruned_dir,
         policy=store.StoragePolicy(store.PRUNED, 4, "explicit"),
     )
-    written = len((tmp_path / store.STATE_FILE).read_text(encoding="utf-8"))
-    assert written == result["pruned"]["written_bytes"]
+    store.save_chain(
+        _roundtrip(fixture.chain),
+        deeper_dir,
+        policy=store.StoragePolicy(store.PRUNED, 2, "explicit"),
+    )
+    archival_bytes = (archival_dir / store.STATE_FILE).stat().st_size
+    pruned_bytes = (pruned_dir / store.STATE_FILE).stat().st_size
+    assert pruned_bytes < archival_bytes, "pruned mode persisted more bytes than archival mode"
+    assert (deeper_dir / store.STATE_FILE).stat().st_size < pruned_bytes
 
 
 def test_measure_storage_refuses_a_chain_that_already_pruned():
@@ -577,10 +597,11 @@ def test_pruning_is_one_way_but_a_more_aggressive_window_is_applied(tmp_path):
     assert profile["prune_depth"] < 99
 
 
-# ------------------------------------------------------------- state version 8
-def test_state_version_is_8_and_the_migration_is_lossless_for_archival_data():
-    assert store.STATE_VERSION == 8
+# ------------------------------------------------------------- state version 9
+def test_state_version_is_9_and_the_migrations_are_lossless_for_archival_data():
+    assert store.STATE_VERSION == 9
     assert (7, 8) in {(entry[0], entry[1]) for entry in store.MIGRATIONS}
+    assert (8, 9) in {(entry[0], entry[1]) for entry in store.MIGRATIONS}
 
     fixture = Fixture(blocks=4)
     current = store.chain_to_dict(fixture.chain)
@@ -605,17 +626,21 @@ def test_state_version_is_8_and_the_migration_is_lossless_for_archival_data():
     assert store.migrate(migrated) == migrated
 
 
-def test_a_v7_file_is_written_back_as_v8_on_load(tmp_path):
+def test_a_v7_file_is_migrated_to_the_current_database_on_load(tmp_path):
     fixture = Fixture(blocks=3)
     v7 = store.chain_to_dict(fixture.chain)
     v7["version"] = 7
     del v7["storage"]
-    (tmp_path / store.STATE_FILE).write_text(
-        json.dumps(v7, indent=1, sort_keys=True), encoding="utf-8"
-    )
+    original = json.dumps(v7, indent=1, sort_keys=True).encode("utf-8")
+    (tmp_path / store.STATE_FILE).write_bytes(original)
     loaded = store.load_chain(tmp_path, fixture.parameters, fixture.chain.verify)
     assert loaded.height == fixture.chain.height
-    assert json.loads((tmp_path / store.STATE_FILE).read_text())["version"] == 8
+    info = store.state_info(tmp_path)
+    assert info["format"] == "state-database-wal"
+    assert info["schema_version"] == store.STATE_VERSION
+    # The v7 file itself is preserved as the migration backup, byte for byte.
+    backup = tmp_path / store.MIGRATION_BACKUP_FILE
+    assert backup.read_bytes() == original
 
 
 @pytest.mark.parametrize(
@@ -747,7 +772,8 @@ def test_a_node_can_run_pruned_and_restart_pruned(tmp_path):
         source = change
         value -= 10
 
-    on_disk = json.loads((tmp_path / store.STATE_FILE).read_text(encoding="utf-8"))
+    on_disk = store.state_info(tmp_path)
+    assert on_disk["format"] == "state-database-wal"
     assert on_disk["storage"]["mode"] == store.PRUNED
     assert on_disk["storage"]["bodies_pruned"] == 2, (
         "height 4 with a retention window of 2 prunes the one-transaction bodies at heights 1 and 2"
@@ -778,7 +804,7 @@ def test_a_node_can_run_pruned_and_restart_pruned(tmp_path):
     restarted.chain.submit(spend, indices)
     restarted.mine()
     assert restarted.chain.height == 5
-    on_disk = json.loads((tmp_path / store.STATE_FILE).read_text(encoding="utf-8"))
+    on_disk = store.state_info(tmp_path)
     assert on_disk["storage"]["bodies_pruned"] == 3
 
     # The node's own status route keeps working: it reads heights, hashes and the ledger, none of

@@ -15,6 +15,38 @@ The ring-pool references (PLAN S-3) are trusted the same way. They are a pure fu
 keys and are not covered by the state root, so a corrupted one can only make a valid transaction
 fail to resolve (fail closed); it cannot make an invalid proof verify.
 
+Storage: the database (PLAN S-1)
+--------------------------------
+The canonical state is a **SQLite database in WAL mode**, written one atomic transaction per
+save and storing the state as rows rather than as one JSON document. Before S-1 the state was one
+JSON file that `save_chain` re-serialised in full on every block and every startup; measured
+(`docs/HARDWARE.md`), that cost 5.81x the file size in peak RSS, rewrote 17.9 TiB/day at one
+year's size, and crossed the 120 s block interval at ~97 days of chain. The database turns a save
+into O(block) rows: a new block, its outputs, tags, pool keys, rewards and treasury entry, inside
+one `BEGIN IMMEDIATE ... COMMIT`. SQLite's WAL is the atomicity and crash-recovery mechanism:
+a process killed inside a commit leaves the previous transaction on disk, and the next open
+replays or discards the WAL tail. `save_chain` only clears the `Chain`'s ledger journal after the
+commit returns, so a failed or interrupted write is retried with the same delta.
+
+**The file is still called `chain.json`.** The path is the operator's contract and the node's
+(`radix_testnet/node.py`, `cli.py` and the SDK only check that `STATE_FILE` exists and then call
+`load_chain`); renaming it would silently orphan every existing data directory and every
+script that knows the name. `load_chain` therefore sniffs the first bytes: a file starting with
+SQLite's magic is opened as the database, anything else is read as a v8-or-older JSON document,
+migrated forward and rewritten as a database. The original JSON is preserved beside it as
+`chain.json.v8.bak` (see `MIGRATION_BACKUP_FILE`), because a schema migration an operator cannot
+undo is not a migration. The `.json` suffix on a SQLite file is ugly; the alternative is a data
+directory that cannot be found by the code that owns it.
+
+The JSON document shape survives as three things, all of which need it:
+
+* the **migration/export format** (`chain_to_dict` / `chain_from_dict`, versions 1-9), so an old
+  file can be read and an operator can get a portable snapshot;
+* the input to `measure_storage` (PLAN S-5 still reports the archival-vs-pruned byte split in the
+  document encoding it was measured in);
+* the "before" side of the S-1 measurement (`save_chain_document`), which has to reproduce the
+  old writer exactly to be an honest comparison.
+
 Storage modes (PLAN S-5)
 ------------------------
 A node runs in one of two modes, selected by `RADIX_NODE_MODE` / `node_mode` in `config.json`
@@ -30,14 +62,21 @@ The mode is **not consensus**: both modes validate every block identically. What
 cannot do is serve or replay the bodies it dropped, so `Block.to_wire` refuses on a pruned record
 and `Chain.rebuild` refuses a pruned chain rather than pretending. The mode is sticky: once a
 data directory has pruned bodies, `save_chain` will not claim it is archival again, and an
-explicit archival request on such a directory is refused rather than silently ignored.
+explicit archival request on such a directory is refused rather than silently ignored. In the
+database a pruned record is a row whose `body` is NULL and whose `tx_root` is kept, which is the
+same information the v8 JSON record carried; the S-5 metadata (`storage` in the database) is
+validated against the rows on every load, exactly as it was against the JSON records.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import sqlite3
 import tempfile
+import threading
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,10 +93,35 @@ from .chain import (
     STORAGE_MODES,
     Block,
     Chain,
+    ChainError,
     output_id,
+    payload_tags,
+    ring_key_hash,
 )
 
+
+#: The path the operator (and `node.py`, `cli.py`, the SDK) knows the state by. Since PLAN S-1 the
+#: file **at this path is a SQLite database**, not JSON: keeping the name is what lets an existing
+#: data directory be found, migrated and served without touching any of those callers. See the
+#: module docstring.
 STATE_FILE = "chain.json"
+#: A v8-or-older JSON state file is preserved here on the first migration into the database. It is
+#: written once, never deleted by this module, and never read automatically. See
+#: `docs/S-1-DATABASE.md` for the operator semantics (including restoring it over a live database).
+MIGRATION_BACKUP_FILE = STATE_FILE + ".v8.bak"
+#: Written once the file at `STATE_FILE` is a database. Its only job is to tell a *later* legacy
+#: JSON file apart from "this directory never had a database": an operator who copies the
+#: migration backup (or any old JSON state) back over `chain.json` must be refused by name rather
+#: than silently migrated, because migrating it would roll the chain back to an older ledger. An
+#: interrupted migration leaves no marker (it is written after the rename), so retrying a crash is
+#: still allowed; only a deliberate database-then-JSON sequence trips it.
+DB_MARKER_FILE = STATE_FILE + ".database"
+#: The first 16 bytes of every SQLite 3 database file. `load_chain` dispatches on this: magic means
+#: the new store, anything else means a legacy JSON document to migrate.
+SQLITE_MAGIC = b"SQLite format 3\x00"
+#: `meta.format` value written into every database. A SQLite file at `STATE_FILE` that does not
+#: carry it is not this node's state (a copied app database, a corrupted file) and is refused.
+DB_FORMAT = "radix-state"
 ADDRESS_BOOK_FILE = "addressbook.json"
 SETTINGS_FILE = "settings.json"
 CONFIG_FILE = "config.json"
@@ -100,7 +164,26 @@ CONFIG_FILE = "config.json"
 #: so the file must be refused by number. Nothing is invalidated except "this file can be read by
 #: an older build": a v7 database is migrated, and only a pruned v8 file is unreadable by v7
 #: (refused by version, which is the point).
-STATE_VERSION = 8
+#:
+#: **9 (PLAN S-1):** the canonical state is a SQLite database (WAL, one atomic transaction per
+#: save, rows instead of one JSON document) at the same path. The JSON document survives as the
+#: migration/export format, so `_migrate_v8_to_v9` is **lossless**: it changes the version number
+#: and nothing else, and a v8 `chain.json` (archival or pruned) is read, migrated and rewritten as
+#: a v9 database while its original bytes are kept as `MIGRATION_BACKUP_FILE`. **No consensus data
+#: is invalidated:** every transaction, block hash, state root, proof byte, genesis block and
+#: consensus vector is unchanged; the database stores the same keys, values and identifiers in a
+#: different encoding. The version moves because a **v8 build cannot read a v9 database** (it
+#: would feed a SQLite file to `json.load`), so the file must be refused by number rather than
+#: half-understood; a v9 build reads and migrates every older JSON file. The migrated database
+#: changes what the *store* writes, not what the *chain* says.
+STATE_VERSION = 9
+#: The SQLite schema version, recorded in `PRAGMA user_version` and `meta.schema_version`.
+#:
+#: Kept equal to `STATE_VERSION` while the two evolve together: both are "the persisted format this
+#: build writes", and a second number would let them drift. A database whose schema is older or
+#: newer than this is refused by name (there is no older database in the wild -- v8 and below are
+#: JSON -- so "refuse" is the honest behaviour and the JSON file is the migration path).
+DB_SCHEMA_VERSION = STATE_VERSION
 
 
 class StateVersionError(ValueError):
@@ -520,6 +603,27 @@ def _migrate_v7_to_v8(payload: dict) -> dict:
     return migrated
 
 
+def _migrate_v8_to_v9(payload: dict) -> dict:
+    """Carry a v8 JSON document forward to v9: the state is now a database (PLAN S-1).
+
+    This step is **lossless and changes nothing but the version number**, because the JSON
+    document shape is unchanged: v9 keeps the v8 document as its migration/export format, so a v8
+    file decodes, loads and re-exports byte-for-byte except for `version`. What the bump records is
+    that the *canonical* store changed: the same state is now a SQLite database at the same path,
+    which a v8 build cannot read at all (it would feed the database to `json.load`). Refusing by
+    version is better than half-reading it, which is the established rule for every earlier bump.
+
+    Nothing is invalidated. Every transaction, block hash, state root, proof byte, genesis block
+    and consensus vector is identical; the database stores the same keys, values and identifiers
+    in a binary encoding instead of decimal JSON. The migration is applied by `load_chain`, which
+    then writes the database and preserves the original file as `MIGRATION_BACKUP_FILE`; a crash
+    between those steps leaves the original JSON intact and the step simply runs again.
+    """
+    migrated = dict(payload)
+    migrated["version"] = 9
+    return migrated
+
+
 #: Ordered migration steps: `(from_version, to_version, function)`.
 #:
 #: A dictionary would let a gap pass silently; a list applied in order means v1 reaches the
@@ -533,6 +637,7 @@ MIGRATIONS: tuple[tuple[int, int, object], ...] = (
     (5, 6, _migrate_v5_to_v6),
     (6, 7, _migrate_v6_to_v7),
     (7, 8, _migrate_v7_to_v8),
+    (8, 9, _migrate_v8_to_v9),
 )
 
 
@@ -627,6 +732,47 @@ def key_to_wire(key: tuple) -> list[list[int]]:
 
 def key_from_wire(data) -> tuple:
     return tuple(tuple(int(value) for value in poly) for poly in data)
+
+
+def key_to_blob(key: tuple) -> bytes:
+    """One ring key as the bytes a referenced key is taken over: `k · d · 4 = 2,048` bytes.
+
+    The database stores this instead of the v8 JSON document's decimal integer array. The encoding
+    is `chain.encode_key`'s -- the same bytes `ring_key_hash` and the wire reference hash -- so a
+    key row is 2,048 bytes rather than the ~8.7 KB of indented JSON it used to occupy, and the
+    reference stored beside it can be recomputed from it. This is a *store* encoding: no consensus
+    value is derived from the row spelling, only from the key itself.
+    """
+    return b"".join(ring.encode(tuple(poly), SMILE) for poly in key)
+
+
+def key_from_blob(blob: bytes) -> tuple:
+    """Decode one key stored by `key_to_blob`, refusing a wrong length by name."""
+    chunk = SMILE.ring_degree * 4
+    if len(blob) != SMILE.matrix_rows * chunk:
+        raise StateVersionError(
+            f"a stored ring key is {len(blob)} bytes, not "
+            f"{SMILE.matrix_rows * chunk}; the state database is corrupt"
+        )
+    return tuple(
+        ring.decode(blob[offset : offset + chunk], SMILE)
+        for offset in range(0, len(blob), chunk)
+    )
+
+
+def _encode_json(value) -> bytes:
+    """The one encoding used for a database JSON blob (a transaction payload list, the mempool).
+
+    Canonical in the same sense `chain.canonical_payload` is: sorted keys, no whitespace. Sorted
+    keys are not required for correctness of the decoded dict, but they make the stored bytes (and
+    therefore the S-1 byte measurements) deterministic; `json.loads` recovers the dict exactly,
+    including large integers.
+    """
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _decode_json(blob: bytes):
+    return json.loads(blob.decode("utf-8"))
 
 
 def output_to_wire(note: Output, identifier: bytes | None = None) -> dict:
@@ -1113,11 +1259,926 @@ def chain_from_dict(payload: dict, parameters, verify) -> Chain:
     }
     for entry in payload["mempool"]:
         chain.mempool[bytes.fromhex(entry["id"])] = entry["payload"]
-        for tag in entry["payload"].get("tags", []):
-            chain.pending_tags.add(tag_bytes(tag))
+        # `payload_tags` is the single tag reader for both envelope spellings: a v5 payload
+        # carries base64url tags and a pre-v5 one carries polynomial tuples. This used to call
+        # `tag_bytes` directly, which only understands the tuple spelling, so a v5 mempool entry
+        # would fail to load. The database loader uses the same function (PLAN S-1).
+        for tag in payload_tags(entry["payload"]):
+            chain.pending_tags.add(tag)
     return chain
 
 
+# ------------------------------------------------------------- database (S-1)
+#
+# One SQLite database, WAL mode, one transaction per save. The tables are the state, not a
+# serialisation of it:
+#
+#     meta        one row per scalar: schema version, counters, storage mode, tip, counts
+#     blocks      one row per block; `body` is the transaction list as compact JSON bytes and
+#                 `tx_root` is the root the header committed to (kept for pruned rows)
+#     outputs     one row per note ever created: id, encoded key (2,048 B), value, hint
+#     spent_tags  one row per spent tag
+#     pool        the ring pool beyond the deterministic decoys: encoded key + ring reference
+#     immature    reward id -> creating height
+#     treasury    height -> treasury atoms
+#     mempool     transaction id -> payload (compact JSON bytes)
+#
+# Every value a consensus rule reads is stored exactly once and decoded without transformation,
+# so the ledger a load reconstructs is the ledger the save was given. What changed against v8 is
+# the *encoding* (bytes rather than decimal-integer JSON arrays) and the *unit of write* (a delta
+# rather than the whole document); the state root is computed from the objects, not from the file.
+
+#: Serialises saves inside one process. A block interval is 120 s and a save is milliseconds, so
+#: this is not a contention point; it exists because `node.py` can call `_persist` from more than
+#: one thread and SQLite writers must not interleave between the plan and the commit.
+_SAVE_LOCK = threading.Lock()
+
+_INSERT_BLOCK = (
+    "INSERT INTO blocks(height, version, hash, previous, anchor, nonce, timestamp, target, "
+    "coinbase, state_root, tx_root, pruned, tx_count, body) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_INSERT_OUTPUT = "INSERT INTO outputs(seq, id, key, value, hint) VALUES (?, ?, ?, ?, ?)"
+
+#: Every table a full reconcile clears. Order matters only for readability: there are no
+#: foreign keys, deliberately -- the ledger is a set of independent rows and a half-written
+#: transaction is impossible anyway.
+_TABLES = ("mempool", "treasury", "immature", "pool", "spent_tags", "outputs", "blocks")
+
+_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS blocks ("
+    " height INTEGER PRIMARY KEY,"
+    " version INTEGER NOT NULL,"
+    " hash BLOB NOT NULL,"
+    " previous BLOB NOT NULL,"
+    " anchor BLOB NOT NULL,"
+    " nonce INTEGER NOT NULL,"
+    " timestamp INTEGER NOT NULL,"
+    " target BLOB NOT NULL,"
+    " coinbase BLOB NOT NULL,"
+    " state_root BLOB NOT NULL,"
+    " tx_root BLOB NOT NULL,"
+    " pruned INTEGER NOT NULL,"
+    " tx_count INTEGER NOT NULL,"
+    " body BLOB)",
+    "CREATE TABLE IF NOT EXISTS outputs ("
+    " seq INTEGER PRIMARY KEY,"
+    " id BLOB NOT NULL UNIQUE,"
+    " key BLOB NOT NULL,"
+    " value INTEGER NOT NULL,"
+    " hint BLOB NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS spent_tags ("
+    " seq INTEGER PRIMARY KEY,"
+    " tag BLOB NOT NULL UNIQUE)",
+    "CREATE TABLE IF NOT EXISTS pool ("
+    " position INTEGER PRIMARY KEY,"
+    " key BLOB NOT NULL UNIQUE,"
+    " reference BLOB NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS immature ("
+    " id BLOB PRIMARY KEY,"
+    " height INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS treasury ("
+    " height INTEGER PRIMARY KEY,"
+    " amount INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS mempool ("
+    " id BLOB PRIMARY KEY,"
+    " payload BLOB NOT NULL)",
+)
+
+
+# ------------------------------------------------------------------ plumbing
+def _state_path(data_dir) -> Path:
+    return Path(data_dir) / STATE_FILE
+
+
+def state_file_format(path) -> str:
+    """What is at a state path: `"missing"`, `"sqlite"` or `"legacy-json"`.
+
+    The dispatch is on the first 16 bytes because that is the only reliable signal: a v8 JSON
+    file and a SQLite database share a path, and the caller that owns the path (`node.py`) only
+    checks `exists()`. A file that is neither (truncated, empty, some other tool's database) is
+    reported as legacy JSON and refused by the JSON reader with a named error, rather than
+    guessed at.
+    """
+    path = Path(path)
+    try:
+        with path.open("rb") as stream:
+            head = stream.read(len(SQLITE_MAGIC))
+    except FileNotFoundError:
+        return "missing"
+    return "sqlite" if head == SQLITE_MAGIC else "legacy-json"
+
+
+def _sidecar_bytes(path: Path, suffix: str) -> int:
+    try:
+        return (Path(path).with_name(Path(path).name + suffix)).stat().st_size
+    except OSError:
+        return 0
+
+
+def _open_database(path) -> sqlite3.Connection:
+    """Open the state database with the pragmas the store promises.
+
+    `synchronous=FULL` is deliberate: a commit is durable when it returns (one fsync per block,
+    against a 120 s block interval, so the cost is invisible and the guarantee is not). WAL is
+    set when the database is created (`journal_mode` persists in the file); the per-connection
+    pragmas below are repeated because SQLite scopes some of them to a connection.
+    """
+    connection = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
+    connection.execute("PRAGMA busy_timeout=30000")
+    connection.execute("PRAGMA synchronous=FULL")
+    connection.execute("PRAGMA foreign_keys=OFF")
+    connection.execute("PRAGMA temp_store=MEMORY")
+    connection.execute("PRAGMA wal_autocheckpoint=1000")
+    return connection
+
+
+def _open_state_database(path) -> sqlite3.Connection:
+    """Open an EXISTING state database, refusing a corrupt/foreign file by name.
+
+    SQLite defers most verification to the first read, so a corrupt file can fail on a pragma in
+    `_open_database` rather than on the first query. Every read path goes through this wrapper so
+    the failure is a `StateVersionError` (a `ValueError`, which `node.py` already turns into a
+    "could not be read, file left untouched" refusal) instead of a raw `sqlite3.DatabaseError`
+    escaping the store.
+    """
+    try:
+        return _open_database(path)
+    except sqlite3.DatabaseError as error:
+        raise StateVersionError(
+            f"the state database at {path} cannot be opened ({error}). It is corrupt, truncated, "
+            "or not a state database; move it aside and restore from a backup rather than deleting it."
+        ) from None
+
+
+def _safe_rollback(connection) -> None:
+    try:
+        connection.execute("ROLLBACK")
+    except sqlite3.Error:  # nothing to roll back (a failed BEGIN, a closed connection)
+        pass
+
+
+def _fsync_file(path) -> None:
+    descriptor = os.open(os.fspath(path), os.O_RDWR)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _copy_file_atomically(source, destination, *, chunk: int = 1 << 20) -> None:
+    """Byte-copy one file into place with fsync, never exposing a half-written destination.
+
+    Used for the migration backup and for installing a verified snapshot. A whole-file `read()`
+    would double peak memory on a year-sized file; a chunked copy keeps it bounded.
+    """
+    source = Path(source)
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".tmp-state-")
+    try:
+        with source.open("rb") as reader, os.fdopen(handle, "wb") as writer:
+            while True:
+                block = reader.read(chunk)
+                if not block:
+                    break
+                writer.write(block)
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.replace(temporary, destination)
+    except BaseException:
+        leftover = Path(temporary)
+        if leftover.exists():
+            leftover.unlink()
+        raise
+
+
+def _read_meta(connection: sqlite3.Connection, path=None) -> dict[str, str]:
+    try:
+        rows = connection.execute("SELECT key, value FROM meta").fetchall()
+    except sqlite3.DatabaseError as error:
+        where = f"the file at {path}" if path else "the state database"
+        raise StateVersionError(
+            f"{where} is not a readable state database ({error}). It may be corrupt, truncated, "
+            "or a database from another application; move it aside and restore a backup rather "
+            "than deleting it."
+        ) from None
+    return {str(key): str(value) for key, value in rows}
+
+
+def _meta_int(meta: dict, key: str, default: int = 0) -> int:
+    raw = meta.get(key)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise StateVersionError(
+            f"the state database records {key!r} as {raw!r}, which is not an integer; "
+            "the file is corrupt"
+        ) from None
+
+
+def _meta_json(meta: dict, key: str, default):
+    raw = meta.get(key)
+    if raw is None:
+        return default
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise StateVersionError(
+            f"the state database records {key!r} as malformed JSON; the file is corrupt"
+        ) from None
+
+
+def _validate_schema(meta: dict, path=None) -> None:
+    """Refuse a database this build cannot read, by name, before touching its rows."""
+    where = f"the state database at {path}" if path else "the state database"
+    if meta.get("format") != DB_FORMAT:
+        raise StateVersionError(
+            f"{where} is not this node's state (format {meta.get('format')!r}, expected "
+            f"{DB_FORMAT!r}). Refusing rather than guessing at another application's database."
+        )
+    raw = meta.get("schema_version")
+    try:
+        version = int(raw)
+    except (TypeError, ValueError):
+        raise StateVersionError(
+            f"{where} records schema version {raw!r}, which is not a number; the file is corrupt"
+        ) from None
+    if version > DB_SCHEMA_VERSION:
+        raise StateVersionError(
+            f"{where} is schema version {version} but this build understands at most "
+            f"{DB_SCHEMA_VERSION}; this database was written by a newer node -- upgrade this one "
+            "rather than deleting the file"
+        )
+    if version < DB_SCHEMA_VERSION:
+        raise StateVersionError(
+            f"{where} is schema version {version}, older than this build's {DB_SCHEMA_VERSION}. "
+            "There is no database-to-database migration: PLAN S-1's first database schema is 9, "
+            "and every earlier data directory holds a JSON `chain.json` that this build migrates "
+            "automatically when the node starts against it. Restore that file (or a backup) "
+            "instead of pointing this build at a foreign database."
+        )
+
+
+def _translate_database_error(error: sqlite3.Error, path) -> OSError:
+    """Map SQLite's failures onto the errno-shaped `OSError` the store has always raised.
+
+    A full disk is the case an operator can act on and the case `tests/test_chaos.py` injects:
+    SQLite reports it as `OperationalError("database or disk is full")` and the old store raised
+    `OSError(ENOSPC)`, so it is preserved. A lock is EBUSY rather than a hang, and anything else
+    is EIO with SQLite's own message attached.
+    """
+    message = str(error)
+    lowered = message.lower()
+    if "disk is full" in lowered or "disk full" in lowered:
+        return OSError(
+            errno.ENOSPC, f"the state database at {path} could not be written: {message}"
+        )
+    if "locked" in lowered or "busy" in lowered:
+        return OSError(
+            errno.EBUSY, f"the state database at {path} is busy (another process is writing it): {message}"
+        )
+    if "readonly" in lowered or "read-only" in lowered:
+        return OSError(
+            errno.EROFS, f"the state database at {path} is read-only: {message}"
+        )
+    return OSError(errno.EIO, f"the state database at {path} failed: {message}")
+
+
+# ------------------------------------------------------------- row encodings
+def _block_row(block: Block) -> tuple:
+    """One `blocks` row. A pruned record keeps the committed transaction root and no body."""
+    if block.bodies_pruned:
+        tx_root = block.pruned_transaction_root
+        body = None
+        pruned = 1
+        tx_count = 0
+    else:
+        tx_root = block.transaction_root()
+        body = _encode_json(list(block.transactions))
+        pruned = 0
+        tx_count = len(block.transactions)
+    return (
+        int(block.height),
+        int(block.version),
+        block.block_hash(),
+        block.previous,
+        block.anchor,
+        int(block.nonce),
+        int(block.timestamp),
+        # The target is a uint64 header field (8 bytes, little-endian in `Block.header()`); it does
+        # not fit SQLite's signed 64-bit INTEGER for the largest regtest targets, so it is stored as
+        # exactly the bytes the header carries.
+        int(block.target).to_bytes(8, "little"),
+        block.coinbase,
+        block.state_root,
+        tx_root,
+        pruned,
+        tx_count,
+        body,
+    )
+
+
+def _block_from_row(row: tuple) -> tuple[Block, bytes]:
+    """Decode one `blocks` row into `(Block, stored_hash)`.
+
+    The body is `json.loads`-decoded into the same payload dicts that were stored, so the
+    transaction ids, transaction root and block hash are recomputable without transformation.
+    A pruned row's header hash is cheap to reproduce (the body is gone), and it is checked here:
+    that hash is what binds a pruned record to its parent, and a silently edited `tx_root` must
+    be a load failure, not a node whose history disagrees with every peer.
+    """
+    (
+        height,
+        version,
+        stored_hash,
+        previous,
+        anchor,
+        nonce,
+        timestamp,
+        target,
+        coinbase,
+        state_root,
+        tx_root,
+        pruned,
+        tx_count,
+        body,
+    ) = row
+    previous = bytes(previous)
+    anchor = bytes(anchor)
+    coinbase = bytes(coinbase)
+    state_root = bytes(state_root)
+    tx_root = bytes(tx_root)
+    stored_hash = bytes(stored_hash)
+    if len(previous) != HASH_BYTES or len(anchor) != HASH_BYTES:
+        raise StateVersionError(
+            f"block {height} in the state database has a link of the wrong length; the file is "
+            "corrupt"
+        )
+    if len(state_root) not in (0, HASH_BYTES) or len(tx_root) != HASH_BYTES:
+        raise StateVersionError(
+            f"block {height} in the state database has a bad state or transaction root; the file "
+            "is corrupt"
+        )
+    if pruned:
+        if body is not None:
+            raise StateVersionError(
+                f"block {height} in the state database is marked pruned but still carries a body; "
+                "the file is corrupt"
+            )
+        block = Block(
+            height=int(height),
+            version=int(version),
+            previous=previous,
+            anchor=anchor,
+            transactions=(),
+            pruned_transaction_root=tx_root,
+            nonce=int(nonce),
+            timestamp=int(timestamp),
+            target=int.from_bytes(bytes(target), "little") or GENESIS_TARGET,
+            coinbase=coinbase,
+            state_root=state_root,
+        )
+        if block.block_hash() != stored_hash:
+            raise StateVersionError(
+                f"the pruned record at height {height} does not hash to the hash the database "
+                "records for it (its transaction root or a header field was altered)"
+            )
+    else:
+        if body is None:
+            raise StateVersionError(
+                f"block {height} in the state database is not marked pruned but carries no body; "
+                "the file is corrupt"
+            )
+        transactions = tuple(_decode_json(bytes(body)))
+        if len(transactions) != int(tx_count):
+            raise StateVersionError(
+                f"block {height} records {tx_count} transaction(s) but carries {len(transactions)}; "
+                "the file is corrupt"
+            )
+        block = Block(
+            height=int(height),
+            version=int(version),
+            previous=previous,
+            anchor=anchor,
+            transactions=transactions,
+            nonce=int(nonce),
+            timestamp=int(timestamp),
+            target=int.from_bytes(bytes(target), "little") or GENESIS_TARGET,
+            coinbase=coinbase,
+            state_root=state_root,
+        )
+    return block, stored_hash
+
+
+def _output_from_row(row: tuple) -> tuple[bytes, Output]:
+    _seq, identifier, key_blob, value, hint = row
+    return bytes(identifier), Output(
+        key=key_from_blob(bytes(key_blob)),
+        value=int(value),
+        hint=bytes(hint),
+    )
+
+
+def _output_row(identifier: bytes, note: Output, seq: int) -> tuple:
+    return (int(seq), identifier, key_to_blob(note.key), int(note.value), note.hint)
+
+
+# ------------------------------------------------------------------- meta
+def _state_meta(chain: Chain, *, pool_count: int | None = None) -> dict[str, str]:
+    """Every scalar the database records about the chain, as strings or compact JSON.
+
+    `pool_count` is supplied by a full write from the row count it actually inserted: the
+    in-memory pool may carry a duplicate position that the de-duplicated table does not, and the
+    metadata's job is to describe the rows, not the list.
+    """
+    counts = {
+        "blocks": len(chain.blocks),
+        "outputs": len(chain.outputs),
+        "spent_tags": len(chain.spent_tags),
+        "pool": len(chain.pool) if pool_count is None else int(pool_count),
+        "immature": len(chain.immature),
+        "treasury": len(chain.treasury),
+        "mempool": len(chain.mempool),
+    }
+    return {
+        "depth": str(int(chain.depth)),
+        "minted": str(int(chain.minted)),
+        "spent_atoms": str(int(chain.spent_atoms)),
+        "created_atoms": str(int(chain.created_atoms)),
+        "burned_atoms": str(int(chain.burned_atoms)),
+        "genesis_allocations": json.dumps(
+            chain.allocations_wire(), sort_keys=True, separators=(",", ":")
+        ),
+        "storage": json.dumps(
+            storage_metadata(chain), sort_keys=True, separators=(",", ":")
+        ),
+        "tip_height": str(chain.height),
+        "tip_hash": chain.tip.block_hash().hex() if chain.blocks else "",
+        "genesis_hash": chain.blocks[0].block_hash().hex() if chain.blocks else "",
+        "counts": json.dumps(counts, sort_keys=True, separators=(",", ":")),
+    }
+
+
+def _write_meta(
+    connection: sqlite3.Connection, chain: Chain, *, pool_count: int | None = None
+) -> None:
+    connection.executemany(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        list(_state_meta(chain, pool_count=pool_count).items()),
+    )
+
+
+# --------------------------------------------------------------- full write
+def _insert_blocks(connection: sqlite3.Connection, blocks, start: int = 0) -> None:
+    connection.executemany(
+        _INSERT_BLOCK,
+        (_block_row(block) for position, block in enumerate(blocks, start=start)),
+    )
+
+
+def _insert_outputs(connection: sqlite3.Connection, chain: Chain) -> None:
+    connection.executemany(
+        _INSERT_OUTPUT,
+        (
+            _output_row(identifier, note, seq)
+            for seq, (identifier, note) in enumerate(chain.outputs.items(), start=1)
+        ),
+    )
+
+
+def _insert_tags(connection: sqlite3.Connection, tags) -> None:
+    connection.executemany(
+        "INSERT INTO spent_tags(seq, tag) VALUES (?, ?)",
+        ((seq, tag) for seq, tag in enumerate(sorted(tags), start=1)),
+    )
+
+
+def _pool_rows(chain: Chain):
+    """The persisted pool rows (beyond the deterministic decoys), de-duplicated by reference.
+
+    The in-memory pool can carry a duplicate position (a legacy construction, a test that appends
+    the same key twice); the persisted form must not, for the same reason `pool_to_wire` does not
+    write one: under key-hash references a duplicate position can never be a distinct ring member,
+    and the loader drops it anyway. Each row stores the key's ring reference beside it (PLAN S-3),
+    so a restart reads the reference instead of re-deriving it.
+    """
+    seen: set[bytes] = {chain.pool_key_hash(key) for key in chain.pool[: chain.decoy_count]}
+    position = 0
+    for key in chain.pool[chain.decoy_count :]:
+        reference = chain.pool_key_hash(key)
+        if reference in seen:
+            continue
+        seen.add(reference)
+        yield (position, key_to_blob(key), reference)
+        position += 1
+
+
+def _insert_pool(connection: sqlite3.Connection, chain: Chain) -> None:
+    connection.executemany(
+        "INSERT INTO pool(position, key, reference) VALUES (?, ?, ?)", _pool_rows(chain)
+    )
+
+
+def _insert_immature(connection: sqlite3.Connection, immature) -> None:
+    connection.executemany(
+        "INSERT INTO immature(id, height) VALUES (?, ?)",
+        ((identifier, int(height)) for identifier, height in sorted(immature.items())),
+    )
+
+
+def _insert_treasury(connection: sqlite3.Connection, treasury) -> None:
+    connection.executemany(
+        "INSERT INTO treasury(height, amount) VALUES (?, ?)",
+        ((int(height), int(amount)) for height, amount in sorted(treasury.items())),
+    )
+
+
+def _write_mempool(
+    connection: sqlite3.Connection, chain: Chain, *, replace_all: bool = False
+) -> None:
+    if replace_all:
+        connection.execute("DELETE FROM mempool")
+    connection.executemany(
+        "INSERT OR REPLACE INTO mempool(id, payload) VALUES (?, ?)",
+        (
+            (identifier, _encode_json(chain.mempool[identifier]))
+            for identifier in sorted(chain.mempool)
+        ),
+    )
+
+
+def _write_mempool_delta(connection: sqlite3.Connection, chain: Chain) -> None:
+    """Insert and delete only the mempool rows whose transaction id changed.
+
+    The mempool is bounded by `chain.MEMPOOL_MAX` (64), so a full diff is cheap, but the payloads
+    are transaction-sized: rewriting 64 of them per block would be megabytes instead of bytes.
+    A payload cannot change under a fixed id (`transaction_id` hashes the canonical payload), so
+    id-set difference is the complete diff.
+    """
+    stored = {bytes(row[0]) for row in connection.execute("SELECT id FROM mempool")}
+    current = set(chain.mempool)
+    for identifier in stored - current:
+        connection.execute("DELETE FROM mempool WHERE id = ?", (identifier,))
+    for identifier in sorted(current - stored):
+        connection.execute(
+            "INSERT INTO mempool(id, payload) VALUES (?, ?)",
+            (identifier, _encode_json(chain.mempool[identifier])),
+        )
+
+
+def _write_full(connection: sqlite3.Connection, chain: Chain) -> None:
+    """Replace the whole database content with `chain` in one transaction.
+
+    Used on first write, on a full reconcile (a new chain object, a reorg, a caller that mutated
+    the ledger outside `_apply`), and by the JSON migration. It is deliberately the simple correct
+    path: the measured per-block path is `_write_delta`, and this one is O(chain) only when the
+    state is being rebuilt anyway.
+    """
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        for table in _TABLES:
+            connection.execute(f"DELETE FROM {table}")
+        _insert_blocks(connection, chain.blocks)
+        _insert_outputs(connection, chain)
+        _insert_tags(connection, chain.spent_tags)
+        _insert_pool(connection, chain)
+        _insert_immature(connection, chain.immature)
+        _insert_treasury(connection, chain.treasury)
+        _write_mempool(connection, chain, replace_all=True)
+        # The metadata's pool count is the in-memory pool's length, which includes the
+        # deterministic decoys that are never stored as rows (as the v8 `extra_pool` section did).
+        persisted_pool_rows = int(
+            connection.execute("SELECT COUNT(*) FROM pool").fetchone()[0]
+        )
+        _write_meta(
+            connection, chain, pool_count=persisted_pool_rows + chain.decoy_count
+        )
+        connection.execute("COMMIT")
+    except BaseException:
+        _safe_rollback(connection)
+        raise
+
+
+def _initialize_database(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA journal_mode=WAL")
+    for statement in _SCHEMA:
+        connection.execute(statement)
+    connection.execute(f"PRAGMA user_version={int(DB_SCHEMA_VERSION)}")
+    connection.executemany(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        (("format", DB_FORMAT), ("schema_version", str(DB_SCHEMA_VERSION))),
+    )
+
+
+def _create_database_file(path: Path, chain: Chain) -> None:
+    """Write `chain` as a brand-new database and atomically install it at `path`.
+
+    The database is built at a temporary name and renamed into place, so there is never a moment
+    at which `path` exists but is incompletely initialised: a crash leaves the previous state (or
+    nothing) at `path` and a temp file nothing reads. This is the same property `atomic_write`
+    gave the JSON file, moved to the database.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-state-", suffix=".db")
+    os.close(descriptor)
+    temporary = Path(temporary)
+    try:
+        connection = _open_database(temporary)
+        try:
+            _initialize_database(connection)
+            _write_full(connection, chain)
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            connection.close()
+        for suffix in ("-wal", "-shm"):
+            leftover = Path(str(temporary) + suffix)
+            if leftover.exists():
+                # A WAL left after close means the checkpoint could not fold it; the main file
+                # would be incomplete, so do not install it.
+                raise OSError(
+                    errno.EIO,
+                    f"could not checkpoint the new state database {temporary}; refusing to "
+                    "install a database whose WAL still holds data",
+                )
+        _fsync_file(temporary)
+        os.replace(temporary, path)
+        _write_database_marker(path)
+    except BaseException:
+        for candidate in (temporary, Path(str(temporary) + "-wal"), Path(str(temporary) + "-shm")):
+            if candidate.exists():
+                try:
+                    candidate.unlink()
+                except OSError:
+                    pass
+        raise
+
+
+def _write_database_marker(path: Path) -> None:
+    """Record that `path` was a state database; best-effort because it is a safety marker.
+
+    If writing it fails (a read-only directory immediately after a successful save, say) the
+    database is still the state and the next save tries again. The only property lost is the
+    refusal of a later restore-the-backup-over-the-database attempt, which then migrates instead.
+    """
+    try:
+        atomic_write(
+            Path(path).with_name(DB_MARKER_FILE),
+            json.dumps(
+                {"format": DB_FORMAT, "schema_version": DB_SCHEMA_VERSION},
+                sort_keys=True,
+            ),
+        )
+    except OSError:
+        pass
+
+
+def _database_marker_exists(path: Path) -> bool:
+    return Path(path).with_name(DB_MARKER_FILE).exists()
+
+
+def _archive_legacy_file(path: Path) -> Path | None:
+    """Keep the v8 JSON file beside the database as `MIGRATION_BACKUP_FILE`.
+
+    First migration wins: if the backup already exists it is left alone, so a second migration
+    (an operator restoring a JSON chain over the database and restarting) never overwrites the
+    only copy of the file the first migration came from. The backup is never read automatically
+    and never deleted by this module; `docs/S-1-DATABASE.md` documents the operator semantics.
+    """
+    path = Path(path)
+    backup = path.with_name(MIGRATION_BACKUP_FILE)
+    if backup.exists():
+        return None
+    _copy_file_atomically(path, backup)
+    return backup
+
+
+def _migrate_json_file_to_database(path: Path, chain: Chain) -> dict:
+    """Replace a legacy JSON state file with a database built from `chain`, keeping the original.
+
+    Order is chosen so a crash at any point leaves a usable directory:
+
+    1. the database is fully built and checkpointed at a temporary name (the JSON is untouched);
+    2. the JSON is copied to `MIGRATION_BACKUP_FILE` (fsync, atomic rename);
+    3. the temporary database is renamed over `chain.json`.
+
+    A crash before (2) leaves the JSON at `chain.json`; a crash between (2) and (3) leaves the JSON
+    plus its backup; a crash after (3) leaves the database plus the backup. No window exists in
+    which `chain.json` is truncated or missing.
+    """
+    path = Path(path)
+    marker = path.with_name(DB_MARKER_FILE)
+    if marker.exists():
+        raise StateVersionError(
+            f"{path} is a legacy JSON state file, but this data directory held a state database "
+            f"before (the marker {marker.name} exists). This is what restoring "
+            f"{MIGRATION_BACKUP_FILE} -- or any older JSON state -- over the live database looks "
+            "like, and migrating it would silently ROLL THE CHAIN BACK to the older ledger. "
+            "Refusing. If that rollback is what you mean, remove "
+            f"{marker.name} deliberately and start the node again; for a verified point-in-time "
+            "restore use `python scripts/chain_tool.py restore` instead."
+        )
+    _archive_legacy_file(path)
+    _create_database_file(path, chain)
+    return {"migrated_from": "legacy-json", "backup": str(path.with_name(MIGRATION_BACKUP_FILE))}
+
+
+# -------------------------------------------------------------- delta write
+def _max_int(connection: sqlite3.Connection, sql: str) -> int:
+    """`SELECT MAX(...)` from a rowid-indexed table: O(1), used to continue sequences."""
+    row = connection.execute(sql).fetchone()
+    return int(row[0])
+
+
+def _ledger_counts_match(persisted: dict, chain: Chain, journal) -> bool:
+    """Whether the persisted row counts plus the journal are the live ledger's counts.
+
+    This is the guard that makes the incremental write safe. The writer never *assumes* the
+    journal is complete: if a caller replaced `chain.outputs` wholesale (a checkpoint restore, a
+    test forging a ledger), added to a mapping outside `_apply`, or a pruned record changed the
+    pool, the arithmetic below no longer adds up and the caller falls back to a full reconcile.
+    A wrong delta can therefore only cost a slow save, never a divergent ledger.
+    """
+    journal_counts = (
+        len(journal.outputs),
+        len(journal.tags),
+        journal.pool_added - journal.pool_removed,
+        journal.immature_added - journal.immature_removed,
+        len(journal.treasury_added),
+    )
+    expected = (
+        int(persisted.get("outputs", 0)) + journal_counts[0],
+        int(persisted.get("spent_tags", 0)) + journal_counts[1],
+        int(persisted.get("pool", 0)) + journal_counts[2],
+        int(persisted.get("immature", 0)) + journal_counts[3],
+        int(persisted.get("treasury", 0)) + journal_counts[4],
+    )
+    actual = (
+        len(chain.outputs),
+        len(chain.spent_tags),
+        len(chain.pool),
+        len(chain.immature),
+        len(chain.treasury),
+    )
+    return expected == actual
+
+
+def _mempool_differs(connection: sqlite3.Connection, chain: Chain) -> bool:
+    stored = {bytes(row[0]) for row in connection.execute("SELECT id FROM mempool")}
+    return stored != set(chain.mempool)
+
+
+def _plan_write(connection: sqlite3.Connection, chain: Chain, meta: dict) -> str:
+    """Choose the smallest write that turns the database into `chain`: noop/meta/delta/full.
+
+    * **noop** -- the database already holds exactly this state. This is what makes a node's
+      startup `_persist` free instead of a whole-state rewrite, which is half of S-1's win.
+    * **meta** -- the ledger and blocks are unchanged but a scalar moved (the mempool, the storage
+      mode, the counters). A few rows.
+    * **delta** -- new blocks and/or their ledger journal, inside one transaction. The measured
+      per-block path.
+    * **full** -- the database and the chain disagree in a way the journal cannot explain (a
+      different chain object, a reorg, a replaced mapping, a truncated tail): rewrite everything.
+      O(chain), and correct.
+    """
+    persisted = _meta_json(meta, "counts", {}) or {}
+    db_tip = _meta_int(meta, "tip_height", -1)
+    db_tip_hash = meta.get("tip_hash", "")
+    storage = _meta_json(meta, "storage", {}) or {}
+    journal = chain._ledger_journal
+    tip_hash = chain.tip.block_hash().hex() if chain.blocks else ""
+    same_tip = db_tip == chain.height and db_tip_hash == tip_hash
+
+    if same_tip and journal:
+        # Entries are owed that the same-tip database cannot already contain in a consistent
+        # way; reconcile the whole thing rather than guess at which of them are news.
+        return "full"
+    if db_tip > chain.height:
+        # The in-memory chain is behind what is stored (a checkpoint restore, a rollback). The
+        # old store would have written the whole file; reconciling is the equivalent.
+        return "full"
+    if db_tip >= 0 and chain.blocks[db_tip].block_hash().hex() != db_tip_hash:
+        # The stored prefix is not this chain's prefix.
+        return "full"
+    if not _ledger_counts_match(persisted, chain, journal):
+        return "full"
+
+    if same_tip:
+        if chain.pruned_through > int(storage.get("pruned_through", -1)):
+            return "delta"  # rows must be updated to drop bodies, not only the metadata
+        dirty = (
+            storage != storage_metadata(chain)
+            or _meta_int(meta, "depth", 2) != int(chain.depth)
+            or _meta_int(meta, "minted", 0) != int(chain.minted)
+            or _meta_int(meta, "spent_atoms", 0) != int(chain.spent_atoms)
+            or _meta_int(meta, "created_atoms", 0) != int(chain.created_atoms)
+            or _meta_int(meta, "burned_atoms", 0) != int(chain.burned_atoms)
+            or meta.get("genesis_allocations")
+            != json.dumps(chain.allocations_wire(), sort_keys=True, separators=(",", ":"))
+            or _mempool_differs(connection, chain)
+        )
+        return "meta" if dirty else "noop"
+    return "delta"
+
+
+def _write_delta(connection: sqlite3.Connection, chain: Chain, meta: dict) -> None:
+    """Append one save's blocks and ledger journal in a single atomic transaction.
+
+    The transaction is the crash-recovery boundary: `COMMIT` returns only after WAL and (with
+    `synchronous=FULL`) the WAL commit record are durable. A process killed inside it leaves the
+    previous tip; the journal is NOT cleared (`save_chain` clears it only after the commit), so
+    the next save retries exactly the rows that were owed. There is no window in which half a
+    block's ledger is durable.
+    """
+    journal = chain._ledger_journal
+    db_tip = _meta_int(meta, "tip_height", -1)
+    storage = _meta_json(meta, "storage", {}) or {}
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        if chain.pruned_through > int(storage.get("pruned_through", -1)):
+            # Bodies that fell out of the retention window since the last save. A block with no
+            # transactions has no body to drop and keeps its ordinary record (PLAN S-5), hence
+            # the `tx_count > 0` condition.
+            connection.execute(
+                "UPDATE blocks SET body = NULL, pruned = 1 "
+                "WHERE height <= ? AND pruned = 0 AND tx_count > 0",
+                (int(chain.pruned_through),),
+            )
+        start = db_tip + 1
+        if len(chain.blocks) > start:
+            for expected, block in enumerate(chain.blocks[start:], start=start):
+                if block.height != expected:
+                    raise StateVersionError(
+                        f"the chain's blocks are not contiguous: height {block.height} where "
+                        f"{expected} was expected; refusing to persist a broken history"
+                    )
+            _insert_blocks(connection, chain.blocks[start:], start=start)
+        if journal.outputs:
+            next_seq = _max_int(
+                connection, "SELECT COALESCE(MAX(seq), 0) FROM outputs"
+            )
+            connection.executemany(
+                _INSERT_OUTPUT,
+                (
+                    _output_row(identifier, note, next_seq + offset)
+                    for offset, (identifier, note) in enumerate(journal.outputs, start=1)
+                ),
+            )
+        if journal.tags:
+            next_seq = _max_int(
+                connection, "SELECT COALESCE(MAX(seq), 0) FROM spent_tags"
+            )
+            connection.executemany(
+                "INSERT OR IGNORE INTO spent_tags(seq, tag) VALUES (?, ?)",
+                (
+                    (next_seq + offset, tag)
+                    for offset, tag in enumerate(journal.tags, start=1)
+                ),
+            )
+        if journal.pool_changes:
+            next_position = _max_int(
+                connection, "SELECT COALESCE(MAX(position), -1) FROM pool"
+            )
+            for added, key in journal.pool_changes:
+                if added:
+                    next_position += 1
+                    connection.execute(
+                        "INSERT INTO pool(position, key, reference) VALUES (?, ?, ?)",
+                        (next_position, key_to_blob(key), ring_key_hash(key)),
+                    )
+                else:
+                    connection.execute(
+                        "DELETE FROM pool WHERE key = ?", (key_to_blob(key),)
+                    )
+        for added, payload in journal.immature_changes:
+            if added:
+                identifier, height = payload
+                connection.execute(
+                    "INSERT OR REPLACE INTO immature(id, height) VALUES (?, ?)",
+                    (identifier, int(height)),
+                )
+            else:
+                connection.execute("DELETE FROM immature WHERE id = ?", (payload,))
+        if journal.treasury_added:
+            connection.executemany(
+                "INSERT OR REPLACE INTO treasury(height, amount) VALUES (?, ?)",
+                ((int(height), int(amount)) for height, amount in journal.treasury_added),
+            )
+        _write_mempool_delta(connection, chain)
+        _write_meta(connection, chain)
+        connection.execute("COMMIT")
+    except BaseException:
+        _safe_rollback(connection)
+        raise
+    # Durable now: the delta may be forgotten. A failure before this point leaves it owed.
+    journal.clear()
+
+
+# ------------------------------------------------------------------- save
 def save_chain(chain: Chain, data_dir: Path, *, policy: StoragePolicy | None = None) -> dict:
     """Persist the chain, applying this node's storage policy, and return its storage profile.
 
@@ -1127,8 +2188,16 @@ def save_chain(chain: Chain, data_dir: Path, *, policy: StoragePolicy | None = N
     operator reading a profile and to the process that would otherwise hold every body for the
     life of the node.
 
-    Returns the same dict `/api/status` should carry (see `storage_profile`), so a caller that
-    wants the measurement does not have to re-serialise the chain to get it.
+    **The write is incremental (PLAN S-1).** The first save of a data directory writes the whole
+    state; every save after it writes only the blocks and ledger rows that changed, in one SQLite
+    transaction (`_write_delta`). A save with nothing to write is a no-op -- notably the rewrite
+    `Node.__init__` performs immediately after loading, which used to re-serialise the entire
+    chain on every startup. The caller must not mutate `chain` while this call runs (the node
+    serialises its own transitions; `_SAVE_LOCK` serialises saves).
+
+    Raises `OSError` (with `ENOSPC` for a full disk) if the commit cannot be made; the on-disk
+    tip remains the previous committed one and the chain's journal keeps the delta for the retry.
+    Returns the same dict `/api/status` should carry (see `storage_profile`).
     """
     requested = policy if policy is not None else resolve_storage_policy(data_dir)
     if not isinstance(requested, StoragePolicy):
@@ -1144,35 +2213,943 @@ def save_chain(chain: Chain, data_dir: Path, *, policy: StoragePolicy | None = N
         # refused that case for a chain that had any to lose.
         chain.storage_mode = ARCHIVAL
         chain.prune_depth = 0
-    write_json(data_dir / STATE_FILE, chain_to_dict(chain))
-    return storage_profile(chain, data_dir / STATE_FILE)
+
+    data_dir = Path(data_dir)
+    path = data_dir / STATE_FILE
+    with _SAVE_LOCK:
+        try:
+            if not path.exists():
+                _create_database_file(path, chain)
+            else:
+                kind = state_file_format(path)
+                if kind == "legacy-json":
+                    _migrate_json_file_to_database(path, chain)
+                else:
+                    connection = _open_state_database(path)
+                    try:
+                        meta = _read_meta(connection, path)
+                        _validate_schema(meta, path)
+                        plan = _plan_write(connection, chain, meta)
+                        if plan == "full":
+                            _write_full(connection, chain)
+                        elif plan == "delta":
+                            _write_delta(connection, chain, meta)
+                        elif plan == "meta":
+                            connection.execute("BEGIN IMMEDIATE")
+                            try:
+                                _write_mempool_delta(connection, chain)
+                                _write_meta(connection, chain)
+                                connection.execute("COMMIT")
+                            except BaseException:
+                                _safe_rollback(connection)
+                                raise
+                        # "noop": the database already holds exactly this state.
+                    finally:
+                        connection.close()
+        except sqlite3.Error as error:
+            raise _translate_database_error(error, path) from error
+
+    # Every write path above either committed the journal or replaced the database with the chain
+    # it describes; a failure raised before this point left the delta owed for the retry.
+    chain._ledger_journal.clear()
+    if not _database_marker_exists(path):
+        _write_database_marker(path)
+    profile = storage_profile(chain, path)
+    profile["state_format"] = "sqlite-wal"
+    profile["state_wal_bytes"] = _sidecar_bytes(path, "-wal")
+    profile["state_bytes_total"] = (profile.get("state_file_bytes") or 0) + profile[
+        "state_wal_bytes"
+    ]
+    return profile
+
+
+# ------------------------------------------------------------ read-only queries
+class StateStore:
+    """Queries against the state database that do **not** load the ledger.
+
+    `load_chain` exists because `Chain` is an in-memory object and the node needs the whole ledger
+    to validate. That is not the only question a store is asked: "what is the tip?", "where is
+    block N?", "is this output id present?" are row lookups, and answering one of them must not
+    materialise every output, every block body and a save document. This class is that interface:
+    `info()` reads only the `meta` table, `block(n)` one row, `output(id)` one row.
+    `load_chain()` is available here too when a caller does want the whole ledger.
+
+    A `StateStore` is a context manager; it holds one connection and no cached ledger.
+    """
+
+    def __init__(self, data_dir):
+        self.data_dir = Path(data_dir)
+        self.path = self.data_dir / STATE_FILE
+        self._connection: sqlite3.Connection | None = None
+        self._meta: dict | None = None
+
+    # -- lifecycle ----------------------------------------------------------
+    def open(self) -> "StateStore":
+        if not self.path.exists():
+            raise FileNotFoundError(
+                errno.ENOENT, f"no chain state at {self.path}", str(self.path)
+            )
+        kind = state_file_format(self.path)
+        if kind != "sqlite":
+            raise StateVersionError(
+                f"{self.path} is a legacy JSON state file, not the state database. "
+                "`load_chain` migrates it (losslessly, keeping the original as "
+                f"{MIGRATION_BACKUP_FILE}); call that first."
+            )
+        self._connection = _open_state_database(self.path)
+        try:
+            self._meta = _read_meta(self._connection, self.path)
+            _validate_schema(self._meta, self.path)
+        except BaseException:
+            self._connection.close()
+            self._connection = None
+            self._meta = None
+            raise
+        return self
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+            self._meta = None
+
+    def __enter__(self) -> "StateStore":
+        return self.open()
+
+    def __exit__(self, *exception) -> None:
+        self.close()
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        if self._connection is None or self._meta is None:
+            raise RuntimeError(
+                "this StateStore is not open; use `with open_store(data_dir) as store:`"
+            )
+        return self._connection
+
+    @property
+    def meta(self) -> dict:
+        if self._meta is None:
+            raise RuntimeError("this StateStore is not open")
+        return self._meta
+
+    # -- O(1)/O(query) reads ------------------------------------------------
+    def info(self) -> dict:
+        """What the database says about itself, from the `meta` table only."""
+        meta = self.meta
+        return {
+            "path": str(self.path),
+            "format": "state-database-wal",
+            "bytes": self.path.stat().st_size,
+            "wal_bytes": _sidecar_bytes(self.path, "-wal"),
+            "schema_version": _meta_int(meta, "schema_version"),
+            "state_version": STATE_VERSION,
+            "sqlite_version": sqlite3.sqlite_version,
+            "journal_mode": self.connection.execute("PRAGMA journal_mode").fetchone()[0],
+            "height": _meta_int(meta, "tip_height", -1),
+            "tip": meta.get("tip_hash", ""),
+            "genesis": meta.get("genesis_hash", ""),
+            "depth": _meta_int(meta, "depth", 2),
+            "counts": _meta_json(meta, "counts", {}) or {},
+            "storage": _meta_json(meta, "storage", {}) or {},
+            "minted": _meta_int(meta, "minted", 0),
+            "spent_atoms": _meta_int(meta, "spent_atoms", 0),
+            "created_atoms": _meta_int(meta, "created_atoms", 0),
+            "burned_atoms": _meta_int(meta, "burned_atoms", 0),
+        }
+
+    def counters(self) -> dict:
+        meta = self.meta
+        return {
+            "minted": _meta_int(meta, "minted", 0),
+            "spent_atoms": _meta_int(meta, "spent_atoms", 0),
+            "created_atoms": _meta_int(meta, "created_atoms", 0),
+            "burned_atoms": _meta_int(meta, "burned_atoms", 0),
+        }
+
+    def storage(self) -> dict:
+        return _meta_json(self.meta, "storage", {}) or {}
+
+    def counts(self) -> dict:
+        return _meta_json(self.meta, "counts", {}) or {}
+
+    @property
+    def height(self) -> int:
+        return _meta_int(self.meta, "tip_height", -1)
+
+    @property
+    def tip_hash(self) -> bytes | None:
+        text = self.meta.get("tip_hash", "")
+        return bytes.fromhex(text) if text else None
+
+    def header(self, height: int) -> dict:
+        """One block's header fields, without decoding its transaction body."""
+        row = self.connection.execute(
+            "SELECT height, version, hash, previous, anchor, nonce, timestamp, target, "
+            "coinbase, state_root, tx_root, pruned, tx_count FROM blocks WHERE height = ?",
+            (int(height),),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"the state database holds no block at height {height}")
+        (
+            block_height,
+            version,
+            block_hash,
+            previous,
+            anchor,
+            nonce,
+            timestamp,
+            target,
+            coinbase,
+            state_root,
+            tx_root,
+            pruned,
+            tx_count,
+        ) = row
+        return {
+            "height": int(block_height),
+            "version": int(version),
+            "hash": bytes(block_hash).hex(),
+            "previous": bytes(previous).hex(),
+            "anchor": bytes(anchor).hex(),
+            "nonce": int(nonce),
+            "timestamp": int(timestamp),
+            "target": int.from_bytes(bytes(target), "little"),
+            "coinbase": bytes(coinbase).hex(),
+            "state_root": bytes(state_root).hex(),
+            "tx_root": bytes(tx_root).hex(),
+            "pruned": bool(pruned),
+            "transactions": int(tx_count),
+        }
+
+    def block(self, height: int) -> Block:
+        """One decoded block: O(its body), not O(chain)."""
+        row = self.connection.execute(
+            "SELECT height, version, hash, previous, anchor, nonce, timestamp, target, "
+            "coinbase, state_root, tx_root, pruned, tx_count, body FROM blocks WHERE height = ?",
+            (int(height),),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"the state database holds no block at height {height}")
+        return _block_from_row(row)[0]
+
+    def iter_blocks(self, start: int = 0, stop: int | None = None):
+        """Stream decoded blocks in height order without materialising the list."""
+        if stop is None:
+            cursor = self.connection.execute(
+                "SELECT height, version, hash, previous, anchor, nonce, timestamp, target, "
+                "coinbase, state_root, tx_root, pruned, tx_count, body FROM blocks "
+                "WHERE height >= ? ORDER BY height",
+                (int(start),),
+            )
+        else:
+            cursor = self.connection.execute(
+                "SELECT height, version, hash, previous, anchor, nonce, timestamp, target, "
+                "coinbase, state_root, tx_root, pruned, tx_count, body FROM blocks "
+                "WHERE height >= ? AND height < ? ORDER BY height",
+                (int(start), int(stop)),
+            )
+        for row in cursor:
+            yield _block_from_row(row)[0]
+
+    def output(self, identifier: bytes) -> Output | None:
+        """One note by id, or None. O(1) via the primary-key index."""
+        row = self.connection.execute(
+            "SELECT id, key, value, hint FROM outputs WHERE id = ?",
+            (bytes(identifier),),
+        ).fetchone()
+        if row is None:
+            return None
+        return _output_from_row((0, *row))[1]
+
+    def has_tag(self, tag: bytes) -> bool:
+        row = self.connection.execute(
+            "SELECT 1 FROM spent_tags WHERE tag = ? LIMIT 1", (bytes(tag),)
+        ).fetchone()
+        return row is not None
+
+    def load_chain(self, parameters=None, verify=None) -> Chain:
+        """Reconstruct the whole chain. The expensive call, kept for callers that need it."""
+        if parameters is None:
+            from . import params as P
+
+            parameters = P.parameters()
+        return _load_chain_database(self.path, parameters, verify)
+
+
+def open_store(data_dir) -> StateStore:
+    """A `StateStore` for `data_dir` (not opened; use it as a context manager)."""
+    return StateStore(data_dir)
+
+
+# ------------------------------------------------------- verification & tools
+def _chain_problems(chain: Chain) -> list[str]:
+    """The consistency properties an operator's `check` asks about, for a loaded chain."""
+    problems: list[str] = []
+    previous = None
+    for block in chain.blocks:
+        if previous is not None and block.previous != previous:
+            problems.append(
+                f"block {block.height} does not link to its predecessor's hash"
+            )
+            break
+        previous = block.block_hash()
+    report = chain.total_supply()
+    if not report["consistent"]:
+        problems.append(
+            "the ledger does not balance: notes_ever "
+            f"{report['notes_ever']} + treasury {report['treasury']} + burned "
+            f"{report['burned']} - spent {report['spent']} != genesis {report['genesis']} + "
+            f"minted {report['minted']}"
+        )
+    try:
+        chain.assert_conservation()
+    except ValueError as error:
+        problems.append(str(error))
+    if chain.blocks and chain.tip.state_root:
+        if chain.tip.state_root != chain.state_root():
+            problems.append(
+                "the tip's committed state root does not match the ledger it produces"
+            )
+    return problems
+
+
+def _json_problems(path: Path, parameters) -> tuple[list[str], Chain | None]:
+    try:
+        payload = read_json(path)
+        if payload is None:
+            return [f"no chain state at {path}"], None
+        chain = chain_from_dict(migrate(payload), parameters, None)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        # A malformed document can fail in any of these ways (a missing key is a `KeyError`, a
+        # wrong-shaped list an `IndexError`); a verification tool's job is to report that, not to
+        # raise it at the operator.
+        return [f"the state file does not load: {type(error).__name__}: {error}"], None
+    return _chain_problems(chain), chain
+
+
+def _database_problems(path: Path, parameters) -> tuple[list[str], Chain | None]:
+    """Load the database and check every property the old whole-file tool checked, plus the
+    per-block hash/root rows it could not check before (they were not stored separately)."""
+    problems: list[str] = []
+    try:
+        connection = _open_state_database(path)
+    except StateVersionError as error:
+        return [str(error)], None
+    try:
+        try:
+            meta = _read_meta(connection, path)
+            _validate_schema(meta, path)
+        except StateVersionError as error:
+            return [str(error)], None
+        try:
+            rows = connection.execute("PRAGMA integrity_check").fetchall()
+        except sqlite3.DatabaseError as error:
+            return [f"SQLite's integrity check failed: {error}"], None
+        for row in rows:
+            text = str(row[0])
+            if text != "ok":
+                problems.append(f"SQLite integrity_check: {text}")
+        try:
+            chain = _load_chain_database(path, parameters, None)
+        except (StateVersionError, ChainError) as error:
+            return problems + [str(error)], None
+        counts = _meta_json(meta, "counts", {}) or {}
+        actual = {
+            "blocks": len(chain.blocks),
+            "outputs": len(chain.outputs),
+            "spent_tags": len(chain.spent_tags),
+            "pool": len(chain.pool),
+            "immature": len(chain.immature),
+            "treasury": len(chain.treasury),
+            "mempool": len(chain.mempool),
+        }
+        for key, value in actual.items():
+            if int(counts.get(key, -1)) != value:
+                problems.append(
+                    f"the metadata records {counts.get(key)!r} {key} but the database carries "
+                    f"{value}"
+                )
+        stored = {
+            int(height): (bytes(block_hash), bytes(tx_root), int(pruned))
+            for height, block_hash, tx_root, pruned in connection.execute(
+                "SELECT height, hash, tx_root, pruned FROM blocks ORDER BY height"
+            )
+        }
+        for block in chain.blocks:
+            recorded = stored.get(block.height)
+            if recorded is None:
+                continue  # `_load_chain_database` has already refused a gap
+            computed = block.block_hash()
+            if computed != recorded[0]:
+                problems.append(
+                    f"block {block.height} hashes to {computed.hex()[:16]}... but the database "
+                    f"records {recorded[0].hex()[:16]}..."
+                )
+            computed_root = block.transaction_root()
+            if computed_root != recorded[1]:
+                problems.append(
+                    f"block {block.height}'s transaction root does not match the root stored "
+                    "for it"
+                )
+            if block.bodies_pruned != bool(recorded[2]):
+                problems.append(
+                    f"block {block.height}'s pruned flag disagrees with its record"
+                )
+        problems.extend(_chain_problems(chain))
+        return problems, chain
+    finally:
+        connection.close()
+
+
+def state_info(data_dir) -> dict:
+    """Describe what is at the state path, without loading the ledger.
+
+    The format line is the one an operator needs: since PLAN S-1 the file called `chain.json` is
+    a SQLite database, and `chain_tool check` prints that rather than leaving them to discover it
+    with `file(1)`. A `legacy-json-document` answer means this build will migrate the file on the
+    next start (or on `load_chain`).
+    """
+    path = Path(data_dir) / STATE_FILE
+    info: dict = {
+        "path": str(path),
+        "exists": path.exists(),
+        "format": "missing",
+        "bytes": None,
+        "migration_backup": path.with_name(MIGRATION_BACKUP_FILE).exists(),
+        "database_marker": path.with_name(DB_MARKER_FILE).exists(),
+    }
+    if not path.exists():
+        return info
+    info["bytes"] = path.stat().st_size
+    kind = state_file_format(path)
+    if kind != "sqlite":
+        info["format"] = "legacy-json-document"
+        try:
+            payload = read_json(path)
+        except (OSError, ValueError):
+            payload = None
+        info["state_version"] = (
+            payload.get("version") if isinstance(payload, dict) else None
+        )
+        info["this_build_understands"] = STATE_VERSION
+        return info
+    info["format"] = "state-database-wal"
+    info["database_marker"] = _database_marker_exists(path)
+    info["wal_bytes"] = _sidecar_bytes(path, "-wal")
+    info["shm_bytes"] = _sidecar_bytes(path, "-shm")
+    connection = _open_state_database(path)
+    try:
+        meta = _read_meta(connection, path)
+        _validate_schema(meta, path)
+        info.update(
+            {
+                "schema_version": _meta_int(meta, "schema_version"),
+                "state_version": STATE_VERSION,
+                "sqlite_version": sqlite3.sqlite_version,
+                "height": _meta_int(meta, "tip_height", -1),
+                "tip": meta.get("tip_hash", ""),
+                "counts": _meta_json(meta, "counts", {}) or {},
+                "storage": _meta_json(meta, "storage", {}) or {},
+                "journal_mode": connection.execute("PRAGMA journal_mode").fetchone()[0],
+                "user_version": int(connection.execute("PRAGMA user_version").fetchone()[0]),
+            }
+        )
+    finally:
+        connection.close()
+    return info
+
+
+def check_state(data_dir, parameters=None) -> dict:
+    """Verify a data directory and return a report; what `chain_tool check` is built on.
+
+    `ok` is the verdict; `problems` says exactly what is wrong (and is empty when `ok`); `chain`
+    is the loaded chain for the caller to print/act on; `info` is `state_info`.
+    """
+    from . import params as P
+
+    parameters = parameters or P.parameters()
+    path = Path(data_dir) / STATE_FILE
+    report: dict = {
+        "ok": False,
+        "problems": [],
+        "chain": None,
+        "info": {"path": str(path), "exists": path.exists(), "format": "missing"},
+        "migration_backup": str(path.with_name(MIGRATION_BACKUP_FILE)),
+    }
+    if not path.exists():
+        report["problems"].append(f"no chain state at {path}")
+        return report
+    try:
+        report["info"] = state_info(data_dir)
+    except (OSError, ValueError) as error:
+        # The file exists but cannot even be described (corrupt header, foreign database): that is
+        # the problem, and it must be reported rather than raised through an operator tool.
+        report["problems"].append(str(error))
+        return report
+    if state_file_format(path) == "sqlite":
+        problems, chain = _database_problems(path, parameters)
+    else:
+        problems, chain = _json_problems(path, parameters)
+    report["problems"] = problems
+    report["chain"] = chain
+    report["ok"] = not problems
+    return report
+
+
+def _digest(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while True:
+            block = stream.read(1 << 20)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _stage_copy(source: Path, destination_dir: Path, *, prefix: str) -> Path:
+    """Copy `source` to a fsynced temporary file in `destination_dir` and return its path."""
+    handle, temporary = tempfile.mkstemp(dir=destination_dir, prefix=prefix)
+    os.close(handle)
+    temporary = Path(temporary)
+    try:
+        with Path(source).open("rb") as reader, temporary.open("wb") as writer:
+            while True:
+                block = reader.read(1 << 20)
+                if not block:
+                    break
+                writer.write(block)
+            writer.flush()
+            os.fsync(writer.fileno())
+        return temporary
+    except BaseException:
+        if temporary.exists():
+            temporary.unlink()
+        raise
+
+
+def _verify_snapshot(snapshot: Path, parameters) -> list[str]:
+    if state_file_format(snapshot) == "sqlite":
+        problems, _chain = _database_problems(snapshot, parameters)
+    else:
+        problems, _chain = _json_problems(snapshot, parameters)
+    return problems
+
+
+def backup_state(data_dir, destination) -> dict:
+    """Make a **verified** snapshot of the state: refuse a corrupt source, verify the copy.
+
+    A backup is the artefact an operator trusts when everything else failed, so a copy of a corrupt
+    ledger is worse than no backup: it gets restored precisely because it was made carefully. The
+    source is verified first (`check_state`); the copy is then made with SQLite's online-backup
+    API (which produces one self-contained file including the WAL's committed pages) and the
+    *copy* is verified again before it is atomically renamed into place. A legacy JSON state file
+    is copied byte-for-byte after the same verification, so a snapshot of either era still
+    restores on this build.
+    """
+    from . import params as P
+
+    parameters = P.parameters()
+    path = Path(data_dir) / STATE_FILE
+    if not path.exists():
+        raise FileNotFoundError(errno.ENOENT, f"no chain state at {path}")
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    kind = state_file_format(path)
+
+    source_problems = _verify_snapshot(path, parameters)
+    if source_problems:
+        raise StateVersionError(
+            "refusing to back up a state directory that does not pass verification: "
+            + "; ".join(source_problems[:4])
+        )
+
+    if kind == "sqlite":
+        handle, temporary = tempfile.mkstemp(
+            dir=destination.parent, prefix=".tmp-snapshot-", suffix=".db"
+        )
+        os.close(handle)
+        temporary = Path(temporary)
+        try:
+            source = _open_state_database(path)
+            try:
+                target = sqlite3.connect(str(temporary), isolation_level=None)
+                try:
+                    source.backup(target)
+                finally:
+                    target.close()
+            finally:
+                source.close()
+            copy_problems = _verify_snapshot(temporary, parameters)
+            if copy_problems:
+                raise OSError(
+                    errno.EIO,
+                    "the snapshot copy does not verify: " + "; ".join(copy_problems[:4]),
+                )
+            _fsync_file(temporary)
+            os.replace(temporary, destination)
+        except BaseException:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+            raise
+    else:
+        temporary = _stage_copy(path, destination.parent, prefix=".tmp-snapshot-")
+        try:
+            copy_problems = _verify_snapshot(temporary, parameters)
+            if copy_problems:
+                raise OSError(
+                    errno.EIO,
+                    "the snapshot copy does not verify: " + "; ".join(copy_problems[:4]),
+                )
+            os.replace(temporary, destination)
+        except BaseException:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+            raise
+
+    return {
+        "destination": str(destination),
+        "bytes": destination.stat().st_size,
+        "sha256": _digest(destination),
+        "format": "state-database" if kind == "sqlite" else "legacy-json-document",
+    }
+
+
+def install_snapshot(data_dir, snapshot) -> dict:
+    """Verify a snapshot in staging, then install it atomically over the live state.
+
+    The ordering is the point: a restore that copies first and validates second can leave an
+    operator with neither the old ledger nor a working one. The snapshot is verified, copied to a
+    fsynced temporary file **inside the data directory**, verified again, and only then renamed
+    over `STATE_FILE` -- with the previous database's WAL sidecars removed first, so SQLite never
+    sees a WAL belonging to a different file.
+    """
+    from . import params as P
+
+    parameters = P.parameters()
+    snapshot = Path(snapshot)
+    if not snapshot.exists():
+        raise FileNotFoundError(errno.ENOENT, f"no snapshot at {snapshot}")
+    problems = _verify_snapshot(snapshot, parameters)
+    if problems:
+        raise StateVersionError(
+            "refusing to restore a snapshot that does not pass verification: "
+            + "; ".join(problems[:4])
+        )
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    destination = data_dir / STATE_FILE
+    temporary = _stage_copy(snapshot, data_dir, prefix=".tmp-restore-")
+    try:
+        copy_problems = _verify_snapshot(temporary, parameters)
+        if copy_problems:
+            raise OSError(
+                errno.EIO,
+                "the staged restore copy does not verify: " + "; ".join(copy_problems[:4]),
+            )
+        for suffix in ("-wal", "-shm"):
+            sidecar = destination.with_name(destination.name + suffix)
+            if sidecar.exists():
+                sidecar.unlink()
+        os.replace(temporary, destination)
+    except BaseException:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+        raise
+    installed_database = state_file_format(destination) == "sqlite"
+    if installed_database:
+        _write_database_marker(destination)
+    else:
+        # The operator explicitly restored a legacy JSON snapshot over the live state: clearing the
+        # marker is what lets the node migrate it on the next start (the restore itself is the
+        # deliberate act the marker protects against).
+        marker = destination.with_name(DB_MARKER_FILE)
+        if marker.exists():
+            marker.unlink()
+    return {
+        "restored": str(destination),
+        "bytes": destination.stat().st_size,
+        "sha256": _digest(destination),
+        "format": "state-database-wal" if installed_database else "legacy-json-document",
+    }
+
+
+# ------------------------------------------------------------------- load
+def _load_chain_database(path: Path, parameters, verify) -> Chain:
+    """Reconstruct a `Chain` from the state database, refusing a corrupt or inconsistent one.
+
+    The rows are streamed (`fetchmany` batches), not fetched as one list: at a year's size a list
+    of every block row and its body would be a second copy of the state, which is exactly the
+    memory multiplier S-1 removes. The ledger rows are decoded straight into the objects the chain
+    holds -- no intermediate document, no whole-file text, no save-side copy.
+    """
+    path = Path(path)
+    connection = _open_state_database(path)
+    try:
+        meta = _read_meta(connection, path)
+        _validate_schema(meta, path)
+
+        chain = Chain(
+            parameters=parameters,
+            depth=_meta_int(meta, "depth", 2),
+            verify=verify,
+        )
+        storage = _meta_json(meta, "storage", {}) or {}
+        mode = storage.get("mode", ARCHIVAL)
+        if mode not in STORAGE_MODES:
+            raise StateVersionError(
+                f"the state database records storage mode {mode!r}, which this build does not "
+                f"know; expected one of {sorted(STORAGE_MODES)}"
+            )
+        try:
+            prune_depth = int(storage.get("prune_depth", 0) or 0)
+            pruned_through = int(storage.get("pruned_through", -1))
+            stored_pruned_count = int(storage.get("bodies_pruned", 0) or 0)
+        except (TypeError, ValueError) as error:
+            raise StateVersionError(
+                f"the state database's storage metadata is malformed: {error}"
+            ) from None
+
+        blocks: list[Block] = []
+        pruned_heights: list[int] = []
+        cursor = connection.execute(
+            "SELECT height, version, hash, previous, anchor, nonce, timestamp, target, "
+            "coinbase, state_root, tx_root, pruned, tx_count, body FROM blocks ORDER BY height"
+        )
+        while True:
+            rows = cursor.fetchmany(512)
+            if not rows:
+                break
+            for row in rows:
+                block, _stored_hash = _block_from_row(row)
+                if block.height != len(blocks):
+                    raise StateVersionError(
+                        f"the state database has a block at height {block.height} where height "
+                        f"{len(blocks)} was expected; the file is corrupt"
+                    )
+                # The `previous` link is deliberately NOT verified here. The loader trusts its own
+                # file (module docstring) and a pre-v2 migration legitimately changes header
+                # hashes (the v1->v2 step fills fields that were not written, so the hashes are
+                # not reproducible under the current formula). Refusing a broken link would kill
+                # the migration path the version machinery exists for. `chain_tool check` verifies
+                # the link chain instead, and the node's committed-state-root check covers the
+                # ledger. A pruned record's own hash IS checked in `_block_from_row`, because there
+                # the hash is the only binding a dropped body has.
+                if block.bodies_pruned:
+                    pruned_heights.append(block.height)
+                blocks.append(block)
+        chain.blocks = blocks
+
+        outputs: dict[bytes, Output] = {}
+        cursor = connection.execute(
+            "SELECT id, key, value, hint FROM outputs ORDER BY seq"
+        )
+        while True:
+            rows = cursor.fetchmany(1024)
+            if not rows:
+                break
+            for row in rows:
+                identifier, note = _output_from_row((0, *row))
+                outputs[identifier] = note
+        chain.outputs = outputs
+        chain.spent_tags = {
+            bytes(row[0]) for row in connection.execute("SELECT tag FROM spent_tags")
+        }
+        pool_cursor = connection.execute(
+            "SELECT key, reference FROM pool ORDER BY position"
+        )
+        while True:
+            rows = pool_cursor.fetchmany(256)
+            if not rows:
+                break
+            for key_blob, reference in rows:
+                key = key_from_blob(bytes(key_blob))
+                if key not in chain.pool:
+                    chain.pool.append(key, bytes(reference))
+        chain.immature = {
+            bytes(identifier): int(height)
+            for identifier, height in connection.execute("SELECT id, height FROM immature")
+        }
+        chain.treasury = {
+            int(height): int(amount)
+            for height, amount in connection.execute("SELECT height, amount FROM treasury")
+        }
+        chain.minted = _meta_int(meta, "minted", 0)
+        chain.spent_atoms = _meta_int(meta, "spent_atoms", 0)
+        chain.created_atoms = _meta_int(meta, "created_atoms", 0)
+        chain.burned_atoms = _meta_int(meta, "burned_atoms", 0)
+        allocations = _meta_json(meta, "genesis_allocations", [])
+        if allocations:
+            chain.genesis_allocations = Chain.allocations_from_wire(allocations)
+        mempool_cursor = connection.execute("SELECT id, payload FROM mempool")
+        chain.mempool = {}
+        for identifier, payload_blob in mempool_cursor:
+            payload = _decode_json(bytes(payload_blob))
+            chain.mempool[bytes(identifier)] = payload
+            for tag in payload_tags(payload):
+                chain.pending_tags.add(tag)
+
+        # The storage metadata must describe the rows that are actually here (PLAN S-5). The
+        # same three contradictions the JSON loader refuses are refused here, by name.
+        if stored_pruned_count != len(pruned_heights):
+            raise StateVersionError(
+                f"the storage metadata says {stored_pruned_count} block bod(y/ies) were pruned, "
+                f"but the database carries {len(pruned_heights)} pruned record(s); the file is "
+                "corrupt"
+            )
+        if pruned_heights and max(pruned_heights) > pruned_through:
+            raise StateVersionError(
+                f"a pruned record sits at height {max(pruned_heights)}, above the horizon "
+                f"{pruned_through} the database records; the file is corrupt"
+            )
+        if mode == ARCHIVAL and pruned_heights:
+            raise StateVersionError(
+                "the state database says it is archival but carries pruned body records; the "
+                "file is corrupt. Refusing rather than loading a chain that cannot serve what it "
+                "claims"
+            )
+        if mode == PRUNED and pruned_heights and prune_depth < 1:
+            raise StateVersionError(
+                f"the state database says it is pruned with pruned bodies but records a prune "
+                f"depth of {prune_depth}; the file is corrupt"
+            )
+        if pruned_heights and max(pruned_heights) == chain.blocks[-1].height:
+            raise StateVersionError(
+                "the tip block's own body is pruned, but a pruned node always keeps the tip (a "
+                "checkpoint snapshot serialises it); the file is corrupt"
+            )
+        chain.storage_mode = mode
+        chain.prune_depth = prune_depth
+        chain.pruned_through = pruned_through if pruned_heights else -1
+        chain.pruned_bodies = len(pruned_heights)
+
+        # The tip hash the database records must be the last block it carries: a database whose
+        # metadata and rows disagree is how a state root check would quietly compare the wrong
+        # things later.
+        recorded_tip = meta.get("tip_hash", "")
+        actual_tip = chain.blocks[-1].block_hash().hex() if chain.blocks else ""
+        if recorded_tip != actual_tip:
+            raise StateVersionError(
+                f"the state database records tip {recorded_tip[:16]}... but its last block hashes "
+                f"to {actual_tip[:16]}...; the file is corrupt"
+            )
+        return chain
+    except sqlite3.DatabaseError as error:
+        raise StateVersionError(
+            f"the state database at {path} could not be read ({error}); it is corrupt, truncated, "
+            "or not a state database. Move it aside and restore a backup."
+        ) from None
+    finally:
+        connection.close()
+
+
+def _load_chain_json(data_dir: Path, path: Path, parameters, verify) -> Chain | None:
+    """Read a v8-or-older JSON state file, migrate it, and rewrite it as the database."""
+    try:
+        payload = read_json(path)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise StateVersionError(
+            f"{path} is neither a state database nor valid JSON ({error}). A truncated or "
+            "half-written file looks like this; restore from a backup rather than deleting it."
+        ) from None
+    if payload is None:
+        return None
+    if not isinstance(payload, dict):
+        raise StateVersionError(f"{path} does not contain a JSON object; the state is corrupt")
+    migrated = migrate(payload)
+    chain = chain_from_dict(migrated, parameters, verify)
+
+    # A migration that cannot persist is not a load failure: the in-memory chain is correct, the
+    # JSON file is untouched, and the next start retries. This preserves the long-standing
+    # behaviour for a read-only or full data directory.
+    try:
+        _migrate_json_file_to_database(path, chain)
+    except OSError:
+        pass
+    return chain
 
 
 def load_chain(data_dir: Path, parameters, verify) -> Chain | None:
     """Load the chain, migrating an older database forward and writing the result back.
 
-    The write-back is atomic (`atomic_write` -> temp file -> `os.replace`), so an interrupted
-    migration leaves the ORIGINAL database intact rather than a truncated one. If the write-back
-    fails for any reason the load still succeeds, because the migration is idempotent and will be
-    retried on the next start.
+    The format is sniffed from the file's first bytes (`state_file_format`): a SQLite database is
+    opened and read, a v8-or-older `chain.json` is decoded, migrated to state version 9 (lossless
+    -- see `_migrate_v8_to_v9`), rewritten as the database and preserved as
+    `MIGRATION_BACKUP_FILE`. The write-back is crash-safe (`_migrate_json_file_to_database`): an
+    interrupted migration leaves the ORIGINAL file intact rather than a truncated one. If the
+    write-back fails for any reason the load still succeeds, because the migration is idempotent
+    and will be retried on the next start.
     """
+    data_dir = Path(data_dir)
     path = data_dir / STATE_FILE
+    if not path.exists():
+        return None
+    if state_file_format(path) == "sqlite":
+        return _load_chain_database(path, parameters, verify)
+    return _load_chain_json(data_dir, path, parameters, verify)
+
+
+def serialise_chain(chain: Chain) -> str:
+    """The v8-compatible JSON document for `chain`, as text.
+
+    Kept for export, for the migration format and for the S-1 measurement's "before" side. It is
+    **not** what the node writes; `save_chain` writes the database.
+    """
+    return json.dumps(chain_to_dict(chain), indent=1, sort_keys=True)
+
+
+def load_chain_document(data_dir: Path, parameters, verify) -> Chain | None:
+    """Read the legacy JSON document directly, without migrating or touching the database.
+
+    For measurement and for `chain_tool`'s JSON-era branch: this is the exact v8 load path
+    (`read_json` -> `migrate` -> `chain_from_dict`), so the S-1 experiment can time the old
+    startup against the new one in the same process.
+    """
+    path = Path(data_dir) / STATE_FILE
     payload = read_json(path)
     if payload is None:
         return None
+    return chain_from_dict(migrate(payload), parameters, verify)
 
-    original_version = payload.get("version") if isinstance(payload, dict) else None
-    migrated = migrate(payload)
 
-    if migrated.get("version") != original_version:
-        try:
-            write_json(path, migrated)
-        except OSError:
-            # Read-only data directory, full disk, or a locked file: the in-memory chain is fine,
-            # and the next load migrates again. Losing the write-back is not losing the chain.
-            pass
+def save_chain_document(
+    chain: Chain, data_dir: Path, *, policy: StoragePolicy | None = None
+) -> dict:
+    """The v8 whole-document writer, retained for measurement, export and the "before" profile.
 
-    return chain_from_dict(migrated, parameters, verify)
+    This rewrites the entire state as JSON -- the defect PLAN S-1 removes -- so it must never be
+    pointed at a directory that holds a state database. It refuses to overwrite one: the legacy
+    encoding is not a fallback path, it is evidence.
+    """
+    data_dir = Path(data_dir)
+    path = data_dir / STATE_FILE
+    if path.exists() and state_file_format(path) == "sqlite":
+        raise StateVersionError(
+            f"refusing to overwrite the state database at {path} with the legacy JSON document; "
+            "save via the database store (save_chain), or write the document to a different "
+            "directory"
+        )
+    requested = policy if policy is not None else resolve_storage_policy(data_dir)
+    effective = _effective_policy(chain, requested)
+    if effective.mode == PRUNED:
+        chain.prune_bodies(effective.prune_depth)
+    else:
+        chain.storage_mode = ARCHIVAL
+        chain.prune_depth = 0
+    write_json(path, chain_to_dict(chain))
+    return storage_profile(chain, path)
 
 
 # ------------------------------------------------------------- small stores

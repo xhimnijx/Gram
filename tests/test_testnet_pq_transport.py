@@ -376,7 +376,8 @@ def test_two_nodes_still_sync_end_to_end_over_the_hybrid_transport(tmp_path):
         for _index in range(3):
             stamp += TARGET_INTERVAL
             block = mine_empty(first, timestamp=stamp)
-            results = first.broadcast_block(block)
+            # PLAN N-8: relay is asynchronous by default; this test asks for the blocking form.
+            results = first.broadcast_block(block, wait=True)
             assert list(results.values()) == ["ok"], results
         assert first.chain.height == 3
         assert second.chain.height == 3

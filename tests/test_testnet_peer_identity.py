@@ -474,7 +474,8 @@ def test_two_allowlisted_nodes_still_sync_end_to_end(tmp_path):
             stamp += TARGET_INTERVAL
             block = mine_empty(first, timestamp=stamp)
             # The real push path: each new block is broadcast over an authenticated session.
-            results = first.broadcast_block(block)
+            # PLAN N-8: the shipped call is non-blocking, so ask for the blocking form here.
+            results = first.broadcast_block(block, wait=True)
             assert list(results.values()) == ["ok"], results
         assert first.chain.height == 3
         assert second.chain.height == 3

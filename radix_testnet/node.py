@@ -6,6 +6,7 @@ is run the real verifier on every submitted transaction and refuse a reused tag.
 
 from __future__ import annotations
 
+import collections
 import getpass
 import hashlib
 import io
@@ -378,12 +379,40 @@ def send_route_refusal(server_address, route: str = SEND_ROUTE) -> str | None:
 
 
 #: How many peer-relayed transactions may trigger a REAL proof verification, and over what
-#: window. Verification costs ~100-200 ms of CPU and runs under `node.lock`, so an unauthenticated
-#: or merely open-enrollment peer that sends crafted spends one after another can starve the
-#: wallet (AUDIT-3 H-2 measured 1.26 s of CPU for six messages). The rate is bounded BEFORE the
-#: expensive work; a throttled relay is cheap and the sender can retry.
-PEER_VERIFY_BURST = 2
+#: window (PLAN N-8; AUDIT-3 H-2 was the first version of this bound). Verification costs
+#: ~0.69 s of append work per one-input spend (F-4 measured it; 0.239 s of that is the proof
+#: subprocess and the rest is Python glue), so an unauthenticated or merely open-enrollment
+#: peer that sends crafted spends one after another can starve the wallet. The rate is bounded
+#: BEFORE the expensive work; a throttled relay is cheap and the sender can retry.
+#:
+#: The bound is **in work units**: one verified transaction costs 1 unit and a block costs one
+#: unit per transaction, because F-4 measured the append cost as linear in the number of
+#: proofs. The old 2-per-10s count was a per-message count unrelated to the chain's own block
+#: capacity, and it throttled an honest 8-transaction block to 0.2 tx/s (F-4 T-2 missed by
+#: 2.6x for exactly this reason). A burst of 8 is one maximum-size block and a refill of 8 per
+#: 10 s is 0.8 units/s = 0.55 core of verification at the measured 0.69 s/unit -- affordable
+#: (one full block is 4.6 % of a 120 s interval) with headroom for the operator's own work.
+PEER_VERIFY_BURST = 8
 PEER_VERIFY_INTERVAL = 10.0
+
+#: The per-peer share of the verification budget: one peer may burst a whole block but sustains
+#: at most half the node-wide rate (8 units per 20 s = 0.4 units/s), so a single peer cannot
+#: consume all verification capacity and a second peer always has budget left. Fairness is a
+#: separate bound from CPU: the node-wide bucket caps total work, this bucket caps one peer's
+#: share of it.
+PEER_VERIFY_PER_PEER_BURST = 8
+PEER_VERIFY_PER_PEER_INTERVAL = 20.0
+
+#: How many inbound messages one peer may make this node process, node-wide and per peer, over
+#: what window (PLAN N-8). The protocol caps in `p2p.py` bound each message's size; this bounds
+#: the COUNT, because a flood of small legal messages (`hello`, `inv`, malformed bodies) is
+#: otherwise nearly free for the sender and not for the receiver. The per-peer limit is
+#: generous enough for a retrying mempool sync (F-4's syncer made ~4 messages/s) and far above
+#: what an honest relay sends (one `inv`, one `getdata`, one body per item).
+PEER_MESSAGE_BURST = 128
+PEER_MESSAGE_INTERVAL = 10.0
+NODE_MESSAGE_BURST = 512
+NODE_MESSAGE_INTERVAL = 10.0
 
 #: How many recently seen transaction ids and block hashes this node remembers, for relay
 #: deduplication (PLAN N-5). These are the bounds that make the gossip memory *bounded*: an
@@ -408,14 +437,118 @@ SEEN_BLOCKS_MAX = 4096
 #: true for the tip region, which is all a relay announces.
 SEEN_BLOCKS_SEED = 64
 
-#: How much inventory one peer may make this node serialise, node-wide, and over what window.
-#: Serving a `getdata` re-reads the mempool and serialises transaction bodies (each dominated
-#: by its ~22-32 KiB proof and 1,024 ring references), so without a budget a peer could ask
-#: for the same bodies forever on one connection. One join needs at most a couple of requests;
-#: a legitimate peer that is throttled retries shortly, and this is a node-wide bucket so the
-#: bound is on the work, not on one peer's share of it.
-PEER_DATA_BURST = 4
-PEER_DATA_INTERVAL = 10.0
+#: How many inventory BYTES one peer may make this node serialise, node-wide and per peer, and
+#: over what window (PLAN N-8 extends N-5's reply-count bound). Serving a `getdata` re-reads
+#: the mempool and serialises transaction bodies (each dominated by its ~22-32 KiB proof and
+#: 1,024 ring references), so without a budget a peer could ask for the same bodies forever on
+#: one connection. The old bound was 4 REPLY COUNTS per 10 s, which throttled a legitimate
+#: mempool sync of 8 transactions to 29 s and a full 64-transaction resync to ~310 s (F-4 T-2
+#: missed by 2.6x). A byte bound is what the work is actually proportional to:
+#:
+#: * node-wide burst 8 MiB = one full mempool at the measured ~123 KB/transaction (64 x 123 KB
+#:   = 7.9 MiB), so one resync can be served in one burst;
+#: * node-wide refill 2 MiB/s = a full mempool again in ~4 s, well inside the 120 s interval;
+#: * per peer half of that, so one peer can serve half the node's inventory bandwidth and a
+#:   second peer still has capacity.
+PEER_DATA_BURST_BYTES = 8 * 1024 * 1024
+PEER_DATA_RATE_BYTES = 2 * 1024 * 1024
+PEER_DATA_PER_PEER_BURST_BYTES = 4 * 1024 * 1024
+PEER_DATA_PER_PEER_RATE_BYTES = 1024 * 1024
+
+#: Bounded queues and relay concurrency (PLAN N-8).
+#:
+#: The verification queue is the node's single writer for peer-supplied state. 64 items is one
+#: per inbound connection (MAX_PEER_CONNECTIONS), so a conforming peer's item is never refused
+#: for lack of a slot while a flood cannot grow the queue past a fixed size. The byte cap is
+#: 16 blocks' worth: a 1 MB block is the largest single item, so the queue holds at most ~16 MiB
+#: of peer-chosen bytes. `VERIFY_MAX_PER_PEER = 4` is the fairness bound that makes a flood
+#: from one peer stop at four in-flight items instead of filling all 64.
+VERIFY_QUEUE_MAX = 64
+VERIFY_QUEUE_MAX_BYTES = 16 * 1024 * 1024
+VERIFY_MAX_PER_PEER = 4
+
+#: Bytes charged per queued transaction against the verification queue's byte bound. This is a
+#: conservative upper estimate of a valid two-input transaction's canonical size (~246 KB,
+#: measured by W-1) chosen so accounting does not need a second serialisation of the payload on
+#: the receiving thread -- the transaction id already required one. The queue's item count and
+#: the per-peer in-flight cap are the precise bounds for transactions; the byte bound exists so
+#: one peer's giant blocks cannot crowd the queue with megabytes.
+TX_QUEUE_ACCOUNTED_BYTES = 512 * 1024
+
+#: Relay queues are best-effort and lossy on overflow (the item simply is not announced; the
+#: node does not stall). Blocks and transactions are separate queues with separate workers so
+#: a transaction flood cannot delay the next block -- consensus-critical propagation must not
+#: queue behind mempool chatter. Block announcements are rare (one per 120 s block) and are
+#: never coalesced; transaction announcements are the floodable set.
+BLOCK_RELAY_QUEUE_MAX = 32
+BLOCK_RELAY_WORKERS = 3
+TX_RELAY_QUEUE_MAX = 128
+TX_RELAY_WORKERS = 4
+
+#: How long `broadcast_block(..., wait=True)` / `relay_tx(..., wait=True)` will wait for the
+#: whole downstream flood before reporting a timeout. The shipped paths do NOT wait (that is
+#: the point of N-8); this bound exists for tests and tooling that explicitly ask to.
+RELAY_WAIT_TIMEOUT = 120.0
+
+#: Block-relay retry schedule (PLAN N-8). A block push can be refused by the RECEIVER's own
+#: backpressure ("retry shortly": verification queue full, or its peer/node verification budget
+#: is still refilling). Losing a relay hop at that point is not a dropped announcement: every
+#: later block builds on this one, so the receiver would sit permanently behind and reject each
+#: successor as "does not follow our tip" until somebody runs a sync. Measured in the F-4
+#: harness: a full 8-spend block drains the receiver's per-peer budget, the next empty block
+#: arrives 0.3 s later, is refused, and the line's tail stalls -- so a transient refusal must be
+#: retried with backoff. Delays are in seconds; attempts = 1 initial + len(delays). The refill
+#: rate is 0.4 units/s per peer and 0.8 units/s node-wide, so 1+3+8 s covers a one-block deficit
+#: and most of an 8-unit one; a receiver that is genuinely out of capacity for longer than that
+#: costs the sender a bounded number of attempts and the receiver a sync, not a silent stall.
+BLOCK_RELAY_RETRY_DELAYS = (1.0, 3.0, 8.0)
+
+#: Transaction announcements get ONE retry, for the same reason as blocks but with a shorter
+#: budget and no amplification concern: a transaction refused by the receiver's transient
+#: backpressure is otherwise lost until a mempool sync, and F-4's T-3 target is "in every
+#: node's mempool". One bounded retry (2 attempts total) recovers a throttled hop; it cannot
+#: amplify a *flood*, because only items this node admitted are relayed at all.
+TX_RELAY_RETRY_DELAYS = (3.0,)
+
+#: How long a peer's block/transaction request may wait for its own verification decision
+#: before the reply says "still queued". The bound has to cover the slowest supported
+#: verification path: a maximum block on the pure-Python reference backend is 8 x ~12 s ~ 95 s,
+#: so 300 s is generous, and the wait is not a correctness limit (the work still completes).
+VERIFY_WAIT_TIMEOUT = 300.0
+
+#: How many consecutive refusals (queue full, budget exhausted) from one authenticated peer
+#: before the node treats it as a flood and tells the transport to close the session. A
+#: transient burst is answered with error replies; a flood is not worth talking to.
+PEER_REFUSAL_LIMIT = 16
+
+#: Bounded per-peer accounting table. An attacker cannot grow it: identities are evicted
+#: oldest-first, and an evicted peer simply starts with a fresh budget.
+PEER_BUDGETS_MAX = 256
+
+# ------------------------------------------------------- chain sync (PLAN N-10)
+#
+# The protocol caps live in `p2p.py`. These are the node-policy pieces: where a checkpoint
+# lives, how a checkpoint signer set is configured, and the retry/backoff the sync uses when a
+# peer's serving budget is temporarily exhausted.
+
+#: The checkpoint file in the data directory. It holds the state snapshot (no block history),
+#: not the chain: a node restores its chain from `chain.json` and uses this to avoid replaying
+#: the prefix when it syncs from a peer. Written on the same schedule as the in-memory snapshot.
+CHECKPOINT_FILE = "checkpoint.json"
+
+#: The configured checkpoint signer set (public Ed25519 node keys, hex, comma/space separated)
+#: and the signature threshold. S-7 defined the policy; N-10 wires it into the node so a peer's
+#: snapshot can be verified. **Unset means no peer snapshot is ever adopted** -- an unsigned
+#: snapshot is a claim this node cannot check (`checkpoint.replay_from` refuses it), and N-10
+#: does not silently trust one.
+CHECKPOINT_SIGNERS_ENV = "RADIX_CHECKPOINT_SIGNERS"
+CHECKPOINT_THRESHOLD_ENV = "RADIX_CHECKPOINT_THRESHOLD"
+
+#: How many times the sync retries a request the peer refused as "serving budget exhausted"
+#: before giving up, and the base backoff. A large catch-up legitimately exceeds the N-8
+#: per-peer serving burst; the sync paces itself rather than treating a throttle as an error.
+SYNC_THROTTLE_RETRIES = 60
+SYNC_THROTTLE_BACKOFF = 0.25
 
 
 class _BoundedSet:
@@ -472,33 +605,237 @@ class _BoundedSet:
 
 
 class _TokenBucket:
-    """A monotonic token bucket: at most `burst` events, refilled over `interval` seconds.
+    """A monotonic token bucket: at most `burst` units, refilled over `interval` seconds.
 
-    Used to bound peer-triggered proof verification. Local work (the operator's own wallet, the
-    HTTP API) is deliberately not routed through it: the policy is about a REMOTE peer's ability
-    to make this node spend CPU, not about rate-limiting the owner.
+    Used to bound peer-triggered proof verification and inventory serving. Local work (the
+    operator's own wallet, the HTTP API) is deliberately not routed through it: the policy is
+    about a REMOTE peer's ability to make this node spend CPU, not about rate-limiting the
+    owner.
+
+    PLAN N-8 made the unit a float so the SAME class can bound two different quantities
+    coherently: **verification work units** (a transaction = 1 unit, a block = one unit per
+    transaction, because F-4 measured append cost as linear in proofs) and **inventory bytes**
+    (burst = bytes, interval chosen so `burst/interval` is the byte rate). One mechanism, two
+    costs, no second budgeting scheme.
     """
 
-    def __init__(self, burst: int, interval: float) -> None:
-        self.burst = max(1, int(burst))
+    def __init__(self, burst: float, interval: float) -> None:
+        self.burst = max(1.0, float(burst))
         self.interval = max(0.001, float(interval))
         self._tokens = float(self.burst)
         self._updated = time.monotonic()
         self._lock = threading.Lock()
 
-    def take(self) -> bool:
-        """Consume one token if one is available. Never blocks."""
+    @property
+    def rate(self) -> float:
+        """Sustained units per second this bucket allows (burst over interval)."""
+        return self.burst / self.interval
+
+    def take(self, cost: float = 1.0) -> bool:
+        """Consume `cost` units if available. Never blocks; all-or-nothing."""
+        cost = max(0.0, float(cost))
         with self._lock:
             now = time.monotonic()
             self._tokens = min(
-                float(self.burst),
+                self.burst,
                 self._tokens + (now - self._updated) * self.burst / self.interval,
             )
             self._updated = now
-            if self._tokens < 1.0:
+            if self._tokens < cost:
                 return False
-            self._tokens -= 1.0
+            self._tokens -= cost
             return True
+
+    def available(self) -> float:
+        """Current units (after refill), for status reporting and tests."""
+        with self._lock:
+            now = time.monotonic()
+            self._tokens = min(
+                self.burst,
+                self._tokens + (now - self._updated) * self.burst / self.interval,
+            )
+            self._updated = now
+            return self._tokens
+
+
+class _PeerLedger:
+    """The per-peer work budgets: verification units, inventory bytes, message count.
+
+    Deliberately a *bounded* table (`PEER_BUDGETS_MAX`, oldest-first eviction) with one entry
+    per authenticated node key, resetting on eviction. Identity-keyed rather than
+    connection-keyed so reconnecting does not refill a budget for free, and bounded so an
+    attacker cannot turn the accounting into a memory leak.
+
+    `refusals` is the consecutive hard-refusal streak (queue full or budget exhausted with no
+    work admitted in between). It is what distinguishes a burst of backpressure from a flood:
+    at `PEER_REFUSAL_LIMIT` the node raises `p2p.PeerAbuse` and the transport closes.
+    """
+
+    __slots__ = (
+        "verify",
+        "data",
+        "messages",
+        "processed",
+        "verified_units",
+        "refusals",
+    )
+
+    def __init__(self) -> None:
+        self.verify = _TokenBucket(PEER_VERIFY_PER_PEER_BURST, PEER_VERIFY_PER_PEER_INTERVAL)
+        self.data = _TokenBucket(
+            PEER_DATA_PER_PEER_BURST_BYTES, PEER_DATA_PER_PEER_RATE_BYTES
+        )
+        self.messages = _TokenBucket(PEER_MESSAGE_BURST, PEER_MESSAGE_INTERVAL)
+        self.processed = 0
+        self.verified_units = 0.0
+        self.refusals = 0
+
+
+class _PeerBudgets:
+    """A bounded, thread-safe map from peer identity to `_PeerLedger` (PLAN N-8)."""
+
+    def __init__(self, maximum: int = PEER_BUDGETS_MAX) -> None:
+        self.maximum = max(1, int(maximum))
+        self._ledgers: collections.OrderedDict = collections.OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, peer) -> _PeerLedger:
+        key = _peer_key(peer)
+        with self._lock:
+            ledger = self._ledgers.get(key)
+            if ledger is None:
+                ledger = _PeerLedger()
+                self._ledgers[key] = ledger
+                while len(self._ledgers) > self.maximum:
+                    self._ledgers.popitem(last=False)
+            else:
+                self._ledgers.move_to_end(key)
+            return ledger
+
+    def note_admitted(self, peer, units: float) -> None:
+        ledger = self.get(peer)
+        with self._lock:
+            ledger.refusals = 0
+            ledger.processed += 1
+            ledger.verified_units += units
+
+    def note_refusal(self, peer) -> int:
+        """Count one refusal; return the peer's consecutive streak."""
+        ledger = self.get(peer)
+        with self._lock:
+            ledger.refusals += 1
+            return ledger.refusals
+
+    def report(self, limit: int = 8) -> list[dict]:
+        with self._lock:
+            rows = sorted(
+                self._ledgers.items(), key=lambda item: -item[1].verified_units
+            )[:limit]
+            return [
+                {
+                    "peer": key,
+                    "processed": ledger.processed,
+                    "units": round(ledger.verified_units, 1),
+                    "refusals": ledger.refusals,
+                    "verify_tokens": round(ledger.verify.available(), 2),
+                    "data_tokens": int(ledger.data.available()),
+                    "message_tokens": round(ledger.messages.available(), 1),
+                }
+                for key, ledger in rows
+            ]
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._ledgers)
+
+
+def _peer_key(peer) -> str:
+    """The identity string a peer is accounted under (bytes node key -> hex)."""
+    if isinstance(peer, (bytes, bytearray)):
+        return bytes(peer).hex()
+    if peer is None:
+        return "unknown"
+    return str(peer)
+
+
+# --------------------------------------------------------- chain sync (PLAN N-10)
+
+
+class _SyncHeader:
+    """One block header fetched during a headers-first sync, already hashed once.
+
+    It is deliberately not a `chain.Block`: a block's hash commits to a transaction root that
+    is derived from its transaction list, and a header-only message carries that root
+    explicitly (`p2p.encode_header`). What a header needs to do is exactly what the header
+    rules ask of a block -- hash, proof of work, version, target, timestamp -- plus the fields
+    `Chain.next_target`/`median_time_past` read from the blocks below a new one (`timestamp`,
+    `target`). It exposes those, and the methods `block_hash()`/`meets_power()` that
+    `check_finality` and the header verification call. Bodies are real `chain.Block`s and are
+    the only thing ever appended to a chain.
+    """
+
+    __slots__ = (
+        "version",
+        "height",
+        "previous",
+        "anchor",
+        "nonce",
+        "timestamp",
+        "target",
+        "coinbase",
+        "transaction_root",
+        "state_root",
+        "digest",
+    )
+
+    def __init__(self, fields: dict) -> None:
+        from . import p2p
+
+        for name in p2p.HEADER_FIELDS:
+            setattr(self, name, fields[name])
+        self.digest = p2p.header_hash(fields)
+
+    def block_hash(self) -> bytes:
+        return self.digest
+
+    def meets_power(self) -> bool:
+        """The same rule as `Block.meets_power`: the first 8 bytes below the target."""
+        return int.from_bytes(self.digest[:8], "big") < self.target
+
+    def __repr__(self) -> str:  # pragma: no cover - diagnostics only
+        return f"_SyncHeader(height={self.height}, hash={self.digest.hex()[:16]})"
+
+
+class _SyncChannel:
+    """One peer conversation for a chain sync: a real session, or one-shot calls for a stub.
+
+    `Node.sync_from` speaks several messages, which a real `p2p.Peer` serves on ONE handshake
+    (`Peer.session`). Test doubles implement only `call` (one request per connection-less
+    call), so this wrapper uses whichever the peer provides. It is not a security seam: both
+    paths go through the same encrypted/authenticated transport for a real peer, and the
+    stubs are in-process fakes.
+    """
+
+    def __init__(self, peer) -> None:
+        self._peer = peer
+        self._connection = None
+        self._session = None
+        session = getattr(peer, "session", None)
+        if callable(session):
+            self._connection, self._session = session()
+
+    def request(self, message: dict) -> dict:
+        if self._session is not None:
+            return self._session.request(message)
+        return self._peer.call(message)
+
+    def close(self) -> None:
+        if self._connection is not None:
+            try:
+                self._connection.close()
+            except OSError:
+                pass
+            self._connection = None
 
 
 class StateError(RuntimeError):
@@ -742,6 +1079,8 @@ class Node:
         allowed_node_keys=None,
         wallet_passphrase: bytes | None = None,
         wallet_passphrase_file: str | os.PathLike[str] | None = None,
+        checkpoint_signers=None,
+        checkpoint_threshold: int | None = None,
     ) -> None:
         self.parameters = P.parameters()
         self.data_dir = Path(data_dir) if data_dir is not None else store.default_data_dir()
@@ -846,20 +1185,71 @@ class Node:
         #: once (PLAN N-5). Seeded below from this chain's own tip region, so a restarted or
         #: chain-synced node does not re-fetch blocks it already has.
         self.seen_blocks: _BoundedSet = _BoundedSet(SEEN_BLOCKS_MAX)
-        #: Node-wide budget over serving inventory (`getdata`): see `PEER_DATA_BURST`.
-        self.peer_data_budget = _TokenBucket(PEER_DATA_BURST, PEER_DATA_INTERVAL)
-        # The relay itself is synchronous: a slow peer delays the block/tx that triggered the
-        # relay by at most `p2p.GOSSIP_TIMEOUT` (inventory) or `GOSSIP_VERIFY_TIMEOUT` (a body
-        # whose reply waits on validation). An asynchronous gossip loop is not part of N-5; see
-        # docs/GOSSIP.md ("What is not done").
-        #: A budget over REAL proof verifications triggered by a PEER (AUDIT-3 H-2). A peer
-        #: could otherwise send crafted spends back to back and make this node burn ~100-200 ms
-        #: of CPU per message while holding `node.lock`. This node's own sends and the local
-        #: HTTP API are not limited -- the policy is about remote work.
+        #: Node-wide budget over serving inventory (`getdata`), in BYTES over a window whose
+        #: burst/interval ratio is the byte rate (PLAN N-8): 8 MiB burst, 2 MiB/s refill.
+        self.peer_data_budget = _TokenBucket(
+            PEER_DATA_BURST_BYTES, PEER_DATA_BURST_BYTES / PEER_DATA_RATE_BYTES
+        )
+        #: A budget over REAL proof verifications triggered by a PEER (AUDIT-3 H-2, extended by
+        #: N-8): the node-wide cap on verification work, in transactions-equivalent units. This
+        #: node's own sends and the local HTTP API are not limited -- the policy is about remote
+        #: work.
         self.peer_verify_budget = _TokenBucket(PEER_VERIFY_BURST, PEER_VERIFY_INTERVAL)
+        #: A budget over inbound message COUNT, node-wide (PLAN N-8). The protocol caps in
+        #: `p2p.py` bound each message's size; this bounds how many one flood can make the node
+        #: process, before any parsing or hashing.
+        self.node_message_budget = _TokenBucket(NODE_MESSAGE_BURST, NODE_MESSAGE_INTERVAL)
+        #: Per-peer budgets and accounting (verification units, inventory bytes, message count,
+        #: CPU ms, refusal streak). Bounded: one entry per peer key, oldest-first eviction.
+        self.peer_budgets = _PeerBudgets()
+        #: The pending maps close the race between "not seen yet" and "queued": two peers
+        #: offering the same block/transaction at the same time share ONE queued job instead of
+        #: queueing it twice, and the duplicate is answered from the job's result.
+        self._pending_lock = threading.Lock()
+        self._pending_blocks: dict[str, object] = {}
+        self._pending_txs: dict[str, object] = {}
+        #: The verification queue: the ONLY thread that applies a peer block or admits a peer
+        #: transaction, in arrival order. Bounded by count, bytes and per-peer in-flight items.
+        self.verify_queue = p2p.WorkQueue(
+            self._run_verification,
+            name="verify",
+            capacity=VERIFY_QUEUE_MAX,
+            byte_capacity=VERIFY_QUEUE_MAX_BYTES,
+            max_per_peer=VERIFY_MAX_PER_PEER,
+            workers=1,
+            log=self.log,
+        )
+        #: Relay queues: bounded, best-effort, non-blocking for the caller. Blocks and
+        #: transactions are separate so mempool chatter cannot delay consensus-critical
+        #: propagation.
+        self.block_relay_queue = p2p.WorkQueue(
+            self._run_relay_job,
+            name="block-relay",
+            capacity=BLOCK_RELAY_QUEUE_MAX,
+            workers=BLOCK_RELAY_WORKERS,
+            log=self.log,
+        )
+        self.tx_relay_queue = p2p.WorkQueue(
+            self._run_relay_job,
+            name="tx-relay",
+            capacity=TX_RELAY_QUEUE_MAX,
+            workers=TX_RELAY_WORKERS,
+            log=self.log,
+        )
         #: A snapshot of our own state, refreshed every CHECKPOINT_INTERVAL blocks, so
         #: a sync that shares our prefix can replay from here instead of from genesis.
+        #:
+        #: PLAN N-10: the snapshot is signed with this node's p2p key when the key is in the
+        #: configured checkpoint signer set, and persisted beside the chain, so a peer can be
+        #: served a verifiable checkpoint and a restarted node does not lose its accelerator.
         self._checkpoint: dict | None = None
+        #: PLAN N-10 / S-7: the policy that makes a snapshotted state adoptable. A configured
+        #: signer set means "a snapshot must be signed by these keys"; unset means "a peer's
+        #: snapshot is never adopted" (an unsigned snapshot is a claim this node cannot check).
+        self.checkpoint_signers = frozenset()
+        self.checkpoint_threshold: int | None = None
+        self._configure_checkpoint_policy(checkpoint_signers, checkpoint_threshold)
+        self._checkpoint = self._load_checkpoint()
         # PLAN W-3: the wallet passphrase is held in memory only for the unlock/create/migration
         # that needs it and is never written anywhere. `wallet_passphrase_source` is reported in
         # /api/status (and warned about on stderr) so an operator can see when the unattended,
@@ -1226,30 +1616,24 @@ class Node:
         return wanted_blocks, wanted_txs
 
     def _serve_transactions(self, txids: list[bytes], peer_label: str = "unknown") -> dict:
-        """Answer a `getdata`: the pending transaction bodies we have, bounded by count and bytes.
+        """Answer a `getdata`: the pending transaction bodies we have, bounded by bytes.
 
         Only the mempool is served, deliberately: a confirmed transaction is already carried by
         the chain a peer can pull with `getchain`, and scanning every block for arbitrary ids
         would be unbounded work for a peer-chosen list. Entries we cannot serve are named in
         `missing` instead of being silently dropped, so the requester can tell "the peer lied"
         from "the peer lost it".
+
+        PLAN N-8: the bound is BYTES, node-wide and per peer, because bytes are what the work
+        is proportional to. The old count-of-replies bound (4 per 10 s) made a legitimate
+        8-transaction mempool sync take 29 s and a 64-transaction resync ~310 s (F-4 T-2
+        missed by 2.6x). The budget is checked against the whole reply BEFORE serialising any
+        body: a request too large for the remaining budget is answered as a throttle, not
+        served piecemeal, so one peer cannot use a big request to jump the queue.
         """
         from . import chain as C
         from . import p2p
 
-        if not self.peer_data_budget.take():
-            self.log.event(
-                "p2p.getdata_throttled", level="warn", peer=peer_label,
-                reason=f"node-wide data budget of {PEER_DATA_BURST} replies per "
-                       f"{PEER_DATA_INTERVAL:g}s is exhausted",
-            )
-            return {
-                "type": "error",
-                "reason": (
-                    "this node is already serving as much inventory as it will right now; "
-                    "retry shortly"
-                ),
-            }
         bodies: list[dict] = []
         missing: list[str] = []
         total = 0
@@ -1265,7 +1649,382 @@ class Node:
                     continue
                 bodies.append(payload)
                 total += size
+        ledger = self.peer_budgets.get(peer_label)
+        if not self.peer_data_budget.take(total) or not ledger.data.take(total):
+            self.log.event(
+                "p2p.getdata_throttled", level="warn", peer=peer_label,
+                bytes=total, missing=len(missing),
+                reason=(
+                    f"inventory byte budget exhausted (node-wide "
+                    f"{PEER_DATA_RATE_BYTES / (1024 * 1024):g} MiB/s, per-peer "
+                    f"{PEER_DATA_PER_PEER_RATE_BYTES / (1024 * 1024):g} MiB/s); retry shortly"
+                ),
+            )
+            return {
+                "type": "error",
+                "reason": (
+                    "this node is already serving as much inventory as it will right now; "
+                    "retry shortly"
+                ),
+            }
         return {"type": "data", "txs": bodies, "missing": missing}
+
+    def _serve_blocks(self, heights: list[int], peer_label: str = "unknown") -> dict:
+        """Answer a `getdata` block-body pull: the blocks we have at those heights.
+
+        PLAN N-10's sync pull. Bounded three ways before anything is serialised far past the
+        cap: the caller already capped the entry count (`p2p.decode_block_pull`), this method
+        refuses a request that is too large for the remaining N-8 serving byte budget (node-wide
+        and per peer), and the reply is capped at `p2p.GETDATA_MAX_BYTES` of body bytes --
+        heights it cannot fit are named `missing` so the requester asks for them in the next
+        round rather than being silently dropped. (`GETDATA_MAX_BYTES` is measured on the
+        decoded size; the JSON wire can be up to ~2x that for an empty block because the 2,048-
+        byte coinbase key is hex, so a reply is at most ~8 MiB -- still an order of magnitude
+        below `MAX_MESSAGE` and bounded regardless of chain length.) Heights beyond this chain
+        are `missing` too: a peer cannot tell "this node is behind" from "the chain ended"
+        except by the height.
+
+        Being a pull this node did not initiate, it is still charged to the SAME serving budget
+        as any other inventory (that is what stops a peer using a pull to skip the queue), and
+        it is not counted as verification work: the requester does the proof work.
+        """
+        from . import chain as C
+        from . import p2p
+
+        bodies: list[dict] = []
+        missing: list[int] = []
+        total = 0
+        selected: list = []
+        with self.lock:
+            height = self.chain.height
+            for wanted in heights:
+                if wanted > height:
+                    missing.append(wanted)
+                    continue
+                block = self.chain.blocks[wanted]
+                if block is None:  # state-only history has no bodies below its tip
+                    missing.append(wanted)
+                    continue
+                # Size it BEFORE serialising the wire form: `block_byte_size` is the decoded
+                # size, a close proxy for the JSON reply, and the loop stops paying for bodies
+                # once the reply cap is reached instead of serialising all of a peer-sized list.
+                size = C.block_byte_size(block)
+                if total + size > p2p.GETDATA_MAX_BYTES:
+                    missing.append(wanted)
+                    continue
+                selected.append(block)
+                total += size
+        if total:
+            bodies = [block.to_wire() for block in selected]
+        if total == 0:
+            # Nothing to charge and nothing to serve: return the shape rather than an error so
+            # the requester sees `missing` (a peer that is behind gets `missing`, not a refusal).
+            return {"type": "data", "blocks": [], "missing": missing}
+        ledger = self.peer_budgets.get(peer_label)
+        if not self.peer_data_budget.take(total) or not ledger.data.take(total):
+            self.log.event(
+                "p2p.getdata_throttled", level="warn", peer=peer_label,
+                bytes=total, missing=len(missing),
+                reason=(
+                    f"inventory byte budget exhausted (node-wide "
+                    f"{PEER_DATA_RATE_BYTES / (1024 * 1024):g} MiB/s, per-peer "
+                    f"{PEER_DATA_PER_PEER_RATE_BYTES / (1024 * 1024):g} MiB/s); retry shortly"
+                ),
+            )
+            raise p2p.PeerError(
+                "this node is already serving as much inventory as it will right now; "
+                "retry shortly"
+            )
+        return {"type": "data", "blocks": bodies, "missing": missing}
+
+    # ---------------------------------- verification queue and work budgets (PLAN N-8)
+    def _peer_refusal(self, peer_label: str, reason: str) -> None:
+        """Count a hard refusal against a peer; escalate to `PeerAbuse` on a flood.
+
+        Called only when work was refused BEFORE a real verification started. A single refusal
+        is backpressure and is answered with an error frame; `PEER_REFUSAL_LIMIT` in a row is
+        a flood, and the transport is told to close the session (the exception carries the
+        reason, which the sender sees as one last encrypted refusal).
+        """
+        from . import p2p
+
+        streak = self.peer_budgets.note_refusal(peer_label)
+        if streak >= PEER_REFUSAL_LIMIT:
+            self.log.event(
+                "p2p.peer_abuse", level="warn", peer=peer_label, refusals=streak, reason=reason,
+            )
+            raise p2p.PeerAbuse(
+                f"refusing the connection: {streak} consecutive messages from this peer were "
+                f"refused for lack of verification capacity ({reason}). This is a flood, not a "
+                "burst; retry later or lower your send rate"
+            )
+
+    def _charge_verification(
+        self, peer_label: str, units: float, *, per_peer: bool = True
+    ) -> dict | None:
+        """Charge the node-wide and (optionally) per-peer budgets before queueing work.
+
+        Returns None when the work may proceed, or the error reply when it may not. The unit is
+        one transaction-equivalent proof; a block costs one unit per transaction because F-4
+        measured append cost as linear in proofs. The node-wide bucket is the CPU cap; the
+        per-peer bucket is fairness, so one peer cannot consume all of it. `per_peer=False` is
+        for work this node asked for itself (`sync_mempool`), where the one-peer share would
+        throttle a legitimate resync without protecting anything.
+        """
+        ledger = self.peer_budgets.get(peer_label)
+        # Charge per peer first: a refusal must not burn the node-wide budget that an honest
+        # peer behind the flood could still use.
+        if per_peer and not ledger.verify.take(units):
+            self.log.event(
+                "p2p.verify_throttled", level="warn", peer=peer_label, units=units,
+                reason=f"per-peer verification budget of {PEER_VERIFY_PER_PEER_BURST} units "
+                       f"per {PEER_VERIFY_PER_PEER_INTERVAL:g}s is exhausted",
+            )
+            return {
+                "type": "error",
+                "reason": (
+                    "this peer is already having as much verified as one peer is allowed; "
+                    "retry shortly"
+                ),
+            }
+        # Node-wide: consume in single-unit `take()` calls so a monkeypatched bucket (tests and
+        # F-3's counterfactual) that replaces `take` keeps working, and so a block's charge is
+        # all-or-nothing only up to what remains (conservative on refusal).
+        charged = 0
+        while charged < units:
+            if not self.peer_verify_budget.take():
+                # A token bucket cannot be refunded, so this refuses conservatively: the peer
+                # lost its per-peer tokens for work the node cannot start. It refills.
+                self.log.event(
+                    "tx.throttled", level="warn", route="relay", peer=peer_label,
+                    reason=f"node-wide verification budget of {PEER_VERIFY_BURST} units per "
+                           f"{PEER_VERIFY_INTERVAL:g}s is exhausted",
+                )
+                return {
+                    "type": "error",
+                    "reason": (
+                        "this node is already verifying as many relayed transactions as it "
+                        "will; retry shortly"
+                    ),
+                }
+            charged += 1
+        return None
+
+    def _run_verification(self, job) -> dict:
+        """The verification queue's worker: the only thread that applies peer state.
+
+        Ordering and safety live here. A peer block is appended with
+        ``verify_transactions=True`` and a peer transaction is admitted through the same
+        `_admit_transaction_locked` the operator's path uses; **the relay is enqueued only
+        after that succeeds**, inside this function, so the node can never forward an item it
+        refused. Nothing that arrives from a peer is relayed by the thread that received it.
+        """
+        if job.kind == "block":
+            return self._verify_block_work(job)
+        if job.kind == "tx":
+            return self._verify_tx_work(job)
+        raise ValueError(f"unknown verification job kind {job.kind!r}")
+
+    def _verify_block_work(self, job) -> dict:
+        """Verify, append and only then relay one peer block (PLAN N-8)."""
+        from . import chain as C
+
+        block = job.data["block"]
+        block_hash_hex = job.data["hash"]
+        peer_label = _peer_key(job.peer)
+        try:
+            with self.lock:
+                # Re-check inside the lock: a block may have arrived and been applied by a
+                # previous job between this job's cheap check and this point.
+                if self._knows_block(block_hash_hex):
+                    return {"type": "ok", "height": self.chain.height, "known": True}
+                self.chain.append(block, verify_transactions=True)
+                self._remember_block(block)
+            self._persist()
+        except (C.ChainError, KeyError, TypeError, ValueError) as error:
+            self.log.event("block.rejected", reason=str(error), peer=peer_label)
+            return {"type": "error", "reason": str(error)}
+        self.log.event(
+            "block.accepted", height=self.chain.height, peer=peer_label,
+            hash=block_hash_hex[:16],
+        )
+        self.peer_budgets.note_admitted(job.peer, max(1, len(block.transactions)))
+        # PLAN N-10: keep the sync accelerator current. A peer that joins this node later can
+        # start from a signed checkpoint at every CHECKPOINT_INTERVAL boundary instead of
+        # replaying the prefix. Best effort and outside the lock (a snapshot is a read).
+        self._maybe_refresh_checkpoint()
+        # PLAN N-8 SAFETY: reached only after `Chain.append` accepted the block, so a block
+        # this node would reject can never be queued for relay. The relay itself is
+        # asynchronous and best effort; see `broadcast_block`.
+        self.broadcast_block(block)
+        return {"type": "ok", "height": self.chain.height}
+
+    def _verify_tx_work(self, job) -> dict:
+        """Verify and admit one peer transaction, and only then relay it (PLAN N-8)."""
+        peer_label = _peer_key(job.peer)
+        try:
+            with self.lock:
+                short_id = self._admit_transaction_locked(job.data["payload"], route="relay")
+        except Exception as error:  # noqa: BLE001 - a peer must not kill the worker
+            self.log.event(
+                "tx.rejected", reason=str(error), route="relay", peer=peer_label
+            )
+            return {"type": "error", "reason": str(error)}
+        self.peer_budgets.note_admitted(job.peer, 1.0)
+        # PLAN N-8 SAFETY: only a transaction this node admitted reaches the relay queue.
+        if self.peers:
+            self.relay_tx(job.data["payload"])
+        return {"type": "ok", "id": short_id}
+
+    def _run_relay_job(self, job):
+        """A relay worker: run one `_announce` to one peer and report its outcome."""
+        return job.run()
+
+    def _queue_relay(self, queue, peer, run, *, kind: str, label: str = ""):
+        """Enqueue one best-effort relay job; None when the bounded queue is full.
+
+        Non-blocking by construction: this is what makes `broadcast_block`/`relay_tx` return
+        immediately. Overflow is a DROP, counted and logged, because relaying is best effort
+        and blocking the thread that just accepted a block would let one slow peer stall the
+        node -- the shipped synchronous depth-first relay's defect (F-4 section 5).
+        """
+        from . import p2p
+
+        job = p2p.Job(kind=kind, label=label, peer=peer, run=run)
+        try:
+            queue.submit(job)
+        except p2p.QueueFull as error:
+            self.log.event(
+                "p2p.relay_dropped", level="warn", queue=queue.name, peer=_peer_key(peer),
+                label=label, reason=str(error),
+            )
+            return None
+        return job
+
+    def wait_for_relay(self, timeout: float = 60.0) -> bool:
+        """Wait until the bounded relay queues are empty (tests and orderly shutdown)."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        for queue in (self.block_relay_queue, self.tx_relay_queue):
+            remaining = deadline - time.monotonic()
+            if not queue.wait_idle(max(0.0, remaining)):
+                return False
+        return True
+
+    def wait_for_verification(self, timeout: float = 60.0) -> bool:
+        """Wait until the verification queue is empty (tests and orderly shutdown)."""
+        return self.verify_queue.wait_idle(max(0.0, timeout))
+
+    def allow_peer_message(self, peer) -> str | None:
+        """The transport's per-peer MESSAGE-COUNT check (PLAN N-8): None means allowed.
+
+        Called by `p2p.Server` before the message reaches `handle_p2p`, so even a flood of
+        cheap messages is bounded before parsing. The peer limit is deliberately generous
+        (128 burst, 12.8/s) because an honest retrying mempool sync is chatty; the node-wide
+        limit is the backstop for many peers at once. Reaching EITHER limit closes the
+        connection: a message-rate violation has no useful partial answer, and keeping the
+        socket open would just invite more of the same.
+        """
+        ledger = self.peer_budgets.get(peer)
+        if not ledger.messages.take():
+            return (
+                "message rate exceeded for this peer ("
+                f"{PEER_MESSAGE_BURST} per {PEER_MESSAGE_INTERVAL:g}s); closing the connection"
+            )
+        if not self.node_message_budget.take():
+            return (
+                "node-wide inbound message rate exceeded; closing the connection. Retry later"
+            )
+        return None
+
+    @staticmethod
+    def _drop_pending(table: dict, key, job, lock) -> None:
+        """Remove a completed job from its pending-dedup table (worker-thread callback).
+
+        Holds the same lock the submitter holds while publishing the entry, so the two orders
+        (complete-then-publish, publish-then-complete) both leave no stale entry behind.
+        """
+        with lock:
+            if table.get(key) is job:
+                table.pop(key, None)
+
+    def _accept_peer_block(self, block, block_hash_hex: str, peer_label: str) -> dict:
+        """Queue one peer block for verification and wait for the decision (PLAN N-8).
+
+        The cheap checks (shape, hash agreement, already-known) have already run in
+        `handle_p2p`. What remains is the expensive decision -- `Chain.append` with every
+        transaction verified -- and it runs on the single verification worker so that:
+
+        * chain state is mutated by exactly one thread, in arrival order (the fork rule and the
+          height rule are per-chain, so an out-of-order apply would manufacture a refusal for a
+          block that is valid);
+        * the relay is enqueued by that worker only after the append succeeds, which is the
+          safety property N-8 is built around (`_verify_block_work`).
+
+        The caller still WAITS for the outcome, deliberately: the protocol's ``ok`` has always
+        meant "applied" and a rejection has always named its reason, and the full suite (and
+        the byzantine-peer tests especially) depends on that. N-8's non-blocking property is
+        about the RELAY (the downstream flood), not about lying in an acknowledgement. If the
+        queue cannot take the item the answer is an immediate, cheap refusal; if two peers
+        offer the same block at once they share one job and the second is answered ``known``.
+        """
+        from . import p2p
+
+        created = False
+        with self._pending_lock:
+            if self._knows_block(block_hash_hex):
+                return {"type": "ok", "height": self.chain.height, "known": True}
+            job = self._pending_blocks.get(block_hash_hex)
+            if job is None:
+                units = max(1, len(block.transactions))
+                refusal = self._charge_verification(peer_label, units)
+                if refusal is not None:
+                    self._peer_refusal(peer_label, "block verification budget exhausted")
+                    return refusal
+                job = p2p.Job(
+                    "block",
+                    label=block_hash_hex[:16],
+                    peer=peer_label,
+                    units=units,
+                    size=C.block_byte_size(block),
+                    data={"block": block, "hash": block_hash_hex},
+                    on_complete=lambda done: self._drop_pending(
+                        self._pending_blocks, block_hash_hex, done, self._pending_lock
+                    ),
+                )
+                # Publish the pending entry BEFORE the job can run: a worker is free to pop and
+                # complete the item the moment `submit` returns, and the completion callback
+                # would find nothing to remove. The callback takes the same lock, so the two
+                # orders cannot leave a stale entry either.
+                self._pending_blocks[block_hash_hex] = job
+                try:
+                    self.verify_queue.submit(job)
+                except p2p.QueueFull as error:
+                    self._pending_blocks.pop(block_hash_hex, None)
+                    self.log.event(
+                        "block.throttled", level="warn", peer=peer_label, reason=str(error),
+                    )
+                    self._peer_refusal(peer_label, "verification queue full")
+                    return {
+                        "type": "error",
+                        "reason": (
+                            f"this node's verification queue is full ({error}); retry shortly"
+                        ),
+                    }
+                created = True
+        try:
+            outcome = job.wait(VERIFY_WAIT_TIMEOUT)
+        except p2p.QueueTimeout as error:
+            return {"type": "error", "reason": f"the block is still queued: {error}"}
+        if isinstance(outcome, dict) and outcome.get("type") == "ok" and not created:
+            # A concurrent offer of the same block won the queue slot; this one is a duplicate,
+            # answered exactly as the sequential duplicate path answers it.
+            return {
+                "type": "ok",
+                "height": outcome.get("height", self.chain.height),
+                "known": True,
+            }
+        return outcome
+
 
     def handle_p2p(self, message: dict, peer: bytes | None = None) -> dict:
         """Answer one peer message. The protocol lives in `p2p.py`; the decisions here.
@@ -1296,11 +2055,102 @@ class Node:
             }
 
         if kind == "getchain":
-            # Under the lock: serialising the chain walks the block list, and a miner appending
-            # a block mid-walk would produce a torn view. The lock is held only for the copy.
+            # PLAN N-10: **bounded**. This used to serialise the whole chain into one message,
+            # capped only by `p2p.MAX_MESSAGE` -- the measured showstopper (1,201 blocks, 1.67
+            # days of chain). It survives as a one-round-trip convenience for a SMALL chain and
+            # refuses by name beyond the bound, naming `getheaders`; whole-chain catch-up no
+            # longer exists. Blocks and wire bytes are both bounded before serialising far past
+            # the cap, so a request costs a fixed amount of work.
             with self.lock:
-                blocks = [block.to_wire() for block in self.chain.blocks]
-            return {"type": "chain", "blocks": blocks}
+                snapshot = list(self.chain.blocks)
+                height = self.chain.height
+            if any(block is None for block in snapshot):
+                raise p2p.PeerError(
+                    "this node has no block history below its tip (it was restored from a "
+                    "state-only checkpoint), so it cannot serve getchain"
+                )
+            if len(snapshot) - 1 > p2p.GETCHAIN_MAX_BLOCKS:
+                raise p2p.PeerError(
+                    f"this node's chain is {len(snapshot) - 1} blocks, over the getchain bound "
+                    f"of {p2p.GETCHAIN_MAX_BLOCKS}; use getheaders for a bounded catch-up"
+                )
+            wire: list[dict] = []
+            total = 0
+            for block in snapshot:
+                payload = block.to_wire()
+                size = len(C.canonical_payload(payload))
+                total += size
+                if total > p2p.GETCHAIN_MAX_BYTES:
+                    raise p2p.PeerError(
+                        f"this node's chain is larger than the getchain byte bound of "
+                        f"{p2p.GETCHAIN_MAX_BYTES}; use getheaders for a bounded catch-up"
+                    )
+                wire.append(payload)
+            return {"type": "chain", "blocks": wire, "height": height}
+
+        if kind == "getheaders":
+            # PLAN N-10 headers-first sync: a bounded slice of headers, no bodies. Serialising
+            # the slice happens outside the lock; the slice itself is copied under it so a
+            # miner appending mid-walk cannot produce a torn view.
+            start, count = p2p.decode_getheaders(message)
+            start = max(1, start)
+            with self.lock:
+                height = self.chain.height
+                window = list(self.chain.blocks[start : start + count])
+            if any(block is None for block in window):
+                raise p2p.PeerError(
+                    "this node has no block history below its tip (it was restored from a "
+                    "state-only checkpoint), so it cannot serve headers"
+                )
+            more = bool(window) and (start + len(window) - 1) < height
+            reply = p2p.encode_header_batch(window, height=height, more=more)
+            # Headers are bytes of work like any other inventory: charge the reply to the same
+            # N-8 serving budget. Without it a peer could ask for a 1.2 MB header batch at the
+            # message rate (12.8/s) and make this node serialise ~15 MB/s forever.
+            size = len(json.dumps(reply, separators=(",", ":")).encode("utf-8"))
+            ledger = self.peer_budgets.get(peer_label)
+            if not self.peer_data_budget.take(size) or not ledger.data.take(size):
+                raise p2p.PeerError(
+                    "this node is already serving as much inventory as it will right now; "
+                    "retry shortly"
+                )
+            return reply
+
+        if kind == "getcheckpoint":
+            # PLAN N-10 / S-7: this node's latest checkpoint, if it has one and it fits one
+            # message. Content is charged to the peer's serving byte budget like any other
+            # inventory: the reply is bounded by `CHECKPOINT_MAX_BYTES` and by the budget, and
+            # a state too large to serve is refused by name (the requester then syncs without
+            # it). A peer that cannot verify it simply does not use it.
+            state = self._checkpoint
+            if not state:
+                return {
+                    "type": "checkpoint", "checkpoint": None,
+                    "height": self.chain.height,
+                    "reason": "this node has no checkpoint yet",
+                }
+            encoded = json.dumps(state, separators=(",", ":"))
+            size = len(encoded.encode("utf-8"))
+            if size > p2p.CHECKPOINT_MAX_BYTES:
+                return {
+                    "type": "checkpoint", "checkpoint": None,
+                    "height": self.chain.height,
+                    "reason": (
+                        f"this node's checkpoint is {size} bytes, over the per-message bound of "
+                        f"{p2p.CHECKPOINT_MAX_BYTES}; sync without a checkpoint"
+                    ),
+                }
+            ledger = self.peer_budgets.get(peer_label)
+            if not self.peer_data_budget.take(size) or not ledger.data.take(size):
+                raise p2p.PeerError(
+                    "this node is already serving as much inventory as it will right now; "
+                    "retry shortly"
+                )
+            return {
+                "type": "checkpoint", "checkpoint": state,
+                "height": int(state.get("height", self.chain.height)),
+                "size_bytes": size,
+            }
 
         if kind == "getpeers":
             # A node serves the peers it already knows. There is no *address* gossip and no
@@ -1341,17 +2191,21 @@ class Node:
             }
 
         if kind == "getdata":
-            # A *request* for bodies. Blocks are push-only (the announcer holds the block and
-            # sends it after our getdata reply); what a pull is for is transaction bodies,
-            # which is what mempool sync needs. Refusing the block half by name keeps one
-            # meaning for this message instead of a handler that secretly serves a second
-            # inventory with a second set of bounds.
-            if message.get("blocks"):
-                raise p2p.PeerError(
-                    "this node serves transaction bodies over getdata; a block body is pushed "
-                    "by the peer that announced it after the receiver's getdata reply names it"
-                )
+            # PLAN N-10: this is now the block-body PULL as well as the mempool pull. A sync
+            # receiver holds verified headers and asks for the bodies they name, by height;
+            # serving by height is O(1) here (a hash lookup would mean hashing the chain or an
+            # unbounded index) and the requester checks each body's hash against its header.
+            # The relay's `inv` reply still names hashes -- those bodies are PUSHED by the
+            # announcer after the reply, so the two shapes never mix on one message.
+            block_heights = p2p.decode_block_pull(message)
             txids = p2p.decode_inventory(message, "txs", p2p.GETDATA_MAX_TXS)
+            if block_heights and txids:
+                raise p2p.PeerError(
+                    "one getdata asks for block bodies or transaction bodies, not both; send "
+                    "two requests"
+                )
+            if block_heights:
+                return self._serve_blocks(block_heights, peer_label)
             return self._serve_transactions(txids, peer_label)
 
         if kind == "tx":
@@ -1409,34 +2263,11 @@ class Node:
                 }
             if self._knows_block(block_hash_hex):
                 return {"type": "ok", "height": self.chain.height, "known": True}
-            try:
-                # This block came from a peer, so every transaction in it is verified. The
-                # default is False because locally mined blocks were already checked; taking
-                # that default here let a miner push arbitrary unsigned spends to every peer.
-                # Under the lock: a peer thread may not mutate the chain while the miner
-                # is producing a block or the state is being serialised.
-                with self.lock:
-                    # Re-check inside the lock: two peers can announce the same block at once,
-                    # and exactly one of those messages may apply it.
-                    if self._knows_block(block_hash_hex):
-                        return {"type": "ok", "height": self.chain.height, "known": True}
-                    self.chain.append(block, verify_transactions=True)
-                    self._remember_block(block)
-            except (C.ChainError, KeyError, TypeError, ValueError) as error:
-                self.log.event("block.rejected", reason=str(error), peer=peer_label)
-                return {"type": "error", "reason": str(error)}
-            self._persist()
-            # The authenticated node key, not the string "peer": a bad block is now
-            # attributable to an identity rather than to a password holder.
-            self.log.event("block.accepted", height=self.chain.height,
-                     peer=peer_label, hash=block_hash_hex[:16])
-            # Relay after the chain is consistent and outside the lock. This is the hop that
-            # makes the network wider than one edge: every node that newly accepted the block
-            # advertises it to its own peers and serves the ones that lack it. Best effort --
-            # a dead downstream peer is logged by `broadcast_block` and must not turn the
-            # upstream peer's accepted block into an error.
-            self.broadcast_block(block)
-            return {"type": "ok", "height": self.chain.height}
+            # PLAN N-8: the expensive decision runs on the node's verification worker, in
+            # arrival order, and the relay is enqueued only from there after `Chain.append`
+            # accepted the block. This branch therefore does NOT touch the chain directly; the
+            # block is verified, appended and only then announced to this node's peers.
+            return self._accept_peer_block(block, block_hash_hex, peer_label)
 
         raise p2p.PeerError(f"unknown message type {kind!r}")
 
@@ -1532,44 +2363,90 @@ class Node:
                 )
 
     def sync_from(self, peer_text: str) -> dict:
-        """Adopt a peer's chain if it has strictly more work than ours."""
+        """Adopt a peer's chain if it has strictly more work than ours (PLAN N-10).
+
+        The transport no longer sends a whole chain in one message (that path capped a new
+        node at ~1,201 blocks -- `docs/HARDWARE.md` section 5). A catch-up now:
+
+        1. asks `hello` and refuses a different genesis, and a chain larger than this node's
+           per-call header bound, BEFORE fetching anything;
+        2. asks for the peer's **headers** first, in bounded batches, and checks the header
+           chain -- parent links, version, required target, proof of work, median timestamp,
+           future drift -- so a lying peer is detected before any body is fetched and a body
+           is only fetched for a block whose header this node verified;
+        3. fetches the **bodies** in bounded batches (`getdata` by height) and checks each
+           one's hash against the header it was fetched for;
+        4. decides on the work it measured (never the advertised figure), checks finality
+           against this node's own history, and only then rebuilds the ledger -- from a
+           checkpoint if one applies, otherwise by replaying every block with its proof.
+
+        A peer whose advertised chain fits the bounded `getchain` convenience (a small chain,
+        `p2p.GETCHAIN_MAX_BLOCKS`/`GETCHAIN_MAX_BYTES`) still gets one round trip; a refusal
+        there falls back to the batched path. Peers that do not advertise a height (test
+        doubles) are probed with that bounded message first, which is also why the audit
+        regression tests for work comparison and finality keep their meaning.
+
+        Every message is bounded by a protocol constant in `radix_testnet/p2p.py`, the total
+        by `SYNC_MAX_HEADERS`/`SYNC_MAX_HEADER_BATCHES`/`SYNC_MAX_BODY_ROUNDS`, and a peer that
+        lies (wrong height, unlinked headers, missing bodies) is refused rather than retried
+        forever. The returned dict keeps the historical keys and adds a `sync` report.
+        """
         from . import chain as C
         from . import p2p
 
-        peer = self._peer(peer_text)
-        hello = peer.call({"type": "hello"})
-        # A peer on a different genesis is on a different network, whatever its work.
-        # The allocation is part of the chain, so adopting without this check would
-        # silently migrate this node to somebody else's chain.
-        if hello.get("genesis") != self.chain.blocks[0].block_hash().hex():
-            raise p2p.PeerError(
-                "that peer is on a different chain: its genesis does not match ours"
-            )
-        # The peer's ADVERTISED work is only a hint used to skip an obviously short chain. The
-        # decision below uses the work of the chain it actually delivers -- this value used to BE
-        # the decision, so a peer that claimed 10^100 work made a 120-block node adopt a 2-block
-        # fork and rewrite history the node had already treated as settled.
-        advertised_work = int(hello.get("work", 0))
-        remote_work = advertised_work
-        local_work = self.chain.cumulative_work()
-        if remote_work < local_work:
-            return {"adopted": False, "local_work": local_work, "remote_work": remote_work}
-        if remote_work == local_work:
-            # Equal work is a tie, and a tie must break deterministically or two nodes
-            # will each keep their own chain and never converge. The lower tip hash wins,
-            # which is arbitrary but identical on both sides of the comparison.
-            remote_tip = str(hello.get("tip", ""))
-            local_tip = self.chain.tip.block_hash().hex()
-            if not remote_tip or remote_tip >= local_tip:
-                return {
-                    "adopted": False,
-                    "local_work": local_work,
-                    "remote_work": remote_work,
-                    "reason": "equal work, tie broken by tip hash",
-                }
+        started = time.monotonic()
+        stats = {
+            "path": None,
+            "requests": 0,
+            "headers": 0,
+            "blocks": 0,
+            "checkpoint": None,
+        }
+        channel = _SyncChannel(self._peer(peer_text, timeout=p2p.SYNC_TIMEOUT))
+        try:
+            hello = self._sync_request(channel, {"type": "hello"}, stats)
+            # A peer on a different genesis is on a different network, whatever its work.
+            # The allocation is part of the chain, so adopting without this check would
+            # silently migrate this node to somebody else's chain.
+            if hello.get("genesis") != self.chain.blocks[0].block_hash().hex():
+                raise p2p.PeerError(
+                    "that peer is on a different chain: its genesis does not match ours"
+                )
+            # The peer's ADVERTISED work is only a hint used to skip an obviously short chain.
+            # The decision below uses the work of the chain it actually delivers -- this value
+            # used to BE the decision, so a peer that claimed 10^100 work made a 120-block node
+            # adopt a 2-block fork and rewrite history the node had already treated as settled.
+            raw_work = hello.get("work", 0)
+            try:
+                advertised_work = int(raw_work)
+            except (TypeError, ValueError):
+                raise p2p.PeerError(
+                    f"the peer sent its work as {raw_work!r}, not an integer"
+                ) from None
+            local_work = self.chain.cumulative_work()
+            if advertised_work < local_work:
+                return {"adopted": False, "local_work": local_work,
+                        "remote_work": advertised_work}
+            if advertised_work == local_work:
+                # Equal work is a tie, and a tie must break deterministically or two nodes
+                # will each keep their own chain and never converge. The lower tip hash wins,
+                # which is arbitrary but identical on both sides of the comparison.
+                remote_tip = str(hello.get("tip", ""))
+                local_tip = self.chain.tip.block_hash().hex()
+                if not remote_tip or remote_tip >= local_tip:
+                    return {
+                        "adopted": False,
+                        "local_work": local_work,
+                        "remote_work": advertised_work,
+                        "reason": "equal work, tie broken by tip hash",
+                    }
 
-        payload = peer.call({"type": "getchain"})
-        blocks = [C.Block.from_wire(item) for item in payload["blocks"]]
+            # A peer's signed checkpoint is only *fetched*; it is verified and used after the
+            # header chain pins its block hash. An unsigned one is refused here (S-7 / N-10).
+            checkpoint_state = self._fetch_peer_checkpoint(channel, stats)
+            blocks, path = self._fetch_peer_chain(channel, hello, stats)
+        finally:
+            channel.close()
 
         # Recompute the work from the DELIVERED blocks. A peer's advertised figure is a claim; this
         # is the measurement, and only this may decide an adoption.
@@ -1582,6 +2459,20 @@ class Node:
                 "advertised_work": advertised_work,
                 "reason": "the delivered chain does not carry more work than ours",
             }
+        if delivered_work == local_work:
+            # The peer overstated its work at hello. Re-break the tie on the MEASURED tip, for
+            # the same determinism reason as above: two nodes must not disagree about a tie
+            # just because one of them lied about its weight.
+            remote_tip = blocks[-1].block_hash().hex() if blocks else ""
+            local_tip = self.chain.tip.block_hash().hex()
+            if not remote_tip or remote_tip >= local_tip:
+                return {
+                    "adopted": False,
+                    "local_work": local_work,
+                    "remote_work": delivered_work,
+                    "advertised_work": advertised_work,
+                    "reason": "equal work, tie broken by tip hash",
+                }
 
         # Derived, not received. A peer no longer supplies the allocation, so it cannot
         # hand us a chain whose block zero pays a different set of keys.
@@ -1597,16 +2488,23 @@ class Node:
         # what makes this safe: a snapshot is a statement about a particular chain, and applying it
         # to a different one would adopt a state that never existed.
         rebuilt = self._replay_from_checkpoint(blocks)
+        from_checkpoint = rebuilt is not None
+        if rebuilt is None and checkpoint_state is not None:
+            rebuilt = self._replay_from_peer_checkpoint(checkpoint_state, blocks, path, stats)
+            from_checkpoint = rebuilt is not None
         if rebuilt is not None:
             self.chain = rebuilt
             # PLAN N-5: the adopted tip region counts as seen, so a peer announcement of a
             # block this node just pulled is answered "known" instead of re-fetched.
             self._note_chain_tail()
             self._persist()
+            self._maybe_refresh_checkpoint()
+            stats["elapsed_ms"] = round((time.monotonic() - started) * 1000.0, 1)
             self.log.event("chain.adopted", height=self.chain.height, source=peer_text,
-                           from_checkpoint=True)
+                           from_checkpoint=from_checkpoint, sync=stats)
             return {"adopted": True, "height": self.chain.height,
-                    "remote_work": remote_work, "from_checkpoint": True}
+                    "remote_work": delivered_work, "from_checkpoint": from_checkpoint,
+                    "path": path, "sync": stats}
 
         try:
             # verify_transactions=True: this chain came from a stranger, so every
@@ -1623,8 +2521,545 @@ class Node:
         # checkpoint path above for why).
         self._note_chain_tail()
         self._persist()
-        self.log.event("chain.adopted", height=self.chain.height, source=peer_text)
-        return {"adopted": True, "height": self.chain.height, "remote_work": remote_work}
+        self._maybe_refresh_checkpoint()
+        stats["elapsed_ms"] = round((time.monotonic() - started) * 1000.0, 1)
+        self.log.event("chain.adopted", height=self.chain.height, source=peer_text, sync=stats)
+        return {"adopted": True, "height": self.chain.height, "remote_work": delivered_work,
+                "path": path, "from_checkpoint": False, "sync": stats}
+
+    # ------------------------------------------------- chain sync internals (PLAN N-10)
+
+    def _sync_request(self, channel, message: dict, stats: dict | None = None) -> dict:
+        """One sync request, with the peer's backpressure treated as pacing, not as an error.
+
+        A real sync runs several messages over one authenticated session. A peer that has
+        exhausted its N-8 serving byte budget answers `error ... retry shortly`; a large
+        catch-up legitimately does that, so this backs off a bounded number of times. Every
+        OTHER error reply (a refusal, a malformed answer) is raised -- the sync never treats
+        "the peer said no" as "try forever".
+        """
+        from . import p2p
+
+        attempts = 0
+        while True:
+            reply = channel.request(message)
+            if stats is not None:
+                stats["requests"] += 1
+            if isinstance(reply, dict) and reply.get("type") == "error":
+                reason = str(reply.get("reason", "no reason given"))
+                attempts += 1
+                if "retry shortly" in reason and attempts <= SYNC_THROTTLE_RETRIES:
+                    time.sleep(min(2.0, SYNC_THROTTLE_BACKOFF * attempts))
+                    continue
+                raise p2p.PeerError(f"the peer refused a sync request: {reason}")
+            if not isinstance(reply, dict):
+                raise p2p.PeerError("the peer sent a non-object reply to a sync request")
+            return reply
+
+    def _fetch_peer_checkpoint(self, channel, stats: dict) -> dict | None:
+        """Ask one peer for its checkpoint; return it only if this node can VERIFY it.
+
+        An unsigned snapshot is refused here, before anything reads its height or state: the
+        tip's state root commits to the notes and spent tags but not to the treasury, the
+        immature rewards, the ring-pool tail or the supply counters (AUDIT-2 I-1), so an
+        unsigned snapshot is a claim rather than a proof. A signed one is verified against the
+        configured signer set immediately; a bad one costs nothing and the sync continues with
+        the full validated replay. Nothing from a checkpoint is USED until the header chain has
+        pinned its block hash (`_replay_from_peer_checkpoint`).
+        """
+        from . import checkpoint as CP
+        from . import p2p
+
+        if not self.checkpoint_signers:
+            return None
+        try:
+            reply = self._sync_request(channel, {"type": "getcheckpoint"}, stats)
+        except p2p.PeerError as error:
+            self.log.event("checkpoint.unavailable", level="debug", reason=str(error))
+            return None
+        state = reply.get("checkpoint")
+        if state is None:
+            self.log.event(
+                "checkpoint.unavailable", level="debug",
+                reason=str(reply.get("reason", "the peer has no checkpoint")),
+            )
+            return None
+        if not isinstance(state, dict):
+            raise p2p.PeerError(
+                f"the peer sent a checkpoint as {type(state).__name__}, not an object"
+            )
+        if "signatures" not in state:
+            self.log.event(
+                "checkpoint.rejected", level="warn", source="peer",
+                reason=(
+                    "the peer's checkpoint is unsigned; a snapshot this node cannot verify is "
+                    "never adopted -- its state root does not commit to the treasury, immature "
+                    "rewards, pool tail or supply counters"
+                ),
+            )
+            return None
+        try:
+            encoded = json.dumps(state, separators=(",", ":"))
+            if len(encoded) > p2p.CHECKPOINT_MAX_BYTES:
+                raise CP.CheckpointError(
+                    f"the peer's checkpoint is {len(encoded)} bytes, over the per-message limit "
+                    f"of {p2p.CHECKPOINT_MAX_BYTES}; sync without it"
+                )
+            CP.verify_signatures(state, self.checkpoint_signers, self.checkpoint_threshold)
+        except (CP.CheckpointError, TypeError, ValueError) as error:
+            self.log.event("checkpoint.rejected", level="warn", source="peer", reason=str(error))
+            return None
+        stats["checkpoint"] = {
+            "height": state.get("height"),
+            "signatures": len(state["signatures"]),
+            "bytes": len(encoded),
+        }
+        return state
+
+    def _fetch_peer_chain(self, channel, hello: dict, stats: dict) -> tuple[list, str]:
+        """Fetch the peer's full block list, headers first; return ``(blocks, path)``.
+
+        Two paths, both bounded:
+
+        * **bounded fast path** (`path == "getchain"`) when the peer advertises a chain that
+          fits `GETCHAIN_MAX_BLOCKS` / `GETCHAIN_MAX_BYTES`, or does not advertise a height at
+          all (a test double). This is the historical one-round-trip shape, now bounded; a
+          refusal falls through to the batched path.
+        * **headers-first** (`path == "headers"`): fetch headers in `SYNC_HEADER_MAX` batches,
+          verify them, and only then fetch the bodies they name. A peer that does not extend
+          our tip (shorter, or on another branch) is measured by fetching its headers from
+          genesis, so the work decision is still made on delivered work rather than a claim.
+        """
+        from . import p2p
+
+        advertised_height = hello.get("height")
+        if advertised_height is not None:
+            try:
+                advertised_height = int(advertised_height)
+            except (TypeError, ValueError):
+                raise p2p.PeerError(
+                    f"the peer sent its height as {advertised_height!r}, not an integer"
+                ) from None
+            if advertised_height < 0:
+                raise p2p.PeerError(
+                    f"the peer sent a negative height {advertised_height}"
+                )
+            if advertised_height > p2p.SYNC_MAX_HEADERS:
+                raise p2p.PeerError(
+                    f"that peer advertises height {advertised_height}, over this node's "
+                    f"per-call sync limit of {p2p.SYNC_MAX_HEADERS} headers"
+                )
+        if advertised_height is None or advertised_height <= p2p.GETCHAIN_MAX_BLOCKS:
+            blocks = self._fetch_chain_small(channel, stats)
+            if blocks is not None:
+                stats["path"] = "getchain"
+                stats["blocks"] = len(blocks)
+                return blocks, "getchain"
+
+        headers = self._fetch_headers_from(channel, self.chain.height + 1, stats)
+        from_genesis = False
+        if not headers:
+            if self.chain.height == 0:
+                raise p2p.PeerError(
+                    "that peer served no headers, so it has no chain to sync from"
+                )
+            self.log.event(
+                "chain.sync_diverged", level="info",
+                reason="the peer's chain does not extend this node's tip; measuring it from "
+                       "genesis instead of trusting the peer's advertised height",
+            )
+            headers = self._fetch_headers_from(channel, 1, stats)
+            from_genesis = True
+            if not headers:
+                raise p2p.PeerError("that peer served no headers at all")
+        elif self.chain.height and headers[0].previous != self.chain.tip.block_hash():
+            self.log.event(
+                "chain.sync_diverged", level="info",
+                reason="the peer's first header does not build on this node's tip",
+            )
+            headers = self._fetch_headers_from(channel, 1, stats)
+            from_genesis = True
+        blocks = self._verify_and_fetch_bodies(channel, headers, from_genesis, stats)
+        stats["path"] = "headers"
+        stats["headers"] = len(headers)
+        stats["blocks"] = len(blocks)
+        return blocks, "headers"
+
+    def _fetch_chain_small(self, channel, stats: dict) -> list | None:
+        """The bounded `getchain` convenience; None when the peer refuses or cannot serve it."""
+        from . import chain as C
+        from . import p2p
+
+        try:
+            reply = self._sync_request(channel, {"type": "getchain"}, stats)
+        except p2p.PeerError as error:
+            self.log.event("chain.getchain_refused", level="debug", reason=str(error))
+            return None
+        if reply.get("type") not in (None, "chain"):
+            self.log.event(
+                "chain.getchain_refused", level="debug",
+                reason=f"the peer answered getchain with {reply.get('type')!r}",
+            )
+            return None
+        # A real session frame always carries a type (`Session.receive` requires one); a
+        # missing type here can only be an in-process test double, which historically returned
+        # just the block list. Accept that shape, but still require the block list.
+        if "blocks" not in reply:
+            self.log.event(
+                "chain.getchain_refused", level="debug",
+                reason="the peer answered getchain with no block list",
+            )
+            return None
+        wire_blocks = reply.get("blocks")
+        if not isinstance(wire_blocks, list):
+            raise p2p.PeerError("the peer's getchain reply carries no block list")
+        if len(wire_blocks) > p2p.GETCHAIN_MAX_BLOCKS + 1:
+            raise p2p.PeerError(
+                f"the peer served {len(wire_blocks)} blocks over getchain, over the bound of "
+                f"{p2p.GETCHAIN_MAX_BLOCKS}; it must use getheaders"
+            )
+        if not wire_blocks:
+            raise p2p.PeerError("the peer served an empty chain")
+        try:
+            blocks = [C.Block.from_wire(item) for item in wire_blocks]
+        except (C.ChainError, KeyError, TypeError, ValueError) as error:
+            raise p2p.PeerError(f"the peer's getchain reply does not decode: {error}") from None
+        return blocks
+
+    def _fetch_headers_from(self, channel, start: int, stats: dict) -> list:
+        """Fetch headers in bounded batches from `start` (a 0-based height) onwards.
+
+        The FIRST header's parent link is the caller's to check (it depends on which chain is
+        being extended); every later link is checked here. Nothing is verified against the
+        consensus rules yet -- a raw header fetch can hand back a batch that is about to be
+        discarded (the divergence path), so the expensive rule checks happen once, over the
+        chain the node has decided to measure.
+        """
+        from . import p2p
+
+        headers: list[_SyncHeader] = []
+        next_height = max(1, int(start))
+        batches = 0
+        while True:
+            batches += 1
+            if batches > p2p.SYNC_MAX_HEADER_BATCHES:
+                raise p2p.PeerError(
+                    f"that peer sent more than {p2p.SYNC_MAX_HEADER_BATCHES} header batches; "
+                    f"this node will not fetch more than {p2p.SYNC_MAX_HEADERS} headers in "
+                    "one call"
+                )
+            reply = self._sync_request(
+                channel,
+                {"type": "getheaders", "start": next_height, "count": p2p.SYNC_HEADER_MAX},
+                stats,
+            )
+            if reply.get("type") != "headers":
+                raise p2p.PeerError(
+                    f"the peer answered a header request with {reply.get('type')!r}, not headers"
+                )
+            batch, peer_height, more = p2p.decode_header_batch(reply)
+            if peer_height > p2p.SYNC_MAX_HEADERS:
+                raise p2p.PeerError(
+                    f"the peer claims height {peer_height}, over this node's per-call sync "
+                    f"limit of {p2p.SYNC_MAX_HEADERS} headers"
+                )
+            if not batch:
+                return headers
+            for fields in batch:
+                header = _SyncHeader(fields)
+                if header.height != next_height:
+                    raise p2p.PeerError(
+                        f"the peer sent a header for height {header.height} where "
+                        f"{next_height} was expected"
+                    )
+                if headers and header.previous != headers[-1].block_hash():
+                    raise p2p.PeerError(
+                        f"the peer's headers do not link: height {header.height} claims parent "
+                        f"{header.previous.hex()[:16]} but height {headers[-1].height} hashes to "
+                        f"{headers[-1].block_hash().hex()[:16]}"
+                    )
+                headers.append(header)
+                next_height += 1
+                if len(headers) > p2p.SYNC_MAX_HEADERS:
+                    raise p2p.PeerError(
+                        f"that peer sent more than {p2p.SYNC_MAX_HEADERS} headers, over this "
+                        "node's per-call sync limit"
+                    )
+            if len(batch) < p2p.SYNC_HEADER_MAX or not more or next_height > peer_height:
+                return headers
+
+    def _verify_and_fetch_bodies(self, channel, headers: list, from_genesis: bool,
+                                 stats: dict) -> list:
+        """Verify the fetched header chain, then fetch exactly the bodies it names.
+
+        Verification order is the chain's own order (`Chain.append`'s rules minus the body
+        checks, which run again when the body is appended): version, height/link, required
+        target, proof of work, median-time-past floor, future drift. Finality is checked
+        against this node's own history BEFORE the expensive rule checks, exactly as
+        `sync_from` always did -- finality is about OUR history and a conflicting chain must
+        be refused whether or not it has valid proof of work.
+
+        Only after that does a body cross the wire. A body must hash to the header it was
+        fetched for; a peer that substitutes a block (or cannot serve one) is refused by name
+        rather than allowed to substitute state.
+        """
+        from . import chain as C
+        from . import p2p
+
+        if from_genesis:
+            base = [self.chain.blocks[0]]
+            if headers[0].height != 1 or headers[0].previous != base[0].block_hash():
+                raise p2p.PeerError(
+                    "the peer's headers do not build on this node's genesis block"
+                )
+        else:
+            base = list(self.chain.blocks)
+            if any(block is None for block in base):
+                raise p2p.PeerError(
+                    "this node has no block history below its tip (it was restored from a "
+                    "state-only checkpoint), so it cannot validate a peer's headers"
+                )
+            if headers[0].height != len(base) or headers[0].previous != base[-1].block_hash():
+                raise p2p.PeerError(
+                    "the peer's headers do not extend this node's tip"
+                )
+
+        combined = base + headers
+        # Finality BEFORE any consensus work: it is a rule about our own history, and the
+        # fabricated-suffix regression test relies on it firing even for a chain whose proof
+        # of work is invalid.
+        self.check_finality(combined, p2p)
+
+        context = C.Chain(
+            parameters=self.parameters, depth=self.chain.depth, verify=self.chain.verify
+        )
+        context.blocks = list(base)
+        expected_coinbase = C.SMILE.matrix_rows * C.SMILE.ring_degree * 4
+        for header in headers:
+            try:
+                C.check_version(header)
+            except C.ChainError as error:
+                raise p2p.PeerError(
+                    f"the peer's header chain does not validate at height {header.height}: "
+                    f"{error}"
+                ) from None
+            if len(header.coinbase) not in (0, expected_coinbase):
+                raise p2p.PeerError(
+                    f"the peer's header at height {header.height} carries a "
+                    f"{len(header.coinbase)}-byte coinbase; the rule is empty or exactly "
+                    f"{expected_coinbase} bytes"
+                )
+            try:
+                expected_target = context.next_target()
+                floor = context.median_time_past()
+            except C.ChainError as error:
+                raise p2p.PeerError(
+                    f"this node cannot validate the peer's headers: {error}"
+                ) from None
+            if header.target != expected_target:
+                raise p2p.PeerError(
+                    f"the peer's header at height {header.height} claims target "
+                    f"{header.target} but the chain requires {expected_target}"
+                )
+            if not header.meets_power():
+                raise p2p.PeerError(
+                    f"the peer's header at height {header.height} does not meet the "
+                    "proof-of-work target"
+                )
+            if header.timestamp <= floor:
+                raise p2p.PeerError(
+                    f"the peer's header at height {header.height} has timestamp "
+                    f"{header.timestamp}, not after the median {floor}"
+                )
+            if header.timestamp > int(time.time()) + C.FUTURE_DRIFT:
+                raise p2p.PeerError(
+                    f"the peer's header at height {header.height} is too far in the future"
+                )
+            context.blocks.append(header)
+
+        # Bodies, bounded batch by batch. The header already fixes which block each body must
+        # be, so an answer is checked against it before it is kept.
+        header_by_height = {header.height: header for header in headers}
+        needed = [header.height for header in headers]
+        fetched: dict[int, object] = {}
+        pending = list(needed)
+        rounds = 0
+        strikes = 0
+        batch_size = p2p.GETDATA_MAX_BLOCKS
+        while pending:
+            rounds += 1
+            if rounds > p2p.SYNC_MAX_BODY_ROUNDS:
+                raise p2p.PeerError(
+                    f"that peer needed more than {p2p.SYNC_MAX_BODY_ROUNDS} body rounds; "
+                    "this node will not fetch a chain it cannot finish in one call"
+                )
+            chunk = pending[:batch_size]
+            chunk_set = set(chunk)
+            reply = self._sync_request(
+                channel, {"type": "getdata", "blocks": chunk}, stats
+            )
+            if reply.get("type") != "data":
+                raise p2p.PeerError(
+                    f"the peer answered a body request with {reply.get('type')!r}, not data"
+                )
+            wire_blocks = reply.get("blocks")
+            if wire_blocks is None:
+                wire_blocks = []
+            if not isinstance(wire_blocks, list):
+                raise p2p.PeerError(
+                    f"the peer sent its block bodies as {type(wire_blocks).__name__}, not a list"
+                )
+            if len(wire_blocks) > len(chunk):
+                raise p2p.PeerError(
+                    f"the peer sent {len(wire_blocks)} block bodies for a request of "
+                    f"{len(chunk)}"
+                )
+            missing = reply.get("missing")
+            if missing is None:
+                missing = []
+            if not isinstance(missing, list) or any(
+                isinstance(item, bool) or not isinstance(item, int) for item in missing
+            ):
+                raise p2p.PeerError(
+                    "the peer sent a malformed 'missing' list in a body reply"
+                )
+            progress = 0
+            for item in wire_blocks:
+                if not isinstance(item, dict):
+                    raise p2p.PeerError(
+                        f"the peer sent a block body as {type(item).__name__}, not an object"
+                    )
+                incoming = item.get("transactions")
+                if isinstance(incoming, (list, tuple)) and len(incoming) > C.MAX_TRANSACTIONS:
+                    raise p2p.PeerError(
+                        f"the peer's block carries {len(incoming)} transactions, over the "
+                        f"limit of {C.MAX_TRANSACTIONS}"
+                    )
+                try:
+                    block = C.Block.from_wire(item)
+                except (C.ChainError, KeyError, TypeError, ValueError) as error:
+                    raise p2p.PeerError(
+                        f"the peer's block body does not decode: {error}"
+                    ) from None
+                height = block.height
+                if height not in chunk_set:
+                    raise p2p.PeerError(
+                        f"the peer served a block for height {height}, which was not asked for"
+                    )
+                header = header_by_height[height]
+                block_hash = block.block_hash()
+                if block_hash != header.block_hash():
+                    raise p2p.PeerError(
+                        f"the peer served a block at height {height} that does not match the "
+                        "header it advertised for that height"
+                    )
+                if height in fetched:
+                    raise p2p.PeerError(
+                        f"the peer served the block for height {height} twice"
+                    )
+                fetched[height] = block
+                progress += 1
+            pending = [height for height in pending if height not in fetched]
+            if progress:
+                strikes = 0
+            else:
+                strikes += 1
+                if strikes >= 3:
+                    raise p2p.PeerError(
+                        "the peer did not serve the block bodies it advertised "
+                        f"({len(pending)} missing, e.g. height {pending[0]})"
+                    )
+        blocks = base + [fetched[height] for height in needed]
+        stats["body_rounds"] = rounds
+        return blocks
+
+    def _replay_from_peer_checkpoint(self, state: dict, blocks: list, path: str,
+                                     stats: dict):
+        """Restore a PEER's checkpoint and replay only the suffix; None to fall back.
+
+        This is the only place a peer-supplied state blob is used, and it is only reached with
+        a checkpoint whose signatures verified against the configured signer set. Three things
+        are checked before `checkpoint.replay_from` runs, and they are the reason a snapshot is
+        not "trust me":
+
+        1. the checkpoint's recorded block hash must be the hash of OUR verified header at that
+           height (so the state root the snapshot must match is pinned to a proof-of-work chain
+           from this node's genesis) -- only possible when the prefix came through the
+           headers-first path, which is why `path == "headers"` is required here;
+        2. the height must be a gain over this node's own chain (otherwise the sync replays
+           normally);
+        3. every prefetched body below the checkpoint was hash-checked against that header
+           chain, so the history handed to `replay_from` is the real history.
+
+        `replay_from` then does the rest: it verifies the signature again, recomputes the
+        state root from the restored ledger and compares it to the tip, checks the supply
+        accounting, and routes EVERY suffix block through `Chain.append` -- proof of work,
+        target, state root, timestamps and proofs, exactly as a pushed block. A failure returns
+        None, and the caller falls back to the full validated replay, so a corrupt or lying
+        snapshot can only cost time, never state.
+        """
+        from . import checkpoint as CP
+
+        if path != "headers":
+            self.log.event(
+                "checkpoint.rejected", level="warn", source="peer",
+                reason=(
+                    "a peer snapshot is only usable when the prefix came through the "
+                    "headers-first path; a getchain prefix is not header-verified"
+                ),
+            )
+            return None
+        if not self.checkpoint_signers:
+            return None
+        try:
+            height = int(state["height"])
+        except (KeyError, TypeError, ValueError):
+            self.log.event("checkpoint.rejected", level="warn", source="peer",
+                           reason="the peer's checkpoint has no usable height")
+            return None
+        if height < 0 or height >= len(blocks):
+            self.log.event("checkpoint.rejected", level="warn", source="peer",
+                           reason=f"the checkpoint height {height} is not inside the peer's chain")
+            return None
+        if height < self.chain.height:
+            return None
+        recorded = str(state.get("block_hash", ""))
+        if blocks[height].block_hash().hex() != recorded:
+            self.log.event(
+                "checkpoint.rejected", level="warn", source="peer",
+                reason=(
+                    f"the checkpoint names block {recorded[:16]}... at height {height}, but "
+                    "the verified headers have a different block there"
+                ),
+            )
+            return None
+        history = blocks[: height + 1]
+        suffix = blocks[height + 1 :]
+        try:
+            rebuilt = CP.replay_from(
+                state,
+                suffix,
+                history=history,
+                parameters=self.parameters,
+                depth=self.chain.depth,
+                verify=self.chain.verify,
+                verify_transactions=True,
+                signers=self.checkpoint_signers,
+                threshold=self.checkpoint_threshold,
+            )
+        except Exception as error:  # noqa: BLE001 - fall back to the full replay
+            self.log.event("checkpoint.rejected", level="warn", source="peer",
+                           reason=str(error))
+            return None
+        stats["checkpoint"]["used"] = True
+        stats["suffix_blocks"] = len(suffix)
+        self.log.event(
+            "checkpoint.verified", level="info", source="peer", height=height,
+            suffix_blocks=len(suffix),
+            reason="signed checkpoint verified against the configured signer set, prefix state "
+                   "restored, suffix replayed through Chain.append",
+        )
+        return rebuilt
 
     def _replay_from_checkpoint(self, blocks: list):
         """Replay from a checkpoint when the peer's chain agrees with it, else None.
@@ -1637,13 +3072,21 @@ class Node:
         this node's blocks supplied as the history its difficulty and timestamp rules need. A
         fabricated suffix -- or a chain this node cannot validate -- returns None, and the caller
         falls back to a full replay from genesis, which validates everything.
+
+        PLAN N-10: this is LOCAL state (a snapshot this node took of its own chain), so an
+        unsigned snapshot needs no signature policy -- but one that carries signatures is
+        verified against the configured signer set exactly as a peer's would be, and a signed
+        snapshot with no configured set is refused by `replay_from` rather than trusted.
         """
         state = self._checkpoint
         if not state:
             return None
         from . import checkpoint as CP
 
-        height = int(state["height"])
+        try:
+            height = int(state["height"])
+        except (KeyError, TypeError, ValueError):
+            return None
         if height >= len(blocks):
             return None
         if height > self.chain.height:
@@ -1653,6 +3096,7 @@ class Node:
             return None
         if blocks[height].block_hash().hex() != state["block_hash"]:
             return None
+        signers = self.checkpoint_signers if "signatures" in state else None
         try:
             return CP.replay_from(
                 state,
@@ -1662,32 +3106,348 @@ class Node:
                 depth=self.chain.depth,
                 verify=self.chain.verify,
                 verify_transactions=True,
+                signers=signers,
+                threshold=self.checkpoint_threshold if signers else None,
             )
         except Exception as error:  # noqa: BLE001 - fall back to a full replay
             self.log.event("checkpoint.rejected", reason=str(error))
             return None
 
-    def refresh_checkpoint(self) -> bool:
-        """Snapshot the current state, so a later sync can start from here."""
+    # ----------------------------------------------- checkpoint lifecycle (S-7 / N-10)
+
+    def _configure_checkpoint_policy(self, signers, threshold) -> None:
+        """Resolve the checkpoint signer policy from the arguments or the environment.
+
+        S-7's rule, enforced at startup so an operator never discovers it at sync time: a
+        configured signer set means snapshots must be signed by it; an unset one means a
+        PEER's snapshot is never adopted. A threshold without a signer set, or one that can
+        never be met, is a configuration error -- refused and never clamped.
+        """
         from . import checkpoint as CP
+        from . import p2p
+
+        if signers is None:
+            configured = os.environ.get(CHECKPOINT_SIGNERS_ENV, "")
+            entries = configured.replace(",", " ").split()
+        elif isinstance(signers, (p2p.NodeKey, bytes, bytearray, str)):
+            entries = [signers]
+        else:
+            try:
+                entries = list(signers)
+            except TypeError:
+                raise StateError(
+                    "checkpoint_signers must be an iterable of Ed25519 public keys"
+                ) from None
+        try:
+            public = frozenset(CP._public(entry) for entry in entries)
+        except CP.CheckpointError as error:
+            raise StateError(f"the checkpoint signer set is unusable: {error}") from None
+
+        if threshold is None:
+            raw = os.environ.get(CHECKPOINT_THRESHOLD_ENV, "")
+            if raw:
+                try:
+                    threshold = int(raw)
+                except ValueError:
+                    raise StateError(
+                        f"{CHECKPOINT_THRESHOLD_ENV} is {raw!r}, not an integer"
+                    ) from None
+        if threshold is not None:
+            if isinstance(threshold, bool) or not isinstance(threshold, int):
+                raise StateError(
+                    f"the checkpoint signature threshold is {threshold!r}, not an integer"
+                )
+            if not public:
+                raise StateError(
+                    "a checkpoint signature threshold was configured without a signer set; "
+                    f"set {CHECKPOINT_SIGNERS_ENV} or omit the threshold"
+                )
+            if threshold < 1:
+                raise StateError(
+                    f"the checkpoint signature threshold is {threshold}; a threshold below "
+                    "one would accept a snapshot no signer signed"
+                )
+            if threshold > len(public):
+                raise StateError(
+                    f"the checkpoint signature threshold is {threshold} but the signer set "
+                    f"has {len(public)} key(s); it can never be met"
+                )
+        self.checkpoint_signers = public
+        self.checkpoint_threshold = threshold
+        if public:
+            self.log.event(
+                "checkpoint.policy", signers=len(public),
+                threshold=threshold if threshold is not None else len(public),
+                signs_with_this_node=bool(self._checkpoint_signer_key()),
+            )
+
+    def _checkpoint_signer_key(self):
+        """This node's own key if it is a configured checkpoint signer, else None."""
+        if not self.checkpoint_signers:
+            return None
+        if self.p2p_key.public in self.checkpoint_signers:
+            return self.p2p_key
+        return None
+
+    def _load_checkpoint(self) -> dict | None:
+        """The persisted checkpoint, if it is still a statement about THIS chain.
+
+        A local snapshot file is trusted state in the same sense `chain.json` is, so it is not
+        re-verified block by block -- but it must still agree with the chain this node loaded:
+        a checkpoint whose height is beyond the chain (the chain file was rolled back or
+        replaced) is discarded, and a signed one that no longer verifies against the configured
+        signer set is discarded rather than used.
+
+        The file is read/written here rather than through `store`: it is a N-10 sync
+        accelerator with its own (tiny) schema, not part of the chain the store owns, and a
+        storage change should not be able to make a node unable to start over an accelerator.
+        """
+        if not self.persist:
+            return None
+        from . import checkpoint as CP
+
+        path = self.data_dir / CHECKPOINT_FILE
+        if not path.exists():
+            return None
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            self.log.event("checkpoint.unreadable", level="warn", path=str(path),
+                           reason=str(error))
+            return None
+        if not isinstance(state, dict):
+            return None
+        try:
+            if state.get("version") != CP.VERSION:
+                raise CP.CheckpointError(
+                    f"checkpoint version {state.get('version')!r}, not {CP.VERSION}"
+                )
+            height = int(state["height"])
+            recorded = str(state["block_hash"])
+        except (CP.CheckpointError, KeyError, TypeError, ValueError) as error:
+            self.log.event("checkpoint.unreadable", level="warn", path=str(path),
+                           reason=str(error))
+            return None
+        if height < 0 or height > self.chain.height or height >= len(self.chain.blocks):
+            self.log.event(
+                "checkpoint.discarded", level="warn",
+                reason=(
+                    f"the stored checkpoint is at height {height} but this chain is at "
+                    f"{self.chain.height}; it is not a statement about this chain"
+                ),
+            )
+            return None
+        block = self.chain.blocks[height]
+        if block is None or block.block_hash().hex() != recorded:
+            self.log.event(
+                "checkpoint.discarded", level="warn",
+                reason=f"the stored checkpoint's block {recorded[:16]}... is not our block "
+                       f"at height {height}",
+            )
+            return None
+        if "signatures" in state:
+            if not self.checkpoint_signers:
+                self.log.event(
+                    "checkpoint.discarded", level="warn",
+                    reason="the stored checkpoint is signed but no signer set is configured, "
+                           "so it cannot be verified; sync will use a full replay",
+                )
+                return None
+            try:
+                CP.verify_signatures(state, self.checkpoint_signers, self.checkpoint_threshold)
+            except CP.CheckpointError as error:
+                self.log.event("checkpoint.discarded", level="warn", reason=str(error))
+                return None
+        return state
+
+    def _save_checkpoint(self) -> None:
+        """Persist the in-memory checkpoint atomically. Best effort: an accelerator, not state."""
+        if not self.persist or not self._checkpoint:
+            return
+        path = self.data_dir / CHECKPOINT_FILE
+        temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+        try:
+            temporary.write_text(
+                json.dumps(self._checkpoint, separators=(",", ":")), encoding="utf-8"
+            )
+            os.replace(temporary, path)
+        except OSError as error:
+            self.log.event("checkpoint.save_failed", level="warn", reason=str(error))
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+    def refresh_checkpoint(self) -> bool:
+        """Snapshot the current state, sign it when configured, and persist it.
+
+        A snapshot is taken under the chain lock (it walks the ledger, and a torn snapshot
+        would describe a state that never existed). It is signed with this node's p2p key when
+        that key is in the configured signer set -- the same Ed25519 primitive S-7 defined --
+        and written beside the chain so it survives a restart.
+        """
+        from . import checkpoint as CP
+        from . import p2p
 
         if self.chain.height < CHECKPOINT_INTERVAL:
             return False
-        self._checkpoint = CP.snapshot(self.chain)
+        with self.lock:
+            state = CP.snapshot(self.chain)
+            height = self.chain.height
+        signer = self._checkpoint_signer_key()
+        if signer is not None:
+            state = CP.sign(state, signer)
+        self._checkpoint = state
+        self._save_checkpoint()
+        self.log.event(
+            "checkpoint.refreshed", height=height, signed=signer is not None,
+            bytes=len(json.dumps(state, separators=(",", ":"))),
+        )
         return True
 
-    def broadcast_block(self, block) -> dict:
+    def _maybe_refresh_checkpoint(self) -> None:
+        """Refresh the snapshot at CHECKPOINT_INTERVAL boundaries, never twice at one height."""
+        if self.chain.height < CHECKPOINT_INTERVAL:
+            return
+        if self.chain.height % CHECKPOINT_INTERVAL:
+            return
+        if self._checkpoint is not None:
+            try:
+                if int(self._checkpoint.get("height", -1)) == self.chain.height:
+                    return
+            except (TypeError, ValueError):
+                pass
+        self.refresh_checkpoint()
+
+
+    # ------------------------------------------------------------------ relay (PLAN N-8)
+    @staticmethod
+    def _relay_refusal_is_transient(outcome) -> bool:
+        """Whether an announcement answer is the peer's backpressure rather than a verdict.
+
+        The receiver refuses with ``error`` + a "retry shortly" reason when its verification
+        queue / work budget is full (N-8); that is not a refusal of the ITEM, so a consensus
+        block must be retried rather than lost (see `BLOCK_RELAY_RETRY_DELAYS`).
+        """
+        return (
+            isinstance(outcome, str)
+            and outcome.startswith("refused:")
+            and "retry shortly" in outcome
+        )
+
+    def _retrying_relay_call(self, queue, peer_text, make_call, *, kind, label, attempt=0):
+        """One relay job for one peer, resubmitting itself (later, on a timer) if throttled.
+
+        The delay schedule is per item kind (`BLOCK_RELAY_RETRY_DELAYS`,
+        `TX_RELAY_RETRY_DELAYS`) because losing a block stalls every later block at that peer,
+        while losing a transaction announcement costs a mempool sync. Only the receiver's own
+        "retry shortly" backpressure is retried; a refusal of the item (bad block, bad
+        transaction) is final and is reported.
+        """
+        delays = BLOCK_RELAY_RETRY_DELAYS if kind == "block" else TX_RELAY_RETRY_DELAYS
+
+        def call():
+            outcome = make_call(peer_text)
+            if (
+                attempt < len(delays)
+                and self._relay_refusal_is_transient(outcome)
+            ):
+                delay = delays[attempt]
+                self.log.event(
+                    "p2p.relay_retry", level="info", queue=queue.name,
+                    peer=_peer_key(peer_text), label=label, attempt=attempt + 1,
+                    delay_s=delay, reason=outcome,
+                )
+                timer = threading.Timer(
+                    delay,
+                    self._resubmit_relay,
+                    args=(queue, peer_text, make_call, kind, label, attempt + 1),
+                )
+                timer.daemon = True
+                timer.start()
+            return outcome
+
+        return call
+
+    def _resubmit_relay(self, queue, peer_text, make_call, kind, label, attempt) -> None:
+        """Timer callback: put a throttled block announcement back on the relay queue."""
+        try:
+            job = self._retrying_relay_call(
+                queue, peer_text, make_call, kind=kind, label=label, attempt=attempt
+            )
+            self._queue_relay(queue, peer_text, job, kind=kind, label=label)
+        except Exception as error:  # noqa: BLE001 - a timer thread must not die silently
+            self.log.event(
+                "p2p.relay_failed", level="warn", queue=getattr(queue, "name", "?"),
+                peer=_peer_key(peer_text), label=label,
+                reason=f"{type(error).__name__}: {error}",
+            )
+
+    def _relay_to_peers(self, queue, make_call, *, kind: str, label: str, wait: bool) -> dict:
+        """Enqueue one relay job per peer and return the per-peer report (PLAN N-8).
+
+        ``wait=False`` (the shipped default) returns as soon as the jobs are queued, with each
+        peer marked ``"queued"``; the flood happens on the bounded relay workers and the caller
+        -- the miner, a wallet send, a peer's accepted block -- never waits for it. That is the
+        fix for F-4's measured 120 s `broadcast_block`: a slow or dead downstream peer can no
+        longer hold the node that produced the item.
+
+        ``wait=True`` is the explicit blocking form used by tests and tooling: it waits for
+        THIS broadcast's jobs only (not for unrelated queued work), bounded by
+        `RELAY_WAIT_TIMEOUT`, and reports the real per-peer outcome -- including
+        ``"unreachable: ..."`` and ``"timed out waiting for relay"``.
+
+        A full relay queue is a DROP for that peer, reported as ``"dropped: ..."``. Relaying is
+        best effort by design (N-5's contract already said so); what N-8 adds is that dropping
+        is counted, logged, bounded and never blocks the accepting path -- and that an item
+        refused by the RECEIVER's transient backpressure is retried with backoff instead of
+        being lost (`_retrying_relay_call`: blocks up to three times, transactions once).
+        """
+        from . import p2p
+
+        results: dict[str, str] = {}
+        jobs: dict[str, object] = {}
+        for peer_text in list(self.peers):
+            # Bind the peer into the closure: the job runs later, on a relay worker thread.
+            call = self._retrying_relay_call(
+                queue, peer_text, make_call, kind=kind, label=label
+            )
+            job = self._queue_relay(
+                queue, peer_text, call, kind=kind, label=label
+            )
+            if job is None:
+                results[peer_text] = "dropped: relay queue full"
+            else:
+                results[peer_text] = "queued"
+                jobs[peer_text] = job
+        if wait and jobs:
+            deadline = time.monotonic() + RELAY_WAIT_TIMEOUT
+            for peer_text, job in jobs.items():
+                remaining = max(0.1, deadline - time.monotonic())
+                try:
+                    results[peer_text] = job.wait(remaining)
+                except p2p.QueueTimeout:
+                    results[peer_text] = "timed out waiting for relay"
+                except (p2p.PeerError, OSError) as error:
+                    results[peer_text] = f"unreachable: {error}"
+        return results
+
+    def broadcast_block(self, block, *, wait: bool = False) -> dict:
         """Announce a newly accepted block to every configured peer; serve the ones that lack it.
 
-        PLAN N-5: this is one announcement per peer plus the bodies that peer asked for, not a
-        blind push of the whole block. A peer that already has the block answers the announcement
-        with an empty want-list, so a block is fetched once per node and relayed once per edge.
-        The local dedup window is updated first, so a peer echoing the block back (or any later
-        announcement of it) is answered as known instead of re-fetched.
+        PLAN N-5: one announcement per peer plus the bodies that peer asked for, not a blind
+        push of the whole block. A peer that already has the block answers with an empty
+        want-list, so a block is fetched once per node and relayed once per edge. The local
+        dedup window is updated first, so a peer echoing the block back is answered as known.
 
-        Best-effort and per-peer: a dead peer is reported in the returned mapping, exactly as the
-        old blind push reported it, so `mine()` and the peer-block path can never fail because a
-        downstream node is gone.
+        PLAN N-8: **non-blocking by default.** The shipped synchronous form walked the peer
+        list and waited for each peer's whole downstream flood before returning, which is what
+        F-4 measured as `49 edges x per-hop validation` (35 s for one spend) and what made
+        `mine()` block for 120 s on a full block. Now each peer gets a job on the bounded block
+        relay queue and the call returns; `wait=True` restores the blocking form for tests and
+        tooling that need it. The relay jobs are only ever created for a block the caller has
+        already accepted (the verification worker is the peer path's only caller), which is the
+        safety property behind "never relay a block this node would reject".
         """
         from . import p2p
 
@@ -1695,18 +3455,20 @@ class Node:
         # a test hands us) must not be recorded as "seen" here or a later honest announcement of
         # it would be answered as known.
         self._remember_block_if_ours(block)
-        results = {}
-        for peer_text in self.peers:
-            try:
+        block_hash = block.block_hash().hex()
+        return self._relay_to_peers(
+            self.block_relay_queue,
+            lambda peer_text: self._announce(
                 # Every outbound message goes through `_peer`, which carries this node's key
                 # and its trust policy (the S-05 lesson: one helper, no hand-built clients).
-                results[peer_text] = self._announce(
-                    self._peer(peer_text, timeout=p2p.GOSSIP_TIMEOUT),
-                    blocks=[block],
-                )
-            except (p2p.PeerError, OSError) as error:
-                results[peer_text] = f"unreachable: {error}"
-        return results
+                self._peer(peer_text, timeout=p2p.GOSSIP_TIMEOUT),
+                blocks=[block],
+            ),
+            kind="block",
+            label=block_hash[:16],
+            wait=wait,
+        )
+
 
     def _announce(self, peer, *, blocks=(), transactions=()) -> str:
         """Announce inventory to one authenticated peer and serve exactly what it lacks.
@@ -1978,6 +3740,36 @@ class Node:
                 ),
             },
             "pool": len(self.chain.pool),
+            # PLAN N-10: the catch-up policy, visible instead of hidden. `getchain` is a bounded
+            # convenience for a small chain; the batched messages are the only way to catch up
+            # with a real one. The checkpoint block reports whether a peer-served snapshot could
+            # be verified here at all (unset signer set = never adopt one).
+            "sync": {
+                "headers_first": True,
+                "max_headers_per_call": p2p.SYNC_MAX_HEADERS,
+                "header_batch": p2p.SYNC_HEADER_MAX,
+                "block_batch": p2p.GETDATA_MAX_BLOCKS,
+                "getchain_max_blocks": p2p.GETCHAIN_MAX_BLOCKS,
+                "getchain_max_bytes": p2p.GETCHAIN_MAX_BYTES,
+                "checkpoint_max_bytes": p2p.CHECKPOINT_MAX_BYTES,
+            },
+            "checkpoint": {
+                "configured": bool(self.checkpoint_signers),
+                "signers": len(self.checkpoint_signers),
+                "threshold": (
+                    self.checkpoint_threshold
+                    if self.checkpoint_threshold is not None
+                    else len(self.checkpoint_signers) or None
+                ),
+                "signed": bool(
+                    self._checkpoint and "signatures" in self._checkpoint
+                ),
+                "height": (
+                    self._checkpoint.get("height") if self._checkpoint else None
+                ),
+                "file": CHECKPOINT_FILE,
+                "interval_blocks": CHECKPOINT_INTERVAL,
+            },
             # PLAN W-8: what this chain actually does about fees. It is a flat minimum, not a
             # market; reporting it explicitly is the honest alternative to a "recommended fee"
             # that would imply an auction the chain does not have.
@@ -2008,6 +3800,36 @@ class Node:
                     "getdata_max_txs": p2p.GETDATA_MAX_TXS,
                     "getdata_max_bytes": p2p.GETDATA_MAX_BYTES,
                     "mempool_sync_max": p2p.MEMPOOL_SYNC_MAX,
+                },
+                # PLAN N-8: the queues and work budgets are the DoS-hardening state, reported
+                # live instead of hidden. `depth`/`active` show the node's current backlog;
+                # `refused` is the backpressure count (work declined cheaply); `cpu_ms_*` is
+                # the measured cost of work each queue actually did, per peer too; `budgets`
+                # shows what is left for the next item. An operator under attack can see which
+                # peer is consuming the node rather than guessing.
+                "queues": {
+                    "verification": self.verify_queue.stats(),
+                    "block_relay": self.block_relay_queue.stats(),
+                    "tx_relay": self.tx_relay_queue.stats(),
+                },
+                "budgets": {
+                    "verify_units_burst": PEER_VERIFY_BURST,
+                    "verify_units_per_10s": round(
+                        PEER_VERIFY_BURST * 10.0 / PEER_VERIFY_INTERVAL, 2
+                    ),
+                    "verify_per_peer_units_burst": PEER_VERIFY_PER_PEER_BURST,
+                    "verify_per_peer_units_per_10s": round(
+                        PEER_VERIFY_PER_PEER_BURST * 10.0 / PEER_VERIFY_PER_PEER_INTERVAL, 2
+                    ),
+                    "verify_node_tokens": round(self.peer_verify_budget.available(), 2),
+                    "data_burst_bytes": PEER_DATA_BURST_BYTES,
+                    "data_rate_bytes_per_s": PEER_DATA_RATE_BYTES,
+                    "data_node_tokens": int(self.peer_data_budget.available()),
+                    "message_burst": PEER_MESSAGE_BURST,
+                    "message_node_burst": NODE_MESSAGE_BURST,
+                    "message_node_tokens": round(self.node_message_budget.available(), 1),
+                    "peers_accounted": len(self.peer_budgets),
+                    "top_peers_by_cpu": self.peer_budgets.report(),
                 },
             },
             "wallet": {
@@ -2197,8 +4019,11 @@ class Node:
                 hash=block.block_hash().hex()[:16],
                 transactions=len(block.transactions),
             )
-        # After the lock is released: a peer that is slow must not stall the node.
+        # After the lock is released: PLAN N-8 makes this a queue submission, so a slow or dead
+        # peer cannot stall the miner (the shipped form blocked for up to 120 s per F-4).
         self.broadcast_block(block)
+        # PLAN N-10: refresh the sync accelerator at CHECKPOINT_INTERVAL boundaries.
+        self._maybe_refresh_checkpoint()
         return {
             "height": block.height,
                 "hash": block.block_hash().hex(),
@@ -2216,7 +4041,7 @@ class Node:
 
         return C.transaction_id(payload).hex()
 
-    def relay_tx(self, payload: dict) -> dict:
+    def relay_tx(self, payload: dict, *, wait: bool = False) -> dict:
         """Announce one transaction to every configured peer; serve the bodies they lack.
 
         The old version pushed the payload to every peer, which is one hop of fan-out and no
@@ -2225,22 +4050,25 @@ class Node:
         The transaction is recorded as seen first, so the echo of our own announcement is
         answered as known rather than re-fetched.
 
-        Returns the same per-peer best-effort mapping `broadcast_block` does.
+        PLAN N-8: **non-blocking by default**, on the bounded transaction relay queue. F-4
+        measured the synchronous form holding the user-facing `send` path open for the whole
+        flood (54.6 s across a 50-node line); the operator's call now returns once the
+        transaction is locally admitted. `wait=True` is the blocking form for tests.
         """
         from . import p2p
 
         key = self.transaction_key(payload)
         self.seen_txs.add(key)
-        results = {}
-        for peer_text in self.peers:
-            try:
-                results[peer_text] = self._announce(
-                    self._peer(peer_text, timeout=p2p.GOSSIP_TIMEOUT),
-                    transactions=[payload],
-                )
-            except (p2p.PeerError, OSError) as error:
-                results[peer_text] = f"unreachable: {error}"
-        return results
+        return self._relay_to_peers(
+            self.tx_relay_queue,
+            lambda peer_text: self._announce(
+                self._peer(peer_text, timeout=p2p.GOSSIP_TIMEOUT),
+                transactions=[payload],
+            ),
+            kind="tx",
+            label=key[:16],
+            wait=wait,
+        )
 
     def sync_mempool(self, peer_text: str) -> dict:
         """Ask one peer for its pending transactions and fetch the ones this node lacks.
@@ -2319,7 +4147,9 @@ class Node:
                             raise p2p.PeerError(
                                 "the peer returned a transaction body that is not an object"
                             )
-                        outcome = self._accept_relayed_transaction(payload, "mempool-sync")
+                        outcome = self._accept_relayed_transaction(
+                            payload, "mempool-sync", peer_budget=False
+                        )
                         if outcome.get("type") == "ok" and not outcome.get("known"):
                             fetched += 1
         if fetched:
@@ -2348,50 +4178,81 @@ class Node:
         self.log.event("tx.accepted", id=identifier.hex()[:16], route=route)
         return identifier.hex()[:16]
 
-    def _accept_relayed_transaction(self, payload: dict, peer_label: str) -> dict:
+    def _accept_relayed_transaction(
+        self, payload: dict, peer_label: str, *, peer_budget: bool = True
+    ) -> dict:
         """Admit one peer-sent transaction exactly once and relay a newly admitted one once.
 
-        The check-then-admit runs under `node.lock` so the *three peers sending the same
-        transaction at once* case has one winner: the first thread admits and relays it, the
-        others see the id in the dedup window and answer `known` without verifying it again.
-        The id is recorded **before** verification, which is the existing AUDIT-3 H-2 behaviour:
-        an invalid transaction is verified once, not once per retry, and the peer budget is the
-        second bound on that.
+        PLAN N-8 moves the expensive decision onto the verification queue's single worker, but
+        keeps the exactly-once and synchronous-acknowledgement contracts:
 
-        Relay happens after the lock is released (a slow peer must not hold the chain lock) and
-        only for a transaction this call actually admitted.
+        * the dedup check, the work budget and the queue submission are one critical section
+          (``_pending_lock``), so concurrent offers of the same transaction share one job and
+          the winner alone charges budget;
+        * the id is recorded **before** verification (AUDIT-3 H-2's existing behaviour: an
+          invalid transaction is verified once, not once per retry);
+        * the caller waits for the decision, so ``ok`` still means admitted and a rejection
+          still names its reason. The non-blocking part of N-8 is the RELAY: `_verify_tx_work`
+          enqueues it on the relay queue only after `Chain.submit` accepted the transaction.
+
+        ``peer_budget=False`` is used by `sync_mempool`: those bodies were requested by this
+        node under `GETDATA_MAX_BYTES`, so they are charged to the node-wide budget but not to
+        the one-peer share (otherwise a one-peer 64-transaction resync is capped at 0.4 tx/s);
+        the sender still cannot make this node pull anything without answering a `getdata`.
         """
         from . import p2p
 
         key = self.transaction_key(payload)
-        with self.lock:
+        created = False
+        with self._pending_lock:
             if key in self.seen_txs:
                 return {"type": "ok", "known": True}
-            # Bound the work BEFORE verification, not after it: the real 1024-member proof
-            # check runs under `node.lock` (~100-200 ms each), so an unbounded peer could turn
-            # a stream of crafted spends into a CPU burn and stall the wallet (AUDIT-3 H-2).
-            # A throttled message is refused cheaply, and because the key is not added to
-            # `seen_txs` the sender's later retry is still accepted.
-            if not self.peer_verify_budget.take():
-                self.log.event("tx.throttled", level="warn", route="relay", peer=peer_label)
-                return {
-                    "type": "error",
-                    "reason": (
-                        "this node is already verifying as many relayed transactions as it "
-                        "will; retry shortly"
-                    ),
-                }
-            self.seen_txs.add(key)
-            try:
-                short_id = self._admit_transaction_locked(payload, route="relay")
-            except Exception as error:  # noqa: BLE001 - a peer must not kill the server
-                self.log.event(
-                    "tx.rejected", reason=str(error), route="relay", peer=peer_label
+            job = self._pending_txs.get(key)
+            if job is None:
+                refusal = self._charge_verification(
+                    peer_label, 1.0, per_peer=peer_budget
                 )
-                return {"type": "error", "reason": str(error)}
-        if self.peers:
-            self.relay_tx(payload)
-        return {"type": "ok", "id": short_id}
+                if refusal is not None:
+                    self._peer_refusal(peer_label, "transaction verification budget exhausted")
+                    return refusal
+                job = p2p.Job(
+                    "tx",
+                    label=key[:16],
+                    peer=peer_label,
+                    units=1.0,
+                    size=TX_QUEUE_ACCOUNTED_BYTES,
+                    data={"payload": payload},
+                    on_complete=lambda done: self._drop_pending(
+                        self._pending_txs, key, done, self._pending_lock
+                    ),
+                )
+                # Publish before submit; the completion callback takes the same lock (see
+                # `_accept_peer_block` for the race this closes).
+                self._pending_txs[key] = job
+                try:
+                    self.verify_queue.submit(job)
+                except p2p.QueueFull as error:
+                    self._pending_txs.pop(key, None)
+                    self.log.event(
+                        "tx.throttled", level="warn", route="relay", peer=peer_label,
+                        reason=str(error),
+                    )
+                    self._peer_refusal(peer_label, "verification queue full")
+                    return {
+                        "type": "error",
+                        "reason": (
+                            f"this node's verification queue is full ({error}); retry shortly"
+                        ),
+                    }
+                self.seen_txs.add(key)
+                created = True
+        try:
+            outcome = job.wait(VERIFY_WAIT_TIMEOUT)
+        except p2p.QueueTimeout as error:
+            return {"type": "error", "reason": f"the transaction is still queued: {error}"}
+        if isinstance(outcome, dict) and outcome.get("type") == "ok" and not created:
+            return {"type": "ok", "known": True}
+        return outcome
 
     def submit_raw(self, payload: dict) -> dict:
         with self.lock:

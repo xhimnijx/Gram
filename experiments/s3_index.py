@@ -92,17 +92,18 @@ def make_pool(size: int) -> list:
 
 
 def wire_payload(ring_keys) -> dict:
-    """A version-4 payload naming `ring_keys`, with a placeholder proof and no outputs."""
+    """A version-5 payload naming `ring_keys`, with a placeholder proof and no outputs."""
     return {
         "v": C.ENVELOPE_VERSION,
         "anchor": "00" * 32,
         "input_values": [1],
-        "ring_key_hashes": [[C.ring_key_hash(key).hex() for key in ring_keys]],
+        "ring_key_hashes": [
+            [C.b64url_encode(C.ring_key_reference(key)) for key in ring_keys]
+        ],
         "outputs": [],
         "fee": 0,
         "signatures": [""],
-        "tags": [[]],
-        "params": {"ring_degree": SMILE.ring_degree},
+        "tags": [""],
     }
 
 

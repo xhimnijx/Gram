@@ -1127,6 +1127,140 @@ def coinbase_output_id(note: Output, height: int, p: SmileParameters = SMILE) ->
     return _hash(note.encode(p) + b"coinbase" + height.to_bytes(8, "little"))
 
 
+class LedgerJournal:
+    """The ledger rows one in-memory transition added or removed, in order.
+
+    **This is a storage accelerator, not consensus state.** A block apply adds a handful of
+    outputs, tags, pool keys, immature rewards and treasury entries; a whole-file store has to
+    rediscover them by serialising the entire ledger, which is the defect PLAN S-1 exists to
+    remove. Recording the delta as it happens is what lets the database writer persist one block
+    in one transaction whose size is O(block) instead of O(chain).
+
+    The journal is *derived*: every entry corresponds to a mutation that already happened to
+    `Chain.outputs`/`spent_tags`/`pool`/`immature`/`treasury`, and the store's writer checks the
+    recorded deltas against the live counts before trusting them. When the two disagree (a caller
+    replaced a mapping wholesale, a checkpoint restored a state-only ledger, a test forged the
+    ledger) the writer does a full reconcile instead of writing a wrong delta. A journal that is
+    wrong can therefore only make a save slower, never make the persisted ledger diverge.
+
+    Rollback: `append` and `_with_prospective_state_root` snapshot the ledger before an `_apply`
+    and restore it on failure. They take `mark()` first and call `rollback(mark)` with it, so a
+    speculative or refused block leaves no entries behind. `save_chain` calls `clear()` **only
+    after the database transaction commits**, so a failed write keeps the delta for the retry.
+
+    Mempool changes are not journalled: it is bounded by `MEMPOOL_MAX` (64), so the store
+    diffs it by transaction id on every save instead.
+    """
+
+    __slots__ = (
+        "outputs",
+        "tags",
+        "pool_changes",
+        "immature_changes",
+        "treasury_added",
+    )
+
+    #: `pool_changes` entries are `(added, key)` in mutation order. Order is not cosmetic: a key
+    #: can be removed from the pool when a reward to it is immature and re-admitted when that
+    #: reward matures, and within one uncommitted save window both can happen. A writer that
+    #: replayed all inserts before all deletes would leave the key present when the ledger says it
+    #: is absent (or the reverse), so the journal records the sequence, not two sets.
+    #: `immature_changes` is the same shape: `(added, (identifier, height) | identifier)`.
+
+    def __init__(self) -> None:
+        self.outputs: list[tuple[bytes, Output]] = []
+        self.tags: list[bytes] = []
+        self.pool_changes: list[tuple[bool, tuple]] = []
+        self.immature_changes: list[tuple[bool, object]] = []
+        self.treasury_added: list[tuple[int, int]] = []
+
+    # -- recording ----------------------------------------------------------
+    def add_output(self, identifier: bytes, note: Output) -> None:
+        self.outputs.append((identifier, note))
+
+    def add_tag(self, tag: bytes) -> None:
+        self.tags.append(tag)
+
+    def add_pool_key(self, key) -> None:
+        self.pool_changes.append((True, key))
+
+    def remove_pool_key(self, key) -> None:
+        self.pool_changes.append((False, key))
+
+    def add_immature(self, identifier: bytes, height: int) -> None:
+        self.immature_changes.append((True, (identifier, height)))
+
+    def remove_immature(self, identifier: bytes) -> None:
+        self.immature_changes.append((False, identifier))
+
+    def add_treasury(self, height: int, amount: int) -> None:
+        self.treasury_added.append((height, amount))
+
+    # -- lifecycle ----------------------------------------------------------
+    def mark(self) -> tuple[int, int, int, int, int]:
+        """Lengths of every list, for `rollback` after a speculative apply."""
+        return (
+            len(self.outputs),
+            len(self.tags),
+            len(self.pool_changes),
+            len(self.immature_changes),
+            len(self.treasury_added),
+        )
+
+    def rollback(self, mark) -> None:
+        """Truncate back to `mark`, discarding everything a failed `_apply` recorded."""
+        del self.outputs[mark[0] :]
+        del self.tags[mark[1] :]
+        del self.pool_changes[mark[2] :]
+        del self.immature_changes[mark[3] :]
+        del self.treasury_added[mark[4] :]
+
+    def clear(self) -> None:
+        """A committed save consumed the delta; forget it."""
+        self.outputs.clear()
+        self.tags.clear()
+        self.pool_changes.clear()
+        self.immature_changes.clear()
+        self.treasury_added.clear()
+
+    @property
+    def pool_added(self) -> int:
+        return sum(1 for added, _key in self.pool_changes if added)
+
+    @property
+    def pool_removed(self) -> int:
+        return sum(1 for added, _key in self.pool_changes if not added)
+
+    @property
+    def immature_added(self) -> int:
+        return sum(1 for added, _payload in self.immature_changes if added)
+
+    @property
+    def immature_removed(self) -> int:
+        return sum(1 for added, _payload in self.immature_changes if not added)
+
+    def __bool__(self) -> bool:
+        return bool(
+            self.outputs
+            or self.tags
+            or self.pool_changes
+            or self.immature_changes
+            or self.treasury_added
+        )
+
+    def summary(self) -> dict:
+        """Counts only, for a log line or a test; never the key material."""
+        return {
+            "outputs": len(self.outputs),
+            "tags": len(self.tags),
+            "pool_added": self.pool_added,
+            "pool_removed": self.pool_removed,
+            "immature_added": self.immature_added,
+            "immature_removed": self.immature_removed,
+            "treasury_added": len(self.treasury_added),
+        }
+
+
 @dataclass
 class Chain:
     parameters: RS.Parameters
@@ -1170,6 +1304,11 @@ class Chain:
     _value_classes: dict | None = field(default=None, repr=False, compare=False, init=False)
     _value_classes_key: tuple | None = field(
         default=None, repr=False, compare=False, init=False
+    )
+    #: The delta a database-backed store persists per save (PLAN S-1). Derived state: the store
+    #: verifies it against the live counts and falls back to a full reconcile when they disagree.
+    _ledger_journal: LedgerJournal = field(
+        default_factory=LedgerJournal, repr=False, compare=False, init=False
     )
 
     # Every write of `pool` goes through the attribute setter, so a caller that replaces the
@@ -1256,9 +1395,12 @@ class Chain:
             # Identical outputs hash identically, so only the first survives. The
             # pool must likewise not admit the same key twice: a ring of 1024
             # *distinct* members is a soundness condition, not a preference.
-            self.outputs[output_id(note)] = note
+            identifier = output_id(note)
+            self.outputs[identifier] = note
+            self._ledger_journal.add_output(identifier, note)
             if key not in self.pool:
                 self.pool.append(key)
+                self._ledger_journal.add_pool_key(key)
         self._invalidate_value_classes()
         # Canonical order, so the digest does not depend on how the caller listed them.
         canonical = sorted(
@@ -1400,14 +1542,23 @@ class Chain:
         if not blocked:
             return
         if isinstance(self.pool, KeyPool):
-            if not any(key in self.pool for key in blocked):
+            removed = [key for key in blocked if key in self.pool]
+            if not removed:
                 return
             self.pool = self.pool.filtered(lambda candidate: candidate not in blocked)
+            # The store needs to know which pool rows to delete; a key leaves the pool when a
+            # reward to it is immature (AUDIT-2 M-3) and comes back when `_mature_coinbase`
+            # re-admits it (PLAN S-1's incremental write).
+            for key in removed:
+                self._ledger_journal.remove_pool_key(key)
             return
+        removed = [key for key in self.pool if key in blocked]
         self.pool = [
             *self.pool[: self.decoy_count],
             *(key for key in self.pool[self.decoy_count:] if key not in blocked),
         ]
+        for key in removed:
+            self._ledger_journal.remove_pool_key(key)
 
     def ring_for(self, key: tuple[Poly, ...], rng: random.Random) -> tuple[int, ...]:
         """1024 distinct *pool positions* whose keys form a ring including `key`.
@@ -1988,6 +2139,7 @@ class Chain:
         saved_burned = self.burned_atoms
         saved_classes = self._value_classes
         saved_blocks = len(self.blocks)
+        saved_journal = self._ledger_journal.mark()
         try:
             self._apply(block, verify_transactions=False)
             computed = self.state_root()
@@ -2002,6 +2154,9 @@ class Chain:
             self.spent_atoms = saved_spent
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
+            # A speculative apply's ledger delta is rolled back with the ledger itself: only the
+            # real apply that follows (PLAN S-1's writer) may leave rows owed to the store.
+            self._ledger_journal.rollback(saved_journal)
             # The saved outputs are a copy of the pre-apply mapping, so the pre-apply value-class
             # index still describes them; point its fingerprint at the restored object instead of
             # forcing an O(outputs) rebuild after every speculative apply.
@@ -2365,6 +2520,7 @@ class Chain:
         saved_burned = self.burned_atoms
         saved_classes = self._value_classes
         saved_blocks = len(self.blocks)
+        saved_journal = self._ledger_journal.mark()
         try:
             self._apply(block, verify_transactions=verify_transactions)
             computed = self.state_root()
@@ -2388,6 +2544,10 @@ class Chain:
             self.spent_atoms = saved_spent
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
+            # The ledger was restored, so the delta a database store would persist must be
+            # discarded with it (PLAN S-1): a refused block must not leave rows owed to the
+            # writer, and a later save must not append a spend the chain never accepted.
+            self._ledger_journal.rollback(saved_journal)
             # The saved outputs are a copy of the pre-apply mapping, so the pre-apply value-class
             # index still describes them (see `_with_prospective_state_root`).
             self._value_classes = saved_classes
@@ -2527,7 +2687,9 @@ class Chain:
                 if tag in self.spent_tags:
                     raise ChainError("double spend: this tag has already been used")
             for note in spend.outputs:
-                self.outputs[output_id(note)] = note
+                identifier = output_id(note)
+                self.outputs[identifier] = note
+                self._ledger_journal.add_output(identifier, note)
                 self.created_atoms += note.value
                 # A key joins the pool **once** (PLAN S-3). Repeating it at a second position
                 # was the historical derivation, but under key-hash references (PLAN S-4) a
@@ -2537,8 +2699,10 @@ class Chain:
                 # reloaded form disagreed. One position per key makes them agree.
                 if note.key not in immature_keys and note.key not in self.pool:
                     self.pool.append(note.key)
+                    self._ledger_journal.add_pool_key(note.key)
             for tag in spend.tag_bytes():
                 self.spent_tags.add(tag)
+                self._ledger_journal.add_tag(tag)
             # `pending_tags` is deliberately NOT touched here. Applying a block answers a question
             # about the ledger; whether the transaction was in *our* queue is a separate question,
             # and the caller that owns the transition reconciles the queue once (`_reconcile_mempool`
@@ -2563,14 +2727,17 @@ class Chain:
             check_supply(self.minted)
             if treasury_atoms:
                 self.treasury[block.height] = treasury_atoms
+                self._ledger_journal.add_treasury(block.height, treasury_atoms)
             if miner_atoms:
                 note = Output(key=self._decode_key(block.coinbase), value=miner_atoms)
                 identifier = coinbase_output_id(note, block.height)
                 self.outputs[identifier] = note
+                self._ledger_journal.add_output(identifier, note)
                 self.created_atoms += note.value
                 # A reward is not spendable until COINBASE_MATURITY blocks later, so a
                 # chain that reorgs the block out cannot be spent into the new chain.
                 self.immature[identifier] = block.height
+                self._ledger_journal.add_immature(identifier, block.height)
 
         self.blocks.append(block)
         # The outputs changed, so the `note_values()` index no longer describes the ledger. It is
@@ -2613,11 +2780,13 @@ class Chain:
         ]
         for identifier in ready:
             del self.immature[identifier]
+            self._ledger_journal.remove_immature(identifier)
         still_immature = self._immature_keys()
         for identifier in ready:
             note = self.outputs[identifier]
             if note.key not in still_immature and note.key not in self.pool:
                 self.pool.append(note.key)
+                self._ledger_journal.add_pool_key(note.key)
 
 
 #: Signature codec, as a pair of callables so tests can substitute a stub.

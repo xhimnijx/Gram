@@ -702,19 +702,27 @@ def section_mempool(out_dir: pathlib.Path, tx_count: int = 12) -> dict:
         started = time.perf_counter()
         first_sync = syncer.sync_mempool(addresses[0])
         first_sync_ms = (time.perf_counter() - started) * 1000
-        started = time.perf_counter()
-        rounds = 1
-        refused_rounds = 0
-        deadline = started + 240.0
-        while len(syncer.chain.mempool) < 8 and time.perf_counter() < deadline:
-            try:
-                syncer.sync_mempool(addresses[0])
-            except Exception:  # noqa: BLE001 - a throttled reply is data, not a crash
-                refused_rounds += 1
-            rounds += 1
-            if len(syncer.chain.mempool) < 8:
-                time.sleep(0.2)
-        full_sync_ms = (time.perf_counter() - started) * 1000
+        if len(syncer.chain.mempool) >= 8:
+            # PLAN N-8's budget changes made a full 8-transaction resync fit in the first
+            # call's burst; there is then no retry loop to time, and reporting a rate derived
+            # from a zero-length retry would be a division artefact rather than a measurement.
+            full_sync_ms = first_sync_ms
+            rounds = 1
+            refused_rounds = 0
+        else:
+            started = time.perf_counter()
+            rounds = 1
+            refused_rounds = 0
+            deadline = started + 240.0
+            while len(syncer.chain.mempool) < 8 and time.perf_counter() < deadline:
+                try:
+                    syncer.sync_mempool(addresses[0])
+                except Exception:  # noqa: BLE001 - a throttled reply is data, not a crash
+                    refused_rounds += 1
+                rounds += 1
+                if len(syncer.chain.mempool) < 8:
+                    time.sleep(0.2)
+            full_sync_ms = (time.perf_counter() - started) * 1000 + first_sync_ms
         result["mempool_sync"] = {
             "source_pending": len(source.chain.mempool),
             "first_call_fetched": first_sync.get("fetched"),
@@ -742,13 +750,22 @@ def section_mempool(out_dir: pathlib.Path, tx_count: int = 12) -> dict:
     finally:
         prover.set_backend("rust")
 
+    # Derived from the SHIPPED budget rather than a copied constant (PLAN N-8): the node-wide
+    # verification budget is `PEER_VERIFY_BURST` units per `PEER_VERIFY_INTERVAL` seconds, one
+    # unit per transaction, so a full mempool costs (MEMPOOL_MAX - burst) / rate seconds after
+    # the burst. The node's constants are read, not restated.
+    from radix_testnet import node as N
+
+    verify_rate = N.PEER_VERIFY_BURST / N.PEER_VERIFY_INTERVAL
     result["derived"] = {
         "block_validation_duty_at_8_txs": round(
             8 * result["owner_path"]["submit_ms"]["p50"] / (C.TARGET_INTERVAL * 1000), 4
         ),
-        "mempool_resync_64_txs_estimated_s_at_measured_peer_rate": round(
-            (C.MEMPOOL_MAX - 2) / 0.2, 1
+        "mempool_resync_64_txs_estimated_s_at_shipped_budget": round(
+            max(0, C.MEMPOOL_MAX - N.PEER_VERIFY_BURST) / verify_rate, 1
         ),
+        "shipped_verify_burst_units": N.PEER_VERIFY_BURST,
+        "shipped_verify_rate_units_per_s": round(verify_rate, 3),
     }
     return result
 
@@ -842,7 +859,13 @@ def run_trial(
     block,
     wait_seconds: float,
 ) -> dict:
-    """Broadcast one prepared block from `miner` and record every receiver's arrival time."""
+    """Broadcast one prepared block from `miner` and record every receiver's arrival time.
+
+    PLAN N-8 made `Node.broadcast_block` a queue submission: `broadcast_call_ms` below is now
+    the time to ENQUEUE the flood, not the time to finish it, so it is a floor on the
+    announcing node's blocking time rather than the propagation time. `last_arrival_ms` is the
+    propagation measurement and is what the F-4 target is judged on.
+    """
     expected_height = block.height
     before = len(recorder.appends)
     started = time.perf_counter()
@@ -873,6 +896,7 @@ def run_trial(
         "height": expected_height,
         "transactions": len(block.transactions),
         "wire_bytes": len(json.dumps(block.to_wire(), separators=(",", ":"))),
+        "relay_mode": "async-enqueue (PLAN N-8)",
         "broadcast_call_ms": round(call_ms, 1),
         "broadcast_result": {key: str(value) for key, value in outcome.items()},
         "all_nodes_height": [node.chain.height for node in nodes],

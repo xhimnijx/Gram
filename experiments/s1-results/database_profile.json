@@ -1,0 +1,223 @@
+{
+ "config": {
+  "node_startup": true,
+  "probes_per_block_save": 2,
+  "sizes": [
+   1000
+  ],
+  "startup_repeats": 2
+ },
+ "description": "Whole-state JSON document (v8 writer) versus SQLite database (WAL, one transaction per block) on F-5's workload: one 1-in/2-out transaction per block, envelope v5, correctly sized placeholder proofs, lifted difficulty.",
+ "experiment": "S-1 incremental database store",
+ "machine": {
+  "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz)",
+  "load_at_start": {
+   "cpu_percent": 25.0,
+   "free_memory_bytes": 3911487488,
+   "ram_total_gib": 15.87
+  },
+  "modules": {
+   "radix_testnet/chain.py": "3b7444e49b6ef790dcc24d9db1096cc077a138a428ae3da216d19a2f9ab825f2",
+   "radix_testnet/node.py": "4af3a66300eb9a324dba7f6907bdd421c791086a97d795993e66812895234f7b",
+   "radix_testnet/p2p.py": "da2c34c37916fdeda16a939443450618fdcf997a2331b65105c189f6eaf55b57",
+   "radix_testnet/store.py": "a06107d8d8e8bdeaf10109f226ab90412a33bd0614af1163de45ccfdc606886a",
+   "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+   "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+  },
+  "os": "Windows 11 Pro 10.0.26300",
+  "process": "one Python process per startup measurement; one worker process per size",
+  "python": "3.12.10",
+  "ram_gib": 15.9,
+  "sqlite_version": "3.49.1",
+  "workspace_disk_free_gib": 46.3,
+  "workspace_disk_total_gib": 475.8
+ },
+ "measured_at": "2026-12-02T20:55:49Z",
+ "projections": {
+  "block_interval": {
+   "db_save_ms_at_any_size_measured": 13.38,
+   "db_save_ms_spread": 1.0,
+   "interval_s": 120,
+   "json_save_ms_at_one_year": null,
+   "json_save_s_at_one_year": null,
+   "note": "the database save is flat where the JSON rewrite is a line through file size; the F-5 wall (whole-file rewrite exceeding 120 s at ~97 days) does not exist for the incremental writer"
+  },
+  "bytes_per_block": {
+   "db_bytes_written_per_block": 365644,
+   "db_state_bytes": 84276.3,
+   "json_bytes_written_per_block": 103879453,
+   "json_state_bytes": 103413.5,
+   "state_size_reduction_factor": 1.23,
+   "written_reduction_factor": 284.1
+  },
+  "json_save_ms_vs_file_bytes_fit": {
+   "a": null,
+   "b": null,
+   "n": 1
+  },
+  "json_write_throughput_mb_per_s": null,
+  "model": {
+   "db": "incremental: cost proportional to the block (measured constant)",
+   "json": "whole-state rewrite: cost proportional to file size (fitted)"
+  },
+  "per_year_at_one_transaction_per_block": {
+   "db_bytes_written": 96091243200,
+   "db_bytes_written_per_day": 263263680,
+   "db_gib_written_per_day": 0.245,
+   "db_state_bytes": 22147811640,
+   "db_state_gib": 20.63,
+   "json_bytes_written": 27299520248400,
+   "json_bytes_written_per_day": 74793206160,
+   "json_state_bytes": 27177067800,
+   "json_state_gib": 25.31,
+   "json_tib_written_per_day": 0.07
+  }
+ },
+ "provenance": {
+  "db_schema_version": 9,
+  "envelope_version": 5,
+  "generator": "experiments/f5_hardware.py::build_chain (imported, not copied)",
+  "modules": {
+   "experiments/f5_hardware.py": "01c514324e1918875303adcc599a9143dae45a056091165b137bd3fae29b8be8",
+   "experiments/s1_database.py": "595ba7c9fd8aef461ca0e328df636ae4c59c5e1b134c9ae9ae107fe3310dabe7",
+   "radix_testnet/chain.py": "3b7444e49b6ef790dcc24d9db1096cc077a138a428ae3da216d19a2f9ab825f2",
+   "radix_testnet/node.py": "4af3a66300eb9a324dba7f6907bdd421c791086a97d795993e66812895234f7b",
+   "radix_testnet/p2p.py": "da2c34c37916fdeda16a939443450618fdcf997a2331b65105c189f6eaf55b57",
+   "radix_testnet/store.py": "a06107d8d8e8bdeaf10109f226ab90412a33bd0614af1163de45ccfdc606886a",
+   "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+   "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+  },
+  "proofs": "placeholder 22,528-byte blobs; bytes real, proving time not measured",
+  "python": "3.12.10",
+  "sqlite": "3.49.1",
+  "state_version": 9
+ },
+ "sizes": [
+  {
+   "blocks": 1000,
+   "estimates": {
+    "bytes_written_reduction_factor": 284.1,
+    "db_bytes_written_per_block": 365644,
+    "db_save_ms": 13.38,
+    "json_bytes_written_per_block": 103879453,
+    "json_save_ms": 1585.1,
+    "save_time_reduction_factor": 118.47,
+    "state_size_reduction_factor": 1.23
+   },
+   "measured": {
+    "chain_counts": {
+     "height": 1000,
+     "outputs": 2001,
+     "pool": 3025,
+     "spent_tags": 1000
+    },
+    "first_write": {
+     "db": {
+      "bytes_written": 172663378,
+      "file_bytes": 84529152,
+      "format": "sqlite-wal",
+      "ms": 2254.6,
+      "wal_and_shm_bytes": 0
+     },
+     "json": {
+      "bytes_written": 103723715,
+      "file_bytes": 103723715,
+      "ms": 2097.3
+     }
+    },
+    "generation_ms": 9462.5,
+    "node_startup": {
+     "blocks": 1000,
+     "committed_state_root_ok": true,
+     "height": 1000,
+     "io": {
+      "read_bytes": 74747281,
+      "read_operations": 18219,
+      "write_bytes": 626,
+      "write_operations": 3
+     },
+     "mode": "node-startup",
+     "phases_ms": {
+      "load_chain": 1359.6,
+      "save_chain": 7.5,
+      "state_root": 142.5,
+      "wallet_init": 1048.5,
+      "wallet_scan": 1.5
+     },
+     "rss": {
+      "pagefile_bytes": 262078464,
+      "peak_pagefile_bytes": 297132032,
+      "peak_working_set_bytes": 310652928,
+      "working_set_bytes": 275767296
+     },
+     "rss_before": {
+      "pagefile_bytes": 26337280,
+      "peak_pagefile_bytes": 26337280,
+      "peak_working_set_bytes": 38940672,
+      "working_set_bytes": 38940672
+     },
+     "tip": "ba24dfa585426217db28781ea904af140dbcfd1d4f80f2ee9a41ae9ecb8fa0c7",
+     "total_ms": 2645.6
+    },
+    "on_disk": {
+     "blocks": 1003,
+     "db_bytes": 84529152,
+     "db_bytes_per_block": 84276.3,
+     "db_journal_mode": "wal",
+     "db_schema_version": 9,
+     "db_wal_bytes": 0,
+     "json_bytes": 103723715,
+     "json_bytes_per_block": 103413.5
+    },
+    "per_block_save": {
+     "db": {
+      "median_bytes_written": 365644,
+      "median_ms": 13.38,
+      "state_file_bytes": 84717568
+     },
+     "json": {
+      "file_bytes_at_probe": 103931380,
+      "median_bytes_written": 103879453,
+      "median_ms": 1585.1
+     },
+     "probes": 2
+    },
+    "startup": {
+     "db": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "42bbb041213af8e807fe5a8930a465066a16c993dc133fe745db5800e9a66873",
+      "io_write_bytes": 0,
+      "load_ms": 1337.0,
+      "peak_working_set_bytes": 270366720,
+      "persist_ms": 6.25,
+      "resident_bytes": 270366720,
+      "startup_ms": 1472.9,
+      "state_root_ms": 129.6,
+      "tip": "ba24dfa585426217db28781ea904af140dbcfd1d4f80f2ee9a41ae9ecb8fa0c7"
+     },
+     "json": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "42bbb041213af8e807fe5a8930a465066a16c993dc133fe745db5800e9a66873",
+      "io_write_bytes": 103723715,
+      "load_ms": 1058.8,
+      "peak_working_set_bytes": 666333184,
+      "persist_ms": 1611.4,
+      "resident_bytes": 320337920,
+      "startup_ms": 2774.2,
+      "state_root_ms": 104.0,
+      "tip": "ba24dfa585426217db28781ea904af140dbcfd1d4f80f2ee9a41ae9ecb8fa0c7"
+     },
+     "peak_rss_ratio_to_file": {
+      "db": 3.199,
+      "json": 6.424
+     },
+     "repeat_count": 2,
+     "state_roots_identical": true,
+     "tips_identical": true
+    },
+    "tx_wire_bytes_median": 55860
+   }
+  }
+ ],
+ "wall_seconds": 39.0
+}

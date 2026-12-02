@@ -162,6 +162,21 @@ def watch_method(owner, name, calls):
     setattr(owner, name, watched)
 
 
+def wait_until(predicate, timeout=60.0, interval=0.01):
+    """Poll until `predicate()` is true. Returns elapsed seconds, or None on timeout.
+
+    PLAN N-8 made relaying asynchronous by default: the call returns when the item is queued
+    for relay, not when the flood has finished. A test that asserts an end state after a call
+    therefore waits for that state explicitly instead of relying on the old blocking call.
+    """
+    started = time.monotonic()
+    while time.monotonic() - started < timeout:
+        if predicate():
+            return time.monotonic() - started
+        time.sleep(interval)
+    return None
+
+
 def start_servers(nodes):
     """One real socket listener per node; returns (servers, "host:port" addresses)."""
     servers, addresses = [], []
@@ -320,9 +335,19 @@ def test_a_getdata_request_over_the_limit_is_refused(tmp_path, genesis_chain, wa
         over = [f"{index:064x}" for index in range(p2p.GETDATA_MAX_TXS + 1)]
         with pytest.raises(p2p.PeerError, match="over the limit"):
             peer.call({"type": "getdata", "txs": over})
-        # Block bodies are push-only; a pull for one is refused by name, not silently dropped.
-        with pytest.raises(p2p.PeerError, match="pushed by the peer that announced it"):
-            peer.call({"type": "getdata", "blocks": [f"{1:064x}"], "txs": []})
+        # PLAN N-10 lifted the old block-pull refusal: a sync receiver asks for block bodies
+        # by height, and this node serves the ones it has. The pull is still bounded -- more
+        # heights than one message may name is refused by name, not truncated.
+        reply = peer.call({"type": "getdata", "blocks": [0], "txs": []})
+        assert reply["type"] == "data"
+        assert [item["height"] for item in reply["blocks"]] == [0]
+        with pytest.raises(p2p.PeerError, match="over the limit"):
+            peer.call(
+                {"type": "getdata", "blocks": list(range(p2p.GETDATA_MAX_BLOCKS + 1))}
+            )
+        # Bodies of two kinds in one request are still refused: one message, one meaning.
+        with pytest.raises(p2p.PeerError, match="not both"):
+            peer.call({"type": "getdata", "blocks": [0], "txs": [f"{1:064x}"]})
         assert peer.call({"type": "hello"})["type"] == "hello"
     finally:
         stop_servers([server])
@@ -334,7 +359,7 @@ def test_getdata_serves_pending_bodies_and_names_the_missing_ones(
     node = make_node(tmp_path, "server", genesis_chain, wallet)
     wanted = [bytes([index]) * 32 for index in range(3)]
     for identifier in wanted:
-        node.chain.mempool[identifier] = {"v": 4, "marker": identifier.hex()}
+        node.chain.mempool[identifier] = {"v": C.ENVELOPE_VERSION, "marker": identifier.hex()}
     server, address = start_server(node)
     try:
         reply = p2p.Peer.parse(address).call(
@@ -357,7 +382,7 @@ def test_getdata_is_bounded_by_bytes_not_only_by_entry_count(tmp_path, genesis_c
     blob = "x" * 1_000_000
     identifiers = [bytes([index]) * 32 for index in range(1, 7)]
     for identifier in identifiers:
-        node.chain.mempool[identifier] = {"v": 4, "blob": blob}
+        node.chain.mempool[identifier] = {"v": C.ENVELOPE_VERSION, "blob": blob}
     server, address = start_server(node)
     try:
         reply = p2p.Peer.parse(address).call(
@@ -376,7 +401,7 @@ def test_a_getmempool_reply_is_bounded_and_lists_pending_ids(tmp_path, genesis_c
     node = make_node(tmp_path, "server", genesis_chain, wallet)
     identifiers = [bytes([index]) * 32 for index in range(2)]
     for identifier in identifiers:
-        node.chain.mempool[identifier] = {"v": 4}
+        node.chain.mempool[identifier] = {"v": C.ENVELOPE_VERSION}
     server, address = start_server(node)
     try:
         reply = p2p.Peer.parse(address).call({"type": "getmempool"})
@@ -622,6 +647,9 @@ def test_concurrent_duplicate_transaction_pushes_are_verified_and_relayed_once(
         thread.start()
     for thread in threads:
         thread.join(timeout=60)
+    # PLAN N-8: the relay runs on a bounded queue, so wait for it to drain before counting
+    # what the downstream peer was sent.
+    assert node.wait_for_relay(30), "the relay queue did not drain"
     downstream_server.stop()
 
     assert not any(isinstance(reply, Exception) for reply in replies), replies
@@ -737,7 +765,9 @@ def test_an_unreachable_peer_is_reported_and_does_not_fail_the_announcement(
     block = miner.chain.mine(
         timestamp=miner.chain.tip.timestamp + C.TARGET_INTERVAL, allow_empty=True
     )
-    results = miner.broadcast_block(block)
+    # PLAN N-8: relaying is asynchronous by default; this test reads the outcome, so it asks
+    # for the blocking form.
+    results = miner.broadcast_block(block, wait=True)
     assert "unreachable" in results["127.0.0.1:1"], results
     assert miner.chain.height == 1, "a dead peer changed the miner's own state"
 
@@ -769,9 +799,9 @@ def test_a_pre_n5_peer_still_receives_a_block_and_a_transaction(
     server, address, scripted = serve_scripted(old_node)
     try:
         miner.peers = [address]
-        block_results = miner.broadcast_block(block)
+        block_results = miner.broadcast_block(block, wait=True)
         assert block_results == {address: "ok"}, block_results
-        tx_results = miner.relay_tx(payload)
+        tx_results = miner.relay_tx(payload, wait=True)
         assert tx_results == {address: "ok"}, tx_results
         assert announced_types(scripted) == ["inv", "block", "inv", "tx"], announced_types(
             scripted
@@ -805,6 +835,9 @@ def test_a_transaction_offered_by_three_peers_is_admitted_and_relayed_once(
             node.handle_p2p({"type": "tx", "payload": payload}, peer=bytes([index]) * 32)
             for index in (1, 2, 3)
         ]
+        # PLAN N-8: the admission is synchronous, the relay is queued; wait for it to drain so
+        # "relayed once" is counted against the downstream peer rather than a race.
+        assert node.wait_for_relay(30), "the relay queue did not drain"
     finally:
         downstream_server.stop()
 
@@ -863,6 +896,22 @@ def test_a_transaction_relays_across_a_line_of_nodes(tmp_path, funded_chain, wal
         payload = crafted_payload(nodes[0])
         transaction_id = nodes[0].transaction_key(payload)
         nodes[0].submit_raw(payload)
+
+        # PLAN N-8: the relay is asynchronous now, so wait for the end state explicitly: every
+        # node has the transaction in its mempool, exactly one proof check and one relay call
+        # per node (the source's own submit included).
+        settled = wait_until(
+            lambda: all(len(node.chain.mempool) == 1 for node in nodes)
+            and len(verifications) == len(nodes)
+            and len(relays) == len(nodes),
+            60,
+        )
+        assert settled is not None, (
+            [len(node.chain.mempool) for node in nodes],
+            len(verifications),
+            len(relays),
+            "the transaction did not reach every node in the line",
+        )
 
         assert all(len(node.chain.mempool) == 1 for node in nodes), (
             [len(node.chain.mempool) for node in nodes],
@@ -961,10 +1010,11 @@ def test_a_block_propagates_across_fifty_relayed_nodes_and_is_admitted_once_each
     once and every one of the 50 nodes announces it exactly once, which is the "a node in the
     middle does not receive it twice" claim counted rather than eyeballed.
 
-    This is measured as a fast test on purpose: the relay is synchronous and depth-first, so
-    when `broadcast_block` returns the whole line has the block. The measured wall time is
-    reported in the assertion message; the bound is a hang guard, not a latency target (F-4 is
-    the item that measures propagation latency on a real testnet).
+    This is measured as a fast test on purpose. PLAN N-8 made the relay asynchronous, so
+    `broadcast_block` no longer returns after the whole flood: this test asks for the blocking
+    first hop and then waits for the end state explicitly. The measured wall time is reported
+    in the assertion message; the bound is a hang guard, not a latency target (F-4 is the item
+    that measures propagation latency on a real testnet).
     """
     node_count = 50
     nodes = [
@@ -987,10 +1037,23 @@ def test_a_block_propagates_across_fifty_relayed_nodes_and_is_admitted_once_each
             watch_method(node, "broadcast_block", broadcasts[index])
 
         started = time.monotonic()
-        results = miner.broadcast_block(block)
-        elapsed = time.monotonic() - started
-
+        results = miner.broadcast_block(block, wait=True)
         assert list(results.values()) == ["ok"], results
+        # The first hop is acknowledged; the rest of the line is asynchronous. Wait for the two
+        # end states the synchronous form used to guarantee on return: every node appended the
+        # block, and every node relayed it exactly once.
+        reached = wait_until(lambda: all(node.chain.height == 1 for node in nodes), 60)
+        relayed = wait_until(lambda: all(len(entries) == 1 for entries in broadcasts), 60)
+        elapsed = time.monotonic() - started
+        assert reached is not None, (
+            [node.chain.height for node in nodes],
+            "the block did not reach every node",
+        )
+        assert relayed is not None, (
+            [len(entries) for entries in broadcasts],
+            "a node did not relay the block",
+        )
+
         assert all(node.chain.height == 1 for node in nodes), (
             [node.chain.height for node in nodes],
             "the block did not reach every node",
@@ -1040,9 +1103,18 @@ def test_a_block_crosses_a_hub_to_nodes_that_never_talk_to_each_other(
         block = leaf.chain.mine(
             timestamp=leaf.chain.tip.timestamp + C.TARGET_INTERVAL, allow_empty=True
         )
-        results = leaf.broadcast_block(block)
+        results = leaf.broadcast_block(block, wait=True)
         assert results == {hub_address: "ok"}, results
         assert hub.chain.height == 1
+        # The hub announces on to the leaves asynchronously (PLAN N-8): wait for the star to
+        # converge instead of assuming the call walked it.
+        arrived = wait_until(
+            lambda: all(node.chain.height == 1 for node in leaves), 60
+        )
+        assert arrived is not None, (
+            [node.chain.height for node in [hub, *leaves]],
+            "the block did not reach every leaf",
+        )
         assert all(node.chain.height == 1 for node in leaves)
         assert len({node.chain.tip.block_hash() for node in [hub, *leaves]}) == 1
         # The leaves only ever spoke to the hub; the hub is what carried the block across.
@@ -1106,14 +1178,18 @@ def test_the_measured_block_size_and_the_compact_block_decision(tmp_path, monkey
     empty_wire = len(json.dumps(empty_block.to_wire(), separators=(",", ":")))
     full_wire = len(json.dumps(transaction_block.to_wire(), separators=(",", ":")))
     transaction_wire = len(json.dumps(payload, separators=(",", ":")))
-    assert transaction_wire > 100_000, (
+    # A version 5 one-input spend with a real proof is ~53 KB: 30,038 characters of proof, 19,456
+    # of ring references, one 2,731-character output key and one 683-character tag. The N-5
+    # decision still holds -- the transaction is nearly the whole block -- but the absolute number
+    # is the compact envelope's, not version 4's ~233 KB (PLAN F-2).
+    assert transaction_wire > 50_000, (
         f"the transaction is {transaction_wire} bytes; the N-5 decision assumed a block is "
         "dominated by transaction bytes"
     )
     assert transaction_wire / full_wire > 0.95, (
         "a compact block would only help if the transactions dominate the block"
     )
-    assert full_wire > 200 * empty_wire, (
+    assert full_wire > 100 * empty_wire, (
         f"one-transaction block {full_wire} B vs empty block {empty_wire} B"
     )
 
