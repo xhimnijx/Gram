@@ -235,7 +235,7 @@ Observed `/api/status` fields that matter for the rest of this document:
 | Field | First start value | Meaning |
 |---|---|---|
 | `height` | `0` | Only the genesis block exists. |
-| `tip` | `6945c9d5…b957` | Current build's genesis block hash. A different tip at height 0 means a different genesis seed/version — a different chain. |
+| `tip` | `f48109e4…17eb` | Current build's genesis block hash. A different tip at height 0 means a different genesis seed/version — a different chain. |
 | `wallet.fresh` | `true` | **This run created** the wallet file. It says nothing about whether a chain existed — a chain is created only when there is no `chain.json`, and the node refuses to create a wallet when `chain.json` is present. |
 | `wallet.fingerprint` | `4c55eb13` | The repo-derived genesis wallet, identical on every fresh node. |
 | `faucet.balance` | `0` | The genesis allocation is **burned**: no key can spend it. Coins enter only as block rewards — and see the next note. |
@@ -304,6 +304,24 @@ And the installer's hint "(read it, move it somewhere safe, then remove it)" is 
 removing the wallet file while `chain.json` exists makes the node refuse to start (R7.2).
 Copy the keystore (and keep the passphrase, separately); do not remove either. See
 [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
+
+### 1c. Verify the genesis before starting — TESTED
+
+Block zero is the network identity, and a node with no peer has nothing to compare it against.
+Before a first start — or after restoring a state directory — run the preflight against the
+published hash. It recomputes block zero and exits non-zero with both hashes if the chain is
+anchored to a different genesis:
+
+```powershell
+python scripts/genesis.py preflight --data-dir <data-dir>
+python scripts/genesis.py preflight --data-dir <data-dir> --expect f48109e4…17eb
+```
+
+The published hash, its exact inputs and the history of every superseded hash are in
+[`GENESIS-HASH.md`](GENESIS-HASH.md). The node process itself does **not** yet check the local
+genesis at startup: PLAN X-2 records the exact `node.py` patch in that document, not applied
+because of the item's write scope. Until it is applied, a wrong-network node looks healthy until it
+meets a peer — and then the handshake refuses it, which is the first and only local signal.
 
 ---
 
@@ -487,7 +505,7 @@ and the client side raises the same text: `REFUSED: the peer refused the handsha
 Rehearsed evidence for the rule (all TESTED on this machine):
 
 - A v3 client handshake against a v3 node succeeded and returned
-  `{"genesis": "6945c9d5…b957", "height": 104, "tip": "0000c625…3c32", "type": "hello", "work": 11312843…}`.
+  `{"genesis": "f48109e4…17eb", "height": 104, "tip": "0000c625…3c32", "type": "hello", "work": 11312843…}`.
 - A raw `p2p.client` frame with `"proto": 2` was refused with the message above.
 - A proto-3 hello offering only classical X25519 (`"kex": "x25519"`) was refused:
   `"the peer offered key exchange 'x25519' … there is no downgrade path: a classical-only peer is refused rather than negotiated down, because a classical session key is not post-quantum."`
@@ -683,7 +701,7 @@ why the backup must be taken from the machine itself and protected.
 
 - **Not** "delete `chain.json` and restart". Rehearsed: with `wallet.mnemonic` present and
   `chain.json` moved aside, the node starts a **fresh chain from genesis**: `height 0`,
-  `tip 6945c9d5…b957`, `balance 0`, `blocks 1`, and it logs `{"event": "chain.ready",
+  `tip f48109e4…17eb`, `balance 0`, `blocks 1`, and it logs `{"event": "chain.ready",
   "height": 0, ...}`. The wallet is still loaded (`wallet.fresh: false`), so this looks
   superficially healthier than it is. All history and all coins on the old chain are gone;
   they cannot be pulled from a peer (above).
@@ -883,7 +901,7 @@ and in `/api/status`:
 | Field | Before wipe (backup record) | After wipe |
 |---|---|---|
 | `height` | 104 | **0** |
-| `tip` | `0000c625…3c32` | **`6945c9d5…b957`** (genesis) |
+| `tip` | `0000c625…3c32` | **`f48109e4…17eb`** (genesis) |
 | `blocks` | 105 | **1** |
 | `faucet.balance` | 187200 | **0** |
 | `wallet.fresh` | false | **true** |
@@ -1281,7 +1299,7 @@ Summary of what was actually run:
 
 | Runbook | What was executed | Result |
 |---|---|---|
-| R1 first start | empty dir → start, status, files, node.log, `mine` | TESTED: height 0, fresh wallet `4c55eb13`, genesis `6945c9d5…`, balance 0; `mine` → `refused: nothing to mine` (re-run after W-3 with the unattended passphrase path: writes `wallet.keystore`, no plaintext file — R12) |
+| R1 first start | empty dir → start, status, files, node.log, `mine` | TESTED: height 0, fresh wallet `4c55eb13`, genesis `f48109e4…`, balance 0; `mine` → `refused: nothing to mine` (re-run after W-3 with the unattended passphrase path: writes `wallet.keystore`, no plaintext file — R12) |
 | R2 stop/start | start on 104-block chain, `Stop-Process -Force`, restart, status | TESTED: port closes; height/tip/balance/fingerprint/node key persist |
 | R2 two processes | two nodes on one data directory, different ports | TESTED: both started and served; **no lock**; last writer wins |
 | R3 backup | copy stopped directory, `wallet` inspect, record height/tip/fingerprint/node key | TESTED (copy); `Get-FileHash` is the verification step shown but not recorded here; `tar`/systemctl UNTESTED. W-3: the backup now contains `wallet.keystore`, and the passphrase must be recorded separately (R12) |

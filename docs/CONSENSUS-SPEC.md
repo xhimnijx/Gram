@@ -206,6 +206,13 @@ not start.
 
 Vector: `genesis` in `consensus-v1.json` (allocation, anchor, header, hash and state root).
 
+The **published testnet value**, the exact inputs that produce it, and the history of every
+superseded genesis hash (with the reason each changed) are in `docs/GENESIS-HASH.md`; the current
+genesis block hash is `f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb`. A
+re-implementation can reproduce it with `scripts/verify_genesis.py`, which uses this section's
+derivation and the standard library only. This hash is a network identity only together with the
+network magic (§3): the block header does not commit to the magic.
+
 ## 5. Block header
 
 The header MUST be the concatenation, in this exact order, of:
