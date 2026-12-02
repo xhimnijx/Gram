@@ -496,11 +496,16 @@ def command_wallet(args: argparse.Namespace) -> int:
     from . import store
     from .node import StateError, resolve_wallet_passphrase
     from .wallet import (
+        ACCOUNTS,
+        GAP_LIMIT,
         KEYSTORE_FILE,
         LEGACY_PHRASE_FILE,
         KeystoreError,
         Wallet,
+        WalletError,
+        chain_expects_notes,
         migrate_plaintext_wallet,
+        preflight_restore,
         read_plaintext_wallet,
         read_wallet_keystore,
         remove_plaintext_wallet,
@@ -534,13 +539,66 @@ def command_wallet(args: argparse.Namespace) -> int:
                 "a chain exists here, so replacing the wallet would orphan its outputs; "
                 "pass --force only if that is what you mean"
             )
-        cleaned = M.normalise(args.restore)
+
+        # Load the chain so the preflight can report what the restored wallet would own. A chain
+        # that cannot be read is not fatal -- the wallet can still be restored -- but the preflight
+        # must know it could not scan, rather than assume there is nothing to find.
+        chain = None
+        state_file = data_dir / store.STATE_FILE
+        if state_file.exists():
+            try:
+                chain = store.load_chain(data_dir, parameters, None)
+            except (OSError, ValueError) as error:
+                raise SystemExit(
+                    f"cannot read {state_file} for the restore scan ({error}). "
+                    "The wallet file was NOT changed. Fix or restore the chain file first: a restore "
+                    "without its scan cannot tell you whether the phrase owns anything."
+                ) from None
+
+        # The existing wallet, if it can be read. Unreadable-but-present is reported as such: it
+        # cannot be compared, and saying so is the point.
+        existing_text = None
+        existing_present = keystore.exists() or legacy.exists()
+        if keystore.exists():
+            try:
+                existing_text = read_wallet_keystore(data_dir, password(False, "read the existing wallet"))
+            except (KeystoreError, OSError, SystemExit):
+                existing_text = None
+        elif legacy.exists():
+            try:
+                existing_text = read_plaintext_wallet(data_dir)
+            except (KeystoreError, OSError):
+                existing_text = None
+
         try:
-            M.to_entropy(cleaned)
+            preflight = preflight_restore(
+                args.restore,
+                parameters,
+                version=args.derivation_version,
+                existing_phrase=existing_text,
+                existing_present=existing_present,
+                chain=chain,
+                gap_limit=args.gap if args.gap is not None else GAP_LIMIT,
+                accounts=args.accounts if args.accounts is not None else ACCOUNTS,
+            )
+        except M.DerivationVersionError as error:
+            raise SystemExit(str(error)) from None
         except M.MnemonicError as error:
             raise SystemExit(f"that phrase is not valid: {error}") from None
+        except WalletError as error:
+            raise SystemExit(str(error)) from None
+
+        # NOTHING HAS BEEN WRITTEN UP TO THIS POINT. A wrong phrase on an existing chain is refused
+        # here, naming both fingerprints, rather than silently replacing a wallet whose notes then
+        # become unspendable -- which is what the runbooks recorded it doing.
+        try:
+            preflight.assert_restore_confirmed(replace_wallet=args.replace_wallet)
+        except WalletError as error:
+            raise SystemExit(str(error)) from None
+
+        cleaned = preflight.phrase
         passphrase = password(True, "replace the wallet")
-        wallet_text = M.format_wallet_file(cleaned, M.DERIVATION_VERSION)
+        wallet_text = M.format_wallet_file(cleaned, preflight.version)
         try:
             write_wallet_keystore(data_dir, wallet_text, passphrase, replace=True)
         except (KeystoreError, OSError) as error:
@@ -552,8 +610,20 @@ def command_wallet(args: argparse.Namespace) -> int:
                 remove_plaintext_wallet(data_dir)
             except KeystoreError as error:
                 raise SystemExit(str(error)) from None
-        wallet = Wallet.from_mnemonic(cleaned, parameters)
+        wallet = Wallet.from_mnemonic(cleaned, parameters, version=preflight.version)
         print(f"restored wallet {wallet.fingerprint} to {keystore} (encrypted)")
+        for line in preflight.report_lines():
+            print(line)
+        if args.replace_wallet:
+            for reason in preflight.confirmation_reasons():
+                print(f"WARNING: {reason}")
+        if preflight.scan_found_nothing_but_chain_has_notes:
+            print()
+            print("THE RESTORE FOUND NO NOTES ON A CHAIN THAT HAS NOTES. This is NOT a verified")
+            print("restore: either the phrase is wrong, or this chain is not the one this wallet")
+            print("was paid on. The wallet file HAS been replaced; do not send funds to it until")
+            print("you understand which.")
+            return 1
         return 0
 
     if args.encrypt:
@@ -802,6 +872,28 @@ def build_parser() -> argparse.ArgumentParser:
         dest="encrypt",
         action="store_true",
         help="encrypt a pre-W-3 plaintext wallet.mnemonic into wallet.keystore",
+    )
+    wallet.add_argument(
+        "--replace-wallet",
+        dest="replace_wallet",
+        action="store_true",
+        help="confirm replacing a wallet whose fingerprint differs; its notes become unspendable",
+    )
+    wallet.add_argument(
+        "--rescan", action="store_true",
+        help="scan the local chain for notes belonging to this wallet and report them",
+    )
+    wallet.add_argument(
+        "--accounts", type=int, default=None, metavar="N",
+        help="derive and scan at least N accounts (raises the gap limit)",
+    )
+    wallet.add_argument(
+        "--gap", type=int, default=None, metavar="N",
+        help="stop account discovery after N consecutive unused accounts (default 4)",
+    )
+    wallet.add_argument(
+        "--derivation-version", dest="derivation_version", metavar="VERSION", default=None,
+        help="derivation version of the phrase (default: what the wallet file records)",
     )
     wallet.add_argument(
         "--wallet-passphrase-file",
