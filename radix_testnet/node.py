@@ -24,6 +24,7 @@ from pathlib import Path
 
 from . import __version__
 from . import chain as C
+from . import explorer
 from . import mnemonic as M
 from . import params as P
 from . import prover, store
@@ -119,6 +120,18 @@ SAFE_FETCH_SITES = frozenset({"same-origin", "none"})
 #: on any other bind (PLAN A-2; see `send_route_refusal`).
 SEND_ROUTE = "/api/send"
 
+#: Why the block explorer's routes (PLAN A-3) have no CLI command, for the `why` rule above.
+#: The two QR routes had the same treatment before A-3; the explorer is a browser page, and its
+#: JSON routes exist to feed that page from this node. The CLI already reads the same chain
+#: through `status`, `blocks` and `history`, and the routes are metadata-only by policy
+#: (`docs/EXPLORER.md`), so an explorer command would be a second query API with no new data.
+_EXPLORER_GUI_ONLY = (
+    "it feeds the single-page block explorer, which a terminal cannot render, and the CLI "
+    "already reads the same chain through `status`, `blocks` and `history`. The route is "
+    "metadata-only by policy (`docs/EXPLORER.md`), so an explorer command would be a second "
+    "query API with no new data"
+)
+
 #: Every HTTP route this node serves, the method(s) it answers and the CLI command that covers
 #: it (PLAN A-5). `do_GET`/`do_POST` still dispatch with if/elif because each handler returns a
 #: different shape; this table is the inventory a test compares against that dispatch, so the
@@ -170,6 +183,51 @@ RPC_ENDPOINTS = {
         "methods": ("GET", "POST"),
         "cli": "settings",
         "purpose": "saved settings: show, or change",
+    },
+    # PLAN A-3: the block explorer. Read-only and GUI-only. These routes are the metadata-only
+    # data source for the page served at `/explorer`; `docs/EXPLORER.md` is the policy they
+    # implement, and the privacy claims in it are enforced by `tests/test_testnet_explorer*`.
+    "/explorer": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "the single-page block explorer (metadata only; see docs/EXPLORER.md)",
+        "why": (
+            "a browser page. A terminal cannot render it, and `gui` opens the wallet page; the "
+            "explorer is a separate read-only surface for the same node"
+        ),
+    },
+    "/api/explorer/blocks": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "block list for the explorer, newest first, paged by before=/limit=",
+        "why": _EXPLORER_GUI_ONLY,
+    },
+    "/api/explorer/block": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "one block and its transaction envelope summaries, by height= or hash=",
+        "why": _EXPLORER_GUI_ONLY,
+    },
+    "/api/explorer/tx": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "one confirmed transaction by full id= (envelope metadata only)",
+        "why": _EXPLORER_GUI_ONLY,
+    },
+    "/api/explorer/search": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "resolve a block height, a block hash or a transaction id",
+        "why": _EXPLORER_GUI_ONLY,
+    },
+    "/api/explorer/address": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": (
+            "validate an address, state that the chain cannot compute its balance, and show "
+            "the local wallet's view on a loopback listener only"
+        ),
+        "why": _EXPLORER_GUI_ONLY,
     },
     "/api/qr.png": {
         "methods": ("GET",),
@@ -1553,6 +1611,35 @@ class Handler(BaseHTTPRequestHandler):
         except (AttributeError, IndexError, TypeError):  # pragma: no cover - exotic servers
             return "unknown"
 
+    def _listener_is_loopback(self) -> bool:
+        """Whether the actual socket this request arrived on is bound to a loopback address.
+
+        The same decision A-2 applies to `/api/send`, read the same way: from
+        `server.server_address` at request time, never from a constructor flag, so a network
+        bind cannot declare itself local. Used by the explorer address page to decide whether
+        the *local wallet view* may be shown (PLAN A-3): chain metadata is public, the node's
+        wallet is not, and an unreadable address fails closed.
+        """
+        try:
+            bound = self.server.server_address[0]
+        except (AttributeError, IndexError, TypeError):
+            return False
+        return is_loopback_bind(bound)
+
+    def _query_params(self) -> dict:
+        """The query string as `{name: last_value}`.
+
+        Last value wins, so a repeated parameter cannot put a second value past validation.
+        Kept separate from the `/api/qr` pattern (`parse_qs(...)[0]`) because the explorer
+        routes validate every value themselves in `explorer.py`; `keep_blank_values` means
+        `?height=` is a bad request rather than a silent default.
+        """
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        return {
+            key: values[-1]
+            for key, values in urllib.parse.parse_qs(query, keep_blank_values=True).items()
+        }
+
     def _state_change_refusal(self) -> str | None:
         """Refuse a state-changing request that came from somewhere other than the GUI.
 
@@ -1699,6 +1786,37 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"addressbook": self.node.addressbook})
             elif path == "/api/settings":
                 self._json(200, {"settings": self.node.settings})
+            # PLAN A-3: the block explorer. All read-only; `explorer.py` owns the policy and
+            # every refusal, and `docs/EXPLORER.md` is the document it implements.
+            elif path == "/explorer":
+                page = STATIC / "explorer.html"
+                self._send(200, page.read_bytes(), "text/html; charset=utf-8")
+            elif path == "/api/explorer/blocks":
+                body = explorer.blocks_page(self.node.chain, self._query_params())
+                # One source for the D2 privacy claim: the explorer page shows the same report
+                # `/api/status` publishes rather than restating it.
+                body["chain"]["privacy"] = self.node.status()["privacy"]
+                self._json(200, body)
+            elif path == "/api/explorer/block":
+                self._json(200, explorer.block_report(self.node.chain, self._query_params()))
+            elif path == "/api/explorer/tx":
+                self._json(
+                    200, explorer.transaction_report(self.node.chain, self._query_params())
+                )
+            elif path == "/api/explorer/search":
+                self._json(200, explorer.search_report(self.node.chain, self._query_params()))
+            elif path == "/api/explorer/address":
+                # The wallet view is local state, so it is gated on the listener being loopback
+                # for the same reason `/api/send` is (PLAN A-2). The chain answer is public and
+                # is unaffected by the bind.
+                self._json(
+                    200,
+                    explorer.address_report(
+                        self.node,
+                        self._query_params(),
+                        allow_wallet_view=self._listener_is_loopback(),
+                    ),
+                )
             elif path == "/api/qr.png":
                 query = self.path.split("?", 1)[1] if "?" in self.path else ""
                 text = urllib.parse.parse_qs(query).get("text", [""])[0]
@@ -1715,6 +1833,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, self.node.qr_svg(text), "image/svg+xml")
             else:
                 self._error(404, "no such route")
+        except explorer.ExplorerError as error:
+            # A malformed or unanswerable explorer query: the status code and the reason are
+            # part of the API (`docs/EXPLORER.md`), so a client can tell "no such block" from
+            # "not a hash" without parsing prose. `extra` is search's candidate list.
+            body = {"error": str(error)}
+            body.update(error.extra)
+            self._json(error.status, body)
         except Exception as error:  # noqa: BLE001 - a demo server must not die
             traceback.print_exc()
             self._error(500, str(error))
@@ -1927,6 +2052,7 @@ def serve(
         node.address = f"{p2p_host or host}:{bound}"
         print(f"peer listener on {node.address}")
     print(f"radix testnet node on {rpc_url_scheme(node)}://{host}:{port}  (Ctrl+C to stop)")
+    print(f"block explorer on {rpc_url_scheme(node)}://{host}:{port}/explorer")
     # PLAN A-1: whether the versioned RPC can authenticate anyone, said out loud at startup.
     rpc_print_startup(node)
     print("TESTNET - NO VALUE - NO SECURITY CLAIM")

@@ -48,6 +48,12 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 | `/api/history` | GET | `history` | confirmed and pending transactions |
 | `/api/addressbook` | GET, POST | `addressbook` | list contacts, or save one |
 | `/api/settings` | GET, POST | `settings` | show settings, or change them |
+| `/explorer` | GET | *(none — GUI only)* | the single-page block explorer |
+| `/api/explorer/blocks` | GET | *(none — GUI only)* | block list for the explorer, newest first |
+| `/api/explorer/block` | GET | *(none — GUI only)* | one block and its transaction envelope summaries |
+| `/api/explorer/tx` | GET | *(none — GUI only)* | one confirmed transaction by id |
+| `/api/explorer/search` | GET | *(none — GUI only)* | block height, block hash or transaction id lookup |
+| `/api/explorer/address` | GET | *(none — GUI only)* | address format check, and why a chain-side balance is not computable |
 | `/api/qr.png` | GET | *(none — GUI/Android only)* | QR image for the Receive page and the phone app |
 | `/api/qr` | GET | *(none — GUI only)* | QR SVG drawn into the Receive page |
 | `/api/send` | POST | `send` | build and sign a spend from the node's wallet |
@@ -64,6 +70,15 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 
 `gui` covers `` `/` `` and `` `/index.html` `` by opening them in the default browser rather
 than duplicating the page in the terminal, which is the closest equivalent a CLI can have.
+
+The block explorer's six routes (PLAN A-3) are GUI-only for the same kind of reason: they feed
+a browser page, and the CLI already reads the same chain through `status`, `blocks` and
+`history`. They are also **metadata-only by policy** — no amounts, no recipient linkage, no
+ring contents — so an explorer command would be a second query API with no new data and a
+reason to widen that policy later. `` `/explorer` `` is the page; `docs/EXPLORER.md` is the
+policy behind it, including its address rule (`/api/explorer/address` reports that a
+chain-side balance is not computable, and shows the local wallet's view only on a loopback
+listener).
 
 ## The `/api/send` deployment rule (PLAN A-2)
 

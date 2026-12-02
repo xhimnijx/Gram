@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radix Testnet Explorer</title>
+<!--
+  PLAN A-3: the block explorer.
+
+  One self-contained page: no build step, no external asset, no new dependency. It is served by
+  the node at /explorer and reads only the metadata-only /api/explorer routes. It never asks for
+  an amount, a recipient, a ring member, a key image or a note key, because those routes do not
+  serve them. The policy is docs/EXPLORER.md; this page must not invent a fact the API refuses
+  to provide, and it must not imply that omitting a fact makes it secret.
+-->
+<style>
+  :root {
+    --bg:#0b0f14; --bg-2:#111823; --panel:#151d29; --panel-2:#1b2431;
+    --line:#243040; --ink:#e8eef6; --dim:#8b9bb0; --accent:#4c9aff;
+    --accent-ink:#04121f; --good:#3fb950; --warn:#d29922; --bad:#f85149;
+    --shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  [data-theme="light"] {
+    --bg:#f4f6fa; --bg-2:#e9eef6; --panel:#ffffff; --panel-2:#f0f4fa;
+    --line:#d6dfeb; --ink:#101923; --dim:#5d6b7d; --accent:#1667d6;
+    --accent-ink:#ffffff; --good:#1a7f37; --warn:#9a6700; --bad:#b42318;
+    --shadow:0 8px 24px rgba(16,25,35,.10);
+  }
+  * { box-sizing:border-box; }
+  html, body { min-height:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+  /* ------------------------------------------------------------------ header */
+  header.top { position:sticky; top:0; z-index:20; background:var(--bg-2);
+               border-bottom:1px solid var(--line); display:flex; align-items:center; gap:18px;
+               padding:12px clamp(14px, 3vw, 28px); flex-wrap:wrap; }
+  .brand { display:flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink); }
+  .mark { width:30px; height:30px; border-radius:9px; display:grid; place-items:center;
+          color:#fff; font-weight:800; font-size:15px;
+          background:linear-gradient(135deg,var(--accent),#8b5cf6); }
+  .brand b { font-size:15px; letter-spacing:.02em; }
+  .brand small { display:block; color:var(--dim); font-size:10px; letter-spacing:.14em;
+                 text-transform:uppercase; }
+  .badges { display:flex; gap:6px; flex-wrap:wrap; }
+  .badge { font-size:10px; letter-spacing:.06em; text-transform:uppercase; padding:2px 7px;
+           border-radius:999px; border:1px solid var(--line); color:var(--dim); }
+  .badge.warn { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  .badge.bad  { color:var(--bad);  border-color:color-mix(in srgb, var(--bad) 45%, var(--line)); }
+  .badge.ok   { color:var(--good); border-color:color-mix(in srgb, var(--good) 45%, var(--line)); }
+  .search { display:flex; gap:8px; flex:1 1 300px; max-width:560px; }
+  .search input { flex:1; font:inherit; color:var(--ink); background:var(--bg);
+                  border:1px solid var(--line); border-radius:9px; padding:8px 12px; min-width:0; }
+  .search input:focus { outline:none; border-color:var(--accent);
+                        box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  button.btn { all:unset; cursor:pointer; padding:9px 14px; border-radius:9px; font-weight:600;
+               background:var(--accent); color:var(--accent-ink); text-align:center; }
+  button.btn:hover { filter:brightness(1.08); }
+  button.btn:disabled { opacity:.45; cursor:not-allowed; filter:none; }
+  button.ghost { background:transparent; color:var(--accent);
+                 border:1px solid color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  button.subtle { background:var(--panel-2); color:var(--ink); border:1px solid var(--line); }
+  button.tiny { padding:6px 10px; font-size:12px; border-radius:8px; }
+  nav.topnav { display:flex; gap:4px; flex-wrap:wrap; }
+  nav.topnav a { text-decoration:none; color:var(--dim); padding:6px 10px; border-radius:8px;
+                 font-size:13px; }
+  nav.topnav a:hover { background:var(--panel); color:var(--ink); }
+  nav.topnav a[aria-current="page"] { background:var(--panel); color:var(--ink);
+                                      box-shadow:inset 0 -2px 0 var(--accent); }
+  .theme { all:unset; cursor:pointer; color:var(--dim); border:1px solid var(--line);
+           border-radius:8px; padding:6px 9px; font-size:13px; background:transparent; }
+
+  /* -------------------------------------------------------------------- main */
+  main { padding:24px clamp(14px, 3vw, 32px) 60px; max-width:1160px; margin:0 auto; }
+  .page-head { display:flex; align-items:baseline; justify-content:space-between; gap:16px;
+               margin-bottom:18px; flex-wrap:wrap; }
+  h1 { font-size:24px; margin:0; letter-spacing:-.01em; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  .sub { color:var(--dim); font-size:13px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px;
+          padding:18px; box-shadow:var(--shadow); }
+  .card + .card { margin-top:16px; }
+  .grid { display:grid; gap:16px; }
+  .cols-2 { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
+  .cols-4 { grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); }
+  .stat .k { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.1em; }
+  .stat .v { font-size:26px; font-weight:650; margin-top:4px; letter-spacing:-.02em;
+             font-variant-numeric:tabular-nums; }
+  .stat .h { color:var(--dim); font-size:12px; margin-top:2px; }
+  .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px;
+          word-break:break-all; color:var(--dim); }
+  .mono a { color:var(--accent); }
+  a { color:var(--accent); }
+  .kv { display:grid; grid-template-columns:max-content 1fr; gap:8px 18px; align-items:baseline; }
+  .kv .k { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.08em; }
+  .kv .v { min-width:0; overflow-wrap:anywhere; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); font-size:13px; }
+  th { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.08em;
+       font-weight:600; }
+  tr:last-child td { border-bottom:0; }
+  tbody tr:hover td { background:var(--panel-2); }
+  td.num { font-variant-numeric:tabular-nums; text-align:right; }
+  .pill { display:inline-block; padding:2px 9px; border-radius:999px; font-size:11px;
+          font-weight:600; }
+  .pill.ok { background:color-mix(in srgb, var(--good) 18%, transparent); color:var(--good); }
+  .pill.warn { background:color-mix(in srgb, var(--warn) 18%, transparent); color:var(--warn); }
+  .pill.bad { background:color-mix(in srgb, var(--bad) 16%, transparent); color:var(--bad); }
+  .hint { color:var(--dim); font-size:12px; margin-top:8px; line-height:1.5; }
+  .notice { border:1px solid color-mix(in srgb, var(--warn) 40%, var(--line));
+            background:color-mix(in srgb, var(--warn) 9%, var(--panel));
+            border-radius:12px; padding:14px 16px; }
+  .notice b { color:var(--warn); }
+  .refusal { border:1px solid color-mix(in srgb, var(--bad) 40%, var(--line));
+             background:color-mix(in srgb, var(--bad) 8%, var(--panel));
+             border-radius:12px; padding:14px 16px; }
+  .refusal b { color:var(--bad); }
+  .empty { padding:30px 12px; text-align:center; color:var(--dim); font-size:13px; }
+  .actions { display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; align-items:center; }
+  .addrbox { background:var(--bg); border:1px solid var(--line); border-radius:10px;
+             padding:12px; }
+  ul.plain { margin:8px 0 0; padding-left:20px; color:var(--dim); }
+  ul.plain li { margin:4px 0; }
+  ul.plain b { color:var(--ink); }
+  code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; }
+  footer { border-top:1px solid var(--line); color:var(--dim); font-size:12px;
+           padding:18px clamp(14px, 3vw, 32px); max-width:1160px; margin:0 auto; }
+  footer b { color:var(--warn); }
+  @media (max-width:700px) {
+    .search { order:5; flex-basis:100%; max-width:none; }
+    .kv { grid-template-columns:1fr; gap:2px 0; }
+    .kv .k { margin-top:8px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#/">
+    <span class="mark">R</span>
+    <span><b>Radix</b><small>Testnet explorer</small></span>
+  </a>
+  <div class="badges">
+    <span class="badge warn">testnet</span>
+    <span class="badge bad">no value</span>
+    <span class="badge bad">no security claim</span>
+  </div>
+  <form class="search" id="searchForm" autocomplete="off">
+    <input id="searchInput" name="q" aria-label="Search"
+           placeholder="block height · block hash · transaction id">
+    <button class="btn" type="submit">Search</button>
+  </form>
+  <nav class="topnav" id="topnav">
+    <a href="#/" data-route="overview">Overview</a>
+    <a href="#/blocks" data-route="blocks">Blocks</a>
+    <a href="#/policy" data-route="policy">Policy</a>
+    <a href="/">Wallet GUI</a>
+  </nav>
+  <button class="theme" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">◐</button>
+</header>
+
+<main id="app"><div class="empty">loading…</div></main>
+
+<footer>
+  <b>Metadata-only explorer.</b> It serves blocks, fees, sizes and inclusion — not amounts,
+  recipients, ring membership or note keys. On today's chain amounts are still in the clear
+  (C-1 open), so hiding them here is a design commitment, not a privacy guarantee.
+  The policy is <code>docs/EXPLORER.md</code>.
+</footer>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ tiny utils */
+const $ = (sel) => document.querySelector(sel);
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => (
+  { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+));
+const num = (value) => Number(value).toLocaleString("en-GB");
+const short = (value, head = 14, tail = 8) => {
+  const text = String(value ?? "");
+  return text.length <= head + tail + 1 ? text : `${text.slice(0, head)}…${text.slice(-tail)}`;
+};
+const time = (stamp) => {
+  if (stamp === null || stamp === undefined) return "—";
+  const date = new Date(stamp * 1000);
+  if (Number.isNaN(date.getTime())) return String(stamp);
+  return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
+};
+const atoms = (value) => `${num(value)} atoms`;
+const link = (hash, label) => `<a href="#${esc(hash)}">${esc(label)}</a>`;
+
+/* ------------------------------------------------------------------- api */
+const api = {
+  async get(path) {
+    const response = await fetch(path, { cache: "no-store" });
+    let data;
+    try {
+      data = await response.json();
+    } catch (_error) {
+      throw new Error(`the node answered ${response.status} with something that is not JSON`);
+    }
+    if (!response.ok) {
+      const error = new Error(data.error || response.statusText);
+      error.status = response.status;
+      error.body = data;
+      throw error;
+    }
+    return data;
+  },
+};
+
+/* ------------------------------------------------------------------- routing */
+function currentRoute() {
+  const raw = location.hash.replace(/^#/, "") || "/";
+  const [pathPart] = raw.split("?");
+  const parts = pathPart.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
+  return parts;
+}
+
+function navRoute(route) {
+  if (route === "overview") return "/";
+  return `/${route}`;
+}
+
+function markNav(name) {
+  for (const anchor of document.querySelectorAll("#topnav a[data-route]")) {
+    anchor.setAttribute("aria-current", anchor.dataset.route === name ? "page" : "false");
+  }
+}
+
+/* ------------------------------------------------------------------- pieces */
+function pageHead(title, subtitle, badge = "") {
+  return `<div class="page-head"><div><h1>${esc(title)}</h1>
+    <div class="sub">${subtitle}</div></div>${badge}</div>`;
+}
+
+function errorCard(error) {
+  const message = esc(error.message || String(error));
+  const candidates = (error.body && error.body.candidates) || [];
+  const list = candidates.length
+    ? `<ul class="plain">${candidates.map((entry) => entry.kind === "block"
+        ? `<li>block ${link(`/block/${entry.height}`, `#${entry.height}`)} ·
+             <span class="mono">${esc(short(entry.hash))}</span></li>`
+        : `<li>transaction <span class="mono">${esc(short(entry.id))}</span>
+             in block ${link(`/block/${entry.height}`, `#${entry.height}`)}</li>`).join("")}</ul>`
+    : "";
+  return `<div class="card"><div class="refusal"><b>Not resolved.</b> ${message}</div>${list}
+    <div class="actions"><a class="btn subtle" href="#/">Back to overview</a>
+    <a class="btn ghost" href="#/policy">Read the explorer policy</a></div></div>`;
+}
+
+function privacyBadge(chain) {
+  const privacy = (chain && chain.privacy) || {};
+  if (privacy.confidential === false) {
+    return `<span class="badge warn" title="${esc(privacy.claim || "")}">
+      amounts public today (${esc(privacy.mode || "unknown")})</span>`;
+  }
+  return `<span class="badge ok">amounts hidden</span>`;
+}
+
+function blocksTable(blocks, { newestFirst = true } = {}) {
+  if (!blocks.length) return `<div class="empty">no blocks</div>`;
+  const rows = blocks.map((block) => `
+    <tr>
+      <td>${link(`/block/${block.height}`, `#${block.height}`)}</td>
+      <td class="mono">${link(`/block/${block.hash}`, short(block.hash, 10, 6))}</td>
+      <td>${esc(time(block.timestamp))}</td>
+      <td class="num">${num(block.transaction_count)}</td>
+      <td class="num">${num(block.fees)}</td>
+      <td class="num">${num(block.proof_bytes)}</td>
+      <td class="num">${num(block.size_bytes)}</td>
+    </tr>`).join("");
+  const ordered = newestFirst ? rows : rows;
+  return `<table><thead><tr><th>Height</th><th>Hash</th><th>Time (UTC)</th>
+    <th class="num">Txs</th><th class="num">Fees (atoms)</th><th class="num">Proof bytes</th>
+    <th class="num">Block bytes</th></tr></thead><tbody>${ordered}</tbody></table>`;
+}
+
+function transactionsTable(transactions) {
+  if (!transactions.length) return `<div class="empty">this block has no transactions</div>`;
+  const rows = transactions.map((tx) => `
+    <tr>
+      <td class="num">${tx.position}</td>
+      <td class="mono">${link(`/tx/${tx.id}`, short(tx.id, 12, 8))}</td>
+      <td class="num">${num(tx.fee)}</td>
+      <td class="num">${num(tx.input_count)}</td>
+      <td class="num">${num(tx.output_count)}</td>
+      <td class="num">${num(tx.proof_bytes)}</td>
+      <td>v${esc(tx.envelope)}${tx.hinted_outputs
+        ? ` <span class="pill ok">${num(tx.hinted_outputs)} hinted</span>` : ""}</td>
+    </tr>`).join("");
+  return `<table><thead><tr><th class="num">#</th><th>Transaction id</th>
+    <th class="num">Fee (atoms)</th><th class="num">In</th><th class="num">Out</th>
+    <th class="num">Proof bytes</th><th>Envelope</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+const omitNotice = `
+  <div class="notice" style="margin-top:14px">
+    <b>What this page deliberately does not show:</b> amounts, output one-time keys, hint bytes,
+    ring membership, tags (key images) or the coinbase key. These routes do not serve them and
+    no page can draw what the API refuses to send. That is a policy, not a claim that the chain
+    hides them: read <a href="#/policy">the policy</a> for what the chain itself still leaks.
+  </div>`;
+
+/* -------------------------------------------------------------------- views */
+async function viewOverview() {
+  markNav("overview");
+  const data = await api.get("/api/explorer/blocks?limit=10");
+  const chain = data.chain;
+  state.chain = chain;
+  const supply = chain.supply || {};
+  const finality = chain.finality || {};
+  $("#app").innerHTML = `
+    ${pageHead("Block explorer",
+      "Blocks and transaction <em>envelopes</em> from this node's chain. Metadata only.",
+      `<div class="badges">${privacyBadge(chain)}
+        <span class="badge">height ${num(chain.height)}</span>
+        <span class="badge">${num(chain.mempool)} pending</span></div>`)}
+    <div class="grid cols-4">
+      <section class="card stat"><div class="k">Height</div>
+        <div class="v">${num(chain.height)}</div>
+        <div class="h">${num(chain.blocks)} blocks · finalized ${num(finality.finalized_height)}</div>
+      </section>
+      <section class="card stat"><div class="k">Circulating (atoms)</div>
+        <div class="v">${num(supply.circulating)}</div>
+        <div class="h">supply accounting · ${supply.consistent
+          ? "identity consistent" : '<span class="pill bad">inconsistent</span>'}</div>
+      </section>
+      <section class="card stat"><div class="k">Minted (atoms)</div>
+        <div class="v">${num(supply.minted)}</div>
+        <div class="h">${num(supply.notes_ever)} atoms ever placed into outputs</div>
+      </section>
+      <section class="card stat"><div class="k">Mempool</div>
+        <div class="v">${num(chain.mempool)}</div>
+        <div class="h">not browsed — confirmed chain only</div>
+      </section>
+    </div>
+
+    <div class="grid cols-2" style="margin-top:16px">
+      <section class="card">
+        <h2>What this explorer is</h2>
+        <p class="sub" style="margin:0 0 8px">
+          A read-only view of block metadata and transaction <em>envelopes</em> for this node's
+          chain. Search resolves a block height, a block hash, or a transaction id (or its
+          16-character prefix, which is what <code>/api/history</code> prints).</p>
+        <ul class="plain">
+          <li><b>Served:</b> heights, hashes, timestamps, targets, transaction counts, sizes,
+            fees, proof sizes, supply accounting.</li>
+          <li><b>Not served:</b> amounts, recipient linkage, ring membership, which note a spend
+            consumed, note keys, hint bytes, tags, coinbase key.</li>
+          <li><b>The address page</b> validates an address and then says, honestly, that the
+            chain cannot compute its balance without the viewing key.</li>
+        </ul>
+        <div class="actions">
+          <a class="btn ghost" href="#/policy">Read the full policy</a>
+          <a class="btn subtle" href="#/blocks">Browse blocks</a>
+        </div>
+      </section>
+      <section class="card">
+        <h2>Address lookup</h2>
+        <form id="addressForm" autocomplete="off">
+          <input id="addressInput" class="addrbox" style="width:100%;font:inherit;
+            color:var(--ink);background:var(--bg);border:1px solid var(--line);
+            border-radius:10px;padding:10px 12px;font-family:ui-monospace,monospace;
+            font-size:12px;word-break:break-all"
+            placeholder="rtxm1… (meta-address) or rtx1… (plain address)">
+          <div class="actions"><button class="btn" type="submit">Look up address</button></div>
+        </form>
+        <div class="hint">A meta-address is not stored on the chain, so there is no chain-side
+          balance to look up. The answer explains why rather than inventing one.</div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:16px">
+      <div class="page-head" style="margin-bottom:8px"><h2>Latest blocks</h2>
+        <a class="sub" href="#/blocks">all blocks →</a></div>
+      ${blocksTable(data.blocks)}
+    </section>`;
+  wireOverview();
+}
+
+function wireOverview() {
+  const form = $("#addressForm");
+  if (form) {
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const address = $("#addressInput").value.trim();
+      if (address) location.hash = `/address/${encodeURIComponent(address)}`;
+    });
+  }
+}
+
+let blocksState = { entries: [], nextBefore: null, chain: null };
+
+async function viewBlocks(reset = true) {
+  markNav("blocks");
+  if (reset) {
+    $("#app").innerHTML = pageHead("Blocks", "Newest first, 25 per page.");
+    blocksState = { entries: [], nextBefore: null, chain: null };
+  }
+  const query = blocksState.nextBefore === null
+    ? "/api/explorer/blocks?limit=25"
+    : `/api/explorer/blocks?limit=25&before=${blocksState.nextBefore}`;
+  const data = await api.get(query);
+  blocksState.chain = data.chain;
+  blocksState.entries = blocksState.entries.concat(data.blocks);
+  blocksState.nextBefore = data.page.next_before;
+  $("#app").innerHTML = `
+    ${pageHead("Blocks", "Newest first, 25 per page.",
+      `<div class="badges">${privacyBadge(blocksState.chain)}
+       <span class="badge">height ${num(blocksState.chain.height)}</span></div>`)}
+    <section class="card">${blocksTable(blocksState.entries)}
+      <div class="actions" id="moreHost"></div>
+    </section>${omitNotice}`;
+  renderMoreButton();
+}
+
+function renderMoreButton() {
+  const host = $("#moreHost");
+  if (!host) return;
+  if (blocksState.nextBefore === null) {
+    host.innerHTML = `<span class="sub">end of chain</span>`;
+    return;
+  }
+  const button = document.createElement("button");
+  button.className = "btn ghost";
+  button.textContent = "Load older blocks";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    button.textContent = "loading…";
+    try {
+      await viewBlocks(false);
+    } catch (error) {
+      host.innerHTML = "";
+      host.appendChild(renderErrorInline(error));
+    }
+  });
+  host.appendChild(button);
+}
+
+function renderErrorInline(error) {
+  const node = document.createElement("div");
+  node.className = "refusal";
+  node.innerHTML = `<b>Not resolved.</b> ${esc(error.message || String(error))}`;
+  return node;
+}
+
+async function viewBlock(selector) {
+  markNav("blocks");
+  const block = /^[0-9]+$/.test(selector)
+    ? await api.get(`/api/explorer/block?height=${selector}`)
+    : await api.get(`/api/explorer/block?hash=${encodeURIComponent(selector)}`);
+  const data = block.block;
+  const gen = data.genesis;
+  $("#app").innerHTML = `
+    ${pageHead(`Block #${num(data.height)}`,
+      `Mined ${esc(time(data.timestamp))} · ${num(data.transaction_count)} transaction(s)`,
+      `<div class="badges">${data.final
+        ? '<span class="badge ok">finalized by depth</span>'
+        : '<span class="badge warn">not finalized (weak subjectivity)</span>'}
+        ${data.has_coinbase ? '<span class="badge">coinbase present</span>'
+                            : '<span class="badge">no coinbase</span>'}</div>`)}
+    <div class="grid cols-2">
+      <section class="card"><h2>Header</h2><div class="kv">
+        <div class="k">Hash</div><div class="v mono">${esc(data.hash)}</div>
+        <div class="k">Previous</div><div class="v mono">${data.height > 0
+          ? link(`/block/${data.height - 1}`, data.previous) : esc(data.previous)}</div>
+        <div class="k">Timestamp</div><div class="v">${esc(time(data.timestamp))}
+          <span class="sub">(${num(data.timestamp)})</span></div>
+        <div class="k">Version</div><div class="v">${esc(data.version)}</div>
+        <div class="k">Nonce</div><div class="v mono">${esc(data.nonce)}</div>
+        <div class="k">Target</div><div class="v mono">${esc(data.target_hex)}</div>
+        <div class="k">Coinbase</div><div class="v">${data.has_coinbase
+          ? "present (key not served — the chain pays rewards to a literal key while W-2 is open)"
+          : "absent"}</div>
+      </div></section>
+      <section class="card"><h2>Commitments &amp; cost</h2><div class="kv">
+        <div class="k">Transaction root</div><div class="v mono">${esc(data.transaction_root)}</div>
+        <div class="k">State root</div><div class="v mono">${esc(data.state_root)}</div>
+        <div class="k">Anchor</div><div class="v mono">${esc(data.anchor)}</div>
+        <div class="k">Transactions</div><div class="v">${num(data.transaction_count)}</div>
+        <div class="k">Fees</div><div class="v">${atoms(data.fees)}
+          <span class="sub">public by design</span></div>
+        <div class="k">Proof bytes</div><div class="v">${num(data.proof_bytes)}</div>
+        <div class="k">Block bytes</div><div class="v">${num(data.size_bytes)}</div>
+      </div></section>
+    </div>
+    <section class="card" style="margin-top:16px"><h2>Transactions</h2>
+      ${transactionsTable(data.transactions)}
+      <div class="hint">${gen ? "Genesis carries no transactions." : ""}</div>
+    </section>${omitNotice}
+    <div class="actions"><a class="btn subtle" href="#/blocks">← All blocks</a>
+      ${data.height > 0 ? `<a class="btn ghost" href="#/block/${data.height - 1}">Previous block</a>` : ""}
+      <a class="btn ghost" href="#/block/${data.height + 1}">Next block</a></div>`;
+}
+
+async function viewTx(identifier) {
+  markNav("blocks");
+  const data = await api.get(`/api/explorer/tx?id=${encodeURIComponent(identifier)}`);
+  const tx = data.transaction;
+  $("#app").innerHTML = `
+    ${pageHead("Transaction",
+      `Confirmed in block #${num(tx.block.height)} · ${num(tx.confirmations)} confirmation(s)`,
+      `<div class="badges"><span class="badge ok">confirmed</span>
+        <span class="badge">envelope v${esc(tx.envelope)}</span>
+        ${tx.hinted_outputs ? `<span class="badge">${num(tx.hinted_outputs)} hinted output(s)</span>` : ""}
+      </div>`)}
+    <div class="grid cols-2">
+      <section class="card"><h2>Identity</h2><div class="kv">
+        <div class="k">Transaction id</div><div class="v mono">${esc(tx.id)}</div>
+        <div class="k">Block</div><div class="v">
+          ${link(`/block/${tx.block.height}`, `#${tx.block.height}`)}
+          <span class="mono">${esc(short(tx.block.hash))}</span></div>
+        <div class="k">Position</div><div class="v">${esc(tx.block.position)}</div>
+        <div class="k">Timestamp</div><div class="v">${esc(time(tx.block.timestamp))}</div>
+        <div class="k">Confirmations</div><div class="v">${num(tx.confirmations)}
+          <span class="sub">(weak subjectivity, not finality)</span></div>
+      </div></section>
+      <section class="card"><h2>Envelope</h2><div class="kv">
+        <div class="k">Fee</div><div class="v">${atoms(tx.fee)}
+          <span class="sub">public by design</span></div>
+        <div class="k">Inputs</div><div class="v">${num(tx.input_count)}</div>
+        <div class="k">Outputs</div><div class="v">${num(tx.output_count)}
+          <span class="sub">(${num(tx.hinted_outputs)} carry a one-time-addressing hint)</span></div>
+        <div class="k">Ring size</div><div class="v">${num(tx.ring_size)}
+          <span class="sub">protocol constant</span></div>
+        <div class="k">Signatures</div><div class="v">${num(tx.signature_count)}</div>
+        <div class="k">Proof bytes</div><div class="v">${num(tx.proof_bytes)}</div>
+        <div class="k">Size on wire</div><div class="v">${num(tx.size_bytes)} bytes</div>
+      </div></section>
+    </div>
+    <div class="card" style="margin-top:16px"><div class="notice">
+      <b>Which note did this spend? What amount moved? Who received it?</b>
+      None of those is a fact this explorer will state, and the first is not a fact the chain
+      computes either — the ring signature hides which member signed. Amounts are still public
+      in the wire format today (C-1 open), so this page omitting them is a design commitment,
+      not a privacy guarantee. See <a href="#/policy">the policy</a>.
+    </div></div>
+    <div class="actions"><a class="btn subtle" href="#/block/${tx.block.height}">← Back to block</a>
+      <a class="btn ghost" href="#/blocks">All blocks</a></div>`;
+}
+
+async function viewSearch(query) {
+  const data = await api.get(`/api/explorer/search?q=${encodeURIComponent(query)}`);
+  if (data.kind === "block") {
+    location.hash = `/block/${data.block.height}`;
+  } else {
+    location.hash = `/tx/${data.transaction.id}`;
+  }
+}
+
+async function viewAddress(address) {
+  markNav("");
+  const data = await api.get(`/api/explorer/address?address=${encodeURIComponent(address)}`);
+  const format = data.format;
+  const chain = data.chain;
+  const wallet = data.wallet || {};
+  const walletBody = wallet.available
+    ? `<div class="kv">
+         <div class="k">Source</div><div class="v">${esc(wallet.source)}</div>
+         <div class="k">Account</div><div class="v">${esc(wallet.account.name)}
+           <span class="sub">(index ${num(wallet.account.index)}, matched as
+           ${esc(wallet.matched)})</span></div>
+         <div class="k">Balance</div><div class="v">${atoms(wallet.account.balance)}</div>
+         <div class="k">Notes</div><div class="v">${num(wallet.account.notes)}</div>
+         <div class="k">Spent</div><div class="v">${wallet.account.spent
+           ? '<span class="pill bad">yes</span>' : '<span class="pill ok">no</span>'}</div>
+       </div>
+       <div class="hint">This balance is the wallet's own scan of the chain, using its viewing
+         key. It is local state, not something the chain publishes, and it is shown only because
+         this listener is bound to loopback.</div>`
+    : `<div class="hint">${esc(wallet.reason || "no wallet view available")}</div>`;
+  $("#app").innerHTML = `
+    ${pageHead("Address", "Format check, chain answer, and — on loopback — the local wallet's view.",
+      `<div class="badges"><span class="badge ok">format valid</span>
+        <span class="badge">${esc(format.kind)}</span>
+        <span class="badge">${esc(format.network)} v${esc(format.version)}</span></div>`)}
+    <section class="card">
+      <h2>Address</h2>
+      <div class="mono" style="padding:12px;border:1px solid var(--line);border-radius:10px;
+        background:var(--bg);color:var(--ink)">${esc(data.address)}</div>
+      <div class="hint">${num(format.length)} characters · checksum ${esc(format.checksum)}.
+        A meta-address carries a spend public key, its tag image and an ML-KEM viewing public
+        key — public data only, no secret.</div>
+    </section>
+    <section class="card">
+      <h2>Chain answer</h2>
+      <div class="refusal" style="display:flex;gap:12px;align-items:flex-start">
+        <span class="pill bad" style="white-space:nowrap">not computable</span>
+        <div><b>The chain cannot produce a balance for this address.</b>
+        <div class="sub" style="margin-top:6px;color:var(--ink)">${esc(chain.reason)}</div></div>
+      </div>
+      <div class="kv" style="margin-top:14px">
+        <div class="k">Answer</div><div class="v mono">${esc(chain.answer)}</div>
+        <div class="k">Computable from chain?</div>
+        <div class="v">${chain.computable ? "yes" : "no"}</div>
+        <div class="k">Linkable only with</div><div class="v">${esc(chain.linkable_only_with)}</div>
+      </div>
+      <div class="hint">A balance shown here would be a lie on a privacy chain, so the explorer
+        returns the refusal instead of a number. This address page deliberately has no
+        <code>balance</code> field for chain data at all.</div>
+    </section>
+    <section class="card">
+      <h2>Wallet view ${wallet.available ? '<span class="pill ok">this node</span>'
+        : '<span class="pill warn">unavailable</span>'}</h2>
+      ${walletBody}
+    </section>
+    <div class="actions"><a class="btn subtle" href="#/">← Overview</a>
+      <a class="btn ghost" href="#/policy">Address rule</a></div>`;
+}
+
+function viewPolicy() {
+  markNav("policy");
+  $("#app").innerHTML = `
+    ${pageHead("Explorer policy",
+      "What this explorer may legitimately show, and what the chain itself still leaks.")}
+    <section class="card">
+      <h2>Public: served by the explorer</h2>
+      <ul class="plain">
+        <li><b>Block heights, hashes, previous links, timestamps, versions, nonces and
+          targets.</b> Consensus data; every node needs them and every header commits to
+          them.</li>
+        <li><b>Transaction counts, block and transaction sizes, proof sizes, envelope
+          versions, hint counts.</b> Cost and shape of the chain, not its contents.</li>
+        <li><b>Fees.</b> Public by design: the miner is paid the fee and the economics are
+          public. A privacy design that hides transfers does not hide the miner's revenue.</li>
+        <li><b>The supply accounting</b> that <code>/api/status</code> already publishes:
+          notes ever created, minted, spent, burned, treasury, circulating, and whether the
+          accounting identity holds. It is an identity, not a proof of value (P0-1 is open).</li>
+        <li><b>The D2 privacy claim</b> (<code>privacy.mode</code>), so the page cannot
+          advertise confidentiality the proof does not provide.</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Not served: never in an explorer response</h2>
+      <ul class="plain">
+        <li><b>Amounts and input values.</b> The target design hides them (C-1).</li>
+        <li><b>Recipient linkage.</b> An output is a one-time key plus a sealed ML-KEM hint.
+          Only the viewing key can test it; the chain never holds a meta-address.</li>
+        <li><b>Ring membership and which note a spend consumed.</b> The ring is public on the
+          wire and the proof hides the real member; the explorer serves neither the ring
+          indices nor a guess about the real one.</li>
+        <li><b>Note keys, hint bytes, tags (key images), signatures and the coinbase key.</b>
+          Public bytes on the chain, but publishing them through an indexable API is the
+          address/output index this explorer exists not to build.</li>
+        <li><b>Per-address totals of any kind.</b> See the address rule below.</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Where the chain itself leaks — stated, not smoothed over</h2>
+      <ul class="plain">
+        <li><b>Amounts are public today.</b> <code>/api/status</code> reports
+          <code>privacy.mode = public-amounts</code> and <code>confidential: false</code>; the
+          wire payload carries each output's <code>value</code> and each spend's
+          <code>input_values</code> in the clear. This explorer omitting them is a design
+          commitment for when C-1 closes, <b>not a privacy guarantee for today</b> — anyone
+          with a node can read them.</li>
+        <li><b>The chain is not private against a view-key holder.</b> A viewing key identifies
+          that wallet's outputs and links them (the same leakage Monero accepts, G3). It is a
+          disclosure, not a break of the recipient-unlinkability game.</li>
+        <li><b>A stealth payment's presence is visible</b>: a note carrying a hint announces
+          that one-time addressing was used, without saying for whom.</li>
+        <li><b>The tag image</b> given in a meta-address is published (D5), which gives an
+          observer one linear equation about the shift. It does not yield the shift without
+          solving SIS, but it is recorded rather than hidden.</li>
+        <li><b>Plain (pre-C-8) addresses are linkable by construction</b> — the note key is the
+          address's public key. The wallet still accepts them so old funds are not orphaned.</li>
+        <li><b>Mining rewards are paid to a literal, reused key</b> (W-2 open), so the chain
+          links a miner's rewards. The explorer shows that a coinbase exists, not the key.</li>
+        <li><b>Finality is weak subjectivity</b>: this page shows <em>this node's</em> chain.
+          Above the finality depth a heavier chain can replace history, and a lying node can
+          lie about everything here — the explorer does not independently verify proofs or
+          work.</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>The address rule</h2>
+      <p class="sub" style="margin:0 0 8px">An address page may confirm that the text is a
+        well-formed address (checksum, network, version). It may not present a chain-side
+        balance, because the chain cannot compute one without the viewing key — and a number
+        that is not computed is not a balance, it is a fabrication.</p>
+      <ul class="plain">
+        <li><b>Meta-address:</b> the chain stores one-time keys and sealed hints, never the
+          meta-address itself. Only the viewing key can link outputs to it.</li>
+        <li><b>Plain address:</b> the chain shows outputs paid to the key, but that is a
+          received-sum, not a spendable balance — spends publish tags, not note links.</li>
+        <li><b>Local wallet view:</b> when the address belongs to <em>this</em> node's wallet
+          and the listener is bound to loopback, the page shows what the wallet itself
+          reports. It is labelled as local state and is withheld on a network bind (the same
+          A-2 deployment rule as <code>/api/send</code>).</li>
+      </ul>
+    </section>
+    <section class="card">
+      <h2>Full document</h2>
+      <p class="sub" style="margin:0">The written policy, including the API reference and the
+        test list: <code>docs/EXPLORER.md</code>. The executable form is
+        <code>tests/test_testnet_explorer.py</code> and
+        <code>tests/test_testnet_explorer_privacy.py</code>.</p>
+    </section>
+    <div class="actions"><a class="btn subtle" href="#/">← Overview</a>
+      <a class="btn ghost" href="#/blocks">Browse blocks</a></div>`;
+}
+
+function viewNotFound(path) {
+  markNav("");
+  $("#app").innerHTML = `
+    ${pageHead("Not found", "No such explorer route.")}
+    <section class="card"><div class="refusal"><b>Nothing here.</b>
+      <code>${esc(path)}</code> is not a route this explorer serves.</div>
+      <div class="actions"><a class="btn subtle" href="#/">Overview</a>
+        <a class="btn ghost" href="#/blocks">Blocks</a>
+        <a class="btn ghost" href="#/policy">Policy</a></div></section>`;
+}
+
+/* ------------------------------------------------------------------- dispatcher */
+const state = { chain: null };
+
+async function render() {
+  const parts = currentRoute();
+  try {
+    if (parts.length === 0) {
+      await viewOverview();
+    } else if (parts[0] === "blocks" && parts.length === 1) {
+      await viewBlocks(true);
+    } else if (parts[0] === "block" && parts.length === 2) {
+      await viewBlock(parts[1]);
+    } else if (parts[0] === "tx" && parts.length === 2) {
+      await viewTx(parts[1]);
+    } else if (parts[0] === "search" && parts.length === 2) {
+      await viewSearch(parts[1]);
+    } else if (parts[0] === "address" && parts.length === 2) {
+      await viewAddress(parts[1]);
+    } else if (parts[0] === "policy" && parts.length === 1) {
+      viewPolicy();
+    } else {
+      viewNotFound("/" + parts.join("/"));
+    }
+  } catch (error) {
+    markNav("");
+    $("#app").innerHTML = errorCard(error);
+  }
+}
+
+/* ------------------------------------------------------------------- boot */
+$("#searchForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = $("#searchInput").value.trim();
+  if (!query) return;
+  location.hash = `/search/${encodeURIComponent(query)}`;
+});
+
+$("#themeToggle").addEventListener("click", () => {
+  const root = document.documentElement;
+  const next = root.dataset.theme === "light" ? "dark" : "light";
+  root.dataset.theme = next;
+  try { localStorage.setItem("radix-explorer-theme", next); } catch (_error) { /* private mode */ }
+});
+
+try {
+  const saved = localStorage.getItem("radix-explorer-theme");
+  if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
+} catch (_error) { /* private mode */ }
+
+window.addEventListener("hashchange", render);
+render();
+</script>
+</body>
+</html>
