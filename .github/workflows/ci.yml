@@ -32,7 +32,9 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: python -m pip install -e ".[test]"
+        # runtime + test pins come from pyproject.toml; test.lock pins the
+        # transitive test closure so an upstream release cannot change the gate.
+        run: python -m pip install -e ".[test]" -r packaging/requirements/test.lock
       - name: Test
         run: python -m pytest -q ${{ matrix.pytest-args }}
       - name: Archived classical LSAG track (reference only - never shipped)
@@ -100,8 +102,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e .
           python -m pip install pytest
-      - name: Build the prover
-        run: cargo build --release --bin prove_request --manifest-path proof_rust/Cargo.toml
+      # BOTH binaries. This built only `prove_request`, so the verifier tests ran against a
+      # `verify_request` that was never produced -- and the two had drifted apart anyway: the
+      # verifier read nine header fields and the prover read eight, so a request the verifier
+      # accepted was unparseable by the prover. Building both is what makes this job test the seam
+      # rather than test whether one stale binary happens to exist.
+      - name: Build the prover and the verifier
+        run: cargo build --release --bin prove_request --bin verify_request --manifest-path proof_rust/Cargo.toml
       - name: Rust proves a tagged spend, Python verifies it
         run: python -m pytest -q tests/test_testnet_rust_backend.py
 
@@ -117,3 +124,65 @@ jobs:
         run: python -m pip install -e ".[test]"
       - name: Assert mainnet remains locked
         run: python -c "from radix_core.launch import MAINNET_SWITCH; assert not MAINNET_SWITCH.is_open, MAINNET_SWITCH.describe_refusals(); print('mainnet gate closed:', MAINNET_SWITCH.describe_refusals())"
+
+  # ------------------------------------------------------------------------- #
+  # O-1: reproducibility, SBOM, pinning and audit gates.
+  # See docs/REPRODUCIBILITY.md for what is and is not guaranteed.
+  # ------------------------------------------------------------------------- #
+  sbom:
+    name: sbom is current
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      # stdlib only - no install step, so this catches a stale SBOM even when
+      # dependency installation itself is broken.
+      - name: Verify sbom/ matches packaging/requirements/*.lock and pyproject.toml
+        run: python scripts/generate_sbom.py --check
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Install pip-audit
+        run: python -m pip install --quiet "pip-audit==2.10.1"
+      # The audit reads the lock files, not the runner's environment: it is
+      # auditing what a release will actually ship.
+      - name: Audit the locked dependency sets
+        run: |
+          set -euo pipefail
+          for lock in runtime build test; do
+            echo "::group::pip-audit packaging/requirements/${lock}.lock"
+            python -m pip_audit -r "packaging/requirements/${lock}.lock" \
+              --progress-spinner off --desc on
+            echo "::endgroup::"
+          done
+
+  reproducible:
+    name: two builds are byte-identical
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # Exact patch version, not "3.12": the embedded CPython and its stdlib
+          # bytecode are part of the artefact.
+          python-version: "3.12.10"
+      - name: Install the pinned toolchain
+        run: |
+          python -m pip install --upgrade "pip==26.2.1"
+          python -m pip install --only-binary=:all: \
+            -r packaging/requirements/runtime.lock \
+            -r packaging/requirements/build.lock
+          python -m pip install --no-deps -e .
+      - name: Build twice in place and once from a different absolute path
+        run: python scripts/check_reproducibility.py --wheel

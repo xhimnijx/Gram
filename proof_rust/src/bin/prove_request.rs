@@ -64,7 +64,14 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let request_path = args.next().expect("request path");
     let output_path = args.next().expect("output path");
-    let seed: u64 = args.next().and_then(|value| value.parse().ok()).unwrap_or(2026);
+    // No default. This used to fall back to the constant 2026, which meant every proof produced
+    // without an explicit seed drew its masks from the same LCG stream -- the ECDSA nonce-reuse
+    // failure, one stream for all proofs. A missing seed is now an error rather than a quietly
+    // weak proof.
+    let seed: u64 = args
+        .next()
+        .and_then(|value| value.parse().ok())
+        .expect("a prover seed is required; 2026 is not a default any more");
 
     let data = std::fs::read(&request_path).expect("read request");
     let mut reader = Reader {
@@ -80,6 +87,10 @@ fn main() {
     let index = reader.u32() as usize;
     let message_len = reader.u32() as usize;
     let range_count = reader.u32() as usize;
+    // `carry_count` was missing here while `verify_request.rs` read it, so this binary parsed a
+    // request four bytes out of step with the verifier and could not consume one the verifier
+    // accepted. One writer, two readers, two layouts -- the reader was wrong.
+    let carry_count = reader.u32() as usize;
     let message = reader.bytes(message_len).to_vec();
 
     assert_eq!(kappa, CHALLENGE_DIM, "kappa must match the manifest");
@@ -96,6 +107,10 @@ fn main() {
     for _ in 0..range_count {
         range_rows.push(reader.polys(width));
     }
+    let mut carry_rows = Vec::with_capacity(carry_count);
+    for _ in 0..carry_count {
+        carry_rows.push(reader.polys(width));
+    }
     let mut matrix = Vec::with_capacity(rows);
     for _ in 0..rows {
         matrix.push(reader.polys(cols));
@@ -109,6 +124,7 @@ fn main() {
 
     let keys = Keys::new(rows0, b_rows, depth, rows)
         .and_then(|keys| keys.with_range_rows(range_rows))
+        .and_then(|keys| keys.with_carry_rows(carry_rows))
         .expect("keys");
     let statement = Statement::new(matrix, ring, depth).expect("statement");
 

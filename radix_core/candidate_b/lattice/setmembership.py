@@ -486,16 +486,40 @@ def _index_vectors(index: int, depth: int) -> tuple[tuple[int, ...], ...]:
 def _set_matrix(
     c_prime: Poly, statement: Statement, p: SmileParameters
 ) -> tuple[tuple[tuple[int, ...], ...], ...]:
-    """P: row (component, slot), column j = NTT(-c' pk_j)."""
+    """P: row (component, slot), column j = NTT(-c' pk_j).
+
+    Built directly in the slot domain. The quartic CRT decomposition
+    ``R_q = prod_i Z_q[X]/(X^4 - r_i)`` is a ring isomorphism, so
+
+        slots(-c' * pk_j) = (-slots(c')) (.) slots(pk_j)
+
+    coefficient for coefficient, where (.) is the slotwise quartic product. The
+    previous form was ``slots(neg(mul(c', pk)))``: ``mul_crt`` itself runs
+    slots -> quartic products -> glue, and the outer ``slots`` then undoes that
+    glue, so it paid the transform, the glue and a second transform to store the
+    slot vector it had already had. This version pays one transform per key
+    component and the 32 quartic products. The integers are identical -- there is
+    no parameter, statement, transcript or format change; see
+    docs/PROOF-BUDGET.md section 3.1 (lever 1) and the property tests in
+    tests/test_candidate_b_slot_set_matrix.py.
+    """
+    modulus = p.modulus
+    # slots(-x) is the coefficientwise negation of slots(x): nothing is glued back.
+    challenge = tuple(
+        tuple((modulus - value) % modulus for value in residue)
+        for residue in subring.slots(c_prime, p)
+    )
+    width = len(statement.matrix)
     columns = []
     for key in statement.keys:
         element = []
-        for component in range(len(statement.matrix)):
-            element.extend(subring.slots(ring.neg(ring.mul(c_prime, key[component], p), p), p))
+        for component in range(width):
+            element.extend(
+                subring.slot_multiply(challenge, subring.slots(key[component], p), p)
+            )
         columns.append(tuple(element))
     return tuple(
-        tuple(column[row] for column in columns)
-        for row in range(len(statement.matrix) * SLOTS)
+        tuple(column[row] for column in columns) for row in range(width * SLOTS)
     )
 
 
@@ -696,14 +720,22 @@ def _prove_once(
     # not cover them -- which meant a prover could choose them AFTER seeing `c_prime`, and a tampered
     # commitment still verified. Reproduced by replacing commitment[17] post-challenge: every
     # challenge stayed the same and the proof was accepted.
-    tx.absorb(b"t-range", b"".join(
-        ring.encode(commitment[len(commitment) - len(keys.carry_rows) - len(keys.range_rows) + i], sm)
-        for i in range(len(keys.range_rows))
-    ))
-    tx.absorb(b"t-carry", b"".join(
-        ring.encode(commitment[len(commitment) - len(keys.carry_rows) + i], sm)
-        for i in range(len(keys.carry_rows))
-    ))
+    # Absorbed ONLY when such rows exist. Absorbing an empty list unconditionally would change
+    # the challenge for every proof that has no range or carry rows at all -- which silently broke
+    # agreement with the Rust implementation for the ordinary tagged spend, since Rust has no
+    # equivalent absorb. The hole F1 describes only exists when there are commitments to hide
+    # behind, so a conditional absorb closes it exactly where it exists and leaves every
+    # range-free proof byte-compatible with the other implementation.
+    if keys.range_rows:
+        tx.absorb(b"t-range", b"".join(
+            ring.encode(commitment[-len(keys.carry_rows) - len(keys.range_rows) + i], sm)
+            for i in range(len(keys.range_rows))
+        ))
+    if keys.carry_rows:
+        tx.absorb(b"t-carry", b"".join(
+            ring.encode(commitment[-len(keys.carry_rows) + i], sm)
+            for i in range(len(keys.carry_rows))
+        ))
 
     c_prime = _draw_ternary(tx, b"c-prime", sm)
     if not _is_unit(c_prime, sm):
@@ -989,16 +1021,21 @@ def verify(
         # F1: the verifier must absorb the range and carry commitments exactly as the prover does,
         # BEFORE checking c'. Without this the challenge does not cover them and a prover can pick
         # them after the fact.
+        # Conditional for the same reason as the prover: an unconditional absorb changes the
+        # challenge for proofs that carry no range rows, breaking agreement with Rust for the
+        # ordinary tagged spend while closing a hole that only exists when rows are present.
         range_count_v = len(keys.range_rows)
         carry_count_v = len(keys.carry_rows)
         range_at = head_length
-        tx.absorb(b"t-range", b"".join(
-            ring.encode(proof.commitment[range_at + i], sm) for i in range(range_count_v)
-        ))
-        tx.absorb(b"t-carry", b"".join(
-            ring.encode(proof.commitment[range_at + range_count_v + i], sm)
-            for i in range(carry_count_v)
-        ))
+        if range_count_v:
+            tx.absorb(b"t-range", b"".join(
+                ring.encode(proof.commitment[range_at + i], sm) for i in range(range_count_v)
+            ))
+        if carry_count_v:
+            tx.absorb(b"t-carry", b"".join(
+                ring.encode(proof.commitment[range_at + range_count_v + i], sm)
+                for i in range(carry_count_v)
+            ))
         if _draw_ternary(tx, b"c-prime", sm) != proof.challenge_prime:
             return False
         tx.absorb(b"z-prime", b"".join(ring.encode(poly, sm) for poly in proof.response_prime))

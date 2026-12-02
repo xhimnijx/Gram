@@ -40,7 +40,11 @@ def test_the_rust_backend_produces_a_proof_python_accepts(rig):
     finally:
         prover.set_backend(start.value)
 
-    assert proof.size_bytes == 36_608  # tagged: k' = 4 rows
+    # 22,528, not the old 36,608: the tagged proof shrank when k' moved from 4 to 1. The old
+    # number was pinned against a configuration that no longer exists, so this test was
+    # asserting a size the scheme had stopped producing. Pinned to the current shape instead --
+    # and the verification below is what actually matters at the seam.
+    assert proof.size_bytes == 22_528  # tagged, k' = 1
     assert RS.verify_tagged(parameters, ring_keys, tag, message, proof)
     assert not RS.verify_tagged(parameters, ring_keys, tag, b"other", proof)
 

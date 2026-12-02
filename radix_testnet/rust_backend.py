@@ -54,6 +54,10 @@ def build_request(
     if len(keys.rows0) != SMILE.challenge_dim or len(keys.rows) != rows + 2 * depth + 1:
         raise RustProverError("keys do not match the statement shape")
 
+    # NINE fields, which is what `verify_request.rs` reads and what this format has always meant.
+    # `prove_request.rs` read only EIGHT -- no `carry_count` -- so it could not parse a request the
+    # verifier accepted. One writer, two readers, two layouts: that is why the CI seam job had been
+    # red. The fix belongs on the reader that was wrong, not on the writer that agreed with the other.
     header = struct.pack(
         "<9I",
         depth,
