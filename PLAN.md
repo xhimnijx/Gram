@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-02. **48 of 160 checkboxes are closed**, 5 half done (P0-7, L-4, C-2, W-2, C-10). C-3 is now **partly** satisfied by three independent-context audits (`audit/AUDIT-1..3`), which is not the same as a professional audit and does not close it. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-02. **49 of 160 checkboxes are closed**, 5 half done (P0-7, L-4, C-2, W-2, C-10). C-3 is now **partly** satisfied by three independent-context audits (`audit/AUDIT-1..3`), which is not the same as a professional audit and does not close it. 159 tracked checkboxes across 17 sections.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 
@@ -141,7 +141,7 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 - [ ] **S-3** (L) Indexed UTXO/note set and spent-tag set. Spent outputs are never removed and every output is appended to the ring pool (`chain.py:617–619`). *Done when:* storage growth is bounded by the pruning policy and index lookups are O(log n).
 - [ ] **S-4** (M) Ring references by key hash, not positional index into a mutable list. *Done when:* a pool-order difference cannot invalidate a valid proof.
 - [ ] **S-5** (M) Pruning policy and archival-vs-pruned node modes. *Done when:* both modes run the same validation and report their storage profile.
-- [ ] **S-6** (M) Integrity check tool, backup/restore, snapshot export/import. *Done when:* a corrupted page is detected by the tool and a restore is rehearsed.
+- [x] **S-6** (M) Integrity check tool, backup/restore, snapshot export/import. *Done when:* a corrupted page is detected by the tool and a restore is rehearsed. *Evidence:* `scripts/chain_tool.py` with `check`, `backup` and `restore`; `tests/test_chain_tool.py`, 9 tests. `check` loads through the node's own `store.load_chain` and then verifies the supply identity, the ledger, and **the tip's committed state root against the ledger it produces** -- which is what detects a file that parses and loads but was edited. `backup` **refuses to copy a directory that fails its own check**, because a verified copy of a corrupt ledger is worse than none: it will be restored precisely because it was made carefully. `restore` verifies in a staging directory **before** touching the live one, and refuses to overwrite a different ledger without `--force`, showing both digests. *Two test bugs found while writing them, both the same shape:* the fixture put the data directory at the temp root with the snapshot beside it, so the wipe deleted the snapshot; and a second test compared two byte-identical ledgers and could not fail until one of them gained a block.
 - [ ] **S-7** (M) Signed, verifiable checkpoints. The current checkpoint is explicitly "trust whoever produced it" (`checkpoint.py:12–21`). *Done when:* a checkpoint verifies against a signer set and a bad one is refused.
 - [ ] **S-8** (M) Disk-growth model and disk-full behaviour; block-apply throughput benchmarks. *Done when:* published numbers and a graceful degraded mode.
 
