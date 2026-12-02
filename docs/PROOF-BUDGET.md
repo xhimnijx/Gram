@@ -257,11 +257,12 @@ Three observations that matter for the budget:
    is the pre-compression size (`PERFORMANCE.md`, `docs/PAPER.md` §5.2); 24,832 B is the
    old `k' = 4` tagged shape; 21,760 B is the untagged proof; 23,040 B is the tagged proof
    the chain actually verifies. The step from untagged to tagged is one extra commitment
-   (+512 B), one wider response component (+256 B) and the 512-byte tag. `ring_signature.size_bytes`
-   still returns the stale 32,512 and `RS.tagged_size_bytes` does not exist, so tests using
-   those helpers cannot pass (already recorded as audit finding F6). Nothing implemented is
-   32 KB today, and nothing implemented is a complete confidential transaction either
-   (§2.7).
+   (+512 B), one wider response component (+256 B) and the 512-byte tag. The size helpers
+   now agree with the encoder, so these are values the library returns rather than numbers
+   quoted by hand: `ring_signature.size_bytes(2)` = 21,760 B and
+   `ring_signature.tagged_size_bytes(2, k', rows=4)` = 23,040 B at `k' = 1` / 26,880 B at
+   `k' = 4` (audit F6, fixed; see §5.3). Nothing implemented is 32 KB today, and nothing
+   implemented is a complete confidential transaction either (§2.7).
 
 ### 2.3 The transaction on the wire
 
@@ -655,14 +656,26 @@ The shipped "prove via Rust" deployment path (`rust_backend.prove`,
 figures in `PERFORMANCE.md` come from the in-process `bench_proof` binary and are
 reproducible; the bridge is not.
 
-### 5.3 Known staleness in the size helpers (confirms audit F6)
+### 5.3 The size helpers now agree with the encoder (audit F6, fixed)
 
-`ring_signature.size_bytes(2)` returns 32,512 (the pre-compression formula), the encoded
-untagged proof is 21,760, and `RS.tagged_size_bytes` does not exist but is referenced by
-`tests/test_candidate_b_tagged_ring.py:82`. The tagged test also uses `TAG_ROWS = 4`,
-while the shipped testnet uses `TAG_ROWS = 1` (`radix_testnet/params.py`). Three different
-"tagged proof sizes" (24,832 / 22,528 / 23,040) are therefore in circulation. This
-document uses the shipped configuration throughout.
+`ring_signature.size_bytes(2)` used to return **32,512** -- the pre-compression element-count
+formula, which priced both packed responses at four bytes per coefficient -- while the encoder
+wrote 21,760. `RS.tagged_size_bytes` was missing entirely although
+`tests/test_candidate_b_tagged_ring.py` called it. Both helpers are now measured from
+`Proof.encode` by building a proof of the requested shape, so they cannot drift from the wire
+format again: `size_bytes(2)` = 21,760 B, `tagged_size_bytes(2, 1, rows=4)` = 23,040 B and
+`tagged_size_bytes(2, 4, rows=4)` = 26,880 B. The slow tests pin all three, and
+`tests/test_candidate_b_ring_signature.py` also asserts `size_bytes == spend.encoded_proof_bytes`,
+the value the chain's input limit is derived from.
+
+Nothing downstream was ever wrong: `chain.max_inputs` derives its per-proof bytes from
+`spend.encoded_proof_bytes`, i.e. from the real encoder, so the 2-input limit and the
+65,536-byte budget were correct throughout. The only caller of `size_bytes` was the slow test.
+
+The tagged test still runs at `TAG_ROWS = 4` while the shipped testnet uses `TAG_ROWS = 1`
+(`radix_testnet/params.py`). That is a test-rig choice -- four rows exercise a wider proof shape
+-- so both tagged sizes (26,880 and 23,040 B) appear below and in the tests. This document uses
+the shipped configuration for budgeting.
 
 ---
 

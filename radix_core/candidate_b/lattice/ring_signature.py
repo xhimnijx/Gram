@@ -62,10 +62,19 @@ class Parameters:
         # Derive the width from the rows rather than from the default parameters:
         # a statement can be built at a different ell (the noise-aware statement needs
         # ell = 17), and pinning it to SMILE.matrix_cols made every such statement
-        # impossible to construct.
+        # impossible to construct. The check below is against THIS object's manifest,
+        # not the module-level default -- that is the distinction the earlier fix missed:
+        # dropping the check entirely let a 12-column A sit under a 13-column manifest,
+        # and every consumer then disagrees about ell (``keygen`` samples
+        # ``smile.matrix_cols`` components and ``ring.dot`` refuses the 12-wide rows).
         width = len(self.matrix[0])
         if width < 1:
             raise RingSignatureError("A must have at least one column")
+        if width != self.smile.matrix_cols:
+            raise RingSignatureError(
+                "A's width must match the matrix_cols of the SmileParameters it was "
+                "built under"
+            )
         for row in self.matrix + self.tag_matrix:
             if len(row) != width:
                 raise RingSignatureError("every row of A must have the same width")
@@ -195,21 +204,81 @@ def verify(
     return S.verify(parameters.keys, statement, signature, message, params)
 
 
-def size_bytes(depth: int) -> int:
-    """Wire size of a ring signature at this depth (the proof, plus nothing)."""
-    width = S.masking_width(depth)
-    elements = (
-        SMILE.challenge_dim
-        + SMILE.matrix_rows
-        + 2 * depth
-        + 1  # commitments t_0 .. t_{k+2m+1}
-        + 2  # h and omega
-        + SMILE.matrix_cols  # z'
-        + width  # z
+def _proof_size(
+    depth: int, rows: int, parameters: SmileParameters | None = None
+) -> int:
+    """Exact encoded size of a proof of this shape, measured from the encoder itself.
+
+    The previous implementation restated ``Proof.encode``'s layout as an element-count
+    formula and multiplied every element by four bytes. That was correct before the
+    responses were bounded and packed into signed 16-bit fields, and wrong afterwards:
+    it priced ``z`` and ``z'`` at 4 bytes per coefficient, so it reported the
+    pre-compression 32,512 B for what the encoder actually writes as 21,760 B. The
+    failure was invisible because the formula was only called by a slow test.
+
+    Building a proof of the required shape and asking the real encoder for its length
+    cannot drift from the wire format: ``Proof.encode`` is the same method
+    ``RS.Sign`` returns and the other implementation reads. This is the same device
+    ``spend.encoded_proof_bytes`` uses so the chain derives its input limit from the
+    encoder rather than from a number written beside it.
+
+    ``rows`` is the height of the proved matrix -- ``k`` for the plain relation,
+    ``k + k'`` when the tag rows of ``A_ext`` are folded in.
+    """
+    sm = SMILE if parameters is None else parameters
+    width = S.masking_width(depth, sm, rows)
+    poly = (0,) * sm.ring_degree
+    proof = S.Proof(
+        commitment=(poly,) * (sm.challenge_dim + rows + 2 * depth + 1),
+        h=poly,
+        omega=poly,
+        challenge=poly,
+        challenge_prime=poly,
+        response_prime=(poly,) * sm.matrix_cols,
+        response=(poly,) * width,
     )
-    return elements * SMILE.ring_degree * 4 + 2 * SMILE.ring_degree
+    return len(proof.encode())
 
 
+def size_bytes(
+    depth: int,
+    rows: int | None = None,
+    parameters: SmileParameters | None = None,
+) -> int:
+    """Wire size of an untagged ring signature at this depth (the proof, plus nothing).
+
+    ``rows`` is the height of ``A`` and defaults to the manifest's ``matrix_rows``;
+    pass it only for a statement whose matrix is a different height. At the default
+    parameters and depth 2 this is 21,760 bytes (``PERFORMANCE.md``,
+    ``docs/COMPRESSION.md``, ``docs/PROOF-BUDGET.md`` §2.2) -- the value
+    ``docs/CONSENSUS.md`` and ``ARCHITECTURE-DECISION.md`` used to call 32,512 when
+    the responses were still stored as 32-bit residues.
+    """
+    sm = SMILE if parameters is None else parameters
+    return _proof_size(depth, sm.matrix_rows if rows is None else rows, sm)
+
+
+def tagged_size_bytes(
+    depth: int,
+    tag_rows: int,
+    rows: int | None = None,
+    parameters: SmileParameters | None = None,
+) -> int:
+    """Wire size of a tagged signature: the extended proof plus the published tag.
+
+    The proof is made over ``A_ext = [A; A']``, i.e. ``rows + tag_rows`` rows, so the
+    commitment gains ``tag_rows`` components and the response ``z`` widens by the same
+    amount. The tag ``T = A' s`` is transmitted beside the proof as ``tag_rows`` full
+    ``R_q`` elements (``radix_testnet.chain.encode_tag``), and this includes those
+    bytes. At depth 2 with ``rows = 4``: ``tag_rows = 1`` gives the shipped
+    22,528 + 512 = 23,040 B, and ``tag_rows = 4`` gives 24,832 + 2,048 = 26,880 B.
+    """
+    sm = SMILE if parameters is None else parameters
+    if type(tag_rows) is not int or tag_rows < 0:
+        raise RingSignatureError("tag_rows must be a non-negative integer")
+    base_rows = sm.matrix_rows if rows is None else rows
+    tag_bytes = tag_rows * sm.ring_degree * 4
+    return _proof_size(depth, base_rows + tag_rows, sm) + tag_bytes
 
 
 def tag_of(

@@ -45,7 +45,8 @@ not bring different training, different tooling, legal accountability, or an out
 | F1 | Range and carry commitments not in the Fiat-Shamir transcript | HIGH | **FIXED** — absorbed before `c'` is drawn, on prover and verifier; attack test asserts refusal |
 | F2 | Prover nonce not bound to the ring — mask reuse across rings | HIGH | **FIXED** in Python; the Rust prover still binds nothing |
 | F3 | `balance.build` cannot return a witness for any balanced spend | MEDIUM | Open — no current caller |
-| F4-F6 | Stale doc parameters, `OverflowError` instead of `False`, stale slow suite | LOW/INFO | Open |
+| F4-F5 | Stale doc parameters, `OverflowError` instead of `False` | LOW/INFO | Open |
+| F6 | Stale slow suite: missing `tagged_size_bytes`, pre-compression `size_bytes`, and a determinism assertion that contradicted C-6 | LOW | **FIXED** — both helpers are now measured from `Proof.encode`; the determinism test asserts same-ring determinism and different-ring mask separation; `tests/test_candidate_b_ring_signature.py` + `tests/test_candidate_b_tagged_ring.py` pass. See `docs/PROOF-BUDGET.md` §5.3 |
 
 ## What is genuinely closed, and the shape of what it took
 
