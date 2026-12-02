@@ -6,12 +6,15 @@ is run the real verifier on every submitted transaction and refuse a reused tag.
 
 from __future__ import annotations
 
+import getpass
 import hashlib
 import io
 import ipaddress
 import json
 import os
 import socket
+import stat
+import sys
 import threading
 import time
 import traceback
@@ -21,18 +24,54 @@ from pathlib import Path
 
 from . import __version__
 from . import chain as C
+from . import mnemonic as M
 from . import params as P
 from . import prover, store
 from .log import Log
 from .chain import Chain, ChainError
 from .tagged import SpendError
-from .wallet import Wallet, WalletError, address_of
+from .wallet import (
+    KEYSTORE_FILE as WALLET_KEYSTORE_FILE,
+    KEYSTORE_NONCE_FILE,
+    LEGACY_PHRASE_FILE,
+    MAX_WALLET_PASSPHRASE_BYTES,
+    KeystoreError,
+    Wallet,
+    WalletError,
+    address_of,
+    migrate_plaintext_wallet,
+    read_plaintext_wallet,
+    read_wallet_keystore,
+    remove_plaintext_wallet,
+    write_wallet_keystore,
+)
 
 STATIC = Path(__file__).with_name("static")
 
-#: The mnemonic phrase, stored beside the chain. It is a secret: anyone who reads
-#: this file owns the wallet, which is why it is written 0600 and excluded from git.
-WALLET_FILE = "wallet.mnemonic"
+#: The pre-W-3 plaintext phrase file. It is kept only as a **migration source**: a node that
+#: finds one encrypts it into `wallet.keystore`, verifies the new file, and removes this one.
+#: Nothing in this build writes it. A plaintext phrase file that remains after a migration is a
+#: failure, not a fallback.
+WALLET_FILE = LEGACY_PHRASE_FILE
+
+#: Unattended wallet unlock, for automated testnets only (PLAN W-3). Both are deliberately
+#: environment-variable/passphrase-file paths: an interactive prompt is the safe default, and
+#: an automated node that cannot type must be able to unlock without pretending to be secure.
+#: The node prints a warning and logs `wallet.unattended_passphrase` whenever either is used.
+WALLET_PASSPHRASE_ENV = "RADIX_WALLET_PASSPHRASE"
+WALLET_PASSPHRASE_FILE_ENV = "RADIX_WALLET_PASSPHRASE_FILE"
+
+#: The second key for the unattended path: `RADIX_WALLET_PASSPHRASE` and
+#: `RADIX_WALLET_PASSPHRASE_FILE` are ignored unless this is ``1``. One stray environment
+#: variable inherited from a shell, a unit file or a backup script must not silently downgrade a
+#: wallet to an unlock secret that was never typed. Setting both is an explicit act, and the
+#: setting is reported in `/api/status` (`wallet.unattended: true`) and warned about on stderr.
+UNATTENDED_WALLET_ENV = "RADIX_TESTNET_UNATTENDED"
+
+#: Passphrase sources that come from the environment or a file rather than a person.
+UNATTENDED_PASSPHRASE_SOURCES = frozenset(
+    {"passphrase_env", "passphrase_file_env"}
+)
 
 #: This node's long-term p2p identity (PLAN N-2), stored beside the chain. The public half
 #: is the name an allowlist uses; the private half is a secret, written 0600 where the
@@ -278,6 +317,197 @@ class StateError(RuntimeError):
     """Persisted state exists but cannot be read."""
 
 
+def _warn_unattended_passphrase(source: str, log: Log | None = None) -> None:
+    """Say, on stderr and in the log, that a less-safe unlock path is in use (PLAN W-3).
+
+    The warning is deliberately loud and repeated per process start: the environment-variable
+    and passphrase-file paths exist so an automated testnet can run unattended, and an operator
+    must never discover months later that the wallet was unlocked by a value that was also in a
+    backup, a process listing or a shell profile.
+    """
+    reason = (
+        f"the wallet passphrase was read from {source}. That is the unattended path for "
+        "automated testnets and is LESS SAFE than typing it at the console: an environment "
+        "variable or passphrase file can be read by other processes and users, and can be "
+        "copied into backups, process listings and shell history. Use it only for a "
+        "disposable test wallet; see docs/RUNBOOKS.md (W-3)."
+    )
+    print(f"WARNING: {reason}", file=sys.stderr)
+    if log is not None:
+        log.event(
+            "wallet.unattended_passphrase", level="warn", source=source, reason=reason
+        )
+
+
+def _read_wallet_passphrase_file(
+    path: str | os.PathLike[str], *, log: Log | None = None
+) -> bytes:
+    """Read a passphrase from a file: trailing newline stripped, bound checked, mode warned.
+
+    The file is the documented unattended path; it is itself a plaintext secret, which is why it
+    is reported as less safe and why a group/world-readable file draws an extra warning on POSIX.
+    """
+    target = Path(path)
+    try:
+        raw = target.read_bytes()
+    except OSError as error:
+        raise StateError(f"wallet passphrase file {target} could not be read ({error})") from None
+    if len(raw) > MAX_WALLET_PASSPHRASE_BYTES + 2:
+        raise StateError(
+            f"wallet passphrase file {target} is larger than the "
+            f"{MAX_WALLET_PASSPHRASE_BYTES}-byte passphrase limit"
+        )
+    # One trailing newline is how text files end; interior or trailing whitespace is part of
+    # the passphrase, because silently trimming it would open a different wallet as a "typo".
+    value = raw.rstrip(b"\r\n")
+    if not value:
+        raise StateError(f"wallet passphrase file {target} is empty")
+    if len(value) > MAX_WALLET_PASSPHRASE_BYTES:
+        raise StateError(
+            f"wallet passphrase file {target} is larger than the "
+            f"{MAX_WALLET_PASSPHRASE_BYTES}-byte passphrase limit"
+        )
+    if os.name != "nt":
+        try:
+            mode = stat.S_IMODE(target.stat().st_mode)
+        except OSError:  # pragma: no cover - raced deletion
+            mode = 0
+        if mode & 0o077:
+            print(
+                f"WARNING: the wallet passphrase file {target} is readable by group/other "
+                f"(mode {mode:o}); it holds a secret. Use chmod 600.",
+                file=sys.stderr,
+            )
+    _warn_unattended_passphrase(f"the passphrase file {target}", log)
+    return value
+
+
+def _unattended_opt_in() -> bool:
+    """Whether the operator explicitly accepted the less-safe unattended unlock path."""
+    return os.environ.get(UNATTENDED_WALLET_ENV) == "1"
+
+
+def _refuse_unattended_source(variable: str) -> None:
+    raise StateError(
+        f"{variable} is set, but {UNATTENDED_WALLET_ENV}=1 is not. The environment/"
+        "passphrase-file unlock path is for automated testnets only and is LESS SAFE than a "
+        "typed passphrase, so a single stray variable does not silently downgrade this wallet. "
+        f"Set {UNATTENDED_WALLET_ENV}=1 as well if this really is a disposable test wallet "
+        "(see docs/RUNBOOKS.md, W-3), or run the node on a terminal and type the passphrase."
+    )
+
+
+def _interactive_terminal_available() -> bool:
+    """Whether an interactive prompt can actually reach a person.
+
+    ``sys.stdin.isatty()`` is not sufficient on Windows: ``NUL`` is a character device, so
+    ``isatty()`` reports True for a service whose stdin is ``NUL`` and the passphrase prompt would
+    read from nowhere and hang instead of refusing. Requiring a real console (``GetConsoleMode``
+    succeeds) makes "no terminal" mean "no terminal" on every platform, which is what the
+    failure mode below is for.
+    """
+    stdin = getattr(sys, "stdin", None)
+    if stdin is None or not getattr(stdin, "isatty", lambda: False)():
+        return False
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_ulong()
+        return bool(kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except Exception:  # noqa: BLE001 - any failure means "cannot prove a console"
+        return False
+
+
+def resolve_wallet_passphrase(
+    *,
+    provided: bytes | None = None,
+    passphrase_file: str | os.PathLike[str] | None = None,
+    confirm: bool,
+    action: str,
+    log: Log | None = None,
+) -> tuple[bytes, str]:
+    """Obtain the wallet passphrase and say where it came from.
+
+    Order: an explicit programmatic value, then ``--wallet-passphrase-file``, then
+    ``RADIX_WALLET_PASSPHRASE_FILE``, then ``RADIX_WALLET_PASSPHRASE``, then an interactive
+    prompt. The unattended sources are warned about; the prompt asks twice when a **new**
+    wallet file is being created or replaced (``confirm=True``) so a typo cannot encrypt the
+    only copy of a phrase under a passphrase nobody knows.
+
+    Raises `StateError` when a passphrase is needed and cannot be obtained. It never falls back
+    to "no passphrase" or to a default: an unprotected wallet is the defect W-3 exists to close.
+    """
+    if provided is not None:
+        if type(provided) is not bytes:
+            raise StateError("an explicit wallet passphrase must be bytes")
+        if not provided:
+            raise StateError("the wallet passphrase must not be empty")
+        if len(provided) > MAX_WALLET_PASSPHRASE_BYTES:
+            raise StateError(
+                f"the wallet passphrase must not exceed "
+                f"{MAX_WALLET_PASSPHRASE_BYTES} bytes"
+            )
+        return provided, "provided"
+
+    file_from_flag = passphrase_file is not None
+    file_setting = passphrase_file if file_from_flag else os.environ.get(
+        WALLET_PASSPHRASE_FILE_ENV
+    )
+    if file_setting:
+        source = "passphrase_file" if file_from_flag else "passphrase_file_env"
+        if not file_from_flag and not _unattended_opt_in():
+            _refuse_unattended_source(WALLET_PASSPHRASE_FILE_ENV)
+        if log is not None and not file_from_flag:
+            log.event("wallet.passphrase_source", level="warn", source=WALLET_PASSPHRASE_FILE_ENV)
+        return _read_wallet_passphrase_file(file_setting, log=log), source
+
+    if WALLET_PASSPHRASE_ENV in os.environ and not _unattended_opt_in():
+        _refuse_unattended_source(WALLET_PASSPHRASE_ENV)
+    from_environment = os.environ.get(WALLET_PASSPHRASE_ENV)
+    if from_environment is not None:
+        encoded = from_environment.encode("utf-8")
+        if not encoded:
+            raise StateError(f"{WALLET_PASSPHRASE_ENV} is set but empty")
+        if len(encoded) > MAX_WALLET_PASSPHRASE_BYTES:
+            raise StateError(
+                f"{WALLET_PASSPHRASE_ENV} is longer than the "
+                f"{MAX_WALLET_PASSPHRASE_BYTES}-byte passphrase limit"
+            )
+        _warn_unattended_passphrase(f"the environment variable {WALLET_PASSPHRASE_ENV}", log)
+        return encoded, "passphrase_env"
+
+    stdin = getattr(sys, "stdin", None)
+    if stdin is None or not _interactive_terminal_available():
+        raise StateError(
+            f"a wallet passphrase is required to {action}, but there is no terminal to ask on "
+            f"and no unattended source is configured. Run this on a terminal, or for an "
+            f"automated testnet set {WALLET_PASSPHRASE_FILE_ENV}=<a 0600 file holding the "
+            f"passphrase> (or {WALLET_PASSPHRASE_ENV}). Both are LESS SAFE than a prompt; see "
+            "docs/RUNBOOKS.md (W-3)."
+        )
+
+    try:
+        first = getpass.getpass(f"wallet passphrase ({action}): ")
+        if confirm:
+            again = getpass.getpass("wallet passphrase (again): ")
+            if first != again:
+                raise StateError("the two wallet passphrases did not match")
+    except (EOFError, KeyboardInterrupt):
+        raise StateError(f"the wallet passphrase prompt for {action} was cancelled") from None
+    encoded = first.encode("utf-8")
+    if not encoded:
+        raise StateError("the wallet passphrase must not be empty")
+    if len(encoded) > MAX_WALLET_PASSPHRASE_BYTES:
+        raise StateError(
+            f"the wallet passphrase must not exceed {MAX_WALLET_PASSPHRASE_BYTES} bytes"
+        )
+    return encoded, "prompt"
+
+
 class Node:
     """A chain, a faucet wallet, and the operations the HTTP layer exposes."""
 
@@ -291,11 +521,17 @@ class Node:
         peers: list[str] | None = None,
         node_key=None,
         allowed_node_keys=None,
+        wallet_passphrase: bytes | None = None,
+        wallet_passphrase_file: str | os.PathLike[str] | None = None,
     ) -> None:
         self.parameters = P.parameters()
         self.data_dir = Path(data_dir) if data_dir is not None else store.default_data_dir()
         self.persist = persist
         self.config = dict(config) if config is not None else store.load_config(self.data_dir)
+        # PLAN A-1: the versioned RPC's deployment settings (bearer token, TLS). A malformed
+        # `rpc.json` refuses to start here, before any chain or wallet work, for the same reason
+        # a corrupt chain file does: silently running without the security setting is worse.
+        self.rpc = RpcConfig.load(self.data_dir)
         self.log = Log(
             self.data_dir / "node.log" if persist else None,
             level=self.config.get("log_level", "info"),
@@ -372,9 +608,19 @@ class Node:
         #: A snapshot of our own state, refreshed every CHECKPOINT_INTERVAL blocks, so
         #: a sync that shares our prefix can replay from here instead of from genesis.
         self._checkpoint: dict | None = None
+        # PLAN W-3: the wallet passphrase is held in memory only for the unlock/create/migration
+        # that needs it and is never written anywhere. `wallet_passphrase_source` is reported in
+        # /api/status (and warned about on stderr) so an operator can see when the unattended,
+        # less-safe source is in use.
+        self._wallet_passphrase = wallet_passphrase
+        self._wallet_passphrase_file = wallet_passphrase_file
+        self.wallet_passphrase_source: str | None = (
+            "provided" if wallet_passphrase is not None else None
+        )
         self.wallet_created = False
         if faucet is not None:
             self.faucet = faucet
+            self.wallet_passphrase_source = "external"
         else:
             self.faucet, self.wallet_created = self._load_or_create_wallet()
         if not self.chain.blocks:
@@ -397,50 +643,192 @@ class Node:
             pool=len(self.chain.pool),
         )
 
-    def _load_or_create_wallet(self) -> tuple[Wallet, bool]:
-        """The node's wallet, from `wallet.mnemonic` or freshly generated.
+    def _wallet_password(self, *, confirm: bool, action: str) -> bytes:
+        """Resolve the wallet passphrase for one create/unlock/migrate operation (PLAN W-3)."""
+        passphrase, source = resolve_wallet_passphrase(
+            provided=self._wallet_passphrase,
+            passphrase_file=self._wallet_passphrase_file,
+            confirm=confirm,
+            action=action,
+            log=self.log,
+        )
+        self.wallet_passphrase_source = source
+        return passphrase
 
-        A wallet that does not match the chain is worse than no wallet: every output
-        on the chain would belong to keys nobody holds. So a missing phrase beside an
-        existing chain is an error, not a reason to mint a new wallet.
+    def _load_or_create_wallet(self) -> tuple[Wallet, bool]:
+        """The node's wallet: an encrypted keystore, a plaintext migration, or a new wallet.
+
+        PLAN W-3. In priority order:
+
+        1. `wallet.keystore` exists: unlock it and use it. A wrong passphrase or damage is an
+           error -- the file is not modified and **no new wallet is created**, because a fresh
+           wallet beside an existing chain silently orphans every coin on it.
+        2. `wallet.keystore` is missing but `wallet.mnemonic` exists: migrate it (encrypt,
+           verify the new file, then remove the plaintext one). If both exist they must hold the
+           same phrase (an interrupted migration); otherwise the node refuses to choose.
+        3. Neither exists but a chain does: refuse. The chain's outputs belong to keys derived
+           from the missing phrase.
+        4. Nothing exists: create the protocol's genesis wallet, encrypted under a passphrase.
+
+        A wallet that does not match the chain is worse than no wallet: every output on the chain
+        would belong to keys nobody holds. So every ambiguous or unreadable state is a refusal.
         """
         params = self.parameters
         if not self.persist:
             # Default to the protocol's genesis wallet, not a random one: a random
             # wallet gives every node a different allocation, therefore a different
             # genesis, therefore a different chain.
+            self.wallet_passphrase_source = "not-needed"
             return P.genesis_wallet(params), True
 
-        path = self.data_dir / WALLET_FILE
-        if path.exists():
-            phrase = path.read_text(encoding="utf-8").strip()
-            if not phrase:
-                raise StateError(f"{path} is empty")
-            try:
-                return Wallet.from_mnemonic(phrase, params), False
-            except Exception as error:
-                raise StateError(
-                    f"{path} could not be read as a wallet phrase ({error}). "
-                    "Move it aside only if you accept losing this wallet."
-                ) from None
+        keystore = self.data_dir / WALLET_KEYSTORE_FILE
+        legacy = self.data_dir / WALLET_FILE
+        state_exists = (self.data_dir / store.STATE_FILE).exists()
 
-        if (self.data_dir / store.STATE_FILE).exists():
+        if keystore.exists():
+            phrase = self._unlock_keystore(keystore)
+            if legacy.exists():
+                phrase = self._reconcile_keystore_and_plaintext(keystore, legacy, phrase)
+            return self._wallet_from_text(phrase), False
+
+        if legacy.exists():
+            phrase = self._migrate_plaintext_wallet(keystore, legacy)
+            return self._wallet_from_text(phrase), False
+
+        if state_exists:
             raise StateError(
-                f"{path} is missing but a chain exists. The chain's outputs belong to "
-                "keys derived from that phrase; starting a new wallet would orphan them. "
-                "Restore the phrase or remove the chain deliberately."
+                f"{keystore} and {legacy} are both missing but a chain exists. The chain's "
+                "outputs belong to keys derived from the wallet phrase; starting a new wallet "
+                "would orphan them. Restore the encrypted keystore (or the plaintext phrase) "
+                "or remove the chain deliberately."
             )
 
         # The protocol's genesis wallet, not a random one: a random wallet gives
         # every node a different allocation and therefore a different chain, which
         # is exactly what the genesis constant exists to prevent.
         wallet = P.genesis_wallet(params)
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        # Atomic, and 0600 on POSIX: `tempfile.mkstemp` creates 0600 and the rename keeps it.
-        # The old `write_bytes` truncated the only backup of the phrase on a crash, and the
-        # mode depended on a chmod that Windows silently ignores (AUDIT-3 M-2).
-        store.atomic_write(path, wallet.phrase + "\n")
+        self._create_keystore(wallet, keystore)
         return wallet, True
+
+    def _wallet_from_text(self, text: str) -> Wallet:
+        """Parse canonical wallet text (phrase + derivation marker) and derive the wallet.
+
+        The keystore and the migration source both hold the wallet *file* text, so the derivation
+        version recorded beside the phrase is honoured instead of assuming this build's version.
+        The phrase alone cannot say which derivation produced the seed, and a wrong assumption
+        opens a different, empty wallet rather than refusing.
+        """
+        try:
+            phrase, version = M.split_wallet_file(text)
+            return Wallet.from_mnemonic(
+                phrase, self.parameters, version or M.DERIVATION_VERSION
+            )
+        except Exception as error:  # noqa: BLE001 - every failure is a refusal here
+            raise StateError(
+                f"the wallet file could not be loaded as a wallet ({error}). The wallet file "
+                "was left untouched; restore the correct phrase or the keystore."
+            ) from None
+
+    def _unlock_keystore(self, path: Path) -> str:
+        """Unlock the encrypted wallet or refuse; the file is never modified on failure."""
+        password = self._wallet_password(confirm=False, action="unlock the encrypted wallet")
+        try:
+            phrase = read_wallet_keystore(self.data_dir, password)
+        except (KeystoreError, OSError) as error:
+            raise StateError(
+                f"{path} could not be unlocked ({error}). The file was NOT modified and NO new "
+                "wallet was created: a fresh wallet beside an existing chain would orphan its "
+                "outputs. Check the passphrase; if it is lost, the wallet is lost -- restore its "
+                "recovery phrase with `wallet --restore` if you have it."
+            ) from None
+        self.log.event("wallet.keystore_unlocked", path=str(path))
+        return phrase
+
+    def _reconcile_keystore_and_plaintext(
+        self, keystore: Path, legacy: Path, phrase: str
+    ) -> str:
+        """Both files exist: finish an interrupted migration, or refuse if they disagree."""
+        try:
+            plaintext = read_plaintext_wallet(self.data_dir)
+        except KeystoreError as error:
+            raise StateError(
+                f"both {keystore} and {legacy} exist and the plaintext file could not be read "
+                f"({error}). Refusing to choose a wallet automatically; both files are left "
+                "untouched."
+            ) from None
+        if plaintext != phrase:
+            raise StateError(
+                f"{keystore} and {legacy} both exist but hold different wallet phrases. "
+                "Refusing to choose one automatically: that choice could orphan the coins on "
+                "this chain. Verify the keystore (start the node with only the keystore, or "
+                "restore from the phrase you trust), then move the file you do not trust aside."
+            )
+        # The keystore is verified and holds the same phrase: the migration was interrupted
+        # between "keystore verified" and "plaintext removed", so finish it.
+        try:
+            remove_plaintext_wallet(self.data_dir)
+        except KeystoreError as error:
+            raise StateError(
+                f"{keystore} is verified and holds the same phrase as {legacy}, which could not "
+                f"be removed ({error}). Remove the plaintext file yourself: leaving it behind "
+                "defeats the encryption."
+            ) from None
+        self.log.event(
+            "wallet.migration_completed", keystore=str(keystore), plaintext_removed=True
+        )
+        return phrase
+
+    def _migrate_plaintext_wallet(self, keystore: Path, legacy: Path) -> str:
+        """Encrypt a legacy `wallet.mnemonic`; the plaintext is removed only after verification."""
+        # Validate the plaintext phrase before asking for a passphrase: a corrupt file is a
+        # refusal, and making the operator type a new passphrase first would suggest the
+        # migration had started.
+        try:
+            read_plaintext_wallet(self.data_dir)
+        except KeystoreError as error:
+            raise StateError(
+                f"{legacy} could not be read as a wallet phrase ({error}). The plaintext file "
+                "is left untouched and the node will not start; move it aside only if you "
+                "accept losing this wallet, or restore the phrase with `wallet --restore`."
+            ) from None
+        password = self._wallet_password(
+            confirm=True, action="encrypt the existing plaintext wallet"
+        )
+        try:
+            phrase = migrate_plaintext_wallet(self.data_dir, password)
+        except (KeystoreError, OSError) as error:
+            raise StateError(
+                f"the plaintext wallet at {legacy} could not be migrated to {keystore} "
+                f"({error}). The plaintext file is left in place and the node will not start: "
+                "a wallet that looks protected while a plaintext copy remains would be worse "
+                "than no migration."
+            ) from None
+        self.log.event(
+            "wallet.migrated",
+            keystore=str(keystore),
+            plaintext_removed=True,
+        )
+        return phrase
+
+    def _create_keystore(self, wallet: Wallet, keystore: Path) -> None:
+        """Create the encrypted wallet file for a fresh wallet; never fall back to plaintext."""
+        password = self._wallet_password(confirm=True, action="create a new wallet")
+        if not wallet.phrase:  # pragma: no cover - the genesis wallet always has a phrase
+            raise StateError(
+                "refusing to create a wallet with no recovery phrase: the encrypted keystore "
+                "would hold nothing that can restore it"
+            )
+        wallet_text = M.format_wallet_file(wallet.phrase, wallet.version)
+        try:
+            write_wallet_keystore(self.data_dir, wallet_text, password)
+        except (KeystoreError, OSError) as error:
+            raise StateError(
+                f"the encrypted wallet could not be created at {keystore} ({error}); refusing "
+                "to start with an unprotected wallet."
+            ) from None
+        self.log.event(
+            "wallet.keystore_created", path=str(keystore), fingerprint=wallet.fingerprint
+        )
 
     def _load_or_create_node_key(self):
         """This node's p2p identity, from `node.key` or freshly generated (PLAN N-2).
@@ -966,7 +1354,17 @@ class Node:
             "wallet": {
                 "fingerprint": self.faucet.fingerprint,
                 "fresh": self.wallet_created,
-                "phrase_file": WALLET_FILE,
+                # PLAN W-3: the wallet is encrypted at rest. `fresh` still means "this run
+                # created the wallet"; `encrypted` says the on-disk copy is a keystore, and
+                # `legacy_phrase_file` is the plaintext file this build will migrate and
+                # remove, never one it writes. `passphrase_source` shows when the unattended
+                # (less safe) path is in use; it is not a secret.
+                "keystore_file": WALLET_KEYSTORE_FILE,
+                "encrypted": bool(self.persist),
+                "legacy_phrase_file": WALLET_FILE,
+                "passphrase_source": self.wallet_passphrase_source or "none",
+                "unattended": self.wallet_passphrase_source
+                in UNATTENDED_PASSPHRASE_SOURCES,
             },
             "faucet": {
                 "address": self.faucet.accounts[0].short,
@@ -1237,6 +1635,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # PLAN A-1: a `/rpc/v0/...` request is answered by the legacy dispatch below, and the
+        # Deprecation/Link headers set by `rpc_serve_v0` have to reach that legacy reply.
+        for name, value in (getattr(self, "_extra_headers", None) or {}).items():
+            self.send_header(str(name), str(value))
         self.end_headers()
         try:
             self.wfile.write(body)
@@ -1252,7 +1654,17 @@ class Handler(BaseHTTPRequestHandler):
         self._json(code, {"error": message})
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
+        # PLAN A-1: the versioned surface is dispatched first, before the legacy Host check --
+        # an external client reaches `/rpc/v1` by whatever name the deployment has, and the
+        # bearer token, not the DNS-rebinding Host rule, is its access control. `/rpc/v0` is
+        # the deprecated alias of the legacy surface: its call returns False after rewriting
+        # `self.path`, so the ordinary legacy dispatch answers it (with Deprecation headers).
+        self._extra_headers = {}
         path = self.path.split("?")[0]
+        if path.startswith(RPC_ROOT):
+            if rpc_serve(self, "GET"):
+                return
+            path = self.path.split("?")[0]
         if not self._host_allowed():
             self._error(
                 403,
@@ -1308,7 +1720,16 @@ class Handler(BaseHTTPRequestHandler):
             self._error(500, str(error))
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib naming
+        # PLAN A-1, dispatched before the legacy rules: `/rpc/v1` authenticates with its own
+        # bearer token (so the A-2 loopback rule for the *unauthenticated* `/api/send` does not
+        # apply to it -- a tokenless node answers 503 and serves no data), and `/rpc/v0` is the
+        # deprecated alias, rewritten to the legacy path and answered by the legacy code below.
+        self._extra_headers = {}
         path = self.path.split("?")[0]
+        if path.startswith(RPC_ROOT):
+            if rpc_serve(self, "POST"):
+                return
+            path = self.path.split("?")[0]
         # PLAN A-2, checked before anything else: the spend route exists only on a loopback
         # listener. Refusing here means a caller on a network address never reaches the code
         # that reads the body or signs, and the rule applies to a local caller too -- it is a
@@ -1398,19 +1819,27 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(
     host: str = "127.0.0.1", port: int = 8642, node: Node | None = None,
     max_connections: int | None = None,
-) -> tuple["BoundedThreadingHTTPServer", "Node"]:
+) -> tuple["RpcThreadingHTTPServer", "Node"]:
     """Build the server without starting it, for the launcher and the tests.
 
     The `/api/send` policy is decided from the socket's actual bound address here and enforced
     per request in `Handler.do_POST`; this function only makes the decision visible at startup,
     so an operator who binds to a network address is told before they press Send (PLAN A-2)
     rather than left guessing from a later 403.
+
+    PLAN A-1 adds three things, all from the node's `rpc` settings: a TLS context (or None for
+    cleartext, normally in front of a TLS proxy), the per-token/per-IP budgets, and a startup
+    log event that names the auth and TLS policy so an operator can see which one is active.
     """
     node = node or Node()
     handler = type("BoundHandler", (Handler,), {"node": node})
-    server = BoundedThreadingHTTPServer(
-        (host, port), handler, max_connections=max_connections
+    server = RpcThreadingHTTPServer(
+        (host, port),
+        handler,
+        max_connections=max_connections,
+        tls_context=rpc_tls_context(node),
     )
+    rpc_configure_server(node, server)
     refusal = send_route_refusal(server.server_address)
     if refusal is not None:
         node.log.event(
@@ -1497,7 +1926,9 @@ def serve(
         bound = peer_server.start()
         node.address = f"{p2p_host or host}:{bound}"
         print(f"peer listener on {node.address}")
-    print(f"radix testnet node on http://{host}:{port}  (Ctrl+C to stop)")
+    print(f"radix testnet node on {rpc_url_scheme(node)}://{host}:{port}  (Ctrl+C to stop)")
+    # PLAN A-1: whether the versioned RPC can authenticate anyone, said out loud at startup.
+    rpc_print_startup(node)
     print("TESTNET - NO VALUE - NO SECURITY CLAIM")
     try:
         server.serve_forever()
@@ -1508,4 +1939,1574 @@ def serve(
         if peer_server is not None:
             peer_server.stop()
     return server
+
+
+# ============================================================================
+# A-1 (rpc-auth): the versioned, authenticated RPC surface. APPENDED CODE.
+#
+# Everything below is new, module-level code for PLAN A-1. It is appended rather
+# than woven into the existing classes on purpose: the only edits the call-site
+# merge has to make are
+#
+#   * `if path.startswith(RPC_ROOT): if rpc_serve(self, method): return` as the first lines
+#     of `do_GET` / `do_POST`;
+#   * `self.rpc = RpcConfig.load(self.data_dir)` in `Node.__init__`;
+#   * `tls_context=` / `server.rpc_limits =` / `rpc_announce(...)` in `make_server`;
+#   * a `_send` header merge and a scheme/auth line in `serve` and `app.py`;
+#   * `--token-file` and the versioned URL in `cli.py`.
+#
+# Keeping the body of the surface here means the merge is reviewable by eye, and
+# means the legacy `/api` code is not touched while W-3 is in flight.
+# ============================================================================
+
+# The imports the appended A-1 code needs. They belong in the module header; they are here
+# so that landing A-1 while another agent is editing this file is one append with no
+# edits above, and the call-site merge can move them up in the same reviewed change.
+import base64
+import binascii
+import hmac
+import math
+import secrets
+import ssl
+from dataclasses import dataclass
+
+#: The path prefix of the versioned surface. `/rpc/v1/...` is the contract (docs/RPC.md);
+#: `/api/...` remains the unversioned, unauthenticated loopback GUI protocol (PLAN A-2).
+RPC_ROOT = "/rpc/"
+RPC_CURRENT = "v1"
+#: The deprecated alias of the unversioned surface: `/rpc/v0/status` == `/api/status`.
+RPC_DEPRECATED = "v0"
+#: The contract integer. A breaking change to a `/rpc/v1` route, field or status code bumps
+#: this and gets a new path version; additive changes do not.
+RPC_VERSION = 1
+RPC_CONTRACT = "radix-rpc"
+
+#: Where the authenticated RPC is configured. Deliberately a SEPARATE file from
+#: `config.json`: `store.DEFAULT_CONFIG` whitelists keys and `store.save_config` rewrites
+#: that file, so a security setting living there would be silently dropped on first start.
+RPC_CONFIG_FILE = "rpc.json"
+
+#: The environment-variable alternative to `token_file`. The file is the recommended
+#: source (0600, not in a process listing or a container's inspect output); the variable
+#: exists for ephemeral deployments and tests, and configuring both is refused.
+RPC_TOKEN_ENV = "RADIX_RPC_TOKEN"
+RPC_TOKEN_MIN_LENGTH = 32
+RPC_TOKEN_MAX_LENGTH = 256
+#: The largest token file read. A token is a few hundred bytes; this bound stops a
+#: misconfigured `token_file` (a log, a keystore) from being read into memory.
+RPC_TOKEN_MAX_BYTES = 8192
+
+#: Rate limits, stated in requests per minute with a burst. The per-token budget is the one
+#: a client plans against; the per-IP budget bounds an unauthenticated flood, because a 401
+#: costs a token there. See docs/RPC.md section 6.
+RPC_IP_BURST = 40
+RPC_IP_PER_MINUTE = 240
+RPC_TOKEN_BURST = 20
+RPC_TOKEN_PER_MINUTE = 120
+#: How many buckets are tracked. A dict keyed by an attacker-chosen address is a memory
+#: leak with a rate-limit sticker on it, so the key space is bounded and old entries go.
+RPC_MAX_TRACKED_CLIENTS = 1024
+
+#: Pagination. The maximum is part of the contract: asking for more is a 400, never a
+#: silent clamp, because a clamp makes a client believe it has the data it asked for.
+RPC_DEFAULT_LIMIT = 50
+RPC_MAX_LIMIT = 200
+RPC_MAX_CURSOR = 512
+
+#: Every route on the versioned surface. `suffix` is the path under `/rpc/v1`; `""` is the
+#: descriptor itself. This table is the single source of truth for dispatch, the descriptor
+#: and the documentation test, so no route can exist in one place and not the others.
+RPC_V1_ROUTES = {
+    "": {
+        "methods": ("GET",),
+        "auth": False,
+        "paginated": False,
+        "purpose": "the contract descriptor: versions, routes, limits, auth and TLS state",
+    },
+    "/status": {
+        "methods": ("GET",),
+        "auth": True,
+        "paginated": False,
+        "purpose": "chain, wallet, node and RPC status",
+    },
+    "/blocks": {
+        "methods": ("GET",),
+        "auth": True,
+        "paginated": True,
+        "purpose": "blocks from the tip down",
+    },
+    "/mempool": {
+        "methods": ("GET",),
+        "auth": True,
+        "paginated": True,
+        "purpose": "transactions waiting for a block",
+    },
+    "/history": {
+        "methods": ("GET",),
+        "auth": True,
+        "paginated": True,
+        "purpose": "confirmed transactions from blocks, then pending ones from the mempool",
+    },
+    "/accounts": {
+        "methods": ("GET",),
+        "auth": True,
+        "paginated": False,
+        "purpose": "wallet accounts, balances, addresses and spent state",
+    },
+    "/addressbook": {
+        "methods": ("GET", "POST"),
+        "auth": True,
+        "paginated": False,
+        "purpose": "saved contacts: list, or save (replace) one",
+    },
+    "/settings": {
+        "methods": ("GET", "POST"),
+        "auth": True,
+        "paginated": False,
+        "purpose": "saved settings: show, or merge values",
+    },
+    "/send": {
+        "methods": ("POST",),
+        "auth": True,
+        "paginated": False,
+        "spends_from_wallet": True,
+        "purpose": "build and sign a spend from this node's wallet",
+    },
+    "/mine": {
+        "methods": ("POST",),
+        "auth": True,
+        "paginated": False,
+        "purpose": "mine the mempool into a block",
+    },
+    "/tx": {
+        "methods": ("POST",),
+        "auth": True,
+        "paginated": False,
+        "purpose": "submit an already-built wire transaction",
+    },
+}
+
+#: Query-string names that would put a credential in a URL. Refused with `400
+#: token_in_url`: URLs are logged, cached, shared, put in `Referer` and kept in shell
+#: history, and the header is the only place a bearer token belongs.
+_RPC_AUTH_QUERY_KEYS = frozenset(
+    {"token", "access_token", "api_key", "apikey", "bearer", "password", "secret"}
+)
+
+#: Headers on the deprecated `/rpc/v0` alias. `Deprecation`/`Link` are RFC 8594/9745; the
+#: route keeps answering, which is the point -- a deprecation that removes the route on the
+#: day it is announced is an outage with a version number.
+_RPC_DEPRECATION_HEADERS = {
+    "Deprecation": "true",
+    "Link": '</rpc/v1>; rel="successor-version"',
+    "X-Radix-RPC-Version": "0",
+}
+
+#: Keys allowed in `rpc.json`, per section. Unknown keys refuse to start: a typo in a
+#: security setting that is silently ignored is how an operator ends up with no auth.
+_RPC_CONFIG_KEYS = frozenset({"token_file", "tls"})
+_RPC_TLS_KEYS = frozenset({"cert_file", "key_file"})
+
+
+class RpcAuthUnavailable(RuntimeError):
+    """The configured bearer-token source cannot be used right now (fail closed, 503).
+
+    `code` is the machine-readable error the client sees: `auth_not_configured` when no
+    source is configured at all, `auth_unavailable` when a configured source is unreadable
+    or unusable. Both are 503, not 401: the caller's credential is not the problem.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class CursorError(ValueError):
+    """A cursor this node did not issue for this list, or one that has gone stale."""
+
+
+class RpcRequestError(RuntimeError):
+    """A v1 request that is malformed before any node work is attempted."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def rpc_token_id(token: str) -> str:
+    """A log-safe identity for a token: a SHA-256 prefix, never the token itself."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+
+
+def rpc_token_problem(token: str) -> str | None:
+    """Why a string is not a usable bearer token, or None when it is one."""
+    if len(token) < RPC_TOKEN_MIN_LENGTH:
+        return (
+            f"it is shorter than {RPC_TOKEN_MIN_LENGTH} characters (use at least 256 bits, "
+            "e.g. `python -c \"import secrets; print(secrets.token_urlsafe(32))\"`)"
+        )
+    if len(token) > RPC_TOKEN_MAX_LENGTH:
+        return f"it is longer than {RPC_TOKEN_MAX_LENGTH} characters"
+    if any(not 33 <= ord(character) <= 126 for character in token):
+        return "it contains whitespace or non-ASCII characters; a token is one visible ASCII word"
+    return None
+
+
+def rpc_read_token_file(path: Path) -> tuple[tuple[str, str], ...]:
+    """Read a token file into `(token, token id)` pairs, or raise `RpcAuthUnavailable`.
+
+    Re-read on every request by design: rotation and revocation are edits to this file and
+    take effect on the next request, without a restart. The file is bounded in size and
+    validated here, so a corrupted file fails closed instead of authenticating everybody.
+    """
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(RPC_TOKEN_MAX_BYTES + 1)
+    except OSError as error:
+        raise RpcAuthUnavailable(
+            "auth_unavailable",
+            f"the RPC token file {path} could not be read ({error}); the versioned RPC fails "
+            "closed rather than guessing",
+        ) from None
+    if len(raw) > RPC_TOKEN_MAX_BYTES:
+        raise RpcAuthUnavailable(
+            "auth_unavailable",
+            f"the RPC token file {path} is larger than the {RPC_TOKEN_MAX_BYTES}-byte limit; "
+            "a token file holds tokens, not a key store",
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise RpcAuthUnavailable(
+            "auth_unavailable", f"the RPC token file {path} is not UTF-8 ({error})"
+        ) from None
+    tokens: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        candidate = line.strip()
+        if not candidate:
+            continue
+        problem = rpc_token_problem(candidate)
+        if problem is not None:
+            raise RpcAuthUnavailable(
+                "auth_unavailable",
+                f"the RPC token file {path} contains an unusable token: {problem}",
+            )
+        tokens.append((candidate, rpc_token_id(candidate)))
+    if not tokens:
+        raise RpcAuthUnavailable(
+            "auth_unavailable",
+            f"the RPC token file {path} is empty; the versioned RPC fails closed rather than "
+            "accepting every request",
+        )
+    return tuple(tokens)
+
+
+def rpc_token_match(candidate: str, tokens: tuple[tuple[str, str], ...]) -> str | None:
+    """The id of the token `candidate` matches, or None; constant-time per candidate.
+
+    The loop deliberately does not stop at the match: stopping early would make the timing
+    depend on which line of the file matched. `hmac.compare_digest` is constant-time for
+    equal-length inputs, and the length of a presented token is not a secret.
+    """
+    matched = None
+    presented = candidate.encode("utf-8", "replace")
+    for token, identity in tokens:
+        if hmac.compare_digest(presented, token.encode("utf-8")):
+            matched = identity
+    return matched
+
+
+@dataclass(frozen=True)
+class TlsConfig:
+    """PEM paths and the loaded server context for node-terminated TLS."""
+
+    cert_file: Path
+    key_file: Path
+    context: ssl.SSLContext
+
+
+def _rpc_relative_path(data_dir: Path, value: str, label: str) -> Path:
+    """Resolve a path from `rpc.json`: relative to the data directory unless absolute."""
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        candidate = Path(data_dir) / candidate
+    return candidate
+
+
+def _rpc_check_token_file_mode(path: Path) -> None:
+    """Refuse a token file other local users can read (POSIX only; Windows uses ACLs)."""
+    if os.name == "nt":
+        return
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError:  # pragma: no cover - raced deletion
+        return
+    if mode & 0o077:
+        raise StateError(
+            f"{path} is readable by group or other users (mode {mode:o}). It holds the "
+            "bearer token, which authorises spending from this node's wallet. Run "
+            f"`chmod 600 {path}` and start the node again; the node refuses to start rather "
+            "than leave a wallet credential readable by every local user."
+        )
+
+
+def _rpc_load_tls(data_dir: Path, payload) -> TlsConfig:
+    """Validate and load the `tls` section; a broken certificate refuses to start."""
+    if not isinstance(payload, dict):
+        raise StateError(
+            f"{data_dir / RPC_CONFIG_FILE}: `tls` must be a JSON object with `cert_file` and "
+            "`key_file` (both PEM paths)"
+        )
+    unknown = sorted(set(payload) - _RPC_TLS_KEYS)
+    if unknown:
+        raise StateError(
+            f"{data_dir / RPC_CONFIG_FILE}: unknown `tls` key(s) {unknown}; the keys are "
+            f"{sorted(_RPC_TLS_KEYS)}"
+        )
+    for key in sorted(_RPC_TLS_KEYS):
+        value = payload.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise StateError(
+                f"{data_dir / RPC_CONFIG_FILE}: `tls.{key}` must be a non-empty path string"
+            )
+    cert_file = _rpc_relative_path(data_dir, payload["cert_file"], "tls.cert_file")
+    key_file = _rpc_relative_path(data_dir, payload["key_file"], "tls.key_file")
+    for label, path in (("tls.cert_file", cert_file), ("tls.key_file", key_file)):
+        if not path.is_file():
+            raise StateError(
+                f"{data_dir / RPC_CONFIG_FILE}: {label} {path} does not exist. The node "
+                "refuses to start with TLS configured but unusable, rather than quietly "
+                "serving cleartext."
+            )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    # TLS 1.0/1.1 are broken and no client of a new API needs them; a floor is cheaper than
+    # a cipher policy and does not pretend to be one.
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.load_cert_chain(certfile=str(cert_file), keyfile=str(key_file))
+    except (ssl.SSLError, OSError, ValueError) as error:
+        raise StateError(
+            f"{data_dir / RPC_CONFIG_FILE}: the TLS certificate/key cannot be loaded "
+            f"({error}). The node refuses to start with a broken certificate rather than "
+            "quietly serving cleartext: fix the PEM pair, or remove the `tls` section."
+        ) from None
+    return TlsConfig(cert_file=cert_file, key_file=key_file, context=context)
+
+
+@dataclass(frozen=True)
+class RpcConfig:
+    """The node's A-1 deployment settings, loaded once at startup from `rpc.json`.
+
+    `Node.__init__` stores this as `node.rpc`; the request handlers read it from the node.
+    A node with no `rpc.json` (and no `RADIX_RPC_TOKEN`) is a valid loopback GUI node: the
+    descriptor reports `auth.configured: false` and every authenticated route answers 503.
+    """
+
+    data_dir: Path
+    token_file: Path | None = None
+    env_token: str | None = None
+    tls: TlsConfig | None = None
+
+    @property
+    def auth_configured(self) -> bool:
+        return self.token_file is not None or self.env_token is not None
+
+    @property
+    def tls_enabled(self) -> bool:
+        return self.tls is not None
+
+    def tokens(self) -> tuple[tuple[str, str], ...]:
+        """The current `(token, token id)` pairs, re-read from the configured source."""
+        if self.env_token is not None:
+            return ((self.env_token, rpc_token_id(self.env_token)),)
+        if self.token_file is None:
+            raise RpcAuthUnavailable(
+                "auth_not_configured",
+                "this node has no bearer token configured, so the versioned RPC serves only "
+                "its descriptor. Create "
+                f"{self.data_dir / RPC_CONFIG_FILE} with "
+                '{"token_file": "<a 0600 file holding one token per line>"}'
+                f" (or set {RPC_TOKEN_ENV}) and restart the node.",
+            )
+        return rpc_read_token_file(self.token_file)
+
+    @classmethod
+    def load(cls, data_dir: Path) -> "RpcConfig":
+        """Read and validate `rpc.json`; a malformed security setting refuses to start."""
+        data_dir = Path(data_dir)
+        config_path = data_dir / RPC_CONFIG_FILE
+        try:
+            payload = store.read_json(config_path, None)
+        except (OSError, ValueError) as error:
+            raise StateError(
+                f"{config_path} could not be read ({error}). The authenticated RPC "
+                "configuration must be valid or absent: silently ignoring a security setting "
+                "is worse than refusing to start."
+            ) from None
+
+        env_token = os.environ.get(RPC_TOKEN_ENV) or None
+        if env_token is not None:
+            problem = rpc_token_problem(env_token)
+            if problem is not None:
+                raise StateError(f"{RPC_TOKEN_ENV} is not a usable bearer token: {problem}")
+
+        if payload is None:
+            return cls(data_dir=data_dir, env_token=env_token)
+        if not isinstance(payload, dict):
+            raise StateError(f"{config_path} must contain a JSON object")
+        unknown = sorted(set(payload) - _RPC_CONFIG_KEYS)
+        if unknown:
+            raise StateError(
+                f"{config_path} has unknown key(s) {unknown}; the only keys are "
+                f"{sorted(_RPC_CONFIG_KEYS)} (`token_file`, `tls`)"
+            )
+
+        token_file = payload.get("token_file")
+        if token_file is not None and env_token is not None:
+            raise StateError(
+                f"both {config_path} (`token_file`) and {RPC_TOKEN_ENV} configure a bearer "
+                "token. Configure exactly one: an ambiguous credential source is worse than "
+                "a missing one."
+            )
+        token_path = None
+        if token_file is not None:
+            if not isinstance(token_file, str) or not token_file.strip():
+                raise StateError(
+                    f"{config_path}: `token_file` must be a non-empty path string"
+                )
+            token_path = _rpc_relative_path(data_dir, token_file, "token_file")
+            if not token_path.is_file():
+                raise StateError(
+                    f"{config_path}: `token_file` {token_path} does not exist. The node "
+                    "refuses to start with authentication configured but unusable, rather "
+                    "than accidentally running without it."
+                )
+            _rpc_check_token_file_mode(token_path)
+
+        tls_section = payload.get("tls")
+        tls = _rpc_load_tls(data_dir, tls_section) if tls_section is not None else None
+
+        config = cls(
+            data_dir=data_dir, token_file=token_path, env_token=env_token, tls=tls
+        )
+        if config.auth_configured:
+            # Validate the token source now, not on the first remote request: a malformed
+            # token file is an operator error the startup path must report.
+            try:
+                config.tokens()
+            except RpcAuthUnavailable as error:
+                raise StateError(
+                    f"the RPC bearer token configuration is unusable: {error}"
+                ) from None
+        return config
+
+
+# ---------------------------------------------------------------- rate limiting
+
+
+@dataclass(frozen=True)
+class RateDecision:
+    """The outcome of one check against a bucket, as reported to the client."""
+
+    allowed: bool
+    #: Requests per minute for this scope (the `RateLimit-Limit` header value).
+    limit: int
+    #: Whole requests left in the bucket.
+    remaining: int
+    #: Seconds until the bucket is full again (`RateLimit-Reset`).
+    reset_seconds: int
+    #: Whole seconds until one token exists; 0 when the request was allowed.
+    retry_after: int
+    #: True for the first denial after an allowance, so the log has one line per burst.
+    first_denial: bool
+
+
+class _RateLimiter:
+    """A continuous token bucket per key, with a bounded key space.
+
+    Continuous rather than a fixed window: a fixed window lets a client send 2x the budget
+    around the minute boundary, which is the opposite of what a stated budget means.
+
+    A denied request is never silently dropped -- the caller turns the decision into a 429
+    with `Retry-After` -- and the key space is capped, because an unbounded dict keyed by an
+    attacker-chosen address is a memory leak dressed up as a rate limiter.
+    """
+
+    def __init__(
+        self, burst: int, per_minute: int, max_keys: int = RPC_MAX_TRACKED_CLIENTS
+    ) -> None:
+        self.burst = max(1, int(burst))
+        self.per_minute = max(1, int(per_minute))
+        self.max_keys = max(1, int(max_keys))
+        self._rate = self.per_minute / 60.0
+        # key -> [tokens, updated_at, denial_logged]
+        self._buckets: dict[str, list] = {}
+        self._lock = threading.Lock()
+
+    @property
+    def tracked_keys(self) -> int:
+        with self._lock:
+            return len(self._buckets)
+
+    def describe(self) -> dict:
+        return {"burst": self.burst, "per_minute": self.per_minute}
+
+    def check(self, key: str) -> RateDecision:
+        now = time.monotonic()
+        with self._lock:
+            state = self._buckets.get(str(key))
+            if state is None:
+                self._make_room(now)
+                state = [float(self.burst), now, False]
+                self._buckets[str(key)] = state
+            tokens = min(float(self.burst), state[0] + (now - state[1]) * self._rate)
+            state[1] = now
+            if tokens >= 1.0:
+                tokens -= 1.0
+                state[0] = tokens
+                state[2] = False
+                return RateDecision(
+                    allowed=True,
+                    limit=self.per_minute,
+                    remaining=int(tokens),
+                    reset_seconds=self._seconds_until(float(self.burst), tokens),
+                    retry_after=0,
+                    first_denial=False,
+                )
+            state[0] = tokens
+            first = not state[2]
+            state[2] = True
+            retry = self._seconds_until(1.0, tokens)
+            return RateDecision(
+                allowed=False,
+                limit=self.per_minute,
+                remaining=0,
+                reset_seconds=retry,
+                retry_after=retry,
+                first_denial=first,
+            )
+
+    def _seconds_until(self, target: float, tokens: float) -> int:
+        """Whole seconds until the bucket holds `target` tokens, at least 1."""
+        return max(1, math.ceil(max(0.0, target - tokens) / self._rate))
+
+    def _make_room(self, now: float) -> None:
+        if len(self._buckets) < self.max_keys:
+            return
+        # Buckets that have not been touched for ten minutes are indistinguishable from
+        # absent ones for any budget here; drop them first, then the least recently used.
+        for key in [k for k, state in self._buckets.items() if now - state[1] > 600.0]:
+            del self._buckets[key]
+        while len(self._buckets) >= self.max_keys:
+            oldest = min(self._buckets, key=lambda k: self._buckets[k][1])
+            del self._buckets[oldest]
+
+
+class RpcRateLimits:
+    """The two budgets of the versioned surface: one per client IP, one per token."""
+
+    def __init__(
+        self,
+        ip_burst: int | None = None,
+        ip_per_minute: int | None = None,
+        token_burst: int | None = None,
+        token_per_minute: int | None = None,
+    ) -> None:
+        self.ip = _RateLimiter(
+            RPC_IP_BURST if ip_burst is None else ip_burst,
+            RPC_IP_PER_MINUTE if ip_per_minute is None else ip_per_minute,
+        )
+        self.token = _RateLimiter(
+            RPC_TOKEN_BURST if token_burst is None else token_burst,
+            RPC_TOKEN_PER_MINUTE if token_per_minute is None else token_per_minute,
+        )
+
+    @classmethod
+    def from_defaults(cls) -> "RpcRateLimits":
+        """Build from the module constants, read at call time so a test can shrink them."""
+        return cls(RPC_IP_BURST, RPC_IP_PER_MINUTE, RPC_TOKEN_BURST, RPC_TOKEN_PER_MINUTE)
+
+    def describe(self) -> dict:
+        return {"ip": self.ip.describe(), "token": self.token.describe()}
+
+
+def rpc_rate_limit_headers(decision: RateDecision, scope: str) -> dict:
+    """The rate-limit response headers, as documented in docs/RPC.md section 6."""
+    return {
+        "RateLimit-Limit": str(decision.limit),
+        "RateLimit-Remaining": str(decision.remaining),
+        "RateLimit-Reset": str(decision.reset_seconds),
+        "RateLimit-Policy": f"{decision.limit};w=60",
+        "RateLimit-Scope": scope,
+    }
+
+
+def rpc_limits(handler) -> RpcRateLimits:
+    """The rate limits attached to this server, created once on first use.
+
+    `make_server` attaches them (so `RpcRateLimits.from_defaults` reads the constants at
+    server construction); a hand-built server -- a test fixture using the bare
+    `BoundedThreadingHTTPServer`, for instance -- gets an equivalent set lazily.
+    """
+    limits = getattr(handler.server, "rpc_limits", None)
+    if limits is None:
+        limits = RpcRateLimits.from_defaults()
+        try:
+            handler.server.rpc_limits = limits
+        except AttributeError:  # pragma: no cover - a stub server in a unit test
+            pass
+    return limits
+
+
+def rpc_client_key(handler) -> str:
+    """The per-IP bucket key: the peer address the kernel accepted, not a header."""
+    try:
+        return str(handler.client_address[0])
+    except (AttributeError, IndexError, TypeError):  # pragma: no cover - exotic server
+        return "unknown"
+
+
+def rpc_client_label(handler) -> str:
+    """A log-safe client identity. Node logs may travel; a raw address is not needed."""
+    return "client:" + hashlib.sha256(rpc_client_key(handler).encode()).hexdigest()[:16]
+
+
+def rpc_settings(handler) -> RpcConfig:
+    """This node's A-1 deployment settings.
+
+    After the call-site merge `Node.__init__` owns the load (`node.rpc`); the fallback lets
+    the handler run against a Node built before that line existed, without changing the
+    node at request time in normal operation.
+    """
+    node = handler.node
+    config = getattr(node, "rpc", None)
+    if config is None:  # pragma: no cover - only before the Node.__init__ merge line
+        config = RpcConfig.load(Path(node.data_dir))
+        try:
+            node.rpc = config
+        except AttributeError:  # pragma: no cover - a Node-like stub
+            pass
+    return config
+
+
+# ------------------------------------------------------------------- pagination
+
+
+def rpc_encode_cursor(kind: str, after) -> str:
+    """An opaque, URL-safe cursor naming the last entry of a page."""
+    payload = json.dumps(
+        {"v": RPC_VERSION, "k": kind, "a": after},
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def rpc_decode_cursor(text: str, kind: str):
+    """The `after` value of a cursor this node issued for `kind`, or `CursorError`.
+
+    Decoding is strict: the cursor must be base64url of a JSON object carrying this
+    contract's version and the list it was issued for. A cursor is never allowed to become
+    an arbitrary client-supplied integer.
+    """
+    if not isinstance(text, str) or not text:
+        raise CursorError("cursor is empty")
+    if len(text) > RPC_MAX_CURSOR:
+        raise CursorError(
+            f"cursor is longer than the {RPC_MAX_CURSOR}-character limit; a cursor this "
+            "node issued never is"
+        )
+    padding = "=" * (-len(text) % 4)
+    try:
+        raw = base64.b64decode(text + padding, altchars=b"-_", validate=True)
+    except (binascii.Error, ValueError):
+        raise CursorError("cursor is not URL-safe base64") from None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise CursorError("cursor does not decode to JSON") from None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("v") != RPC_VERSION
+        or payload.get("k") != kind
+    ):
+        raise CursorError(
+            f"cursor was not issued by {RPC_ROOT}{RPC_CURRENT} for the {kind} list; "
+            "restart from the first page"
+        )
+    return payload.get("a")
+
+
+def rpc_page_params(params: dict, route: dict) -> tuple[int, str | None]:
+    """Validate `limit`/`cursor` for a paginated route; a bad value is a 400, not a clamp."""
+    limit = RPC_DEFAULT_LIMIT
+    if "limit" in params:
+        text = params["limit"][0].strip()
+        if not text.isdigit():
+            raise RpcRequestError(
+                400,
+                "bad_request",
+                f"limit must be an integer between 1 and {RPC_MAX_LIMIT}, not {text!r}",
+            )
+        limit = int(text)
+        if not 1 <= limit <= RPC_MAX_LIMIT:
+            raise RpcRequestError(
+                400,
+                "bad_request",
+                f"limit must be between 1 and {RPC_MAX_LIMIT}; {RPC_DEFAULT_LIMIT} is the "
+                f"default and {RPC_MAX_LIMIT} is the documented maximum",
+            )
+    cursor = None
+    if "cursor" in params:
+        cursor = params["cursor"][0].strip()
+        if not cursor:
+            raise RpcRequestError(400, "invalid_cursor", "cursor is empty")
+        if len(cursor) > RPC_MAX_CURSOR:
+            raise RpcRequestError(
+                400,
+                "invalid_cursor",
+                f"cursor is longer than the {RPC_MAX_CURSOR}-character limit; a cursor this "
+                "node issued never is",
+            )
+    return limit, cursor
+
+
+def rpc_page_slice(entries: list, start: int, limit: int, kind: str, key_of):
+    """One page of `entries` from `start`, plus the documented `page` object."""
+    page = entries[start : start + limit]
+    has_more = start + len(page) < len(entries)
+    info = {
+        "limit": limit,
+        "count": len(page),
+        "has_more": has_more,
+        "next_cursor": (
+            rpc_encode_cursor(kind, key_of(page[-1])) if has_more and page else None
+        ),
+        "max_limit": RPC_MAX_LIMIT,
+    }
+    return page, info
+
+
+def rpc_page_blocks(node, limit: int, cursor: str | None = None) -> dict:
+    """`/rpc/v1/blocks`: newest first, anchored by height so the page does not shift."""
+    entries = node.blocks()
+    start = 0
+    if cursor is not None:
+        after = rpc_decode_cursor(cursor, "blocks")
+        if not isinstance(after, int) or isinstance(after, bool):
+            raise CursorError("the blocks cursor does not name a block height")
+        heights = [entry["height"] for entry in entries]
+        if after not in heights:
+            raise CursorError(
+                f"the blocks cursor names height {after}, which this chain does not have "
+                "(a reorg, a restart from different state, or a cursor from another node); "
+                "restart from the first page"
+            )
+        start = heights.index(after) + 1
+    page, info = rpc_page_slice(
+        entries, start, limit, "blocks", lambda entry: entry["height"]
+    )
+    return {"blocks": page, "page": info}
+
+
+def _rpc_history_entry(status: str, height, timestamp, payload: dict) -> dict:
+    return {
+        "status": status,
+        "height": height,
+        "timestamp": timestamp,
+        "fee": payload.get("fee", 0),
+        "value": sum(int(note["value"]) for note in payload.get("outputs", [])),
+        "outputs": len(payload.get("outputs", [])),
+        "id": C.transaction_id(payload).hex()[:16],
+    }
+
+
+def rpc_history_entries(node) -> list[tuple[tuple, dict]]:
+    """History as `(stable key, entry)` pairs: confirmed newest-first, then pending.
+
+    The key is what a cursor names, so it must survive the list growing at the front:
+    `("c", height, tx index)` for a confirmed transaction and `("p", tx id)` for a pending
+    one. The order matches `Node.history` exactly; this function exists because the cursor
+    needs the key beside every entry.
+    """
+    keyed: list[tuple[tuple, dict]] = []
+    for block in reversed(node.chain.blocks):
+        transactions = block.transactions
+        for index in range(len(transactions) - 1, -1, -1):
+            keyed.append(
+                (
+                    ("c", block.height, index),
+                    _rpc_history_entry(
+                        "confirmed", block.height, block.timestamp, transactions[index]
+                    ),
+                )
+            )
+    for identifier, payload in reversed(list(node.chain.mempool.items())):
+        keyed.append(
+            (("p", identifier.hex()), _rpc_history_entry("pending", None, None, payload))
+        )
+    return keyed
+
+
+def _rpc_history_cursor_key(cursor: str) -> tuple:
+    after = rpc_decode_cursor(cursor, "history")
+    if isinstance(after, list) and len(after) == 3 and after[0] == "c":
+        try:
+            height, index = int(after[1]), int(after[2])
+        except (TypeError, ValueError):
+            raise CursorError("the history cursor does not name a valid transaction") from None
+        if height < 0 or index < 0:
+            raise CursorError("the history cursor does not name a valid transaction")
+        return ("c", height, index)
+    if (
+        isinstance(after, list)
+        and len(after) == 2
+        and after[0] == "p"
+        and isinstance(after[1], str)
+    ):
+        return ("p", after[1])
+    raise CursorError("the history cursor is not one this node issued")
+
+
+def rpc_page_history(node, limit: int, cursor: str | None = None) -> dict:
+    """`/rpc/v1/history`: confirmed newest-first, then pending; a stale cursor is a 400."""
+    keyed = rpc_history_entries(node)
+    start = 0
+    if cursor is not None:
+        after = _rpc_history_cursor_key(cursor)
+        keys = [key for key, _entry in keyed]
+        try:
+            start = keys.index(after) + 1
+        except ValueError:
+            raise CursorError(
+                "the history cursor is no longer in this node's history (a transaction was "
+                "mined or evicted, or the chain changed); restart from the first page"
+            ) from None
+    page, info = rpc_page_slice(keyed, start, limit, "history", lambda item: list(item[0]))
+    return {"history": [entry for _key, entry in page], "page": info}
+
+
+def rpc_page_mempool(node, limit: int, cursor: str | None = None) -> dict:
+    """`/rpc/v1/mempool`: the live queue, anchored by transaction id."""
+    entries = node.mempool()
+    identifiers = [identifier.hex() for identifier in node.chain.mempool]
+    pairs = list(zip(identifiers, entries))
+    start = 0
+    if cursor is not None:
+        after = rpc_decode_cursor(cursor, "mempool")
+        if not isinstance(after, str):
+            raise CursorError("the mempool cursor does not name a transaction id")
+        known = [identifier for identifier, _entry in pairs]
+        if after not in known:
+            raise CursorError(
+                "the mempool cursor names a transaction that is no longer pending (it was "
+                "mined or evicted); restart from the first page"
+            )
+        start = known.index(after) + 1
+    page, info = rpc_page_slice(
+        pairs, start, limit, "mempool", lambda pair: pair[0]
+    )
+    return {"mempool": [entry for _identifier, entry in page], "page": info}
+
+
+#: Public names for the cursor codec: tests and any embedder use these, and keeping the
+#: rpc_ prefix on the implementation makes it obvious they belong to the A-1 surface.
+encode_cursor = rpc_encode_cursor
+decode_cursor = rpc_decode_cursor
+
+
+# ------------------------------------------------------------ the version surface
+
+
+def rpc_versions() -> dict:
+    """The versions this node serves, for the descriptor and for a wrong-version reply."""
+    return {
+        RPC_CURRENT: {
+            "status": "current",
+            "contract": RPC_VERSION,
+            "path": f"{RPC_ROOT}{RPC_CURRENT}",
+        },
+        RPC_DEPRECATED: {
+            "status": "deprecated",
+            "alias_of": "/api",
+            "successor": f"{RPC_ROOT}{RPC_CURRENT}",
+            "note": (
+                "the unversioned surface under a version name; it keeps answering, exactly "
+                "like /api, with Deprecation and Link headers"
+            ),
+        },
+    }
+
+
+def rpc_error_payload(code: str, message: str, **extra) -> dict:
+    error = {"code": code, "message": message, "contract": RPC_VERSION}
+    error.update(extra)
+    return {"error": error}
+
+
+def rpc_send(handler, status: int, body: bytes, content_type: str, headers: dict | None = None) -> None:
+    """Write a response. v1 does not go through `Handler._send` so its headers cannot be
+    lost if the legacy response path is ever changed for another reason."""
+    handler.send_response(status)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    for name, value in (headers or {}).items():
+        handler.send_header(str(name), str(value))
+    handler.end_headers()
+    try:
+        handler.wfile.write(body)
+    except OSError:
+        # The client hung up before reading the reply; nothing is left to send.
+        pass
+
+
+def rpc_send_json(handler, status: int, payload: dict, headers: dict | None = None) -> None:
+    rpc_send(handler, status, json.dumps(payload).encode(), "application/json", headers)
+
+
+def rpc_reject(
+    handler, status: int, code: str, message: str, headers: dict | None = None, **extra
+) -> None:
+    rpc_send_json(handler, status, rpc_error_payload(code, message, **extra), headers)
+
+
+def rpc_log(handler, event: str, level: str = "warn", **fields) -> None:
+    """A v1 audit event. Never carries a token or a header; `client` is a short hash."""
+    fields.setdefault("client", rpc_client_label(handler))
+    try:
+        handler.node.log.event(event, level=level, **fields)
+    except Exception:  # pragma: no cover - logging must never break a request
+        pass
+
+
+def rpc_bearer(handler) -> str | None:
+    """The token from a well-formed `Authorization: Bearer ...`, or None."""
+    header = (handler.headers.get("Authorization") or "").strip()
+    if not header:
+        return None
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = value.strip()
+    return token or None
+
+
+def rpc_query_params(query: str, route: dict) -> dict:
+    """Validate the query string for one route; a bad parameter is never silently ignored."""
+    params = urllib.parse.parse_qs(query, keep_blank_values=True)
+    lowered = {key.lower() for key in params}
+    credentials = sorted(lowered & _RPC_AUTH_QUERY_KEYS)
+    if credentials:
+        raise RpcRequestError(
+            400,
+            "token_in_url",
+            f"refusing to accept {credentials} in a URL: the bearer token belongs in the "
+            "Authorization header. URLs are logged, cached, shared, put in Referer headers "
+            "and kept in shell history, so a token in one is a leaked token.",
+        )
+    allowed = {"limit", "cursor"} if route["paginated"] else set()
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        raise RpcRequestError(
+            400,
+            "unknown_parameter",
+            f"unknown query parameter(s) {unknown}; this route takes "
+            + (", ".join(sorted(allowed)) if allowed else "no query parameters"),
+        )
+    for key, values in params.items():
+        if len(values) != 1:
+            raise RpcRequestError(
+                400, "bad_request", f"the {key} parameter was given more than once"
+            )
+    return params
+
+
+def rpc_write_addressbook(node, payload: dict) -> dict:
+    """The `/api/addressbook` write, by value, for the versioned surface.
+
+    Deliberately a separate function rather than a call into the legacy dispatch: the
+    legacy handler stays untouched while A-1 lands, and a test asserts the two surfaces
+    behave the same (the `/rpc/v0` alias exercises the legacy path).
+    """
+    entry = {"name": str(payload["name"])[:40], "address": str(payload["address"])}
+    if not entry["name"] or not entry["address"]:
+        raise ValueError("name and address are required")
+    node.addressbook = [
+        existing for existing in node.addressbook if existing["address"] != entry["address"]
+    ] + [entry]
+    store.save_address_book(node.data_dir, node.addressbook)
+    return {"addressbook": node.addressbook}
+
+
+def rpc_write_settings(node, payload: dict) -> dict:
+    node.settings.update(payload)
+    store.save_settings(node.data_dir, node.settings)
+    return {"settings": node.settings}
+
+
+def rpc_descriptor(handler) -> dict:
+    """`GET /rpc/v1`: the machine-readable contract. No chain, wallet or peer data."""
+    config = rpc_settings(handler)
+    limits = rpc_limits(handler)
+    routes = []
+    for suffix, route in RPC_V1_ROUTES.items():
+        entry = {
+            "path": f"{RPC_ROOT}{RPC_CURRENT}{suffix}",
+            "methods": list(route["methods"]),
+            "auth": bool(route["auth"]),
+            "paginated": bool(route["paginated"]),
+            "purpose": route["purpose"],
+        }
+        if route.get("spends_from_wallet"):
+            entry["spends_from_wallet"] = True
+        routes.append(entry)
+    return {
+        "banner": "TESTNET - NO VALUE - NO SECURITY CLAIM",
+        "contract": {
+            "name": RPC_CONTRACT,
+            "version": RPC_VERSION,
+            "path": f"{RPC_ROOT}{RPC_CURRENT}",
+            "status": "current",
+            "documented": "docs/RPC.md",
+            "compatibility": (
+                "the path version changes only for a breaking change; additive fields and "
+                "routes do not change either version number"
+            ),
+        },
+        "versions": rpc_versions(),
+        "auth": {
+            "scheme": "bearer",
+            "header": "Authorization",
+            "configured": config.auth_configured,
+            "required": [entry["path"] for entry in routes if entry["auth"]],
+            "optional": [entry["path"] for entry in routes if not entry["auth"]],
+            "limits": (
+                "one shared token authorises every route, including spending from this "
+                "node's wallet; there is no per-user identity and no read-only token"
+            ),
+        },
+        "tls": {"enabled": config.tls_enabled},
+        "node": {"version": __version__, "bind": handler._bound_address()},
+        "limits": {
+            "rate": limits.describe(),
+            "page": {
+                "default": RPC_DEFAULT_LIMIT,
+                "max": RPC_MAX_LIMIT,
+                "cursor_max_bytes": RPC_MAX_CURSOR,
+            },
+            "request_body_bytes": MAX_REQUEST_BODY,
+            "connections": MAX_HTTP_CONNECTIONS,
+        },
+        "deprecated": rpc_versions()[RPC_DEPRECATED],
+        "routes": routes,
+    }
+
+
+def rpc_status_payload(handler) -> dict:
+    """`GET /rpc/v1/status`: the legacy status plus the versioned surface's own state."""
+    node = handler.node
+    config = rpc_settings(handler)
+    payload = node.status()
+    send_refusal = handler._send_refusal()
+    payload["legacy"] = {
+        "api": "/api",
+        "send": {"enabled": send_refusal is None, "refusal": send_refusal},
+    }
+    payload["api"] = {
+        "version": RPC_CURRENT,
+        "contract": RPC_VERSION,
+        "auth": {"scheme": "bearer", "configured": config.auth_configured},
+        "tls": {"enabled": config.tls_enabled},
+    }
+    payload["rpc"] = {
+        "bind": handler._bound_address(),
+        "send": {
+            "enabled": config.auth_configured,
+            "refusal": (
+                None
+                if config.auth_configured
+                else "no bearer token is configured on this node"
+            ),
+            "short": None if config.auth_configured else "no bearer token configured",
+            "route": f"{RPC_ROOT}{RPC_CURRENT}/send",
+        },
+    }
+    return payload
+
+
+def rpc_read_json_body(handler):
+    """Read a bounded JSON-object body for a v1 POST.
+
+    Returns `(payload, None)` or `(None, (status, code, message))`. The body is bounded and
+    the read is deadlined by the same `Handler` helpers the legacy route uses; nothing here
+    is reachable before authentication, so an unauthenticated caller never gets a read.
+    """
+    content_type = (
+        (handler.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+    )
+    if content_type != "application/json":
+        return None, (
+            415,
+            "unsupported_media_type",
+            "state-changing /rpc/v1 requests require Content-Type: application/json",
+        )
+    length, code, message = handler._body_size()
+    if code:
+        return None, (code, "request_too_large" if code == 413 else "bad_request", message)
+    try:
+        raw = handler._read_body(length)
+    except (socket.timeout, TimeoutError):
+        return None, (408, "timeout", "the request body did not arrive in time")
+    except (ConnectionError, OSError):
+        return None, (400, "bad_request", "the request body ended before its Content-Length")
+    try:
+        payload = json.loads(raw or b"{}")
+    except json.JSONDecodeError:
+        return None, (400, "bad_request", "the body is not JSON")
+    if not isinstance(payload, dict):
+        return None, (400, "bad_request", "the body must be a JSON object")
+    return payload, None
+
+
+def rpc_serve_v1_get(handler, suffix: str, limit: int, cursor: str | None, headers: dict) -> None:
+    node = handler.node
+    try:
+        if suffix == "":
+            rpc_send_json(handler, 200, rpc_descriptor(handler), headers)
+        elif suffix == "/status":
+            rpc_send_json(handler, 200, rpc_status_payload(handler), headers)
+        elif suffix == "/blocks":
+            rpc_send_json(handler, 200, rpc_page_blocks(node, limit, cursor), headers)
+        elif suffix == "/mempool":
+            rpc_send_json(handler, 200, rpc_page_mempool(node, limit, cursor), headers)
+        elif suffix == "/history":
+            rpc_send_json(handler, 200, rpc_page_history(node, limit, cursor), headers)
+        elif suffix == "/accounts":
+            rpc_send_json(handler, 200, {"accounts": node.accounts()}, headers)
+        elif suffix == "/addressbook":
+            rpc_send_json(handler, 200, {"addressbook": node.addressbook}, headers)
+        elif suffix == "/settings":
+            rpc_send_json(handler, 200, {"settings": node.settings}, headers)
+        else:  # pragma: no cover - the route table and this dispatch are tested to agree
+            rpc_reject(
+                handler,
+                500,
+                "internal",
+                f"the route table lists {RPC_ROOT}{RPC_CURRENT}{suffix} as a GET route but "
+                "there is no handler for it",
+                headers,
+            )
+        return
+    except CursorError as error:
+        rpc_reject(handler, 400, "invalid_cursor", str(error), headers)
+        return
+    except Exception as error:  # noqa: BLE001 - a demo server must not die
+        traceback.print_exc()
+        rpc_reject(
+            handler,
+            500,
+            "internal",
+            "the node failed to answer; the traceback is in node.log",
+            headers,
+        )
+
+
+def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
+    node = handler.node
+    payload, failure = rpc_read_json_body(handler)
+    if failure is not None:
+        status, code, message = failure
+        rpc_reject(handler, status, code, message, headers)
+        return
+    try:
+        if suffix == "/send":
+            result = node.send(payload["to"], int(payload["amount"]), int(payload["fee"]))
+        elif suffix == "/mine":
+            result = node.mine()
+        elif suffix == "/tx":
+            result = node.submit_raw(payload)
+        elif suffix == "/addressbook":
+            result = rpc_write_addressbook(node, payload)
+        elif suffix == "/settings":
+            result = rpc_write_settings(node, payload)
+        else:  # pragma: no cover - the route table and this dispatch are tested to agree
+            rpc_reject(
+                handler,
+                500,
+                "internal",
+                f"the route table lists {RPC_ROOT}{RPC_CURRENT}{suffix} as a POST route but "
+                "there is no handler for it",
+                headers,
+            )
+            return
+    except (ChainError, SpendError, WalletError, KeyError, ValueError) as error:
+        node.log.event(
+            "request.rejected",
+            level="warn",
+            route=f"{RPC_ROOT}{RPC_CURRENT}{suffix}",
+            reason=str(error),
+        )
+        rpc_reject(handler, 400, "rejected", str(error), headers)
+        return
+    except Exception as error:  # noqa: BLE001
+        traceback.print_exc()
+        rpc_reject(
+            handler,
+            500,
+            "internal",
+            "the node failed to answer; the traceback is in node.log",
+            headers,
+        )
+        return
+    rpc_send_json(handler, 200, result, headers)
+
+
+def rpc_serve_v1(handler, method: str, suffix: str, query: str) -> None:
+    """Serve one `/rpc/v1/...` request: rate limits, auth, then dispatch.
+
+    The order is the contract: the per-IP budget first (so unauthenticated work is bounded),
+    the route and method (so a wrong request path is cheap and says what is served), the
+    query string (a token in a URL is refused here), authentication, then the per-token
+    budget, and only then any body read or node work.
+    """
+    stripped = suffix.strip("/")
+    suffix = f"/{stripped}" if stripped else ""
+    headers = {
+        "X-Radix-RPC-Version": str(RPC_VERSION),
+        "X-Request-Id": secrets.token_hex(8),
+    }
+    request_id = headers["X-Request-Id"]
+    route_label = f"{RPC_ROOT}{RPC_CURRENT}{suffix}"
+    config = rpc_settings(handler)
+    limits = rpc_limits(handler)
+
+    ip_decision = limits.ip.check(rpc_client_key(handler))
+    headers.update(rpc_rate_limit_headers(ip_decision, "ip"))
+    if not ip_decision.allowed:
+        if ip_decision.first_denial:
+            rpc_log(
+                handler,
+                "rpc.rate_limited",
+                scope="ip",
+                route=route_label,
+                request_id=request_id,
+                retry_after=ip_decision.retry_after,
+                first_denial=True,
+            )
+        limited = dict(headers)
+        limited["Retry-After"] = str(ip_decision.retry_after)
+        rpc_reject(
+            handler,
+            429,
+            "rate_limited",
+            f"the per-IP rate limit is exhausted; retry after {ip_decision.retry_after} s",
+            limited,
+            retry_after=ip_decision.retry_after,
+        )
+        return
+
+    route = RPC_V1_ROUTES.get(suffix)
+    if route is None:
+        rpc_reject(
+            handler,
+            404,
+            "not_found",
+            f"{route_label} is not a {RPC_ROOT}{RPC_CURRENT} route; "
+            f"GET {RPC_ROOT}{RPC_CURRENT} lists every route and its methods",
+            headers,
+            versions=rpc_versions(),
+        )
+        return
+    if method not in route["methods"]:
+        allowed = dict(headers)
+        allowed["Allow"] = ", ".join(route["methods"])
+        rpc_reject(
+            handler,
+            405,
+            "method_not_allowed",
+            f"{route_label} answers {', '.join(route['methods'])}, not {method}",
+            allowed,
+        )
+        return
+
+    try:
+        params = rpc_query_params(query, route)
+        limit, cursor = rpc_page_params(params, route) if route["paginated"] else (0, None)
+    except RpcRequestError as error:
+        rpc_reject(handler, error.status, error.code, str(error), headers)
+        return
+
+    if route["auth"]:
+        try:
+            tokens = config.tokens()
+        except RpcAuthUnavailable as error:
+            rpc_log(
+                handler,
+                "rpc.unauthorized",
+                reason=error.code,
+                route=route_label,
+                request_id=request_id,
+            )
+            retry = dict(headers)
+            retry["Retry-After"] = "60"
+            rpc_reject(handler, 503, error.code, str(error), retry)
+            return
+        candidate = rpc_bearer(handler)
+        if candidate is None:
+            rpc_log(
+                handler,
+                "rpc.unauthorized",
+                reason="no_credentials",
+                route=route_label,
+                request_id=request_id,
+            )
+            auth = dict(headers)
+            auth["WWW-Authenticate"] = 'Bearer realm="radix-rpc"'
+            rpc_reject(
+                handler,
+                401,
+                "unauthenticated",
+                "this route requires a bearer token: send `Authorization: Bearer <token>` "
+                f"(the token lives in a file configured by {RPC_CONFIG_FILE} on the node)",
+                auth,
+            )
+            return
+        token_id = rpc_token_match(candidate, tokens)
+        if token_id is None:
+            rpc_log(
+                handler,
+                "rpc.unauthorized",
+                reason="invalid_token",
+                route=route_label,
+                request_id=request_id,
+            )
+            auth = dict(headers)
+            auth["WWW-Authenticate"] = 'Bearer realm="radix-rpc"'
+            rpc_reject(
+                handler,
+                401,
+                "invalid_token",
+                "the bearer token in the Authorization header is not one of this node's "
+                "tokens; obtain the current token from the node operator (rotation is a "
+                "change to the node's token file)",
+                auth,
+            )
+            return
+        token_decision = limits.token.check(token_id)
+        headers.update(rpc_rate_limit_headers(token_decision, "token"))
+        if not token_decision.allowed:
+            if token_decision.first_denial:
+                rpc_log(
+                    handler,
+                    "rpc.rate_limited",
+                    scope="token",
+                    token_id=token_id,
+                    route=route_label,
+                    request_id=request_id,
+                    retry_after=token_decision.retry_after,
+                    first_denial=True,
+                )
+            limited = dict(headers)
+            limited["Retry-After"] = str(token_decision.retry_after)
+            rpc_reject(
+                handler,
+                429,
+                "rate_limited",
+                "the per-token rate limit is exhausted; retry after "
+                f"{token_decision.retry_after} s",
+                limited,
+                retry_after=token_decision.retry_after,
+            )
+            return
+
+    if method == "GET":
+        rpc_serve_v1_get(handler, suffix, limit, cursor, headers)
+    else:
+        rpc_serve_v1_post(handler, suffix, headers)
+
+
+def rpc_serve_v0(handler, remainder: str, query: str) -> bool:
+    """`/rpc/v0/...`: the deprecated alias of the unversioned `/api` surface.
+
+    Returns False after rewriting `handler.path`, so the ordinary legacy dispatch answers
+    the request -- the alias is exactly the legacy behaviour, including the A-2 loopback
+    rule for `/api/send`. The deprecation headers are queued on the handler for
+    `Handler._send` to merge into whatever the legacy route replies.
+    """
+    legacy = ("/api/" + remainder).rstrip("/")
+    if legacy not in RPC_ENDPOINTS:
+        rpc_reject(
+            handler,
+            404,
+            "not_found",
+            f"{RPC_ROOT}{RPC_DEPRECATED} mirrors the unversioned /api surface, and "
+            f"/api/{remainder} is not one of its routes; use {RPC_ROOT}{RPC_CURRENT}",
+            dict(_RPC_DEPRECATION_HEADERS),
+            versions=rpc_versions(),
+        )
+        return True
+    try:
+        handler._extra_headers = dict(_RPC_DEPRECATION_HEADERS)
+    except AttributeError:  # pragma: no cover - a handler stub
+        pass
+    handler.path = legacy + (("?" + query) if query else "")
+    return False
+
+
+def rpc_serve(handler, method: str) -> bool:
+    """Serve a `/rpc/...` request. True = handled; False = the v0 alias rewrote the path.
+
+    This is the single call site a handler needs (one line at the top of `do_GET` and
+    `do_POST`), so the A-1 merge cannot scatter auth decisions across route branches.
+    """
+    bare, _, query = handler.path.partition("?")
+    tail = bare[len(RPC_ROOT):]
+    version, _, remainder = tail.partition("/")
+    version = version.strip("/").lower()
+    if version == RPC_CURRENT:
+        rpc_serve_v1(handler, method, remainder, query)
+        return True
+    if version == RPC_DEPRECATED:
+        return rpc_serve_v0(handler, remainder, query)
+    rpc_reject(
+        handler,
+        404,
+        "unknown_version",
+        f"this node does not serve {RPC_ROOT}{version or '<empty>'}; it serves "
+        f"{RPC_ROOT}{RPC_CURRENT} (contract {RPC_VERSION}) and the deprecated "
+        f"{RPC_ROOT}{RPC_DEPRECATED} alias of /api",
+        {"X-Radix-RPC-Version": str(RPC_VERSION)},
+        versions=rpc_versions(),
+    )
+    return True
+
+
+# ------------------------------------------------------------ TLS and startup glue
+
+
+class RpcThreadingHTTPServer(BoundedThreadingHTTPServer):
+    """`BoundedThreadingHTTPServer` plus optional node-terminated TLS.
+
+    The handshake runs in the per-connection worker thread under the same request deadline
+    as everything else: wrapping in the accept loop would let a client that connects and
+    sends no ClientHello stall every other connection.
+    """
+
+    def __init__(self, *args, tls_context=None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.tls_context = tls_context
+
+    def process_request(self, request, client_address) -> None:  # noqa: D102 - stdlib hook
+        if self.tls_context is not None:
+            request.settimeout(REQUEST_TIMEOUT)
+            try:
+                request = self.tls_context.wrap_socket(
+                    request, server_side=True, do_handshake_on_connect=False
+                )
+            except (ssl.SSLError, OSError):
+                # A client that cannot start a TLS handshake gets nothing, and the accept
+                # loop does not see its error.
+                try:
+                    self.shutdown_request(request)
+                except OSError:  # pragma: no cover - already closed
+                    pass
+                return
+        super().process_request(request, client_address)
+
+    def handle_error(self, request, client_address) -> None:  # noqa: D102 - stdlib hook
+        error = sys.exc_info()[1]
+        if isinstance(error, (ssl.SSLError, socket.timeout, TimeoutError, ConnectionError, OSError)):
+            # A failed TLS handshake, a client that hung up mid-request or a reset socket is
+            # not a server fault; the operator's log should not fill with tracebacks for it.
+            return
+        super().handle_error(request, client_address)
+
+
+def rpc_tls_context(node):
+    """The TLS context `make_server` should pass to `RpcThreadingHTTPServer`, or None."""
+    config = getattr(node, "rpc", None)
+    if config is None or not config.tls_enabled:
+        return None
+    return config.tls.context
+
+
+def rpc_url_scheme(node) -> str:
+    config = getattr(node, "rpc", None)
+    return "https" if config is not None and config.tls_enabled else "http"
+
+
+def rpc_announce(node, server) -> None:
+    """Log the A-1 deployment decision at startup, loudly and in the JSON log."""
+    config = getattr(node, "rpc", None)
+    if config is None:  # pragma: no cover - only before the Node.__init__ merge line
+        return
+    bind = str(server.server_address[0])
+    node.log.event(
+        "rpc.ready",
+        path=f"{RPC_ROOT}{RPC_CURRENT}",
+        contract=RPC_VERSION,
+        scheme=rpc_url_scheme(node),
+        auth="bearer" if config.auth_configured else "none",
+        tls=config.tls_enabled,
+        token_file=str(config.token_file) if config.token_file is not None else None,
+    )
+    if not config.auth_configured:
+        node.log.event(
+            "rpc.auth_not_configured",
+            level="warn",
+            path=f"{RPC_ROOT}{RPC_CURRENT}",
+            reason=(
+                "no bearer token is configured, so the versioned RPC serves only its "
+                f"descriptor; create {config.data_dir / RPC_CONFIG_FILE} with a token_file "
+                f"or set {RPC_TOKEN_ENV}"
+            ),
+        )
+    if (
+        config.auth_configured
+        and not config.tls_enabled
+        and not is_loopback_bind(bind)
+    ):
+        node.log.event(
+            "rpc.token_over_cleartext",
+            level="warn",
+            bind=bind,
+            reason=(
+                "a bearer token is configured on a network-bound cleartext listener. The "
+                "token travels in the clear: put a TLS proxy in front, or terminate TLS in "
+                "the node with an rpc.json tls section (docs/RPC.md section 5)."
+            ),
+        )
+
+
+def rpc_configure_server(node, server) -> None:
+    """Attach the A-1 rate limits to a freshly built server and log the policy."""
+    server.rpc_limits = RpcRateLimits.from_defaults()
+    rpc_announce(node, server)
+
+
+def rpc_print_startup(node, stream=None) -> None:
+    """The one human-readable line `serve()` and `app.py` print about the versioned RPC."""
+    import sys as _sys
+
+    out = stream if stream is not None else _sys.stdout
+    config = getattr(node, "rpc", None)
+    if config is None:  # pragma: no cover - only before the Node.__init__ merge line
+        return
+    scheme = rpc_url_scheme(node)
+    if config.auth_configured:
+        transport = "TLS" if config.tls_enabled else "cleartext or behind a TLS proxy"
+        print(
+            f"rpc       {scheme}://{RPC_ROOT}{RPC_CURRENT} with a bearer token ({transport})",
+            file=out,
+        )
+    else:
+        print(
+            f"rpc       {RPC_ROOT}{RPC_CURRENT} authentication NOT configured: remote access "
+            f"is unavailable (create {config.data_dir / RPC_CONFIG_FILE})",
+            file=out,
+        )
+
 

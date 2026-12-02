@@ -11,6 +11,13 @@ disagree, if a table entry names a command the parser does not have, or if a rou
 table is missing from this file. A new endpoint without a command and a reason breaks the
 build.
 
+That table describes the **unversioned** surface, `/api/...`: the loopback protocol the GUI
+and the CLI use. PLAN A-1 added a second, **versioned and authenticated** surface,
+`/rpc/v1/...`, for remote clients; its contract is [`docs/RPC.md`](RPC.md). The CLI speaks
+both: with `--token-file` (or `RADIX_RPC_TOKEN`) every command below switches to `/rpc/v1`
+and sends the token, and without it the CLI is the loopback client it always was. Everything
+else about the commands — arguments, output, exit codes — is the same.
+
 Everything is a **valueless testnet** (`TESTNET - NO VALUE - NO SECURITY CLAIM`) and every
 command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 
@@ -21,6 +28,7 @@ command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 | `--url URL` | node to talk to (default `http://127.0.0.1:8642`) |
 | `--data-dir PATH` | where the chain and wallet live; used by `node` and `wallet` only |
 | `--backend {python,rust}` | prover implementation (default `rust`; `python` is the slow reference oracle) |
+| `--token-file PATH` | bearer token file from `/rpc/v1` (PLAN A-1); switches the CLI to the versioned contract. `RADIX_RPC_TOKEN` in the environment works too; the flag wins if both are set. A token is **never** accepted as part of `--url` |
 | `--json` | print the raw JSON reply instead of a formatted table, for scripts |
 | `--version` | print the version and exit |
 
@@ -103,7 +111,58 @@ misconfigured-bind hole, not the deliberate-proxy hole.
 What a non-loopback deployment can still do: the read routes, and the other unauthenticated
 write routes (`mine`, `addressbook`, `settings`). Those are not fund-moving, and A-2 is
 scoped to the spend route; they are listed here so nobody mistakes the rule for full
-authentication. PLAN A-1 is the item that closes them.
+authentication.
+
+**A-1 updated the remedy, not the rule.** The legacy `/api/send` route is still served only
+by a loopback listener, for the reason above. What A-1 added is an *authenticated* spend
+route, `POST /rpc/v1/send`, which a remote client may use with a bearer token: the credential
+is what the legacy route lacked. A node with no token configured answers that route with
+`503` and serves no data at all, so "no token" still means "no remote spend". The next
+section is how the CLI uses it.
+
+## Authenticated remote access (PLAN A-1)
+
+`/api/...` has no authentication. The versioned surface `GET/POST /rpc/v1/...` does: a
+bearer token, TLS, per-token and per-IP rate limits, and `limit`/`cursor` pagination. The
+full contract — token configuration, `rpc.json`, TLS termination or a TLS proxy, the
+rate-limit budget, the pagination rules and the honest limits of a shared token — is
+[`docs/RPC.md`](RPC.md).
+
+The CLI is a client for both surfaces. With a token it switches to the versioned contract:
+
+```bash
+# The token file is 0600 and holds one token per line; it is the wallet's spending credential.
+python -m radix_testnet.cli --token-file /var/lib/radix/rpc-token \
+    --url https://rpc.example.org status
+
+# The environment variable is the convenience form (read once at startup on the node side).
+RADIX_RPC_TOKEN="$(cat /var/lib/radix/rpc-token)" \
+    python -m radix_testnet.cli --url https://rpc.example.org status
+
+# A remote spend: the token authorises it, so this works against a network-bound node.
+python -m radix_testnet.cli --token-file rpc-token --url https://rpc.example.org \
+    send --to rtxm1... --amount 100 --fee 10
+```
+
+Two rules the CLI enforces for you, both from the contract:
+
+- **The token never travels in a URL.** It goes in the `Authorization: Bearer` header only;
+  a `token=` query parameter is refused by the node with `400 token_in_url` because URLs end
+  up in logs, caches and shell history.
+- **A token is not sent over cleartext HTTP to a non-loopback host.** The CLI refuses with a
+  message naming `https://` before it opens a connection. Loopback `http://` is allowed,
+  because that is the local GUI's own transport and never leaves the machine.
+
+Pagination: against `/rpc/v1`, `blocks`, `history` and `mempool` take `--limit` (page size,
+maximum 200) and `--cursor` (the `page.next_cursor` value from the previous reply, used
+verbatim). Against the legacy `/api` surface the same commands keep their old behaviour
+(`--limit` truncates the full list, and `--cursor` is refused because that surface is not
+paginated). This difference is stated here rather than hidden: a page size is not the same
+thing as a display limit.
+
+A refused authenticated request exits non-zero with the node's own reason (`refused: ...`),
+including `refused: the per-token rate limit is exhausted; retry after N s` for a throttled
+client.
 
 ## Keys
 
@@ -140,11 +199,11 @@ mine it with: mine
 
 | Command | Endpoint | Notes |
 |---|---|---|
-| `status` | `/api/status` | height, tip, mempool, UTXOs, ring pool, faucet balance, backend, parameters, and the A-2 send policy |
-| `blocks [--limit N]` | `/api/blocks` | newest first; default 20, `--limit 0` for all |
-| `mempool` | `/api/mempool` | id, fee, value and output count of each pending transaction |
+| `status` | `/api/status` | height, tip, mempool, UTXOs, ring pool, faucet balance, backend, parameters, and the A-2 send policy. Against `/rpc/v1` it also prints the contract version and whether the deployment has a token |
+| `blocks [--limit N] [--cursor C]` | `/api/blocks` | newest first; default 20, `--limit 0` for all. Against `/rpc/v1` `--limit` is the page size (max 200) and `--cursor` continues from `page.next_cursor` |
+| `mempool [--limit N] [--cursor C]` | `/api/mempool` | id, fee, value and output count of each pending transaction; paged only against `/rpc/v1` |
 | `accounts [--full]` | `/api/accounts` | index, name, balance, note count, spent/funded/empty, address |
-| `history [--limit N]` | `/api/history` | confirmed from blocks and pending from the mempool; the node caps the reply at 50 |
+| `history [--limit N] [--cursor C]` | `/api/history` | confirmed from blocks and pending from the mempool; the node caps the legacy reply at 50, `/rpc/v1` pages it (default 50, max 200) |
 | `addressbook [NAME ADDRESS]` | `/api/addressbook` | with no arguments lists; with both saves that contact |
 | `settings [--set KEY=VALUE ...]` | `/api/settings` | with no flags shows; `--set` merges values (`true`, numbers and JSON objects are parsed as JSON, everything else is a string) |
 
@@ -164,22 +223,33 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
 - `refused: <reason>` — the node returned an HTTP error; the reason is the node's own
   message. The A-2 case is: `refused: /api/send is disabled because this node is bound to
   '0.0.0.0', which is not a loopback address. ...`
+- `refused: the bearer token in the Authorization header is not one of this node's tokens`
+  (A-1) — the token file is stale, or `rpc.json` on the node names a different file.
+- `refused: this node has no bearer token configured ...` (A-1) — the node is running as a
+  loopback GUI only; configure `rpc.json` (see `docs/RPC.md`) to use the versioned contract.
+- `refused: the per-token rate limit is exhausted; retry after N s` (A-1) — wait and retry;
+  the CLI does not retry for you.
 
 ## Not implemented here
 
 - **Offline signing / air-gapped workflows** — PLAN W-10. `send` asks the node to sign; this
   CLI never handles the private key.
-- **Encrypted keystore** — PLAN W-3. The phrase lives in `wallet.mnemonic` (plain text, 0600
-  where the platform has POSIX modes).
-- **Pagination** — only `blocks` and `history` have `--limit`, and `history` is bounded by
-  the server. A stable paged RPC is PLAN A-1.
+- **Encrypted keystore** — done (PLAN W-3): the wallet phrase lives in `wallet.keystore`
+  (encrypted under a passphrase that is never stored) and the node refuses to start without
+  unlocking it.
+- **Pagination on the legacy `/api` surface** — `/rpc/v1` has the full `limit`/`cursor`
+  contract (A-1); `/api` keeps its old bounded/truncated behaviour on purpose, so the GUI
+  protocol does not change under the GUI.
 - **The QR endpoints** — GUI/Android only, as explained above.
 
 ## Tests
 
 - `tests/test_testnet_cli.py` — the mapping is complete and every command parses, calls the
   right endpoint, renders, and works against a live node.
+- `tests/test_testnet_cli_token.py` — the CLI's A-1 mode: the versioned path, the header,
+  pagination pass-through, the cleartext refusal, and that the token never enters a URL.
 - `tests/test_testnet_rpc_send_binding.py` — the `/api/send` loopback rule, including the
   wildcard-bind refusal and the loopback control.
 - `tests/test_testnet_rpc_hardening.py` — the Origin/Sec-Fetch-Site/Host/Content-Type CSRF
   refusals that protect the state-changing routes on a loopback listener.
+- The A-1 contract's own suites are listed at the end of `docs/RPC.md`.

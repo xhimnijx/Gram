@@ -58,7 +58,9 @@ The node keeps everything in one directory. For the systemd deployment that is
 
 | File | Meaning | If lost |
 |---|---|---|
-| `wallet.mnemonic` | The recovery phrase. Secret. A fresh node writes **24** BIP-39 English words; `--restore` accepts 12/15/18/21/24-word BIP-39 phrases. Mode 0600 where POSIX modes apply. | **The wallet is lost** unless you have the phrase on paper elsewhere. The node **refuses to start** if it is missing while `chain.json` exists. |
+| `wallet.keystore` | **The wallet**, encrypted at rest (scrypt + AES-256-GCM, PLAN W-3; see R12). Secret. A fresh node writes it under a passphrase the operator supplies; `--restore` accepts 12/15/18/21/24-word BIP-39 phrases and stores the result encrypted. Mode 0600 where POSIX modes apply. | **The wallet is lost** unless you have this file **and** the passphrase (or the recovery phrase written down on paper). The node **refuses to start** if it is missing while `chain.json` exists. |
+| `wallet.mnemonic` | **Legacy pre-W-3 plaintext wallet.** Read exactly once to migrate it into `wallet.keystore`, then removed. A build of this tree never writes it. See R12. | If it is left behind, the wallet is not actually protected. The node migrates it on next start (or `wallet --encrypt`); it refuses to start if the file cannot be migrated. |
+| `wallet-nonces.sqlite3` | Durable AES-GCM nonce history for keystore writes. Not needed to decrypt anything; regenerated if missing. | Cosmetic. Do **not** restore an older copy of this file while keeping a newer `wallet.keystore`; it must not be rolled back independently (R12). |
 | `chain.json` | The whole chain: blocks, unspent outputs, spent tags, pool, mempool, supply accounting, schema version. The node never re-verifies it on load (it trusts its own file). | **The chain is lost.** There is no reachable re-sync (R6). Restore it from backup or start a new chain from genesis. |
 | `node.key` | This node's long-term Ed25519 peer identity (`p2p.identity` in `/api/status`). Secret (private half). | Not funds, but every peer's allowlist names the old public key; peers refuse the new one until it is added there. |
 | `config.json` | host/port/log level/auto-mine settings used by the desktop launcher. | Defaults; cosmetic. |
@@ -72,17 +74,22 @@ Two safety rules for this prototype:
    Each holds its own in-memory chain and writes the whole file on every mutation, so the last
    writer wins — the two processes will overwrite each other's blocks. Do not do this.
 2. **The fresh install's wallet phrase is the repository-derived genesis phrase, not a secret
-   of yours.** On a fresh directory the node creates `wallet.mnemonic` from
+   of yours.** On a fresh directory the node creates `wallet.keystore` from
    `radix_testnet/params.py::genesis_wallet()`, which any reader of the repository can derive.
-   Rehearsed: the phrase file created on a brand-new directory is byte-for-byte
-   `params.genesis_phrase()`, fingerprint `4c55eb13` — the same on every fresh node. If you
+   Rehearsed: the encrypted keystore created on a brand-new directory holds
+   `params.genesis_phrase()`, fingerprint `4c55eb13` — the same on every fresh node (the
+   passphrase is not; it is supplied by the operator and never written). If you
    want a wallet that is actually yours, install your own phrase with
    `wallet --restore --force` (R7) and write it down; otherwise a wiped directory "comes back"
-   with the same wallet fingerprint and looks restored when it is not (R7.5).
+   with the same wallet fingerprint and looks restored when it is not (R7.5). **Changed by W-6
+   (R7.9):** replacing a wallet whose fingerprint differs now also requires
+   `--replace-wallet`; `--force` alone is refused. A fresh directory has no wallet file yet, so
+   the first install needs neither flag.
 
-The recovery phrase is **not** in the journal, stdout, `node.log`, or any captured log.
-Rehearsed: the phrase prefix appears nowhere in the captured stdout/stderr/node.log of any
-start or restart below, and the installer is written not to go looking for it in the log.
+The recovery phrase is **not** in the journal, stdout, `node.log`, or any captured log, and the
+wallet passphrase is never written anywhere by the node. Rehearsed: the phrase appears nowhere
+in the captured stdout/stderr/node.log of any start or restart below, the keystore bytes contain
+no phrase, and the installer is written not to go looking for it in the log.
 
 ---
 
@@ -94,10 +101,23 @@ Use a temporary/throwaway directory while rehearsing. Do not rehearse against
 `%LOCALAPPDATA%\RadixTestnet` or `/var/lib/radix`.
 
 ```powershell
+$env:RADIX_TESTNET_UNATTENDED = "1"   # second key: 'unattended is less safe, I mean it'
+$env:RADIX_WALLET_PASSPHRASE = "first-start-rehearsal-passphrase"
 $DATA = Join-Path $env:TEMP "radix-first-start"
 python -u -m radix_testnet.cli --data-dir $DATA --backend python `
     node --host 127.0.0.1 --port 18745 --p2p-port -1
 ```
+
+**PLAN W-3: the wallet is encrypted at rest and the node needs a passphrase.** On a terminal
+the node asks for it (twice when creating or replacing a wallet, once to unlock). When there is
+no terminal — systemd, CI, the rehearsals in this document — it **refuses to start** rather
+than quietly writing an unprotected wallet, unless the two-key unattended path is set:
+`RADIX_TESTNET_UNATTENDED=1` *and* either `RADIX_WALLET_PASSPHRASE` or
+`RADIX_WALLET_PASSPHRASE_FILE=<0600 file>`. The node prints a `LESS SAFE` warning on stderr and
+logs `wallet.unattended_passphrase`; `/api/status` reports `wallet.passphrase_source` and
+`wallet.unattended`. A lone `RADIX_WALLET_PASSPHRASE` with no `RADIX_TESTNET_UNATTENDED=1` is
+refused, so a stray environment variable cannot silently unlock a production wallet. Details:
+R12.
 
 Notes: `--data-dir` and `--backend` are **top-level** options and must come **before** the
 `node` subcommand (the unit file says this too). `--p2p-port -1` disables the peer listener
@@ -126,37 +146,45 @@ and `/api/status` reports it in the `rpc` block:
 not a flag; there is no opt-in. It makes the old "bind 0.0.0.0 for LAN testing" advice in
 `DEPLOY.md` wrong — see [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md) DD-17.
 
-Expected stdout on the **first** start of an empty directory (observed):
+Expected stdout on the **first** start of an empty directory (observed, with the unattended
+passphrase path set; a terminal prompt substitutes for the two environment variables):
 
 ```text
 RADIX TESTNET -- NO VALUE, NO SECURITY CLAIM, NOT A CURRENCY. Local harness for exercising the Candidate-B proof.
 
-NEW WALLET - the recovery phrase is NOT printed here.
-It is stored <$DATA>\wallet.mnemonic (plain text, 0600 where the
-platform has POSIX modes) and is the only backup. Read that file directly.
+NEW WALLET - the recovery phrase is NOT printed here and is NOT stored in plain text.
+It is encrypted in <$DATA>\wallet.keystore; the passphrase is
+required to unlock it and is not stored anywhere. Back up that file AND remember
+the passphrase separately: either one alone cannot restore the wallet.
 wallet fingerprint 4c55eb13
 radix testnet node on http://127.0.0.1:18745  (Ctrl+C to stop)
 TESTNET - NO VALUE - NO SECURITY CLAIM
 ```
 
-Expected stderr (this is the journal under systemd; observed, with `<...>` abbreviating):
+Expected stderr (this is the journal under systemd; observed, with `<...>` abbreviating and the
+unattended warning kept verbatim because its absence would be the signal that something is wrong):
 
 ```json
 {"data_dir": "<$DATA>", "event": "node.start", "persist": true, "ts": "<utc>"}
 {"event": "p2p.identity_created", "identity": "<64-hex>", "path": "<$DATA>\\node.key", "ts": "<utc>"}
 {"allowed_keys": 0, "event": "p2p.identity", "identity": "<64-hex>", "policy": "open-enrollment", "ts": "<utc>"}
+WARNING: the wallet passphrase was read from the environment variable RADIX_WALLET_PASSPHRASE. ... LESS SAFE ...
+{"event": "wallet.unattended_passphrase", "source": "the environment variable RADIX_WALLET_PASSPHRASE", "ts": "<utc>"}
+{"event": "wallet.keystore_created", "fingerprint": "4c55eb13", "path": "<$DATA>\\wallet.keystore", "ts": "<utc>"}
 {"event": "chain.ready", "height": 0, "outputs": 1, "pool": 1025, "ts": "<utc>"}
 ```
 
 First start took about 4 seconds from process launch to a serving node (genesis construction
-and wallet derivation dominate). Files created (observed sizes):
+and wallet derivation dominate; scrypt + AES-GCM keystore creation adds ~0.2 s). Files created
+(observed sizes; on Windows the directory ACL applies instead of POSIX mode 0600):
 
 ```text
-chain.json       22635   (schema version 3)
-config.json        145
-node.key            92   (public/private identity, mode 0600 on POSIX)
-node.log           709
-wallet.mnemonic    154   (24 words, mode 0600 on POSIX; on Windows the directory ACL applies)
+chain.json             22635   (schema version 3)
+config.json              145
+node.key                  92   (public/private identity, mode 0600 on POSIX)
+node.log                1418
+wallet-nonces.sqlite3   8192   (durable AES-GCM nonce history; not needed to decrypt)
+wallet.keystore          315   (encrypted; the phrase is NOT in it; mode 0600 on POSIX)
 ```
 
 Verify:
@@ -223,15 +251,33 @@ sudo ./deploy/install-node.sh
 
 `install-node.sh` creates the `radix` service user, rsyncs the tree to `/opt/radix`, builds
 `/opt/radix/.venv`, creates `/var/lib/radix` (mode 0700), installs
-`deploy/radix-node.service`, enables it and restarts it. Expected printed output ends with a
-line naming `$DATA/wallet.mnemonic`, and the script explicitly states the phrase is not in
-the journal. Verify with:
+`deploy/radix-node.service`, enables it and restarts it. **WARNING, PLAN W-3:** the shipped
+systemd unit has no terminal, so the node now **refuses to start** until a passphrase source is
+configured. `install-node.sh` and `deploy/radix-node.service` have not been updated for this
+and are UNTESTED with W-3. The unit needs a drop-in — the passphrase file must be readable by
+the `radix` service user and not world-readable:
+
+```bash
+# UNTESTED, and needed before the first W-3 start on systemd
+sudo install -m 0600 -o radix -g radix /dev/null /etc/radix-wallet-passphrase
+sudo -u radix -- sh -c 'read -r -s p; printf "%s" "$p" > /etc/radix-wallet-passphrase'
+sudo systemctl edit radix-node.service
+# in the drop-in:
+# [Service]
+# Environment=RADIX_TESTNET_UNATTENDED=1
+# Environment=RADIX_WALLET_PASSPHRASE_FILE=/etc/radix-wallet-passphrase
+sudo systemctl daemon-reload
+sudo systemctl restart radix-node
+```
+
+This is the documented unattended path (R12); it is **less safe** than typing the passphrase,
+so the unit is expected to print the `LESS SAFE` warning to the journal and to report
+`wallet.unattended: true` in `/api/status`. Verify with:
 
 ```bash
 # UNTESTED
-curl -s http://127.0.0.1:8642/api/status
-sudo -u radix cat /var/lib/radix/wallet.mnemonic      # read it directly, on the machine
-sudo journalctl -u radix-node -n 50 --no-pager        # must contain no phrase
+curl -s http://127.0.0.1:8642/api/status      # wallet.encrypted true, wallet.unattended true
+sudo journalctl -u radix-node -n 50 --no-pager  # must contain no phrase and no passphrase
 sudo systemctl status radix-node
 ```
 
@@ -239,8 +285,9 @@ sudo systemctl status radix-node
 once"; the current script does not print it at all (AUDIT-3 M-2 fix) and instead prints the
 file path. `DEPLOY.md` also says to write down "the 12 words"; the phrase is **24 words**.
 And the installer's hint "(read it, move it somewhere safe, then remove it)" is dangerous:
-removing `wallet.mnemonic` while `chain.json` exists makes the node refuse to start (R7.2).
-Copy the phrase; do not remove the file. See [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
+removing the wallet file while `chain.json` exists makes the node refuse to start (R7.2).
+Copy the keystore (and keep the passphrase, separately); do not remove either. See
+[`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
 
 ---
 
@@ -339,28 +386,38 @@ Copy-Item -Recurse $DATA "$DATA-backup-$(Get-Date -Format yyyyMMdd-HHmmss)"
 The rehearsal backup was taken while stopped and contained:
 
 ```text
-chain.json      1463933
-config.json         145
-node.key             92
-node.log           1607
-wallet.mnemonic     154
+chain.json             1463933
+config.json                145
+node.key                    92
+node.log                  1607
+wallet-nonces.sqlite3     8192   (nonce history; cosmetic, do not roll back alone)
+wallet.keystore            315   (encrypted; requires the passphrase to open)
 ```
+
+**PLAN W-3: the passphrase is part of the backup.** The keystore file without the passphrase is
+unreadable, and the passphrase without the file restores nothing. Record the passphrase on the
+backup medium **separately from** the copied directory, or write the recovery phrase down on
+paper (the only backup that survives losing both). Do not put the passphrase in the same file
+tree or archive as the keystore: one stolen backup would then contain both.
 
 Verify the copy, and record the values you will need to prove a restore later:
 
 ```powershell
-Get-FileHash "$DATA\chain.json", "$DATA\wallet.mnemonic" -Algorithm SHA256
+Get-FileHash "$DATA\chain.json", "$DATA\wallet.keystore" -Algorithm SHA256
 python -m radix_testnet.cli --url http://127.0.0.1:<port> status   # or record height/tip before stopping
 python -m radix_testnet.cli --data-dir $DATA --backend python wallet
 ```
 
-The `wallet` output is (observed):
+The `wallet` output is (observed, with the unattended passphrase path set; on a terminal it
+prompts instead and the warning line below is absent):
 
 ```text
 fingerprint  4c55eb13
-file         <$DATA>\wallet.mnemonic
+file         <$DATA>\wallet.keystore (encrypted)
 accounts     4
-phrase       <$DATA>\wallet.mnemonic (never printed: stdout may be recorded)
+passphrase   required and not stored: without it this file cannot be unlocked
+phrase       never printed: stdout may be recorded
+WARNING: the wallet passphrase was read from ... LESS SAFE ...
 ```
 
 Write down, on the backup medium itself, the **height**, **tip**, **wallet fingerprint** and
@@ -462,8 +519,10 @@ on this machine:
 Use these **after** the node is back, whatever the platform:
 
 1. `wallet.fresh` must be `false` and the fingerprint must equal the value recorded at
-   backup. A `true` here means the upgrade lost `wallet.mnemonic` — stop and restore (R7)
-   before doing anything else.
+   backup. A `true` here means the upgrade created a new wallet instead of opening
+   `wallet.keystore` — stop and restore (R7) before doing anything else. Check that
+   `wallet.encrypted` is `true` and `wallet.keystore_file` is `wallet.keystore`; a W-3
+   build that reports a plaintext wallet has not migrated and must not be trusted.
 2. `height`, `tip` and `faucet.balance` must equal the values recorded at backup. A lower
    height means the data directory was not the one you think (or a fresh chain was made).
 3. `p2p.identity` must equal the recorded node key. A new key means `node.key` was lost and
@@ -528,7 +587,8 @@ This is the only rollback that could be executed here, and it is the one that ma
 Stop-Process -Id <pid>
 Move-Item "$DATA\chain.json" "$DATA\chain.json.failed-$(Get-Date -Format yyyyMMdd-HHmmss)"
 Copy-Item "<backup>\chain.json" "$DATA\chain.json"
-Copy-Item "<backup>\wallet.mnemonic" "$DATA\wallet.mnemonic"   # keep the matched pair
+Copy-Item "<backup>\wallet.keystore" "$DATA\wallet.keystore"   # keep the matched pair
+# the passphrase is NOT in the backup directory by design; restore it from where you recorded it
 Copy-Item "<backup>\node.key" "$DATA\node.key"                 # keep the peer identity
 # start and verify against R4c
 ```
@@ -569,8 +629,9 @@ Therefore "reindex from scratch" has exactly one honest implementation in this r
 
 1. Stop the node (R2). Every mutation is already on disk; nothing is lost by stopping.
 2. Keep the failed state: `Move-Item "$DATA\chain.json" "$DATA\chain.json.failed-<timestamp>"`.
-3. Copy `chain.json` (and ideally `wallet.mnemonic` + `node.key`) from the newest verified
-   backup into the data directory.
+3. Copy `chain.json` (and ideally `wallet.keystore` + `node.key`) from the newest verified
+   backup into the data directory. The keystore needs its passphrase; the passphrase is not
+   in the backup tree by design (R3a).
 4. Start the node (R2) and verify height/tip/balance/fingerprint/node key against the backup
    record (R4c).
 
@@ -588,7 +649,10 @@ why the backup must be taken from the machine itself and protected.
   they cannot be pulled from a peer (above).
 - **Not** reachable from the network. If a future revision wires `sync_from` into startup,
   this runbook must be rewritten and re-rehearsed — until then, do not promise an operator
-  that a peer will repopulate an empty node.
+  that a peer will repopulate an empty node. **W-6 update:** the wallet command now performs a
+  *local* **rescan** of the `chain.json` it finds (it reports the notes and balance belonging to
+  the restored keys, R7.9); that is wallet recovery against the chain file, **not** a reindex and
+  **not** a network resync. With no `chain.json` there is still nothing to rebuild history from.
 - **Not** what the version guard is for. A newer-schema database must be migrated by the
   newer build, restored from backup, or abandoned deliberately (R5b), never "reindexed" by
   deleting it.
@@ -611,40 +675,49 @@ Two failures look alike from the operator's chair and are not:
   the fingerprint is **identical** to the lost one, so the wallet check passes while the
   money is gone.
 
-The node has no command that says "restored". These procedures add the verification the node
-does not do.
+The node has no status field that says "restored". These procedures add the verification the
+node does not do; R7.9 adds a restore-time preflight and a rescan report (library-tested, CLI
+wiring pending).
 
 ### 7.1 The phrase is 24 words, and the default one is not secret
 
-Observed on first start: `wallet.mnemonic` is 154 bytes = **24** BIP-39 words (not the "12
-words" `DEPLOY.md` describes; a restored phrase may have 12, 15, 18, 21 or 24 words — the
-checksum must be valid). Observed: the file created on a fresh directory equals
-`params.genesis_phrase()` exactly, and `params.genesis_wallet().fingerprint` is `4c55eb13`.
-Every fresh node therefore starts with the same wallet. An operator who has not replaced the
-phrase with their own has **no secret wallet at all**; anyone who can read the repository can
-derive it.
+The wallet is a **24-word** BIP-39 phrase (not the "12 words" `DEPLOY.md` describes; a
+restored phrase may have 12, 15, 18, 21 or 24 words — the checksum must be valid), sealed
+inside `wallet.keystore` together with the derivation version that produced its keys (R12).
+Observed: the wallet created on a fresh directory holds `params.genesis_phrase()`;
+`params.genesis_wallet().fingerprint` is `4c55eb13` — every fresh node therefore starts with
+the same wallet (the passphrase is the operator's and differs). An operator who has not
+replaced the phrase with their own has **no secret wallet at all**; anyone who can read the
+repository can derive it, and the encryption protects it only from someone who does not know
+the repository phrase.
 
 To install a wallet of your own, generate a phrase elsewhere (or use another device) and
-restore it **before** there is any chain, or with `--force` when there is one (7.3). Write it
-down; the file is a convenience copy.
+restore it **before** there is any chain (no flags are needed on an empty directory), or with
+`--force --replace-wallet` when replacing a *different* wallet on a data directory that already
+has one (7.3, R7.9). Write it down; the file is a convenience copy.
 
-### 7.2 When `wallet.mnemonic` is missing or invalid and a chain exists — TESTED
+### 7.2 When the wallet file is missing or invalid and a chain exists — TESTED
 
-Observed startup output (exit code 1, traceback on stderr; last line):
+Observed startup output (exit code 1, traceback on stderr; last line, with `<...>`
+abbreviating):
 
 ```text
-radix_testnet.node.StateError: <$DATA>\wallet.mnemonic is missing but a chain exists. The
-chain's outputs belong to keys derived from that phrase; starting a new wallet would orphan
-them. Restore the phrase or remove the chain deliberately.
+radix_testnet.node.StateError: <$DATA>\wallet.keystore and <$DATA>\wallet.mnemonic are both
+missing but a chain exists. The chain's outputs belong to keys derived from the wallet phrase;
+starting a new wallet would orphan them. Restore the encrypted keystore (or the plaintext
+phrase) or remove the chain deliberately.
 ```
 
 That is the refusal the design promises. **Do not "fix" it by deleting `chain.json`** unless
-you have accepted losing the chain (R6b). Restore the phrase:
+you have accepted losing the chain (R6b). Restore the wallet (the passphrase is prompted for; on
+an unattended host use the two-key path of R12):
 
 ```powershell
-# 1. put the phrase back. --force is REQUIRED while chain.json exists:
+# 1. put the phrase back, encrypted under the passphrase this node will use.
+#    --force is still REQUIRED while chain.json exists (W-6 additionally asks for
+#    --replace-wallet when replacing a wallet of a different fingerprint; see R7.9):
 python -u -m radix_testnet.cli --data-dir $DATA --backend python wallet --restore "<24 words>" --force
-# observed: restored wallet <fingerprint> to <$DATA>\wallet.mnemonic
+# observed: restored wallet <fingerprint> to <$DATA>\wallet.keystore (encrypted)
 
 # 2. start and run the R4c checks
 ```
@@ -660,16 +733,31 @@ Note what this means for `DEPLOY.md`'s troubleshooting row (`restore your writte
 wallet --restore`): that exact command **does not work** when a chain exists. It needs
 `--force`. See [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md).
 
-A corrupt phrase file produces (observed):
+A corrupt `wallet.keystore` produces (observed; the same message is emitted for a wrong
+passphrase, because an authenticated ciphertext cannot distinguish the two):
 
 ```text
-<$DATA>\wallet.mnemonic could not be read as a wallet phrase (a phrase must have 12, 15, 18,
-21 or 24 words). Move it aside only if you accept losing this wallet.
+radix_testnet.node.StateError: <$DATA>\wallet.keystore could not be unlocked (wallet password
+is incorrect or envelope authentication failed). The file was NOT modified and NO new wallet
+was created: a fresh wallet beside an existing chain would orphan its outputs. Check the
+passphrase; if it is lost, the wallet is lost -- restore its recovery phrase with `wallet
+--restore` if you have it.
+```
+
+A corrupt **legacy plaintext** `wallet.mnemonic` produces (observed; the file is left in place
+and no keystore is written):
+
+```text
+radix_testnet.node.StateError: <$DATA>\wallet.mnemonic could not be read as a wallet phrase
+(a wallet phrase is invalid: a phrase must have 12, 15, 18, 21 or 24 words). The plaintext
+file is left untouched and the node will not start; move it aside only if you accept losing
+this wallet, or restore the phrase with `wallet --restore`.
 ```
 
 The checked BIP-39 checksum is what makes a mistyped word fail loudly instead of opening a
 silently different, empty wallet: a word count other than 12/15/18/21/24, an unknown word, or
-a bad checksum all refuse.
+a bad checksum all refuse. The keystore re-checks it after decryption, so a damaged keystore
+cannot yield a different wallet either.
 
 ### 7.3 Restoring onto a chain: the fingerprint is the check — TESTED, including the failure case
 
@@ -690,6 +778,16 @@ The node then **starts normally** with no warning at all: `height 104`, same tip
 on that chain now belongs to keys nobody holds; the node cannot tell. **This is the silent
 failure the restore procedure exists to prevent.** It is caught only by comparing the
 fingerprint (and balance/history) against the value recorded at backup time.
+
+> [!IMPORTANT]
+> **W-6 closed this hole in the restore decision, and the CLI wiring is the remaining half.**
+> The rehearsed silent output above is the *old* behaviour, kept here because it is exactly what
+> the preflight in R7.9 detects. Once `wallet --restore` is wired (R7.9 status note), restoring a
+> phrase whose fingerprint differs from the wallet on disk is **refused** unless the operator
+> also passes `--replace-wallet`, and the refusal names both fingerprints and says the existing
+> wallet's notes become unspendable. `--force` alone is never enough to replace a *different*
+> wallet. Until that wiring is in the tree, the fingerprint/balance checks below and in R7.7 are
+> still mandatory.
 
 ### 7.4 Phrase-only recovery on an empty machine — TESTED (and this is the trap)
 
@@ -725,17 +823,18 @@ cannot distinguish the two cases either. Only the chain fields can:
 - started fresh: `height 0`, `tip` = the genesis hash above, `balance 0`, `blocks 1`.
 
 So: **phrase-only recovery restores the wallet, not the chain.** Coins that existed in block
-rewards (or change) on the old chain are gone unless the old `chain.json` is also recovered —
-there is no rescan that can rebuild a chain from a phrase (PLAN W-6 is open; `wallet.py` has no
-rescan against a peer). A phrase is necessary, not sufficient.
+rewards (or change) on the old chain are gone unless the old `chain.json` is also recovered.
+W-6 adds a **local rescan** of a recovered `chain.json` (R7.9), which is what proves the phrase
+owns that chain; there is still **no** rescan that can rebuild chain *history* from a phrase, and
+no network resync (R6). A phrase is necessary, not sufficient.
 
 ### 7.5 Wiping the whole directory — TESTED; it looks restored and is not
 
 Rehearsed: delete every file in the data directory (a throwaway copy), then start. Observed:
 
 ```text
-NEW WALLET - the recovery phrase is NOT printed here.
-...
+NEW WALLET - the recovery phrase is NOT printed here and is NOT stored in plain text.
+It is encrypted in <$DATA>\wallet.keystore; the passphrase is ... 
 wallet fingerprint 4c55eb13
 ```
 
@@ -764,8 +863,9 @@ Procedure (all steps rehearsed):
 
 1. Stop the node (or confirm it is not running).
 2. Move the damaged directory aside — never delete it: `Move-Item $DATA "$DATA.damaged-<ts>"`.
-3. Copy the backup's `wallet.mnemonic`, `chain.json` and `node.key` into a new data directory
-   (same names). `config.json`/book stores are optional conveniences.
+3. Copy the backup's `wallet.keystore`, `chain.json` and `node.key` into a new data directory
+   (same names). `config.json`/book stores are optional conveniences. The passphrase is not in
+   the backup tree by design (R3a): supply it at startup (R12).
 4. Start the node and run the R4c checks.
 
 Observed at the end of the rehearsal:
@@ -779,10 +879,10 @@ balance       187200
 node key      b447cbd6…4220   (matches the backup record)
 ```
 
-Partial restore also works, with consequences: with only `wallet.mnemonic` + `chain.json`
-(no `node.key`, no `config.json`) the node started at height 104 with balance 187200 but a
-**new** node key `3b2dc328…`; every peer allowlist must then be updated (R10). If you do not
-need to keep the peer identity, this is a valid restore.
+Partial restore also works, with consequences: with only `wallet.keystore` + `chain.json`
+(no `node.key`, no `config.json`) the node starts at the recorded height/balance but with a
+**new** node key (`3b2dc328…` in the rehearsal); every peer allowlist must then be updated
+(R10). If you do not need to keep the peer identity, this is a valid restore.
 
 ### 7.7 "Restored" vs "started fresh": the four checks
 
@@ -803,6 +903,12 @@ Plus the wallet fingerprint against the value written on the backup medium. For 
 (repo-derived) wallet, check 2/3/4 are the only ones that detect the loss. The node itself
 never warns about a wiped chain; it is a healthy node on a different chain.
 
+**W-6 fifth check (once the CLI wiring lands, R7.9):** `wallet --restore` prints a **rescan** of
+the local chain before the node starts, e.g. `rescan  chain height 104, 141 output(s): 3 note(s)
+found (2 unspent, 1 already spent), balance 187200`. `0 notes found` on a chain with history is a
+failed restore: the same command exits non-zero and prints a warning, and the operator must not
+treat it as success. This is a *wallet* check; checks 2/3/4 above are still needed for the chain.
+
 ### 7.8 Corrupt/absent files: exact messages and the recovery move
 
 All observed on throwaway copies. The node's CLI prints the traceback and exits 1; the last
@@ -812,12 +918,164 @@ line quoted here is what matters.
 |---|---|---|
 | `chain.json` corrupt | `<chain.json> could not be read (Expecting value: line 1 column 1 (char 0)). Move it aside to start a new chain; the old file is left untouched.` | restore `chain.json` from backup (R5c); only if you accept the loss, move it aside and accept a fresh chain |
 | `chain.json` newer schema | `<chain.json> could not be read (chain state is version 4 but this build understands at most 3; this database was written by a newer node -- upgrade this one rather than deleting the file). Move it aside to start a new chain; the old file is left untouched.` | run the newer build; or restore the older backup (R5) |
-| `wallet.mnemonic` missing, chain present | `…wallet.mnemonic is missing but a chain exists. … Restore the phrase or remove the chain deliberately.` | `wallet --restore "<phrase>" --force` (7.2) |
-| `wallet.mnemonic` corrupt | `…wallet.mnemonic could not be read as a wallet phrase (…). Move it aside only if you accept losing this wallet.` | same restore with `--force` |
+| `wallet.keystore` missing, chain present, no legacy file | `…wallet.keystore and …wallet.mnemonic are both missing but a chain exists. … Restore the encrypted keystore (or the plaintext phrase) or remove the chain deliberately.` | `wallet --restore "<phrase>" --force` (7.2) and supply the passphrase |
+| `wallet.keystore` corrupt or passphrase wrong | `…wallet.keystore could not be unlocked (wallet password is incorrect or envelope authentication failed). The file was NOT modified and NO new wallet was created…` | try the passphrase again; restore from the phrase with `wallet --restore "<phrase>" --force` if it is truly lost (7.2) |
+| legacy `wallet.mnemonic` corrupt (migration refused) | `…wallet.mnemonic could not be read as a wallet phrase (…). The plaintext file is left untouched and the node will not start…` | same restore; the plaintext is not deleted on a failed migration |
 | `node.key` corrupt | `…node.key could not be read as a node key (… expected 'radix-testnet-node-key/1' and one seed line). Move it aside only if you accept a new peer identity: peers' allowlists name the old key, so they will refuse this node until the new one is added.` | restore `node.key`, or move it aside and re-allowlist the new key on every peer (R10) |
 
-`chain.json` is the only file whose loss loses the ledger. `wallet.mnemonic` is the only file
-whose loss loses the wallet. Keep a backup of both, together, off the machine.
+`chain.json` is the only file whose loss loses the ledger. `wallet.keystore` is the only file
+whose loss loses the wallet; the passphrase is the other half of that loss (R3a, R12). Keep a
+backup of the chain and the keystore together, off the machine, and the passphrase recorded
+somewhere else.
+
+### 7.9 W-6: safe restore, rescan, derivation versions, gap limit — LIBRARY TESTED, CLI WIRING PENDING
+
+**Status of this section.** The decision layer is implemented and tested in
+`radix_testnet/wallet.py::preflight_restore` and
+`tests/test_testnet_wallet_recovery.py` (18 tests: rescan counts and the "found nothing" report,
+derivation-version refusal naming both versions, the wrong-phrase confirmation, the unreadable
+wallet case, the gap limit and account discovery). The `wallet --restore`/`--rescan` flags below
+are the specified CLI interface and are **not wired in this checkout yet**; until they are, the
+old command still behaves as R7.3 records and the checks in R7.3/R7.7 remain mandatory. Do not
+treat this section as a rehearsed command sequence until the CLI half lands.
+
+**What a W-6 restore decides before it writes anything.** It never writes first and asks later:
+
+1. **Derivation version.** A phrase is `words + derivation version -> keys`; the version is part
+   of the KDF salt, so the same words under a different version are a different, empty wallet.
+   The version this build reproduces is `v1`; a request for any other version is refused, naming
+   both versions (below). A wallet file that records a *different* version than the restore would
+   derive is also refused, naming both: the chain's notes belong to the recorded version.
+2. **Fingerprint.** The restored phrase's fingerprint is compared with the wallet already on
+   disk. Different fingerprint -> the restore is refused unless `--replace-wallet` is passed,
+   and the refusal says the existing wallet's notes become unspendable. **`--force` is not
+   confirmation of that.** This is the R7.3 trap closed.
+3. **Rescan.** The restored keys are scanned against the **local** `chain.json` (no peer is
+   contacted; there is no network resync). The result — notes found (unspent and already spent)
+   and balance — is printed. `0 notes found` on a chain that has history is a **failure**, not a
+   success: the command exits 1 and says so.
+4. **Account discovery.** Accounts are derived from the phrase one index at a time until the gap
+   limit is reached, and the report says which limit stopped the scan.
+
+**Commands (pending CLI wiring).**
+
+```powershell
+# read-only: inspect the wallet AND rescan the local chain for its notes
+python -m radix_testnet.cli --data-dir $DATA --backend python wallet --rescan
+# ... looking deeper than the gap limit (see below)
+python -m radix_testnet.cli --data-dir $DATA --backend python wallet --rescan --accounts 8
+
+# restore into a data directory with NO wallet file yet: no flags needed
+python -m radix_testnet.cli --data-dir $DATA_WIPED --backend python wallet --restore "<phrase>"
+
+# replace the wallet file that is already there, when it is the SAME wallet: --force
+python -m radix_testnet.cli --data-dir $DATA --backend python wallet --restore "<phrase>" --force
+
+# replace a DIFFERENT wallet (the fingerprint differs): --force AND --replace-wallet
+python -m radix_testnet.cli --data-dir $DATA --backend python wallet --restore "<phrase>" --force --replace-wallet
+
+# known used account index beyond the gap limit (see below)
+python -m radix_testnet.cli --data-dir $DATA --backend python wallet --restore "<phrase>" --force --replace-wallet --accounts 8
+```
+
+`--derivation-version <version>` pins the derivation version explicitly; omit it and a bare
+paper phrase uses this build's current version (`v1`), while a wallet-file payload that carries a
+`# radix-wallet-derivation=` line uses the version it records.
+
+**Success output (format; wiring pending).**
+
+```text
+restored wallet 4c55eb13 to <$DATA>\wallet.keystore (encrypted)
+derivation   v1
+accounts     4 account(s) derived, used indices 0 (highest 0, gap limit 4)
+rescan       chain height 104, 141 output(s): 3 note(s) found (2 unspent, 1 already spent), balance 187200
+```
+
+Restoring writes an encrypted keystore, so the command asks for the new wallet passphrase (or
+uses the W-3 unattended passphrase file/environment when one is configured); back that passphrase
+up separately from the file. Exit code 0 means "the phrase is installed **and** the local chain was
+scanned". With no `chain.json` at all, the rescan line says exactly that and the exit code is still
+0 (there is nothing to find yet); that is a wallet restore, not a chain restore (R7.4).
+
+**Refusal: wrong phrase onto an existing, funded chain (the R7.3 trap).** With a wallet already
+on disk and `--force` but no `--replace-wallet`, nothing is written and the command exits non-zero
+with the two fingerprints and the consequence:
+
+```text
+refusing to replace this wallet without explicit confirmation:
+  - the existing wallet has fingerprint 4c55eb13, but this phrase derives fingerprint d4ff6a94.
+    Replacing it overwrites the only on-disk copy of the existing wallet phrase; any note the
+    existing wallet owns on this chain (or any other) becomes unspendable unless that phrase is
+    written down somewhere else
+  - the restored wallet found 0 notes on a chain with 141 output(s) (height 104). This phrase is
+    not confirmed to be the chain's wallet; installing it replaces the wallet file and the
+    previous wallet's notes become unspendable with the new phrase
+This is a different wallet from the one on disk, or it could not be confirmed. Pass
+--replace-wallet to confirm the replacement, or stop and check the phrase.
+```
+
+The user must type `--replace-wallet` as well as `--force`; only then is the file written (and the
+rescan warning is repeated). If the existing wallet **cannot be read at all** (unreadable file,
+locked keystore, wrong passphrase), there is no fingerprint to compare: nothing can be verified,
+the refusal says `the existing wallet could not be read, so its fingerprint cannot be compared.
+This tool cannot verify that you are restoring the same wallet`, and `--replace-wallet` is the
+only way forward. That is the most likely case after moving a data directory, and it is the one
+where the tool must be explicit that it is guessing nothing.
+
+**Refusal: derivation version.** Unsupported version asked for:
+
+```text
+derivation version 'v2' is not one this build can reproduce (this build derives 'v1'). The same
+phrase under a different derivation version derives different keys, so restoring it here would
+open a different, empty wallet rather than the one those notes belong to. ...
+```
+
+Wallet on disk written by a different (but known) version:
+
+```text
+the wallet on disk records derivation version 'v1', but this restore would derive 'v2'. The same
+phrase under a different derivation version derives different keys, so the notes on this chain
+belong to the version on disk and would become unspendable. Refusing; restore with derivation
+version 'v1'.
+```
+
+A derivation bump is a **wallet migration**, never a silent re-derivation: existing
+wallet files record the version that wrote them (in the wallet-file payload or the encrypted
+keystore payload, see §0), so the node opens them with the same keys after an upgrade. Keep that
+line with the phrase when you copy a wallet file by hand.
+
+**The gap limit is 4 consecutive unused accounts.** Accounts are derived from the phrase
+(0, 1, 2, …), so a restore can discover accounts it was never told about — but only until it sees
+the limit:
+
+- Derivation stops after **4** consecutive accounts with no notes on the chain, and the automatic
+  scan derives at most **64** accounts. The report distinguishes the two: `gap limit 4` versus
+  `stopped at the 64-account scan cap (gap limit 4 not reached) -- raise --accounts to look
+  deeper`.
+- **What a wallet with a used index beyond the gap misses:** if accounts 0–3 have no notes and
+  account 4 (or 8, or 64) does, the automatic scan stops at the run of unused accounts and reports
+  `none with notes` / `0 notes found`. Those notes are real and spendable, and the wallet will
+  not show them until it is told to look. This is a property of every gap-limit wallet (BIP-44
+  has the same one); it is documented here so "0 notes" is never silently taken as "no funds".
+- **What the user must do:** pass `--accounts N` with `N` greater than the highest account index
+  ever used (e.g. `--accounts 8` scans indices 0–7). Each extra account costs a lattice keygen,
+  measured at about **0.25 s**, so a deep scan is seconds, not milliseconds. Afterwards the same
+  report shows the used account(s) and the balance. If you do not know the highest index, use
+  `--rescan --accounts N` with increasing N and watch for the balance to appear.
+
+**Safe restore, in the order an operator performs it (with the CLI wiring):**
+
+1. **Stop the node.** One writer per data directory (R0 rule 1); the restore reads the chain file.
+2. **Back up the whole data directory** (R3a) and write down `wallet fingerprint`, `height`, `tip`,
+   `balance` and `p2p.identity` from the backup record.
+3. **Restore the phrase** with the command above. Read the output: the fingerprint must equal the
+   recorded one, the rescan must report the notes/balance you expect, and any refusal must be
+   understood before re-running with extra flags. A command that writes the new wallet and then
+   reports `0 notes found` on a chain with history has **replaced the file with a wallet that does
+   not own the funds**: stop, do not start the node, and restore the previous wallet file from the
+   step-2 backup (R5c/R7.6) before re-checking the phrase.
+4. **Start the node and run the R4c and R7.7 checks** (height, tip, balance, fingerprint, node
+   key). The restore command's rescan is a wallet-side check, not a chain-side one.
 
 ---
 
@@ -983,27 +1241,229 @@ Summary of what was actually run:
 
 | Runbook | What was executed | Result |
 |---|---|---|
-| R1 first start | empty dir → start, status, files, node.log, `mine` | TESTED: height 0, fresh wallet `4c55eb13`, genesis `6945c9d5…`, balance 0; `mine` → `refused: nothing to mine` |
+| R1 first start | empty dir → start, status, files, node.log, `mine` | TESTED: height 0, fresh wallet `4c55eb13`, genesis `6945c9d5…`, balance 0; `mine` → `refused: nothing to mine` (re-run after W-3 with the unattended passphrase path: writes `wallet.keystore`, no plaintext file — R12) |
 | R2 stop/start | start on 104-block chain, `Stop-Process -Force`, restart, status | TESTED: port closes; height/tip/balance/fingerprint/node key persist |
 | R2 two processes | two nodes on one data directory, different ports | TESTED: both started and served; **no lock**; last writer wins |
-| R3 backup | copy stopped directory, `wallet` inspect, record height/tip/fingerprint/node key | TESTED (copy); `Get-FileHash` is the verification step shown but not recorded here; `tar`/systemctl UNTESTED |
+| R3 backup | copy stopped directory, `wallet` inspect, record height/tip/fingerprint/node key | TESTED (copy); `Get-FileHash` is the verification step shown but not recorded here; `tar`/systemctl UNTESTED. W-3: the backup now contains `wallet.keystore`, and the passphrase must be recorded separately (R12) |
 | R4 upgrade | `git pull` + `install-node.sh` + systemctl; real version change | **UNTESTED** — no systemd, no older release, git not run |
 | R4 partial | code swap between two copies of the same build over one data dir | TESTED: height 104 preserved both directions |
 | R4 wire rule | v3 handshake; v2 raw frame; classical-only kex; legacy secret env | TESTED: v3 accepted; v2 and classical refused with exact reasons; legacy var warned and ignored |
 | R5 rollback | code rollback; schema-4 refusal; restore `chain.json` from backup | code rollback **UNTESTED**; version-4 refusal TESTED; state restore TESTED (height 104/tip/balance back) |
 | R6 reindex | CLI help; `--peer` against a 104-block peer for 8 s; missing-chain starts | TESTED: no reindex/sync command; peer node stayed at height 0; missing `chain.json` → fresh genesis |
-| R7 restore | remove `wallet.mnemonic` with chain present; restore with/without `--force`; wrong phrase with `--force`; phrase-only on wiped dir; wipe; full restore; partial restore; custom phrase | all TESTED; exact messages and values in R7 |
+| R7 restore | remove the wallet file with chain present; restore with/without `--force`; wrong phrase with `--force`; phrase-only on wiped dir; wipe; full restore; partial restore; custom phrase | all TESTED before W-3; after W-3 the same procedures apply with `wallet.keystore` and a passphrase, and `wallet --restore` writes an encrypted keystore (R12). Exact messages and values in R7 |
 | R8 emergency stop | kill process, port check, restart | process method TESTED; systemd `stop`/`mask` UNTESTED |
 | R9 allowlist | env var set/unset, allowlisted handshake, stranger refusal, malformed value, legacy secret | TESTED locally; systemd drop-in UNTESTED |
 | R10 peer identity | restore with/without `node.key`; corrupt `node.key` | TESTED |
 | A-2 send rule | `--host 0.0.0.0` start; status `rpc`; `POST /api/send`; loopback control | TESTED (latest pass): 403 with A-2 text on `0.0.0.0`; enabled on `127.0.0.1` |
 
+**W-6 (recovery) record — added 2026-12-02, after the rehearsal above.** The restore decision was
+rewritten (R7.9) and is tested at the library level, not end-to-end through the CLI:
+
+| Change | What was executed | Result |
+|---|---|---|
+| W-6 preflight/rescan/versioning/gap limit | `python -m pytest -q tests/test_testnet_wallet_recovery.py` | **TESTED (library): 18 tests** — rescan counts and the "found nothing" report, unsupported- and changed-version refusals that name both versions, wrong-phrase-on-existing-chain confirmation (both fingerprints and "unspendable" in the refusal), unreadable existing wallet, gap limit miss + `--accounts` reach, wallet-file version marker round-trip |
+| W-6 CLI (`wallet --restore/--rescan` flags in R7.9) | not run | **UNTESTED** — the CLI wiring is specified but not in this checkout; the old CLI still behaves as R7.3 records. Do not quote R7.9 as rehearsed until it is wired and re-run. |
+
 **What was not rehearsed, and is therefore not "done":** systemd lifecycle on Ubuntu, any
 second-machine/peer-networked procedure, a real release-to-release upgrade, a real
-downgrade, `tar` backup/restore, firewall isolation, and a rehearsal by a second person (the
-`PLAN.md` O-5 done-condition). The local executions were performed by one agent on one
-machine; that is stronger than prose, not as strong as a two-person drill.
+downgrade, `tar` backup/restore, firewall isolation, a rehearsal by a second person (the
+`PLAN.md` O-5 done-condition), and the W-6 restore/rescan CLI wiring above. The local executions
+were performed by one agent on one machine; that is stronger than prose, not as strong as a
+two-person drill.
 
 Known documentation/code drift found during this rehearsal is recorded in
 [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md) — read it before trusting `DEPLOY.md` on phrase length,
 `wallet --restore`, the Rust default, or peer sync.
+
+
+**W-3 (encrypted wallet) record — added 2026-12-02, on the same throwaway-host method.** What was
+re-executed end to end against this tree (unattended passphrase path, `stdin` not a terminal,
+throwaway directories):
+
+| Change | What was executed | Result |
+|---|---|---|
+| W-3 keystore creation/unlock | empty dir → node start → stop → restart; `/api/status`; directory listing; CLI `wallet --show` | TESTED: `wallet.keystore` (315 B) + `wallet-nonces.sqlite3` created, `wallet.mnemonic` absent, restart reports `wallet.fresh: false`, same fingerprint, `wallet.encrypted: true`; `LESS SAFE` warning and `wallet.unattended_passphrase` event observed on stderr/journal |
+| W-3 migration | dir with legacy `wallet.mnemonic` → node start; also `wallet --encrypt` | TESTED: `wallet.migrated` / `plaintext_removed: true`, `wallet.mnemonic` gone, `wallet.keystore` present; CLI `--encrypt` prints `encrypted the wallet into …` then `removed the plaintext wallet …` |
+| W-3 refusals | corrupt keystore; wrong passphrase; missing wallet beside chain; corrupt legacy file; no passphrase source; stray `RADIX_WALLET_PASSPHRASE` without `RADIX_TESTNET_UNATTENDED=1` | TESTED: exit 1 in every case, exact messages in R7.2/R12, the damaged file is never modified, no new wallet is created, and a corrupt plaintext file is not deleted |
+| W-3 restore | `wallet --restore "<phrase>"` into an empty dir, then node start | TESTED: `restored wallet <fp> to <$DATA>\wallet.keystore (encrypted)`, phrase absent from the file, node unlocks it with the passphrase and reports the same fingerprint |
+| W-3 library | `python -m pytest -q tests/test_wallet_keystore.py tests/test_testnet_wallet_keystore.py tests/test_testnet_wallet_seed.py tests/test_testnet_no_secret_output.py` | TESTED: 47 tests (keystore envelope, round-trip/wrong-passphrase/tamper/unsupported-profile, migration preserve-address-and-balance, migration both-files rules, refusals, unattended path, CLI) |
+
+Not rehearsed for W-3: the systemd drop-in that supplies `RADIX_WALLET_PASSPHRASE_FILE` (no
+systemd here), and a migration of a *real* pre-W-3 data directory from another machine (only
+hand-built legacy directories were used).
+
+---
+
+## 12. W-3: the encrypted wallet (keystore, passphrase, migration)
+
+**Status: TESTED on one Windows host, 2026-12-02**, against the tree that introduced W-3. The
+transcripts below are observed from throwaway data directories, using the unattended passphrase
+path so a non-interactive rehearsal could run; a person on a terminal sees a password prompt in
+place of the two environment variables.
+
+### 12.1 What the wallet file is now
+
+`wallet.keystore` is an encrypted envelope produced by `radix_core/wallet_keystore.py`:
+
+- **KDF:** scrypt, N = 2^15, r = 8, p = 1, 32-byte key, fresh 16-byte salt per write.
+  This is ~32 MiB and ~0.1-0.3 s per open on the reference machine; a passphrase guess pays that.
+- **Cipher:** AES-256-GCM with a fresh 96-bit nonce. The nonce is reserved in
+  `wallet-nonces.sqlite3` (durable SQLite, `synchronous=FULL`) **before** the ciphertext is
+  produced, so a repeated entropy source is refused rather than silently emitting a
+  key/nonce pair twice.
+- **Payload:** the wallet file text — the 24-word phrase plus a
+  `# radix-wallet-derivation=v1` line. Keeping the derivation version inside the keystore means a
+  future derivation bump can still open an old wallet with the version that wrote it; the phrase
+  alone cannot say which derivation produced its keys.
+- **Authentication:** the salt is bound as AAD; a KDF profile byte is authenticated too. A wrong
+  passphrase and a tampered file are cryptographically indistinguishable and produce the same
+  refusal. That is deliberate: the message must never tempt an operator to "start fresh".
+- **File lifecycle:** created `O_EXCL`, 0600 on POSIX, fsynced, and never overwritten by a node
+  start. A migration writes a temporary file, re-opens it, verifies it, publishes it atomically
+  without clobbering, and only then deletes the plaintext. `wallet-nonces.sqlite3` is not needed
+  to decrypt; keep it with the keystore and do not restore an older copy of it independently.
+
+The passphrase itself is **never written by the node** — not to the data directory, `node.log`,
+stdout/stderr or any environment it sets. It exists in the operator's head (or in a file the
+operator created for the unattended path, which is R12.3) and in the process's memory while the
+node runs.
+
+### 12.2 Operator workflow
+
+**Create a wallet** (first start of an empty directory): start the node on a terminal; it asks for
+a passphrase twice. Choose a long one and record it somewhere other than the data directory. The
+wallet file and the passphrase are two halves of one backup.
+
+**Back up** (R3): copy `wallet.keystore` with `chain.json` and `node.key`, and record the
+**passphrase separately** — never inside the same archive, or one stolen backup contains both.
+Also write the recovery phrase down on paper: it is the only backup that survives losing both the
+keystore and the passphrase.
+
+**Inspect:** `python -m radix_testnet.cli --data-dir <DIR> --backend python wallet` (prompts; or
+use the unattended path) prints the fingerprint and `file  <DIR>\wallet.keystore (encrypted)`.
+It never prints the phrase, with or without `--show`.
+
+**Lose the passphrase but have the phrase on paper:** the keystore is unusable, but the wallet is
+not lost — restore the phrase into a new keystore under a new passphrase:
+`wallet --restore "<words>" --force` (plus `--replace-wallet` if W-6's preflight asks for it when
+the on-disk fingerprint differs; see R7.9). **Lose both** and the wallet is gone.
+
+**A pre-W-3 plaintext wallet** (`wallet.mnemonic` present) must be migrated. There are two ways,
+and both remove the plaintext only after a verified keystore exists:
+
+```powershell
+# Preferred: explicit migration, while the node is stopped.
+$env:RADIX_TESTNET_UNATTENDED = "1"                       # only for unattended hosts
+$env:RADIX_WALLET_PASSPHRASE = "<the passphrase you will use from now on>"
+python -u -m radix_testnet.cli --data-dir $DATA --backend python wallet --encrypt
+# observed:
+#   encrypted the wallet into <$DATA>\wallet.keystore
+#   removed the plaintext wallet <$DATA>\wallet.mnemonic
+
+# Or simply start the node: it detects wallet.mnemonic, asks for the passphrase (twice on a
+# terminal), migrates, and logs {"event": "wallet.migrated", "plaintext_removed": true}.
+```
+
+On a terminal, drop the two `$env:` lines and type the passphrase when prompted. Either way the
+node then refuses to start if the migration could not be completed — it never runs with the
+plaintext file still only half-converted. The `wallet --encrypt` command is an alias of
+`wallet --migrate`.
+
+**Verify the migration** before trusting it:
+
+1. `wallet.mnemonic` is gone and `wallet.keystore` exists (the command says so; check the directory).
+2. `wallet` prints the same fingerprint as the backup record.
+3. Start the node and compare `height`, `tip`, `faucet.balance`, `p2p.identity` with the record
+   (R4c); `wallet.fresh` must be `false` and `wallet.encrypted` `true`.
+4. **A pre-W-3 backup still contains the plaintext phrase.** Migrating the live directory does not
+   rewrite old backups or archives; destroy or re-protect every copy of the old `wallet.mnemonic`
+   or the encryption has protected nothing that matters.
+
+A failed migration leaves the plaintext file exactly where it was (observed message in R7.2) and
+the node refuses to start. Do not delete the plaintext yourself until the keystore is proven to
+open and its fingerprint matches; deleting it early is the one step that can lose the wallet.
+
+### 12.3 The unattended path (automated testnets) — LESS SAFE, two keys
+
+An automated testnet has no one to type a passphrase. The documented path is **two** environment
+variables, so a single stray variable cannot silently downgrade a production wallet:
+
+```powershell
+$env:RADIX_TESTNET_UNATTENDED   = "1"      # second key: "I know this is less safe"
+$env:RADIX_WALLET_PASSPHRASE    = "<passphrase>"     # OR:
+$env:RADIX_WALLET_PASSPHRASE_FILE = "C:\path\to\wallet-passphrase"   # 0600 file
+python -u -m radix_testnet.cli --data-dir $DATA --backend python node
+```
+
+- `RADIX_WALLET_PASSPHRASE` / `RADIX_WALLET_PASSPHRASE_FILE` are **ignored and refused** unless
+  `RADIX_TESTNET_UNATTENDED=1` is also set. Observed last line when the second key is missing:
+
+  ```text
+  radix_testnet.node.StateError: RADIX_WALLET_PASSPHRASE is set, but RADIX_TESTNET_UNATTENDED=1 is
+  not. The environment/passphrase-file unlock path is for automated testnets only and is LESS SAFE
+  than a typed passphrase, so a single stray variable does not silently downgrade this wallet. Set
+  RADIX_TESTNET_UNATTENDED=1 as well if this really is a disposable test wallet (see
+  docs/RUNBOOKS.md, W-3), or run the node on a terminal and type the passphrase.
+  ```
+
+- `--wallet-passphrase-file PATH` is an **explicit** operator action and does not need the
+  second key. It is a top-level option (before the subcommand) and is also accepted directly
+  after `node` and `wallet`, so all of these work:
+
+  ```text
+  python -m radix_testnet.cli --wallet-passphrase-file <PATH> --data-dir <DIR> node
+  python -m radix_testnet.cli --data-dir <DIR> node --wallet-passphrase-file <PATH>
+  python -m radix_testnet.cli --data-dir <DIR> wallet --wallet-passphrase-file <PATH>
+  python -m radix_testnet.app --wallet-passphrase-file <PATH>       # desktop launcher
+  ```
+
+  `Node(wallet_passphrase_file=...)` in code is the same explicit action. A passphrase
+  **file** is still a plaintext secret on disk; keep it 0600, outside the data directory and
+  outside backups. A group/world-readable file draws an extra warning on POSIX.
+- Using either environment path prints, on stderr and in the log:
+
+  ```text
+  WARNING: the wallet passphrase was read from the environment variable RADIX_WALLET_PASSPHRASE.
+  That is the unattended path for automated testnets and is LESS SAFE than typing it at the
+  console: ... Use it only for a disposable test wallet; see docs/RUNBOOKS.md (W-3).
+  ```
+
+  and logs `{"event": "wallet.unattended_passphrase", "source": "..."}`.
+- `/api/status` makes the active policy visible, the same way `p2p.policy` does:
+
+  ```json
+  "wallet": {"fingerprint": "4c55eb13", "fresh": true, "keystore_file": "wallet.keystore",
+              "encrypted": true, "legacy_phrase_file": "wallet.mnemonic",
+              "passphrase_source": "passphrase_env", "unattended": true}
+  ```
+
+- If a passphrase is needed and there is **no** terminal and **no** unattended source, the node
+  refuses (observed, exit 1):
+
+  ```text
+  radix_testnet.node.StateError: a wallet passphrase is required to create a new wallet, but there
+  is no terminal to ask on and no unattended source is configured. Run this on a terminal, or for an
+  automated testnet set RADIX_WALLET_PASSPHRASE_FILE=<a 0600 file holding the passphrase> (or
+  RADIX_WALLET_PASSPHRASE). Both are LESS SAFE than a prompt; see docs/RUNBOOKS.md (W-3).
+  ```
+
+  This is checked with a real console probe, not `isatty()` alone, so a Windows service whose stdin
+  is `NUL` refuses instead of hanging on an invisible prompt.
+
+### 12.4 What W-3 does and does not claim
+
+**Claims (tested):** the phrase is not written to disk in plaintext by this build; a wrong
+passphrase or damaged keystore is refused without creating a new wallet; migration removes the
+plaintext only after the new file is verified readable; a restart opens the same wallet; the
+unattended path is explicit, warned about, and visible in `/api/status`.
+
+**Not claimed:** protection from a local attacker with the passphrase, a keylogger or memory
+access; zeroization (Python cannot reliably wipe secrets); protection against an older keystore
+copy being restored (there is no anti-rollback state — an attacker who can replace files can
+restore an old wallet, though it is the same wallet); password quality enforcement (the keystore
+accepts any non-empty passphrase up to 4096 bytes — use a long diceware-style one); and hardware
+custody (PLAN W-4 is open). Old plaintext backups are outside this control entirely (R12.2).
+
+Tests: `tests/test_wallet_keystore.py` (envelope), `tests/test_testnet_wallet_keystore.py`
+(node/CLI wiring, migration, refusals, unattended path), and the node/CLI output guards in
+`tests/test_testnet_wallet_seed.py` and `tests/test_testnet_no_secret_output.py`.

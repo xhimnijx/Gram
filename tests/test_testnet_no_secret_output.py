@@ -23,7 +23,9 @@ import radix_testnet.app as app_module
 import radix_testnet.cli as cli
 import radix_testnet.node as node_module
 from radix_testnet import mnemonic as M
-from radix_testnet.node import WALLET_FILE, Node
+from radix_testnet import params as P
+from radix_testnet.node import WALLET_FILE, WALLET_KEYSTORE_FILE, Node
+from radix_testnet.wallet import Wallet
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -73,7 +75,10 @@ def test_the_node_command_prints_a_fingerprint_and_a_path_but_not_the_phrase(tmp
     assert wallet.phrase not in printed.err, "the recovery phrase reached stderr/journal"
     assert "NEW WALLET" in printed.out
     assert wallet.fingerprint in printed.out, "the non-secret fingerprint must be printed"
-    assert str(tmp_path / WALLET_FILE) in printed.out, "the phrase file path must be printed"
+    assert str(tmp_path / WALLET_KEYSTORE_FILE) in printed.out, (
+        "the encrypted keystore path must be printed"
+    )
+    assert not (tmp_path / WALLET_FILE).exists(), "no plaintext phrase file may be written"
 
 
 # ---------------------------------------------------------- the desktop launcher
@@ -130,7 +135,8 @@ def test_the_desktop_launcher_prints_a_fingerprint_and_a_path_but_not_the_phrase
     assert wallet.phrase and wallet.phrase not in printed.out, "the recovery phrase reached stdout"
     assert wallet.phrase not in printed.err, "the recovery phrase reached stderr/journal"
     assert "NEW WALLET" in printed.out
-    assert str(tmp_path / WALLET_FILE) in printed.out
+    assert str(tmp_path / WALLET_KEYSTORE_FILE) in printed.out
+    assert not (tmp_path / WALLET_FILE).exists(), "no plaintext phrase file may be written"
 
 
 # ------------------------------------------------------------- the wallet command
@@ -145,31 +151,39 @@ def test_the_wallet_command_never_prints_the_phrase_even_with_show(tmp_path, cap
 
     assert phrase not in printed.out
     assert phrase not in printed.err
-    assert str(tmp_path / WALLET_FILE) in printed.out
-    assert "not printed" in printed.out.lower()
+    assert str(tmp_path / WALLET_KEYSTORE_FILE) in printed.out
+    assert "never printed" in printed.out.lower()
 
 
-def test_restoring_a_phrase_is_atomic_and_not_world_readable(tmp_path, capsys):
+def test_restoring_a_phrase_writes_an_encrypted_keystore_and_not_the_phrase(tmp_path, capsys):
     phrase = M.new_phrase(128)
     assert cli.main(["--data-dir", str(tmp_path), "--backend", "python", "wallet", "--restore", phrase]) == 0
     printed = capsys.readouterr()
-    path = tmp_path / WALLET_FILE
+    path = tmp_path / WALLET_KEYSTORE_FILE
 
-    assert path.read_text(encoding="utf-8").strip() == phrase
+    assert path.exists()
+    assert phrase.encode("utf-8") not in path.read_bytes(), (
+        "the restored phrase must be encrypted, not written to the keystore in plaintext"
+    )
     assert phrase not in printed.out, "the restored phrase was echoed to stdout"
     assert not list(tmp_path.glob(".tmp-*")), "a temporary file was left behind"
     if os.name != "nt":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600, (
-            "a restored phrase must not be world-readable"
+            "a restored keystore must not be world-readable"
         )
+    # A restart must unlock it with the unattended test passphrase and derive the same wallet.
+    node = Node(data_dir=tmp_path, persist=True)
+    assert node.wallet_created is False
+    assert node.faucet.fingerprint == Wallet.from_mnemonic(phrase, P.parameters()).fingerprint
 
 
-def test_creating_a_wallet_writes_the_phrase_atomically(tmp_path):
+def test_creating_a_wallet_writes_an_encrypted_keystore(tmp_path):
     Node(data_dir=tmp_path, persist=True)
     assert not list(tmp_path.glob(".tmp-*")), "the wallet file was written non-atomically"
+    assert not (tmp_path / WALLET_FILE).exists(), "no plaintext phrase file may be written"
     if os.name != "nt":
-        mode = stat.S_IMODE((tmp_path / WALLET_FILE).stat().st_mode)
-        assert mode == 0o600, f"the phrase file mode is {mode:o}, not 600"
+        mode = stat.S_IMODE((tmp_path / WALLET_KEYSTORE_FILE).stat().st_mode)
+        assert mode == 0o600, f"the keystore mode is {mode:o}, not 600"
 
 
 # ------------------------------------------------------------------ static guards
