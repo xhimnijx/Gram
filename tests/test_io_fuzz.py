@@ -98,6 +98,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import random
 import socket
 import threading
@@ -932,7 +933,7 @@ def test_p2p_live_listener_refuses_hostile_connections_and_keeps_serving(io_serv
     for label, raw, fragment in hostile:
         reply = exchange(raw)
         assert reply["type"] == "p2p.refused", (label, reply)
-        assert fragment.lower() in str(reply.get("reason", "")).lower(), (label, reply)
+        assert re.search(fragment, str(reply.get("reason", "")), re.IGNORECASE), (label, reply)
 
     # The listener survived every refusal and still completes a real handshake.
     assert p2p.Peer.parse(address).call({"type": "hello"})["type"] == "hello"
