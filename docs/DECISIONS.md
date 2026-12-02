@@ -281,3 +281,34 @@ unlinkable recipients, and value that cannot be forged.*
 **If revisited**, the branch is not "try harder": it is a new modulus with a `Z_q`-linear relation proof and
 Galois automorphisms to recover extraction, re-running the estimator and C-17, and accepting a 3-8x larger
 transaction. That is a different project with a different budget, and it should be started as one.
+
+## D10 — The treasury is a burn, exposed as a live figure
+
+**Decided 2026-12-02, by the owner.**
+
+The treasury has accrued 10% of every block's emission since the chain existed, and **no rule has ever been able
+to spend it**. It is not a note, has no key, and appears only in the conservation identity and in
+`supply.minted`. Nobody asked about it until W-7 asked who controls it, and the answer is nobody, because it is
+not money anyone can hold.
+
+**The decision: keep the accrual, keep the figure, and stop calling it a fund.** It is reported in
+`/api/status` as a `burned` object with `spendable: false` and wording that says plainly what it is
+(`docs/TREASURY.md`).
+
+The reasoning:
+
+1. **It changes no consensus rule.** The accrual, the 90/10 split and the conservation identity are untouched;
+   only the reporting and the description change. That means no new vectors, no format bump, and nothing for a
+   node to disagree about.
+2. **A live figure is worth having.** The quantity is real and auditable and grows forever. An operator should
+   be able to watch it, and a reader should be able to verify the accounting with it.
+3. **Threshold control was rejected.** W-7 proper would create a pot with an owner: real cryptographic work,
+   plus a governance question about who holds the keys, plus a target on whoever does. That is a new system
+   with a new threat model, not a completion of this one.
+4. **The label was the actual problem.** "Treasury" implies a spender. The money was already burned; only the
+   word was wrong, and the word would have misled every reader of the supply figures.
+
+**What this leaves open, deliberately.** E-1's "every parameter is consensus-enforced" clause cannot be
+satisfied while a fund exists that nothing can spend — so it stays open, recorded as a decision rather than an
+omission. If the treasury ever becomes spendable that is a new decision with a new owner, not an increment of
+this one.
