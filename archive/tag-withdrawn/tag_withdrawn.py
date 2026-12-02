@@ -1,3 +1,9 @@
+# ARCHIVED COPY - WITHDRAWN, KNOWN-UNSOUND. Do not use.
+# Original: radix_core/candidate_b/lattice/tag.py, deleted from the launch tree under
+# PLAN.md C-12. The only differences from the original are the four import
+# statements, rewritten to reach the still-shipped ring/sigma/bdlop modules
+# absolutely because the archive is not a package. See README.md.
+
 """KNOWN BROKEN - DO NOT USE. Retained as a documented negative result.
 
 Review finding (2026-11-08), reproduced in ``experiments/tag_forgery_repro.py``:
@@ -63,9 +69,9 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 
-from . import bdlop, ntt, ring, sigma
-from .params import SMILE, SmileParameters
-from .ring import Poly
+from radix_core.candidate_b.lattice import bdlop, ntt, ring, sigma
+from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
+from radix_core.candidate_b.lattice.ring import Poly
 
 TAG_TAG = b"radix/b/lattice/tag/v1"
 
@@ -88,7 +94,7 @@ def invertible(poly: Poly, parameters: SmileParameters | None = None) -> bool:
     p = _p(parameters)
     if ntt.try_transform(p.modulus, p.ring_degree) is not None:
         return all(coefficient != 0 for coefficient in ntt.forward(poly, p))
-    from . import subring
+    from radix_core.candidate_b.lattice import subring
 
     return all(residue != (0, 0, 0, 0) for residue in subring.slots(poly, p))
 

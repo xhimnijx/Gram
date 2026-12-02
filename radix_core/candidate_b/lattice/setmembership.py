@@ -43,7 +43,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from . import ntt, recursion as R, ring, subring, tag as tagmod, transcript
+from . import ntt, recursion as R, ring, subring, transcript
 from .params import SMILE, SmileParameters
 from .ring import Poly
 
@@ -901,18 +901,13 @@ def _prove_once(
     response = tuple(ring.add(mask[i], product[i], sm) for i in range(width))
     if _reject(response, product, mask_std(width), rng, sm):
         return None
+    # The separate tag proof is WITHDRAWN and forgeable, so `tag_keys` is refused
+    # above and this is always None. The construction was deleted from the launch
+    # tree under PLAN.md C-12 and archived -- with a real forgery reproduction and
+    # the finding that its strict xfail had been failing for the wrong reason -- at
+    # `archive/tag-withdrawn/README.md`. The supported tag is
+    # `ring_signature.sign_tagged`, which proves T = A' s inside this relation.
     tag_proof = None
-    if tag_keys is not None:
-        tag_proof = tagmod.prove_tag(
-            tag_keys,
-            secret,
-            mask_prime,
-            c_prime,
-            response_prime,
-            _tag_context(c_prime, commitment[0], sm),
-            rng,
-            sm,
-        )
     return Proof(
         commitment=tuple(commitment),
         h=h,

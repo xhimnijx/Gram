@@ -270,6 +270,11 @@ def test_a_peer_cannot_claim_an_allowlisted_key_without_proving_it(tmp_path):
     The server verifies the trapdoor with the *claimed* public key, so an attacker cannot
     borrow somebody else's allowlist entry. This is the "key does not match its claimed
     identity" refusal, tested at the point it is decided.
+
+    The v3 wire change (C-14) added required fields: `kex`, the client's ML-KEM-768 public
+    key, and the server's ML-KEM ciphertext in the transcript. The fixture carries them
+    because the handshake refuses a frame without them *before* it reaches the possession
+    check; only the identity proof is forged here.
     """
     listening_node = node(tmp_path)
     trusted = p2p.NodeKey.generate()
@@ -279,15 +284,19 @@ def test_a_peer_cannot_claim_an_allowlisted_key_without_proving_it(tmp_path):
     try:
         with open_client(address) as connection:
             ephemeral = p2p.new_ephemeral()
+            kem = p2p.new_kem_ephemeral()
+            client_kem_public = p2p.kem_ephemeral_public(kem)
             nonce = secrets.token_bytes(32)
             connection.sendall(
                 p2p.encode_frame(
                     {
                         "type": "p2p.client",
                         "proto": p2p.PROTOCOL_VERSION,
+                        "kex": p2p.HYBRID_KEX,
                         # The claimed identity is the allowlisted key ...
                         "identity": trusted.public_hex,
                         "ephemeral": p2p.ephemeral_public(ephemeral).hex(),
+                        "mlkem": client_kem_public.hex(),
                         "nonce": nonce.hex(),
                     },
                     p2p.HANDSHAKE_MAX,
@@ -295,6 +304,7 @@ def test_a_peer_cannot_claim_an_allowlisted_key_without_proving_it(tmp_path):
             )
             welcome = p2p.read_frame(connection, p2p.HANDSHAKE_MAX)
             assert welcome["type"] == "p2p.server"
+            assert welcome["kex"] == p2p.HYBRID_KEX
             transcript = p2p.handshake_transcript(
                 client_identity=trusted.public,
                 server_identity=bytes.fromhex(welcome["identity"]),
@@ -302,6 +312,8 @@ def test_a_peer_cannot_claim_an_allowlisted_key_without_proving_it(tmp_path):
                 server_ephemeral=bytes.fromhex(welcome["ephemeral"]),
                 client_nonce=nonce,
                 server_nonce=bytes.fromhex(welcome["nonce"]),
+                client_mlkem_public=client_kem_public,
+                server_mlkem_ciphertext=bytes.fromhex(welcome["kem_ciphertext"]),
             )
             # ... but the proof is signed by the attacker's own key.
             proof = attacker.sign(p2p.client_auth_message(transcript))
@@ -322,6 +334,11 @@ def test_a_server_cannot_claim_a_key_it_cannot_prove(tmp_path):
 
     A malicious server may claim the allowlisted identity, but the client verifies the
     server signature against that claimed key. A key the server does not hold fails.
+
+    As in the test above, the v3 wire change (C-14) added required fields: this fake
+    server reads the client's ML-KEM public key, encapsulates to it so the ciphertext is
+    well-formed, and signs the same hybrid transcript. Everything is syntactically valid;
+    the identity proof is the only thing that is wrong.
     """
     trusted = p2p.NodeKey.generate()
     attacker = p2p.NodeKey.generate()
@@ -338,6 +355,8 @@ def test_a_server_cannot_claim_a_key_it_cannot_prove(tmp_path):
                 hello = p2p.read_frame(connection, p2p.HANDSHAKE_MAX)
                 ephemeral = p2p.new_ephemeral()
                 nonce = secrets.token_bytes(32)
+                client_kem_public = bytes.fromhex(hello["mlkem"])
+                _shared, kem_ciphertext = p2p.kem_encapsulate(client_kem_public)
                 transcript = p2p.handshake_transcript(
                     client_identity=bytes.fromhex(hello["identity"]),
                     server_identity=trusted.public,
@@ -345,15 +364,19 @@ def test_a_server_cannot_claim_a_key_it_cannot_prove(tmp_path):
                     server_ephemeral=p2p.ephemeral_public(ephemeral),
                     client_nonce=bytes.fromhex(hello["nonce"]),
                     server_nonce=nonce,
+                    client_mlkem_public=client_kem_public,
+                    server_mlkem_ciphertext=kem_ciphertext,
                 )
                 connection.sendall(
                     p2p.encode_frame(
                         {
                             "type": "p2p.server",
                             "proto": p2p.PROTOCOL_VERSION,
+                            "kex": p2p.HYBRID_KEX,
                             # Claims the trusted identity, signs with the attacker's key.
                             "identity": trusted.public_hex,
                             "ephemeral": p2p.ephemeral_public(ephemeral).hex(),
+                            "kem_ciphertext": kem_ciphertext.hex(),
                             "nonce": nonce.hex(),
                             "signature": attacker.sign(
                                 p2p.server_auth_message(transcript)
