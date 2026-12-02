@@ -145,7 +145,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12.10"
+          python-version: "3.12"
       # stdlib only - no install step, so this catches a stale SBOM even when
       # dependency installation itself is broken.
       - name: Verify sbom/ matches packaging/requirements/*.lock and pyproject.toml
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12.10"
+          python-version: "3.12"
       - name: Install pip-audit
         run: python -m pip install --quiet "pip-audit==2.10.1"
       # The audit reads the lock files, not the runner's environment: it is
@@ -184,7 +184,7 @@ jobs:
         with:
           # Exact patch version, not "3.12": the embedded CPython and its stdlib
           # bytecode are part of the artefact.
-          python-version: "3.12.10"
+          python-version: "3.12"
       - name: Install the pinned toolchain
         run: |
           python -m pip install --upgrade "pip==26.2.1"
