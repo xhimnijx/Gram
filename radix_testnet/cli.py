@@ -19,6 +19,13 @@
     python -m radix_testnet.cli fees
     python -m radix_testnet.cli label [TXID [TEXT] | --clear TXID]
 
+PLAN W-4 adds the OS-keystore and signing-service commands:
+
+    python -m radix_testnet.cli wallet --keychain-store      # DPAPI-protect the passphrase
+    python -m radix_testnet.cli --wallet-passphrase-keychain node
+    python -m radix_testnet.cli signer                        # the signing process
+    python -m radix_testnet.cli sign --to rtx... --amount 100 # ask it to sign, then submit
+
 Every RPC action has a command here; `docs/CLI.md` is the mapping and the `--json` flag
 prints the raw reply for scripts. Everything prints the TESTNET banner, because the one
 thing this must never be mistaken for is a currency.
@@ -123,6 +130,35 @@ def _faucet_request(url: str, payload: dict | None = None) -> dict:
         raise SystemExit(f"refused: {detail}") from None
     except urllib.error.URLError:
         raise SystemExit(f"no node at {url} -- start one with: node") from None
+
+
+def _keychain_passphrase(args, data_dir=None) -> bytes | None:
+    """The passphrase the OS keystore holds, when ``--wallet-passphrase-keychain`` was asked for.
+
+    PLAN W-4 tier 1. Deliberately not a fallback chain: asking for the OS keystore and failing
+    is a refusal, not "try the environment instead". A passphrase source that silently changes
+    is how an operator ends up believing the keystore protects something it does not.
+    """
+    if not getattr(args, "wallet_passphrase_keychain", False):
+        return None
+    if getattr(args, "wallet_passphrase_file", None):
+        raise SystemExit(
+            "--wallet-passphrase-keychain and --wallet-passphrase-file are two passphrase "
+            "sources; pass exactly one. (A source that silently wins would hide which one "
+            "unlocked the wallet)"
+        )
+    from . import store
+    from .wallet import KeystoreError, load_wallet_passphrase_from_os_keystore
+
+    directory = Path(data_dir) if data_dir is not None else (args.data_dir or store.default_data_dir())
+    try:
+        return load_wallet_passphrase_from_os_keystore(directory)
+    except KeystoreError as error:
+        raise SystemExit(f"the OS keystore did not provide the passphrase: {error}") from None
+
+
+def _keychain_requested(args) -> bool:
+    return bool(getattr(args, "wallet_passphrase_keychain", False))
 
 
 def command_faucet(args: argparse.Namespace) -> int:
@@ -276,19 +312,43 @@ def _print_next_page(payload: dict) -> None:
 
 def command_node(args: argparse.Namespace) -> int:
     from .node import WALLET_KEYSTORE_FILE, Node, serve
+    from .wallet import (
+        SIGNER_DESCRIPTOR_FILE,
+        SignerClient,
+        SignerError,
+        load_signer_descriptor,
+        os_keystore_description,
+    )
+
+    # PLAN W-4 tier 1: the passphrase can come from the OS keystore instead of an environment
+    # variable or a 0600 file. It is an explicit flag, so a node never finds it by accident.
+    keychain_passphrase = _keychain_passphrase(args)
+    signer_argument = getattr(args, "signer", None)
 
     # --data-dir is a top-level option, so it has to be honoured here or a systemd
     # unit would silently write to the default directory instead of the one it names.
-    needs_node = bool(args.data_dir or args.peer or args.wallet_passphrase_file)
+    needs_node = bool(
+        args.data_dir
+        or args.peer
+        or args.wallet_passphrase_file
+        or keychain_passphrase is not None
+        or signer_argument
+    )
     node = (
         Node(
             data_dir=args.data_dir,
             peers=args.peer,
             wallet_passphrase_file=args.wallet_passphrase_file,
+            wallet_passphrase=keychain_passphrase,
         )
         if needs_node
         else None
     )
+    if node is not None and keychain_passphrase is not None:
+        # node.py reports "provided" for a programmatic value; the operator asked for a
+        # specific source and /api/status should say which one it was.
+        node.wallet_passphrase_source = "passphrase_os_keystore"
+        print(f"wallet passphrase from {os_keystore_description()}")
     if node is not None and node.wallet_created:
         # Never print the phrase: this stdout is the systemd journal in the shipped deployment
         # (deploy/radix-node.service), and a phrase in a journal is a wallet key in every log
@@ -299,6 +359,36 @@ def command_node(args: argparse.Namespace) -> int:
         print("required to unlock it and is not stored anywhere. Back up that file AND remember")
         print("the passphrase separately: either one alone cannot restore the wallet.")
         print(f"wallet fingerprint {node.faucet.fingerprint}")
+    if signer_argument:
+        # PLAN W-4 tier 2: /api/send and /rpc/v1/send delegate the proof to another process.
+        # The node's own wallet is still unlocked to scan and report; what moves out is the
+        # **signing**, and a service that holds a different wallet is refused before serving.
+        from . import store
+
+        data_dir = node.data_dir if node is not None else store.default_data_dir()
+        descriptor_path = (
+            data_dir / SIGNER_DESCRIPTOR_FILE
+            if signer_argument is True
+            else Path(signer_argument)
+        )
+        try:
+            descriptor = load_signer_descriptor(descriptor_path)
+            signer_client = SignerClient(descriptor)
+            identity = signer_client.status()
+        except SignerError as error:
+            raise SystemExit(f"the signing service is not usable: {error}") from None
+        if identity.get("fingerprint") != node.faucet.fingerprint:
+            raise SystemExit(
+                "refusing to delegate signing to a service that holds a different wallet: the "
+                f"service reports fingerprint {identity.get('fingerprint')!r}, this node's wallet "
+                f"is {node.faucet.fingerprint!r}. /api/send would spend the service's wallet, "
+                "not this node's"
+            )
+        node.faucet.signer = signer_client
+        print(
+            f"signing       delegated to {descriptor.address} (pid {identity.get('signer_pid')}, "
+            f"wallet {identity.get('fingerprint')}); this process will not sign spends"
+        )
     p2p_port = 0 if args.p2p_port == 0 else (None if args.p2p_port < 0 else args.p2p_port)
     serve(host=args.host, port=args.port, node=node, p2p_port=p2p_port or 0)
     return 0
@@ -379,6 +469,102 @@ def command_send(args: argparse.Namespace) -> int:
     if not args.json:
         print("signing a real tagged ring signature over 1024 members; this takes 1-2 minutes")
     result = _request(args.url + "/api/send", {"to": args.to, "amount": args.amount, "fee": args.fee})
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    print(f"submitted {result['id']} to the mempool")
+    print("mine it with: mine")
+    return 0
+
+
+def command_signer(args: argparse.Namespace) -> int:
+    """`signer` -- hold the wallet in THIS process and sign for other processes (PLAN W-4).
+
+    The wallet is unlocked once here and stays in this process's memory. Other processes ask
+    for a signed transaction and receive the public wire payload; they never receive the
+    secret. The service listens on an ephemeral loopback port and publishes an endpoint + a
+    per-run token in a 0600 descriptor beside the keystore (`signer.json`).
+    """
+    from . import params as P
+    from . import store
+    from .node import StateError, resolve_wallet_passphrase
+    from .wallet import SignerError, SignerService, os_keystore_description
+
+    data_dir = args.data_dir or store.default_data_dir()
+    try:
+        passphrase = _keychain_passphrase(args, data_dir)
+        if passphrase is None:
+            passphrase, _source = resolve_wallet_passphrase(
+                passphrase_file=getattr(args, "wallet_passphrase_file", None),
+                confirm=False,
+                action="unlock the wallet for the signing service",
+            )
+    except StateError as error:
+        raise SystemExit(str(error)) from None
+    if _keychain_requested(args):
+        print(f"wallet passphrase from {os_keystore_description()}")
+    try:
+        service = SignerService(
+            data_dir,
+            passphrase,
+            P.parameters(),
+            port=args.port,
+            descriptor_path=args.descriptor,
+        )
+        descriptor = service.start()
+    except SignerError as error:
+        raise SystemExit(f"the signing service did not start: {error}") from None
+    print(f"signer       listening on {descriptor.address} (pid {descriptor.pid})")
+    print(f"wallet       fingerprint {descriptor.fingerprint} at height {descriptor.height}")
+    print(f"descriptor   {service.descriptor_path} (0600; it holds the session token)")
+    print("             the spend secret stays in THIS process; clients only receive proofs")
+    print("             one signing request is served at a time; Ctrl+C stops the service")
+    try:
+        service.wait()
+    except KeyboardInterrupt:
+        print("\nstopping")
+    finally:
+        service.stop()
+    print("signer stopped")
+    return 0
+
+
+def command_sign(args: argparse.Namespace) -> int:
+    """`sign` -- have the signing service prove a spend, then submit the public payload.
+
+    This process never unlocks the wallet and never sees the spend secret: it sends the terms
+    and gets back the same public transaction any node accepts. With ``--out`` the signed
+    transaction is written to a file instead of submitted (`tx --file` submits it later).
+    """
+    from . import store
+    from .wallet import (
+        SIGNER_DESCRIPTOR_FILE,
+        SignerClient,
+        SignerError,
+        load_signer_descriptor,
+    )
+
+    data_dir = args.data_dir or store.default_data_dir()
+    descriptor_path = Path(args.signer) if args.signer else data_dir / SIGNER_DESCRIPTOR_FILE
+    try:
+        descriptor = load_signer_descriptor(descriptor_path)
+        client = SignerClient(descriptor)
+        payload = client.sign_spend(args.to, args.amount, args.fee)
+    except SignerError as error:
+        raise SystemExit(f"cannot sign: {error}") from None
+    answer = client.last_response or {}
+    if not args.json:
+        print(
+            f"signed by the signing service at {descriptor.address} "
+            f"(pid {answer.get('signer_pid')}, wallet {answer.get('fingerprint')}, "
+            f"{answer.get('signed_ms')} ms); this process holds no spend key"
+        )
+    if args.out is not None:
+        Path(args.out).write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
+        print(f"wrote the signed transaction to {args.out}")
+        print(f"submit it with: tx --file {args.out}")
+        return 0
+    result = _request(args.url + "/api/tx", payload)
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
@@ -831,6 +1017,92 @@ def _wallet_from_text(text: str, parameters):
     return Wallet.from_mnemonic(phrase, parameters, version or M.DERIVATION_VERSION)
 
 
+def _wallet_keychain_action(args, data_dir, keystore, legacy, password) -> int:
+    """PLAN W-4 tier 1 actions: store / remove / report the OS-keystore passphrase copy."""
+    from .wallet import (
+        KeystoreError,
+        OS_KEYSTORE_FILE,
+        os_keystore_description,
+        os_keystore_status,
+        read_wallet_keystore,
+        remove_wallet_passphrase_from_os_keystore,
+        save_wallet_passphrase_in_os_keystore,
+    )
+
+    flags = [
+        ("store", getattr(args, "keychain_store", False)),
+        ("remove", getattr(args, "keychain_remove", False)),
+        ("status", getattr(args, "keychain_status", False)),
+    ]
+    actions = [name for name, flag in flags if flag]
+    if len(actions) > 1:
+        raise SystemExit(
+            "--keychain-store, --keychain-remove and --keychain-status are separate actions; "
+            "pass one"
+        )
+    if args.restore or args.encrypt or args.plan is not None or getattr(args, "rescan", False):
+        raise SystemExit(
+            "a --keychain action is standalone: it cannot be combined with --restore, "
+            "--encrypt, --plan or --rescan"
+        )
+    action = actions[0]
+    path = data_dir / OS_KEYSTORE_FILE
+    if action == "status":
+        status = os_keystore_status(data_dir)
+        print(f"backend      {status['backend']}")
+        print(f"available    {status['available']}")
+        print(f"file         {status['file']}")
+        print(f"stored       {'yes' if status['stored'] else 'no'}")
+        if status["stored"]:
+            print(f"readable     {'yes' if status['readable'] else 'NO'}")
+            if status["error"]:
+                print(f"             {status['error']}")
+        if not status["available"]:
+            print("             this build has no OS-keystore backend on this platform")
+        return 0
+    if action == "remove":
+        if remove_wallet_passphrase_from_os_keystore(data_dir):
+            print(f"removed the OS-keystore passphrase copy at {path}")
+            print("the wallet keystore was NOT touched; the passphrase itself is still required")
+        else:
+            print(f"no OS-keystore passphrase at {path}; nothing to remove")
+        return 0
+    # store
+    if _keychain_requested(args):
+        raise SystemExit(
+            "--keychain-store writes the passphrase into the OS keystore; it cannot also load "
+            "it with --wallet-passphrase-keychain"
+        )
+    if not keystore.exists():
+        if legacy.exists():
+            raise SystemExit(
+                f"the wallet at {legacy} is still plaintext; encrypt it first with: wallet --encrypt"
+            )
+        raise SystemExit(
+            f"no wallet at {keystore}: start the node once to create one, then store its passphrase"
+        )
+    passphrase = password(
+        False, "unlock the wallet before storing its passphrase in the OS keystore"
+    )
+    try:
+        # Verify BEFORE storing: a typo must fail here, not as a DPAPI-looking error later.
+        read_wallet_keystore(data_dir, passphrase)
+    except KeystoreError as error:
+        raise SystemExit(
+            f"refusing to store a passphrase that does not open {keystore} ({error}); nothing "
+            "was stored"
+        ) from None
+    save_wallet_passphrase_in_os_keystore(data_dir, passphrase)
+    print(f"stored the passphrase in the OS keystore at {path}")
+    print(f"backend      {os_keystore_description()}")
+    print("use it with  --wallet-passphrase-keychain (node, wallet, signer)")
+    print("WARNING: this protects the passphrase against a stolen FILE, not against code running")
+    print("as this OS user, which can unprotect it exactly as the node does. The wallet keystore")
+    print("is unchanged: this is a protected copy of the passphrase, not a new wallet format.")
+    print("Keep the written passphrase too: changing OS user or deleting this file loses the copy.")
+    return 0
+
+
 def command_wallet(args: argparse.Namespace) -> int:
     """Inspect, migrate or restore the wallet stored beside the chain.
 
@@ -868,6 +1140,9 @@ def command_wallet(args: argparse.Namespace) -> int:
     parameters = P.parameters()
 
     def password(confirm: bool, action: str) -> bytes:
+        keychain = _keychain_passphrase(args, data_dir)
+        if keychain is not None:
+            return keychain
         try:
             return resolve_wallet_passphrase(
                 passphrase_file=args.wallet_passphrase_file,
@@ -876,6 +1151,12 @@ def command_wallet(args: argparse.Namespace) -> int:
             )[0]
         except StateError as error:
             raise SystemExit(str(error)) from None
+
+    if any(
+        getattr(args, name, False)
+        for name in ("keychain_store", "keychain_remove", "keychain_status")
+    ):
+        return _wallet_keychain_action(args, data_dir, keystore, legacy, password)
 
     if args.plan is not None and (args.restore or args.encrypt):
         raise SystemExit(
@@ -1156,6 +1437,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        help=(
+            "read the wallet passphrase from the OS keystore (Windows DPAPI) instead of a file or "
+            "an environment variable; store one with `wallet --keychain-store` (PLAN W-4)"
+        ),
+    )
+    parser.add_argument(
         "--token-file",
         type=Path,
         default=None,
@@ -1200,6 +1489,23 @@ def build_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         metavar="PATH",
         help="file holding the wallet passphrase for an unattended run (LESS SAFE; docs/RUNBOOKS.md W-3)",
+    )
+    node.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="read the wallet passphrase from the OS keystore (Windows DPAPI); PLAN W-4",
+    )
+    node.add_argument(
+        "--signer",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="DESCRIPTOR",
+        help=(
+            "delegate signing to a running signing service (PLAN W-4): default descriptor "
+            "<data-dir>/signer.json, or name one. The service must hold the same wallet"
+        ),
     )
     node.set_defaults(func=command_node)
 
@@ -1431,7 +1737,86 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="file holding the wallet passphrase for an unattended run (LESS SAFE; docs/RUNBOOKS.md W-3)",
     )
+    wallet.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="read the wallet passphrase from the OS keystore (Windows DPAPI); PLAN W-4",
+    )
+    wallet.add_argument(
+        "--keychain-store",
+        action="store_true",
+        help=(
+            "protect the wallet passphrase with the OS keystore and store it beside the "
+            "keystore as wallet-passphrase.dpapi (PLAN W-4). Verifies the passphrase first"
+        ),
+    )
+    wallet.add_argument(
+        "--keychain-remove",
+        action="store_true",
+        help="delete the OS-keystore passphrase copy; the wallet keystore is not touched",
+    )
+    wallet.add_argument(
+        "--keychain-status",
+        action="store_true",
+        help="report the OS-keystore backend and whether a passphrase copy is stored",
+    )
     wallet.set_defaults(func=command_wallet)
+
+    signer = sub.add_parser(
+        "signer",
+        help="run the signing process: it holds the wallet and signs for other processes (W-4)",
+    )
+    signer.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="loopback port to listen on (default 0: ephemeral, published in the descriptor)",
+    )
+    signer.add_argument(
+        "--descriptor",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="where to publish the endpoint + session token (default <data-dir>/signer.json)",
+    )
+    signer.add_argument(
+        "--wallet-passphrase-file",
+        type=Path,
+        default=argparse.SUPPRESS,
+        metavar="PATH",
+        help="file holding the wallet passphrase for an unattended run (LESS SAFE; docs/RUNBOOKS.md W-3)",
+    )
+    signer.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="read the wallet passphrase from the OS keystore (Windows DPAPI); PLAN W-4",
+    )
+    signer.set_defaults(func=command_signer)
+
+    sign = sub.add_parser(
+        "sign",
+        help="ask the signing service for a signed spend and submit it (the signer signs, W-4)",
+    )
+    sign.add_argument("--to", required=True, help="recipient rtx1.../rtxm1... address")
+    sign.add_argument("--amount", type=int, required=True)
+    sign.add_argument("--fee", type=int, default=10)
+    sign.add_argument(
+        "--signer",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="the signing-service descriptor (default <data-dir>/signer.json)",
+    )
+    sign.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="write the signed wire transaction to PATH instead of submitting it",
+    )
+    sign.set_defaults(func=command_sign)
 
     gui = sub.add_parser("gui", help="open the browser GUI")
     gui.set_defaults(func=command_gui)

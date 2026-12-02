@@ -10,9 +10,10 @@ the faucet it also required is implemented and documented in [`FAUCET.md`](FAUCE
 An exchange can integrate from this document alone. It is deliberately blunt about the parts a
 generic "exchange integration" guide would smooth over: **amounts are public**, **a deposit
 address is 5,010 characters**, **the wallet has four accounts**, **finality is weak subjectivity
-after 100 blocks (~3.3 hours)**, and **there are no webhooks**. Those are properties of the
-prototype, not omissions, and an integration that assumes otherwise is wrong on every one of
-them.
+after 100 blocks (~3.3 hours)**, and **webhooks are opt-in and off by default** (A-7; when a node
+enables them, [`WEBHOOKS.md`](WEBHOOKS.md) is the contract -- polling remains the authoritative
+reconciliation). Those are properties of the prototype, not omissions, and an integration that
+assumes otherwise is wrong on every one of them.
 
 The reference for every RPC route and field is [`API-REFERENCE.md`](API-REFERENCE.md); the frozen
 `/rpc/v1` contract is [`RPC.md`](RPC.md); the consensus and finality rules are
@@ -29,7 +30,9 @@ The reference for every RPC route and field is [`API-REFERENCE.md`](API-REFERENC
 3. Generate the deposit accounts with **`GET /rpc/v1/accounts`**. Publish `address` (the 5,010-character
    `rtxm1...` meta-address), never `short`.
 4. Detect a deposit by **polling `/rpc/v1/accounts`** and watching the account's `balance` and
-   `notes` count; there is no per-address scan and no webhook.
+   `notes` count; there is no per-address scan. This poll is also your reconciliation path if the
+   node's optional webhooks (A-7, [`WEBHOOKS.md`](WEBHOOKS.md)) are enabled: push can be missed,
+   polling cannot be.
 5. Treat a deposit as **provisional until `FINALITY_DEPTH = 100` confirmations**
    (`status.finality.finalized_height`), not as final at one block. Credit low amounts with a
    withdrawal hold; release large amounts at finality. Section 5 gives the policy.
@@ -116,8 +119,10 @@ Use **`/rpc/v1`**, the authenticated contract. It is documented and frozen in
 | mine (only if this node is a miner) | `POST /rpc/v1/mine` | refuses an empty mempool; other testnet miners normally mine for you |
 
 There is **no address-index RPC**. `GET /rpc/v1/accounts` is the node's *own wallet's* view, and
-it is the only view the node exposes. There is no "give me all outputs for address X". If you need
-that, you need a chain indexer (PLAN A-7) — it does not exist yet.
+it is the only view the node exposes. There is no "give me all outputs for address X" route. The
+A-7 indexer ([`WEBHOOKS.md`](WEBHOOKS.md)) is a push feed over the same view plus explicitly
+configured W-5 watch keys; it is not a queryable address index, so an integration that needs to
+look up arbitrary history still needs its own indexer.
 
 ---
 
@@ -174,11 +179,21 @@ same wallet: on the same chain, it scans the same notes.
 
 ## 4. Deposit detection
 
-### 4.1 There is no push notification
+### 4.1 Push notification is opt-in, and polling is still the reconciliation
 
-No webhooks, no subscriptions, no streaming (PLAN A-7). Integrate by **polling**. A sensible
-interval is every 10–30 seconds per node; the chain produces a block every 120 seconds at target,
-and the token budget is 120 requests/minute, so there is room for a few polls per block.
+A node can enable the A-7 merchant webhooks by placing a `webhooks.json` in its data directory;
+this build ships with none, so **a stock node has no push notification**. When enabled, the node
+indexes payments to its watched addresses (its own wallet accounts, or W-5 watch keys for addresses
+it does not own) and POSTs signed `payment.confirmed` / `payment.finalized` / `payment.reorged`
+events. [`WEBHOOKS.md`](WEBHOOKS.md) is the complete contract: schema, delivery guarantees (it is
+at-least-once, not exactly-once, and the outbox is bounded), HMAC verification, and the exact
+meaning of `final`. The confirmation policy in section 5 applies to both integration styles.
+
+Even with webhooks enabled, keep the polling loop below. Webhooks are a latency and ergonomics
+improvement; the chain remains the record, and a bounded outbox or a consumer outage can lose
+events. A sensible interval is every 10–30 seconds per node; the chain produces a block every 120
+seconds at target, and the token budget is 120 requests/minute, so there is room for a few polls
+per block.
 
 ### 4.2 The authoritative signal is the account balance and note count
 
@@ -305,7 +320,9 @@ a replaced block:
    incident procedure. The node is telling you its local history is being contradicted, which is
    exactly the case a human must arbitrate.
 5. **Never auto-credit across a reorg.** A reorg is a data event; credits are money. Fail closed
-   and let an operator reconcile.
+   and let an operator reconcile. If your node has enabled the A-7 webhooks, the compensating
+   `payment.reorged` event ([`WEBHOOKS.md`](WEBHOOKS.md) §1) is the same signal delivered to you;
+   act on it exactly as this section says -- reverse the credit, require a new confirmation.
 6. **Prolonged downtime weakens the policy.** A node offline longer than 100 blocks that
    synchronises from an untrusted peer inherits that peer's history. Keep the node online and
    synced; snapshot `status` before any long maintenance window (RUNBOOKS has the backup/restore
@@ -330,6 +347,13 @@ Every deposit pays an account of the node's wallet, and `POST /rpc/v1/send` spen
 wallet. There is no separate "sweep key", no multi-signature, and no hardware signing: **the bearer
 token is the wallet** for practical purposes. Keep only working float in it, and keep the token on
 machines that may spend (RPC.md §3 has the honest limits of a shared token).
+
+PLAN W-4 (2026-12-02) adds two custody options that do **not** change this design: the wallet
+passphrase can be kept in the Windows OS keystore (`wallet --keychain-store`), and a separate
+`signer` process can produce the proofs for a `sign` client (`docs/W-4-OS-KEYSTORE-AND-SIGNER.md`).
+The node's `/rpc/v1/send` still signs from the node's own wallet (the node-integrated `--signer`
+mode delegates the proof but the node still unlocks the wallet), so the bearer token remains the
+practical spending credential and this hot-wallet guidance is unchanged.
 
 ### 7.2 The constraints a sweep runs into
 
@@ -369,8 +393,13 @@ machines that may spend (RPC.md §3 has the honest limits of a shared token).
 
 ### 7.4 What does not exist
 
-* No hardware wallet or OS keystore integration (W-4), no offline signing (W-10), no multisig
-  (W-7). The signing key is in the node's keystore on the same machine as the RPC listener.
+* No hardware wallet, no offline/air-gapped signing (W-10), no multisig (W-7). W-4 delivered an
+  OS-keystore passphrase option and a separate signing **process**, but not hardware custody; and
+  the hot wallet's signing key is still in the node's keystore on the same machine as the RPC
+  listener, because `/rpc/v1/send` signs from the node's wallet. The separated `sign` flow keeps
+  the funded wallet out of the node process **for the spend it signs**, but a sustained separated
+  deployment also needs the signer to see the node's current chain, which is not built yet
+  (`docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.3, §7).
 * No automatic sweep, no scheduled transfers, no batching of multiple recipients in one
   transaction. Every transfer is one `send` per destination.
 * No coinbase rewards worth sweeping unless you mine; coins only enter through mining rewards and
@@ -450,12 +479,12 @@ can mean the transaction is in the mempool. Re-read `/rpc/v1/mempool` / `/rpc/v1
 
 | Missing | Consequence | Planned |
 |---|---|---|
-| per-address chain scan / view keys / watch-only | attribution is limited to the node wallet's accounts | W-5 |
-| webhooks / indexer | polling only | A-7 |
+| per-address chain scan / view keys / watch-only | attribution is limited to the node wallet's accounts (plus explicitly configured W-5 watch keys in the A-7 push feed) | W-5 |
+| webhooks / indexer | **implemented but off by default** (A-7): enable with `webhooks.json`; polling is still required for reconciliation | A-7 (done, opt-in) |
 | unlimited derived deposit addresses from one node | 4 accounts in the shipped wallet | W-5, W-2 |
 | amount confidentiality | every value is public | D9 (closed as unreachable here) |
 | proof-of-work finality / signed checkpoints deployed | weak subjectivity only | no (S-7 mechanism exists, deployment does not) |
-| offline signing / hardware wallet / multisig | hot key lives on the node host | W-4, W-7, W-10 |
+| offline signing / hardware wallet / multisig | hot key lives on the node host; an OS-keystore passphrase and a separate signing **process** exist since W-4, hardware and air-gapped signing do not | W-4 (partial), W-7, W-10 |
 | fee market / priority | a higher fee buys no inclusion | none (by design) |
 | fiat on/off-ramp, KYC, custody | out of scope for the chain | — |
 
@@ -470,5 +499,6 @@ can mean the transaction is in the mempool. Re-read `/rpc/v1/mempool` / `/rpc/v1
 * [`COIN-SELECTION.md`](COIN-SELECTION.md) — the two-input bound and the consolidation workflow.
 * [`FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md) — the flat fee and replacement rules.
 * [`FAUCET.md`](FAUCET.md) — the testnet faucet, its funding and its limits.
+* [`WEBHOOKS.md`](WEBHOOKS.md) — the opt-in A-7 merchant indexer and webhook contract.
 * [`QUICKSTART.md`](QUICKSTART.md) — the first session, including the faucet step.
 * [`DECISIONS.md`](DECISIONS.md) — D2/D9 (amounts public), D3 (security budget), D7 (size budget).

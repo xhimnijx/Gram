@@ -29,6 +29,7 @@ command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 | `--data-dir PATH` | where the chain and wallet live; used by `node` and `wallet` only |
 | `--backend {python,rust}` | prover implementation (default `rust`; `python` is the slow reference oracle) |
 | `--token-file PATH` | bearer token file from `/rpc/v1` (PLAN A-1); switches the CLI to the versioned contract. `RADIX_RPC_TOKEN` in the environment works too; the flag wins if both are set. A token is **never** accepted as part of `--url` |
+| `--wallet-passphrase-keychain` | read the wallet passphrase from the OS keystore (Windows DPAPI) instead of a file or an environment variable (PLAN W-4). Store one with `wallet --keychain-store`; asking for it when none is stored is a refusal, never a fallback to the environment |
 | `--json` | print the raw JSON reply instead of a formatted table, for scripts |
 | `--version` | print the version and exit |
 
@@ -190,13 +191,17 @@ client.
 ## Keys
 
 The node holds the only copy of the wallet. The CLI does not print secrets and does not sign
-locally (offline signing is PLAN W-10).
+locally (offline signing is PLAN W-10). Since W-4 it can ask a separate signing process for a
+signature (`sign`), and it can keep the passphrase in the Windows OS keystore
+(`--wallet-passphrase-keychain`); in both cases the CLI process itself never holds the spend key.
 
 | Command | What it does |
 |---|---|
 | `wallet` | prints the wallet **fingerprint**, the phrase-file path and the account count. The recovery phrase is never printed to stdout, because in the shipped systemd unit stdout is the journal — use `wallet --show` to be told that again explicitly. |
 | `wallet --restore "word1 ... word12"` | installs a recovery phrase; refuses to overwrite an existing wallet or a chain's wallet without `--force`, writes the file atomically and does not echo the phrase. |
 | `wallet --plan AMOUNT [--fee N] [--json]` | dry-runs **coin selection** (PLAN W-1) against the local chain and wallet: which notes a spend of `AMOUNT + fee` would use, their accounts and chain order, the change, the spendable balance and the input limit. Signs nothing and needs no node. It refuses, naming the limit and the balance, when the amount needs more than one transaction's inputs; `docs/COIN-SELECTION.md` has the policy and the consolidation workflow. |
+| `wallet --keychain-store [--wallet-passphrase-file P]` | PLAN W-4 tier 1: verify the passphrase opens `wallet.keystore` and then store a **DPAPI-protected** copy beside it (`wallet-passphrase.dpapi`, 0600, ~360 B). A passphrase that does not open the wallet is refused and nothing is written. Windows DPAPI only in this build; `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §2 has the threat model (it is a per-user protection, not hardware custody). |
+| `wallet --keychain-status` / `--keychain-remove` | report the OS-keystore backend and whether a passphrase copy is stored, or delete the copy. The wallet keystore is never touched by either. |
 | `address` | the node faucet's short and full addresses, from `/api/status`. |
 | `accounts --full` | each account's full `rtxm1...` meta-address; without `--full` it prints short forms. |
 
@@ -236,6 +241,33 @@ replacement rule (`--fee` must be strictly above the original's), the full-mempo
 rate, and paying the miner. A transaction is actually un-stuck by mining a block — or, in the
 stale-anchor case, by sending it again (`send`/`tx`); it cannot be replaced because it is no
 longer pending. [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md) is the full account.
+
+## Signing in a separate process (PLAN W-4)
+
+A SMILE ring signature needs the spend secret **in memory while the proof is generated**, so
+"signing outside the node process" means a process that holds the secret and another that does
+not. `signer` is the first and `sign` is the second. `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` has the
+protocol, the measured cost and the honest limits; the two points to know here are that the
+**service is trusted** (it holds the key and has no amount/recipient policy in this revision) and
+that it is **loopback-only** with a per-run 0600 token.
+
+| Command | What it does |
+|---|---|
+| `signer [--port N] [--descriptor PATH]` | unlocks the wallet **once** and serves signing requests. Prints `signer listening on 127.0.0.1:PORT (pid N)` and publishes `<data-dir>/signer.json` (endpoint + session token, 0600). Reloads the persisted chain per request, so it refuses to sign against a stale anchor. Ctrl+C stops it and removes the descriptor. With `--wallet-passphrase-keychain` its environment needs no passphrase (W-4 tier 1). |
+| `sign --to ADDRESS --amount N [--fee N] [--signer DESCRIPTOR] [--out PATH]` | asks the signing service for a signed spend (`/api/tx` receives the public payload). This process never unlocks the wallet. Prints `signed by the signing service ...; this process holds no spend key`, then `submitted <id>`. `--out` writes the wire transaction instead of submitting it (submit later with `tx --file`). |
+| `node --signer [DESCRIPTOR]` | the node's `/api/send`/`/rpc/v1/send` delegate the proof to the service. The node refuses to start if the service's wallet fingerprint differs from the node's. **The node still unlocks its wallet to scan and report** (a watch-only node mode needs a `node.py` change); use the separated `sign` deployment if the secret must not be in the node process. |
+
+```text
+$ python -m radix_testnet.cli --data-dir DATA --wallet-passphrase-keychain signer
+signer       listening on 127.0.0.1:50176 (pid 10380)
+wallet       fingerprint 4c55eb13 at height 104
+descriptor   DATA\signer.json (0600; it holds the session token)
+
+$ python -m radix_testnet.cli --data-dir DATA sign --to rtxm1... --amount 100 --fee 10
+signed by the signing service at 127.0.0.1:50176 (pid 10380, wallet 4c55eb13, 1858 ms); this process holds no spend key
+submitted 1f3c... to the mempool
+mine it with: mine
+```
 
 ## Faucet
 
@@ -303,11 +335,18 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
 
 ## Not implemented here
 
-- **Offline signing / air-gapped workflows** — PLAN W-10. `send` asks the node to sign; this
-  CLI never handles the private key.
+- **Offline signing / air-gapped workflows** — PLAN W-10. `send` asks the node to sign; the
+  W-4 `signer` is a local loopback service that holds the key, not an air gap. This CLI never
+  handles the private key itself.
 - **Encrypted keystore** — done (PLAN W-3): the wallet phrase lives in `wallet.keystore`
-  (encrypted under a passphrase that is never stored) and the node refuses to start without
-  unlocking it.
+  (encrypted under a passphrase) and the node refuses to start without unlocking it. The
+  passphrase is never written by the node; since W-4 the operator may explicitly store a
+  DPAPI-protected copy with `wallet --keychain-store`, and that is a per-user protection rather
+  than hardware custody (§2 of [`docs/W-4-OS-KEYSTORE-AND-SIGNER.md`](W-4-OS-KEYSTORE-AND-SIGNER.md)).
+- **A hardware wallet** — W-4 delivered the OS-keystore and separate-signing-process tiers, not
+  hardware custody: a 1,024-member SMILE prover needs the secret in memory and produces a
+  23,040-byte proof, so a device bridge is a research project rather than an integration
+  (`docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.4).
 - **Pagination on the legacy `/api` surface** — `/rpc/v1` has the full `limit`/`cursor`
   contract (A-1); `/api` keeps its old bounded/truncated behaviour on purpose, so the GUI
   protocol does not change under the GUI.
@@ -324,6 +363,11 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
 
 - `tests/test_testnet_cli.py` — the mapping is complete and every command parses, calls the
   right endpoint, renders, and works against a live node.
+- `tests/test_wallet_os_keystore.py` — W-4 tier 1: the DPAPI envelope and file, no-fallback
+  refusals, and the `wallet --keychain-*` / `--wallet-passphrase-keychain` wiring for `node`.
+- `tests/test_wallet_signer.py` — W-4 tier 2: descriptor/protocol/token/stale-tip refusals, the
+  fail-closed wallet seam, the `signer`/`sign`/`node --signer` wiring, and two slow tests that
+  sign a real proof in a subprocess and mine it on a node whose local provers are poisoned.
 - `tests/test_testnet_rbf.py` — W-8: the replacement rules and their adversarial cases, the
   node's `/api/replace` and `/rpc/v1/replace` routes, the A-2 rule on the replacement route,
   cancellation, the fee policy, history labels/confirmations, the wallet builders (including

@@ -26,14 +26,29 @@ spending entry point on it refuses by name. The scan needs no spend key and that
 shortcut: the ownership check uses the published `K`, and a received note's tag is
 `T_K + A'·XOF(S)`, public arithmetic because tag images are additive (`stealth.received_tag`).
 See `docs/W-5-VIEW-KEYS.md` for the capability boundary and the measured scan costs.
+
+W-4 adds two things at the end of this module: the data-directory wrappers for an **OS-keystore**
+copy of the passphrase (`wallet-passphrase.dpapi`, Windows DPAPI), and a **signing service**
+(`SignerService`) with its client (`SignerClient`) and a per-wallet `Wallet.signer` seam. The
+cryptography is why it is a process boundary: a SMILE proof needs the secret in memory while it is
+generated. The client sends terms and receives the public wire transaction; it never receives the
+secret and never falls back to signing locally. See `docs/W-4-OS-KEYSTORE-AND-SIGNER.md`.
 """
 
 from __future__ import annotations
 
 import bisect
 import hashlib
+import hmac
+import ipaddress
+import json
 import os
 import secrets
+import socket
+import stat
+import struct
+import threading
+import time
 from pathlib import Path
 
 from radix_core.candidate_b.lattice import csprng
@@ -46,9 +61,16 @@ from radix_core.candidate_b.lattice.spend import Output
 from radix_core.providers import AeadNonceRegistry
 from radix_core.wallet_keystore import (
     MAX_WALLET_PASSWORD_BYTES,
+    OsKeystoreError,
+    OsKeystoreUnavailable,
     WalletStoreError,
+    load_passphrase_os_keystore,
     load_secret_file_v1,
     open_secret_v1,
+    os_keystore_available,
+    os_keystore_description,
+    remove_passphrase_os_keystore,
+    save_passphrase_os_keystore,
     save_secret_file_v1,
     seal_secret_v1,
 )
@@ -518,6 +540,12 @@ class Wallet:
     _detected: dict = field(default_factory=dict, repr=False)
     #: Counters from the most recent `scan`. Measured costs, not estimates.
     last_scan_cost: dict = field(default_factory=dict, repr=False)
+    #: PLAN W-4: when set, spending is **delegated** to a signing service in another process
+    #: (`SignerClient`, see "signing outside this process" at the end of this module). The
+    #: wallet still scans and reports its own view; only the proof is produced elsewhere. This
+    #: is on the wallet object, not a module global, so two wallets in one process cannot
+    #: silently share one signing identity.
+    signer: "SignerClient | None" = field(default=None, repr=False, compare=False)
 
     # NOTE (W-6): `generate`, `from_mnemonic`, `fingerprint`, `__post_init__` and the fields above
     # are the wallet lifecycle and are owned by W-3 (encrypted keystore); W-6 adds methods only.
@@ -1347,6 +1375,8 @@ class Wallet:
                 f"a replacement must pay a strictly higher fee than the {original_fee} atom(s) "
                 f"the pending transaction pays; {fee} is not higher. The chain would refuse it"
             )
+        if self.signer is not None:
+            self._refuse_local_signing("build a replacement")
         self._check_amount_and_fee(amount, fee)
         # Raises if any note is not this wallet's; also refreshes the notes against the chain.
         notes = self._notes_for_transaction(chain, original)
@@ -1392,6 +1422,8 @@ class Wallet:
                 f"a cancellation must pay a strictly higher fee than the {original_fee} atom(s) "
                 f"the pending transaction pays; {fee} is not higher"
             )
+        if self.signer is not None:
+            self._refuse_local_signing("build a cancellation")
         notes = self._notes_for_transaction(chain, original)
         total_in = sum(note.value for note in notes)
         account = self.accounts[notes[0].account]
@@ -1444,7 +1476,20 @@ class Wallet:
 
         The slow part is one proof per input: 1-2 minutes each in Python, about a second each on
         the Rust backend.
+
+        With `signer` set (PLAN W-4), the proof is produced by a **separate signing process**:
+        this method sends the terms and the chain tip over a loopback channel and returns the
+        decoded transaction the service signed. `rng` is then the service's business (mask
+        randomness never crosses the channel), `change_account` is refused rather than silently
+        ignored, and an unreachable service is an error -- never a local fallback.
         """
+        if self.signer is not None:
+            if change_account is not None:
+                raise WalletError(
+                    "a spend delegated to the external signing service (W-4) cannot name a "
+                    "change account: the service applies the wallet's default C-8 change rule"
+                )
+            return self._build_spend_with_signer(chain, recipient, amount, fee)
         self._check_amount_and_fee(amount, fee)
         self.scan(chain)
         selection = self.select_notes(amount, fee)
@@ -1464,6 +1509,62 @@ class Wallet:
         return self._build_tagged_spend_for(
             chain, selection.notes, outputs, fee, generator
         )
+
+    # -------------------------------------------------- delegated signing (W-4)
+    def _refuse_local_signing(self, operation: str) -> None:
+        """Fail closed when a delegated-signing wallet is asked to sign locally.
+
+        A wallet with `signer` set has **no** local spend path: replacements and cancellations
+        are not implemented by the v1 signing service either, so the honest answer is a refusal
+        that names the reason. Falling back to the local secret would silently defeat the
+        boundary the operator configured.
+        """
+        raise WalletError(
+            f"this wallet's spending is delegated to the external signing service (PLAN W-4), "
+            f"which cannot {operation} in this build. Nothing was signed locally: a configured "
+            "signer is never bypassed. Build the replacement while the wallet is still local, "
+            "or stop the node and use its own wallet"
+        )
+
+    def _build_spend_with_signer(self, chain, recipient: str, amount: int, fee: int):
+        """Ask the signing service for a proof and decode the transaction it returns.
+
+        The service holds the spend secret; this process holds only the public chain and the
+        wire transaction that comes back. Nothing secret travels in either direction: the
+        request is `(recipient, amount, fee, tip)`, and the response is exactly the public
+        `spend_to_wire` payload any node would accept from a peer.
+
+        The service is trusted to honour the request (it holds the key, so it is trusted with
+        everything the key can do); the chain re-verifies the result, but a node cannot tell a
+        correctly proven payment to a different address from the one it asked for. That limit is
+        stated in `docs/W-4-SIGNING-BOUNDARY.md`, not papered over.
+        """
+        self._check_amount_and_fee(amount, fee)
+        # Validate the address here as well: a mistyped recipient must not cost a remote proof.
+        self.parse_recipient(recipient)
+        tip = chain.blocks[-1].block_hash().hex() if chain.blocks else None
+        try:
+            payload = self.signer.sign_spend(recipient, amount, fee, chain_tip=tip)
+        except SignerError as error:
+            raise WalletError(
+                f"the signing service did not sign this spend: {error}. Nothing was signed "
+                "locally: a wallet with a signer configured never falls back to its own secret"
+            ) from None
+        try:
+            spend, indices = C.spend_from_wire(
+                payload, chain.pool, chain.depth, chain.rows
+            )
+        except (C.ChainError, TypeError, ValueError, KeyError, IndexError) as error:
+            raise WalletError(
+                f"the signing service returned a transaction this node cannot decode ({error}); "
+                "nothing was submitted"
+            ) from None
+        if int(spend.fee) != int(fee):
+            raise WalletError(
+                f"the signing service returned a transaction with fee {spend.fee} for a request "
+                f"that asked for {fee}; refusing to submit it"
+            )
+        return spend, indices
 
 
 # ========================================================================== watch-only (W-5)
@@ -2453,6 +2554,98 @@ def read_wallet_keystore(data_dir: str | os.PathLike, password: bytes) -> str:
     return load_wallet_keystore(path, password)
 
 
+# ------------------------------------------------------------------- OS keystore (W-4)
+#
+# PLAN W-4. The wallet file is still the W-3 envelope; the **passphrase** that opens it can be
+# kept in the operating system's per-user keystore instead of an environment variable or a 0600
+# file. This layer owns the data-directory file name and the operator-facing errors; the
+# platform call itself is in `radix_core.wallet_keystore`, so the same restriction applies here
+# as there: it protects the passphrase against a stolen **file**, not against code running as
+# the logged-in user. The `signer` command is the process W-4 actually moves signing into; the
+# OS keystore is how that process unlocks the wallet without an environment variable.
+
+#: The passphrase copy the OS keystore protects, beside `wallet.keystore`. Not a wallet file:
+#: deleting it loses no funds, only the convenience of not typing the passphrase.
+OS_KEYSTORE_FILE = "wallet-passphrase.dpapi"
+
+
+def save_wallet_passphrase_in_os_keystore(
+    data_dir: str | os.PathLike, password: bytes
+) -> Path:
+    """Protect `password` with the OS keystore and store it beside the keystore.
+
+    The caller is expected to have verified the passphrase opens the wallet first (the CLI
+    does): storing a typo would only fail later, behind a DPAPI error that looks like a missing
+    key rather than a wrong passphrase.
+    """
+    directory = Path(data_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / OS_KEYSTORE_FILE
+    try:
+        save_passphrase_os_keystore(path, password)
+    except OsKeystoreError as error:
+        raise KeystoreError(
+            f"the wallet passphrase could not be stored in the OS keystore: {error}"
+        ) from None
+    return path
+
+
+def load_wallet_passphrase_from_os_keystore(data_dir: str | os.PathLike) -> bytes:
+    """Return the passphrase the OS keystore protects, or raise `KeystoreError`."""
+    path = Path(data_dir) / OS_KEYSTORE_FILE
+    if not path.exists():
+        raise KeystoreError(
+            f"no OS-keystore passphrase at {path}. Store one with: wallet --keychain-store"
+        )
+    try:
+        return load_passphrase_os_keystore(path)
+    except OsKeystoreError as error:
+        raise KeystoreError(
+            f"the OS-keystore passphrase at {path} could not be read ({error}). The wallet "
+            "keystore was not touched and no other passphrase source is tried: a value that "
+            "fails to unprotect is not evidence that the wallet is a different wallet"
+        ) from None
+
+
+def remove_wallet_passphrase_from_os_keystore(data_dir: str | os.PathLike) -> bool:
+    """Delete the OS-keystore passphrase copy, if any. Returns False when there was none."""
+    path = Path(data_dir) / OS_KEYSTORE_FILE
+    try:
+        return remove_passphrase_os_keystore(path)
+    except OsKeystoreError as error:
+        raise KeystoreError(
+            f"the OS-keystore passphrase at {path} could not be removed ({error})"
+        ) from None
+
+
+def os_keystore_status(data_dir: str | os.PathLike) -> dict:
+    """What this build can do with an OS keystore here, and whether one is stored.
+
+    Reported by `wallet --keychain-status`: an operator should be able to see whether the
+    passphrase is in the OS store **and whether this OS user can still open it** before relying
+    on it. A copy made under another Windows user is `stored` but not `readable`; catching that
+    here is the difference between a diagnostic and a surprise at the next node start.
+    """
+    path = Path(data_dir) / OS_KEYSTORE_FILE
+    status = {
+        "available": os_keystore_available(),
+        "backend": os_keystore_description(),
+        "file": str(path),
+        "stored": path.exists(),
+        "readable": False,
+        "error": None,
+    }
+    if status["stored"]:
+        try:
+            load_wallet_passphrase_from_os_keystore(data_dir)
+        except KeystoreError as error:
+            status["error"] = str(error)
+        else:
+            status["readable"] = True
+    return status
+
+
+
 def remove_plaintext_wallet(data_dir: str | os.PathLike) -> None:
     """Remove the legacy plaintext phrase file, loudly failing rather than leaving it behind.
 
@@ -2515,3 +2708,828 @@ def migrate_plaintext_wallet(data_dir: str | os.PathLike, password: bytes) -> st
     # remove. `remove_plaintext_wallet` fails loudly rather than leave a plaintext copy behind.
     remove_plaintext_wallet(directory)
     return phrase
+
+
+# ==================================================== signing outside this process (W-4)
+#
+# PLAN W-4's literal done-when is "signing happens outside the node process". It is a separate
+# item from W-3's encryption because of the cryptography: a SMILE ring signature needs the wallet
+# secret **in memory while a proof is generated**, so "keep the key in a vault and ask the vault
+# to sign" is not a one-line bridge -- the component that proves must hold the secret. This
+# section is that component, as a separate **process**:
+#
+#   signer process (SignerService below)             node / CLI process
+#   -------------------------------------            ---------------------------
+#   wallet.keystore + passphrase                     public chain only
+#   full Wallet, spend secret in memory              its Wallet has `.signer` set
+#   builds the ring proof                            sends (to, amount, fee, chain_tip)
+#   returns the public wire transaction              submits that transaction to a node
+#
+# What crosses the channel is exactly what a peer would send: `(to, amount, fee, chain_tip)` one
+# way, and the `spend_to_wire` payload the other. The seed, the spend secret, the one-time note
+# secrets and the proof masks never cross it. The service listens on a loopback IP literal only,
+# requires a 32-byte per-session token that is written to a 0600 descriptor file, and the
+# client fails closed: a wallet with a signer configured never signs locally when the service is
+# unreachable.
+#
+# Two honest limits, in the code rather than only in the document:
+#
+# * the service is **trusted**, not verified. It holds the key, so it can pay anyone. The
+#   node-side check catches a wrong fee, a malformed payload and a stale anchor; the chain
+#   re-verifies the proof. But a node cannot tell a correctly proven payment to a different
+#   address than the one it asked for -- that needs the signer to enforce its own policy, which
+#   v1 does not do. See `docs/W-4-SIGNING-BOUNDARY.md`.
+# * the service holds the decrypted seed in its own memory for its lifetime. Process separation
+#   moves where that is; it does not make it disappear. Python cannot reliably zeroize, which is
+#   the same limitation W-3 records (and C-10's review records for the prover).
+
+#: Where a running service publishes its endpoint and session token, beside the keystore.
+SIGNER_DESCRIPTOR_FILE = "signer.json"
+
+#: The protocol version. A version mismatch is a named refusal in both directions.
+SIGNER_PROTOCOL_VERSION = 1
+
+#: The service binds this address literally; a non-loopback host is refused before binding.
+SIGNER_HOST = "127.0.0.1"
+
+#: The per-session bearer token. It is a capability: the descriptor file that holds it is 0600
+#: and a loader refuses a group/other-readable one on POSIX.
+SIGNER_TOKEN_BYTES = 32
+
+#: Bounds on the framed JSON. A request carries one meta-address (5,010 characters at the
+#: default parameters), so 64 KiB is generous. A reply carries one wire transaction; W-1 measured
+#: a two-input payload at 245,807 bytes, so 2 MiB bounds a hostile or broken service's output
+#: with room to spare.
+SIGNER_MAX_REQUEST_BYTES = 64 * 1024
+SIGNER_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_SIGNER_RECIPIENT_CHARS = 8_192
+MAX_SIGNER_ERROR_CHARS = 1_024
+MAX_SIGNER_DESCRIPTOR_BYTES = 4_096
+
+#: A connect must not hang; a proof may take minutes on the Python backend.
+SIGNER_CONNECT_TIMEOUT = 10.0
+SIGNER_DEFAULT_TIMEOUT = 600.0
+#: How long the service waits for one request frame before giving up on that connection.
+SIGNER_IO_TIMEOUT = 30.0
+
+#: The exact field sets a request may carry. An unknown field is a refusal, not a decoration:
+#: two spellings of one request are how a signing policy gets bypassed.
+_SIGNER_BASE_FIELDS = frozenset({"v", "op", "token"})
+_SIGNER_STATUS_FIELDS = _SIGNER_BASE_FIELDS
+_SIGNER_SIGN_FIELDS = _SIGNER_BASE_FIELDS | {"to", "amount", "fee", "chain_tip"}
+
+
+class SignerError(WalletError):
+    """A signing request could not be delivered, authenticated, decoded, or served."""
+
+
+def _signer_loopback_host(host: str) -> str:
+    """Return `host` if it is a loopback IP literal; refuse anything else.
+
+    A signing service holds the wallet's spend secret. Binding it to a routable address would
+    hand every peer with the token the wallet, so the endpoint is restricted before any socket
+    work: numeric loopback literals only, not hostnames.
+    """
+    if type(host) is not str or not host:
+        raise SignerError("a signing service host must be a non-empty string")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        raise SignerError(
+            f"the signing service address {host!r} is not an IP literal; a signer endpoint must "
+            "be a loopback address such as 127.0.0.1"
+        ) from None
+    if not address.is_loopback:
+        raise SignerError(
+            f"the signing service address {host!r} is not loopback; a signing service holds the "
+            "wallet's spend secret and must never be reachable from the network"
+        )
+    if address.version != 4:
+        raise SignerError(
+            f"the signing service address {host!r} is IPv6; this build's signing service binds "
+            "an IPv4 loopback address such as 127.0.0.1"
+        )
+    return host
+
+
+def _signer_integer(value, name: str) -> int:
+    """An exact JSON integer, refusing `True`/`1.0` under the value."""
+    if type(value) is not int:
+        raise SignerError(f"{name} must be an exact JSON integer, not {type(value).__name__}")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class SignerDescriptor:
+    """Where a signing service listens, and the token that may ask it to sign.
+
+    This is a capability, not a public record: possession of the token means "you may ask this
+    process to spend this wallet". It is stored beside the wallet keystore with the same 0600
+    discipline the keystore has, and the loader refuses a group/other-readable copy on POSIX.
+    """
+
+    host: str
+    port: int
+    token: bytes
+    pid: int
+    fingerprint: str
+    height: int = 0
+    tip: str | None = None
+
+    def __post_init__(self) -> None:
+        canonical = _signer_loopback_host(self.host)
+        if canonical != self.host:
+            raise SignerError(
+                f"the signing service host {self.host!r} is not a canonical loopback literal; "
+                f"write it as {canonical!r}"
+            )
+        if _signer_integer(self.port, "a signing service port") < 1 or self.port > 65_535:
+            raise SignerError("a signing service port must be in 1..65535")
+        if type(self.token) is not bytes or len(self.token) != SIGNER_TOKEN_BYTES:
+            raise SignerError(
+                f"a signing service token must be exactly {SIGNER_TOKEN_BYTES} bytes"
+            )
+        if _signer_integer(self.pid, "a signing service pid") < 1:
+            raise SignerError("a signing service pid must be a positive integer")
+        if (
+            type(self.fingerprint) is not str
+            or len(self.fingerprint) != 8
+            or any(character not in "0123456789abcdef" for character in self.fingerprint)
+        ):
+            raise SignerError("a signing service fingerprint must be 8 lowercase hex characters")
+        if _signer_integer(self.height, "a signing service chain height") < 0:
+            raise SignerError("a signing service chain height cannot be negative")
+        if self.tip is not None and (
+            type(self.tip) is not str
+            or len(self.tip) != 64
+            or any(character not in "0123456789abcdef" for character in self.tip)
+        ):
+            raise SignerError("a signing service chain tip must be 64 lowercase hex characters")
+
+    @property
+    def address(self) -> str:
+        return f"{self.host}:{self.port}"
+
+    def encode(self) -> dict:
+        return {
+            "v": SIGNER_PROTOCOL_VERSION,
+            "host": self.host,
+            "port": self.port,
+            "token": self.token.hex(),
+            "pid": self.pid,
+            "fingerprint": self.fingerprint,
+            "height": self.height,
+            "tip": self.tip,
+        }
+
+    @classmethod
+    def parse(cls, payload) -> "SignerDescriptor":
+        """Build from a descriptor document, refusing unknown or missing fields."""
+        if type(payload) is not dict:
+            raise SignerError("a signing-service descriptor must be a JSON object")
+        fields = set(payload)
+        expected = {"v", "host", "port", "token", "pid", "fingerprint", "height", "tip"}
+        if fields != expected:
+            missing = sorted(expected - fields)
+            unknown = sorted(fields - expected)
+            raise SignerError(
+                "the signing-service descriptor does not carry exactly the fields this build "
+                f"writes (missing {missing}, unknown {unknown}); refusing to guess"
+            )
+        version = _signer_integer(payload["v"], "the descriptor version")
+        if version != SIGNER_PROTOCOL_VERSION:
+            raise SignerError(
+                f"the signing-service descriptor is version {version}; this build speaks "
+                f"{SIGNER_PROTOCOL_VERSION}"
+            )
+        host = payload["host"]
+        if type(host) is not str:
+            raise SignerError("the signing-service descriptor host must be a string")
+        host = _signer_loopback_host(host)
+        token_text = payload["token"]
+        if type(token_text) is not str:
+            raise SignerError("the signing-service descriptor token must be a hex string")
+        try:
+            token = bytes.fromhex(token_text)
+        except ValueError:
+            raise SignerError(
+                "the signing-service descriptor token is not valid hexadecimal"
+            ) from None
+        return cls(
+            host=host,
+            port=_signer_integer(payload["port"], "the descriptor port"),
+            token=token,
+            pid=_signer_integer(payload["pid"], "the descriptor pid"),
+            fingerprint=payload["fingerprint"],
+            height=_signer_integer(payload["height"], "the descriptor height"),
+            tip=payload["tip"],
+        )
+
+
+def _write_owner_only_file(path: str | os.PathLike, data: bytes) -> None:
+    """Atomically write `data` to `path`, mode 0600, replacing a previous copy.
+
+    Separate from the keystore writer on purpose: a keystore must never be overwritten (W-3),
+    while this descriptor is a per-run announcement and a restart must replace it.
+    """
+    final = Path(os.fspath(path))
+    final.parent.mkdir(parents=True, exist_ok=True)
+    temporary = final.parent / f".{final.name}-tmp-{secrets.token_hex(8)}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(temporary, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            descriptor = -1
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, final)
+        _sync_directory(final.parent)
+    except Exception:
+        if descriptor >= 0:
+            os.close(descriptor)
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def save_signer_descriptor(
+    path: str | os.PathLike, descriptor: SignerDescriptor
+) -> Path:
+    """Publish a signing-service descriptor as a 0600, atomically replaced file."""
+    if not isinstance(descriptor, SignerDescriptor):
+        raise SignerError("a signing-service descriptor must be a SignerDescriptor")
+    encoded = json.dumps(
+        descriptor.encode(), sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    if len(encoded) > MAX_SIGNER_DESCRIPTOR_BYTES:
+        raise SignerError(
+            f"the signing-service descriptor is {len(encoded)} bytes, over the "
+            f"{MAX_SIGNER_DESCRIPTOR_BYTES}-byte limit"
+        )
+    target = Path(path)
+    _write_owner_only_file(target, encoded)
+    return target
+
+
+def load_signer_descriptor(path: str | os.PathLike) -> SignerDescriptor:
+    """Read a signing-service descriptor, refusing a symlink, oversize or broad-mode file."""
+    target = Path(path)
+    try:
+        if os.path.islink(target):
+            raise SignerError(
+                f"refusing to read a signing-service descriptor that is a symlink ({target})"
+            )
+        metadata = target.stat()
+    except FileNotFoundError:
+        raise SignerError(
+            f"no signing-service descriptor at {target}. Start one with: signer"
+        ) from None
+    except OSError as error:
+        raise SignerError(
+            f"the signing-service descriptor at {target} could not be read ({error})"
+        ) from None
+    if not stat.S_ISREG(metadata.st_mode):
+        raise SignerError(
+            f"the signing-service descriptor at {target} is not a regular file"
+        )
+    if metadata.st_size > MAX_SIGNER_DESCRIPTOR_BYTES:
+        raise SignerError(
+            f"the signing-service descriptor at {target} is {metadata.st_size} bytes, over the "
+            f"{MAX_SIGNER_DESCRIPTOR_BYTES}-byte limit"
+        )
+    if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
+        raise SignerError(
+            f"the signing-service descriptor at {target} is readable by group/other. Its token "
+            "is a signing capability: chmod 600 it, and start the service so it writes 0600"
+        )
+    try:
+        raw = target.read_bytes()
+    except OSError as error:
+        raise SignerError(
+            f"the signing-service descriptor at {target} could not be read ({error})"
+        ) from None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise SignerError(
+            f"the signing-service descriptor at {target} is not valid UTF-8"
+        ) from None
+    except json.JSONDecodeError:
+        raise SignerError(
+            f"the signing-service descriptor at {target} is not valid JSON"
+        ) from None
+    return SignerDescriptor.parse(payload)
+
+
+def remove_signer_descriptor(path: str | os.PathLike) -> bool:
+    """Delete a descriptor file if present. Returns False when it was not there."""
+    target = Path(path)
+    try:
+        target.unlink()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise SignerError(
+            f"the signing-service descriptor at {target} could not be removed ({error})"
+        ) from None
+    _sync_directory(target.parent)
+    return True
+
+
+# ------------------------------------------------------------------ the wire protocol
+def _signer_send_json(connection: socket.socket, payload: dict) -> None:
+    """Send one length-prefixed JSON object (4-byte big-endian length)."""
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    connection.sendall(struct.pack(">I", len(encoded)) + encoded)
+
+
+def _signer_recv_exact(connection: socket.socket, size: int, *, peer: str) -> bytes:
+    chunks: list[bytes] = []
+    remaining = size
+    while remaining:
+        chunk = connection.recv(min(remaining, 64 * 1024))
+        if not chunk:
+            raise SignerError(f"{peer} closed the connection mid-frame")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _signer_recv_json(connection: socket.socket, limit: int, *, peer: str) -> dict:
+    """Read one length-prefixed JSON object, refusing an empty or oversized frame."""
+    length = struct.unpack(">I", _signer_recv_exact(connection, 4, peer=peer))[0]
+    if length == 0:
+        raise SignerError(f"{peer} sent an empty frame")
+    if length > limit:
+        raise SignerError(
+            f"{peer} sent a {length}-byte frame, over the {limit}-byte limit"
+        )
+    body = _signer_recv_exact(connection, length, peer=peer)
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise SignerError(f"{peer} sent a frame that is not UTF-8") from None
+    except json.JSONDecodeError:
+        raise SignerError(f"{peer} sent a frame that is not JSON") from None
+    if type(payload) is not dict:
+        raise SignerError(f"{peer} sent a frame that is not a JSON object")
+    return payload
+
+
+def _signer_error(message: str, code: str) -> dict:
+    """The one error shape both sides use; the message is bounded and never a traceback."""
+    return {
+        "v": SIGNER_PROTOCOL_VERSION,
+        "ok": False,
+        "code": code,
+        "error": str(message)[:MAX_SIGNER_ERROR_CHARS],
+    }
+
+
+def _validated_signer_request(request) -> dict:
+    """The envelope checks every request shares, before any operation is considered."""
+    if type(request) is not dict:
+        raise SignerError("a signing request must be a JSON object")
+    version = request.get("v")
+    if type(version) is not int or version != SIGNER_PROTOCOL_VERSION:
+        raise SignerError(
+            f"unsupported signing protocol version {version!r}; this build speaks "
+            f"{SIGNER_PROTOCOL_VERSION}"
+        )
+    operation = request.get("op")
+    if type(operation) is not str or not operation:
+        raise SignerError("a signing request needs an `op` string")
+    token = request.get("token")
+    if type(token) is not str or not token:
+        raise SignerError("a signing request needs the descriptor token")
+    return request
+
+
+# ------------------------------------------------------------------ the client
+class SignerClient:
+    """The node-side half of W-4: send terms, receive a signed public transaction.
+
+    A client holds no spend secret. It can prove that a signature was produced elsewhere (the
+    service returns its pid) and it fails closed: there is no local fallback in
+    `Wallet._build_spend_with_signer`.
+    """
+
+    def __init__(
+        self,
+        descriptor: SignerDescriptor,
+        *,
+        timeout: float = SIGNER_DEFAULT_TIMEOUT,
+    ) -> None:
+        if not isinstance(descriptor, SignerDescriptor):
+            raise SignerError(
+                "a signing client needs a SignerDescriptor loaded from a running service"
+            )
+        if type(timeout) not in (int, float) or isinstance(timeout, bool) or timeout <= 0:
+            raise SignerError("a signing-service timeout must be a positive number")
+        self.descriptor = descriptor
+        self.timeout = float(timeout)
+        #: The last successful reply, kept for evidence and CLI output. Public data only.
+        self.last_response: dict | None = None
+
+    def request(self, request: dict) -> dict:
+        """Send one request and return the reply; raise `SignerError` on any refusal."""
+        payload = dict(request)
+        payload.setdefault("v", SIGNER_PROTOCOL_VERSION)
+        payload["token"] = self.descriptor.token.hex()
+        try:
+            with socket.create_connection(
+                (self.descriptor.host, self.descriptor.port),
+                timeout=SIGNER_CONNECT_TIMEOUT,
+            ) as connection:
+                connection.settimeout(self.timeout)
+                _signer_send_json(connection, payload)
+                answer = _signer_recv_json(
+                    connection, SIGNER_MAX_RESPONSE_BYTES, peer="the signing service"
+                )
+        except OSError as error:
+            raise SignerError(
+                f"the signing service at {self.descriptor.address} is unreachable ({error}). "
+                "Start it with: signer (or stop relying on it and use a local wallet)"
+            ) from None
+        if answer.get("v") != SIGNER_PROTOCOL_VERSION:
+            raise SignerError(
+                f"the signing service answered protocol version {answer.get('v')!r}, not "
+                f"{SIGNER_PROTOCOL_VERSION}"
+            )
+        if answer.get("ok") is not True:
+            message = answer.get("error")
+            if type(message) is not str or not message:
+                message = "the signing service refused the request without a reason"
+            code = answer.get("code")
+            prefix = f"{code}: " if type(code) is str and code else ""
+            raise SignerError(prefix + message[:MAX_SIGNER_ERROR_CHARS])
+        self.last_response = answer
+        return answer
+
+    def sign_spend(
+        self,
+        recipient: str,
+        amount: int,
+        fee: int,
+        *,
+        chain_tip: str | None = None,
+    ) -> dict:
+        """Ask for a signed transaction and return its `spend_to_wire` payload."""
+        if type(recipient) is not str or not recipient:
+            raise SignerError("a spend needs a recipient address")
+        if len(recipient) > MAX_SIGNER_RECIPIENT_CHARS:
+            raise SignerError(
+                f"the recipient address is {len(recipient)} characters, over the "
+                f"{MAX_SIGNER_RECIPIENT_CHARS}-character request limit"
+            )
+        amount = _signer_integer(amount, "a spend amount")
+        fee = _signer_integer(fee, "a spend fee")
+        if amount <= 0:
+            raise SignerError("a spend amount must be positive")
+        if fee < 0:
+            raise SignerError("a spend fee cannot be negative")
+        if chain_tip is not None:
+            if (
+                type(chain_tip) is not str
+                or len(chain_tip) != 64
+                or any(character not in "0123456789abcdef" for character in chain_tip)
+            ):
+                raise SignerError(
+                    "a chain tip, when given, must be 64 lowercase hex characters"
+                )
+        answer = self.request(
+            {
+                "op": "sign_spend",
+                "to": recipient,
+                "amount": amount,
+                "fee": fee,
+                "chain_tip": chain_tip,
+            }
+        )
+        payload = answer.get("payload")
+        if type(payload) is not dict:
+            raise SignerError(
+                "the signing service answered success without a transaction payload"
+            )
+        return payload
+
+    def status(self) -> dict:
+        """Ask the service who it is. Used to check it holds the wallet we think it does."""
+        return self.request({"op": "status"})
+
+
+# ------------------------------------------------------------------ the service
+class SignerService:
+    """The process that holds the wallet and produces proofs for other processes.
+
+    One instance per data directory: `start` refuses to publish a descriptor over one that a
+    live service answers on, so two signers cannot both believe they own the wallet's spend
+    path. The service is single-threaded on purpose -- one signing request at a time, because
+    one wallet and one chain snapshot are shared -- and every request reloads the persisted
+    chain, so it cannot sign against an anchor the node has already moved past.
+    """
+
+    def __init__(
+        self,
+        data_dir: str | os.PathLike,
+        password: bytes,
+        parameters: RS.Parameters,
+        *,
+        host: str = SIGNER_HOST,
+        port: int = 0,
+        descriptor_path: str | os.PathLike | None = None,
+    ) -> None:
+        self.data_dir = Path(data_dir)
+        self.parameters = parameters
+        self._host = _signer_loopback_host(host)
+        self._port = _signer_integer(port, "a signing service port")
+        if not 0 <= self._port <= 65_535:
+            raise SignerError("a signing service port must be 0 or in 1..65535")
+        self._descriptor_path = (
+            Path(descriptor_path)
+            if descriptor_path is not None
+            else self.data_dir / SIGNER_DESCRIPTOR_FILE
+        )
+        self._token = secrets.token_bytes(SIGNER_TOKEN_BYTES)
+        self._token_hex = self._token.hex().encode("ascii")
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._listener: socket.socket | None = None
+        self._thread: threading.Thread | None = None
+        self.descriptor: SignerDescriptor | None = None
+        # The passphrase and the wallet text are local to this call; only the derived wallet is
+        # kept. (Python cannot reliably zeroize the bytes, stated rather than pretended.)
+        self._wallet = self._unlock_wallet(password)
+
+    # ---------------------------------------------------------------- lifecycle
+    @property
+    def descriptor_path(self) -> Path:
+        """Where this service publishes (or published) its endpoint and session token."""
+        return self._descriptor_path
+
+    def _unlock_wallet(self, password: bytes) -> Wallet:
+        try:
+            text = read_wallet_keystore(self.data_dir, password)
+        except KeystoreError as error:
+            raise SignerError(
+                f"the signing service could not unlock the wallet: {error}"
+            ) from None
+        try:
+            phrase, version = M.split_wallet_file(text)
+            return Wallet.from_mnemonic(
+                phrase, self.parameters, version or M.DERIVATION_VERSION
+            )
+        except (M.MnemonicError, ValueError) as error:
+            raise SignerError(
+                f"the signing service unlocked the wallet file but it is not a usable wallet "
+                f"({error})"
+            ) from None
+
+    def _load_chain(self, *, check_state_root: bool = False):
+        """Read the persisted chain; the caller either signs against it or refuses."""
+        from . import store
+
+        try:
+            chain = store.load_chain(self.data_dir, self.parameters, None)
+        except (OSError, ValueError) as error:
+            raise SignerError(
+                f"the signing service could not read the chain in {self.data_dir} ({error})"
+            ) from None
+        if chain is None:
+            raise SignerError(
+                f"there is no chain in {self.data_dir}: a signing service needs the ledger to "
+                "choose ring members and the anchor's value classes. Start the node once"
+            )
+        if check_state_root and chain.blocks and chain.tip.state_root:
+            if chain.state_root() != chain.tip.state_root:
+                raise SignerError(
+                    "the chain on disk does not match the state root its own last block "
+                    "committed to; refusing to sign against a ledger no peer would accept"
+                )
+        return chain
+
+    def _refuse_a_second_service(self) -> None:
+        """Refuse to publish over a descriptor a live service still answers on."""
+        if not self._descriptor_path.exists():
+            return
+        try:
+            existing = load_signer_descriptor(self._descriptor_path)
+        except SignerError:
+            return  # unreadable or stale: the new service replaces it
+        try:
+            SignerClient(existing, timeout=2.0).status()
+        except SignerError:
+            return
+        raise SignerError(
+            f"another signing service is already listening on {existing.address} and answered "
+            f"its status request (descriptor {self._descriptor_path}); one signer per data "
+            "directory. Stop it first"
+        )
+
+    def start(self) -> SignerDescriptor:
+        """Bind, publish the descriptor and start serving. Returns the descriptor."""
+        if self._thread is not None:
+            raise SignerError("this signing service is already started")
+        self._refuse_a_second_service()
+        chain = self._load_chain(check_state_root=True)
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind((self._host, self._port))
+            listener.listen(8)
+            listener.settimeout(0.2)
+        except OSError as error:
+            listener.close()
+            raise SignerError(
+                f"the signing service could not listen on {self._host}:{self._port} ({error})"
+            ) from None
+        bound_port = int(listener.getsockname()[1])
+        tip = chain.blocks[-1].block_hash().hex() if chain.blocks else None
+        descriptor = SignerDescriptor(
+            host=self._host,
+            port=bound_port,
+            token=self._token,
+            pid=os.getpid(),
+            fingerprint=self._wallet.fingerprint,
+            height=chain.height,
+            tip=tip,
+        )
+        try:
+            save_signer_descriptor(self._descriptor_path, descriptor)
+        except (OSError, SignerError) as error:
+            listener.close()
+            raise SignerError(
+                f"the signing service could not publish its descriptor at "
+                f"{self._descriptor_path} ({error}); no service is running"
+            ) from None
+        self._listener = listener
+        self.descriptor = descriptor
+        self._thread = threading.Thread(
+            target=self._serve, name="radix-signer", daemon=True
+        )
+        self._thread.start()
+        return descriptor
+
+    def stop(self) -> None:
+        """Stop serving and remove this run's descriptor (never another service's)."""
+        self._stop.set()
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            try:
+                listener.close()
+            except OSError:
+                pass
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=5.0)
+        descriptor = self.descriptor
+        self.descriptor = None
+        if descriptor is not None:
+            try:
+                current = load_signer_descriptor(self._descriptor_path)
+            except SignerError:
+                current = None
+            if current is not None and current.pid == descriptor.pid:
+                try:
+                    remove_signer_descriptor(self._descriptor_path)
+                except SignerError:
+                    pass
+
+    def wait(self) -> None:
+        """Block until `stop` (or the process is interrupted)."""
+        self._stop.wait()
+
+    # ---------------------------------------------------------------- serving
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            listener = self._listener
+            if listener is None:
+                return
+            try:
+                connection, _peer = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return  # the listener was closed by stop()
+            try:
+                connection.settimeout(SIGNER_IO_TIMEOUT)
+                with connection:
+                    try:
+                        request = _signer_recv_json(
+                            connection,
+                            SIGNER_MAX_REQUEST_BYTES,
+                            peer="the requesting process",
+                        )
+                    except SignerError as error:
+                        _signer_send_json(connection, _signer_error(str(error), "bad_request"))
+                        continue
+                    _signer_send_json(connection, self.handle_request(request))
+            except (OSError, SignerError):
+                continue  # one dead or hostile connection must not stop the service
+
+    def handle_request(self, request) -> dict:
+        """Serve one request object. Returns a response object; never raises.
+
+        Kept separate from the socket loop so the protocol, the token check and every refusal
+        can be tested without a port.
+        """
+        try:
+            request = _validated_signer_request(request)
+        except SignerError as error:
+            return _signer_error(str(error), "bad_request")
+        token = request["token"].encode("utf-8", "surrogatepass")
+        if not hmac.compare_digest(token, self._token_hex):
+            return _signer_error(
+                "the signing service rejected the request token; it comes from the descriptor "
+                "the service wrote",
+                "unauthorised",
+            )
+        operation = request["op"]
+        try:
+            if operation == "status":
+                unknown = sorted(set(request) - _SIGNER_STATUS_FIELDS)
+                if unknown:
+                    return _signer_error(
+                        f"unknown status request field(s) {unknown}", "bad_request"
+                    )
+                return {
+                    "v": SIGNER_PROTOCOL_VERSION,
+                    "ok": True,
+                    "signer_pid": os.getpid(),
+                    "fingerprint": self._wallet.fingerprint,
+                    "description": "radix signing service (PLAN W-4)",
+                }
+            if operation == "sign_spend":
+                unknown = sorted(set(request) - _SIGNER_SIGN_FIELDS)
+                if unknown:
+                    return _signer_error(
+                        f"unknown sign_spend request field(s) {unknown}", "bad_request"
+                    )
+                return self._sign_spend(request)
+            return _signer_error(
+                f"unknown signing-service operation {operation!r}", "bad_request"
+            )
+        except SignerError as error:
+            return _signer_error(str(error), "refused")
+        except (WalletError, ValueError) as error:
+            return _signer_error(f"the wallet could not sign that spend: {error}", "refused")
+        except Exception:  # noqa: BLE001 - a service answers one bad request, it does not die
+            return _signer_error(
+                "the signing service failed to handle the request; nothing was signed",
+                "internal",
+            )
+
+    def _sign_spend(self, request: dict) -> dict:
+        recipient = request.get("to")
+        if type(recipient) is not str or not recipient:
+            return _signer_error("`to` must be a non-empty recipient address", "bad_request")
+        if len(recipient) > MAX_SIGNER_RECIPIENT_CHARS:
+            return _signer_error(
+                f"the recipient address is {len(recipient)} characters, over the "
+                f"{MAX_SIGNER_RECIPIENT_CHARS}-character limit",
+                "bad_request",
+            )
+        try:
+            amount = _signer_integer(request.get("amount"), "`amount`")
+            fee = _signer_integer(request.get("fee"), "`fee`")
+        except SignerError as error:
+            return _signer_error(str(error), "bad_request")
+        if amount <= 0:
+            return _signer_error("`amount` must be positive", "bad_request")
+        if fee < 0:
+            return _signer_error("`fee` cannot be negative", "bad_request")
+        requested_tip = request.get("chain_tip")
+        if requested_tip is not None and type(requested_tip) is not str:
+            return _signer_error("`chain_tip` must be a hex string or null", "bad_request")
+        with self._lock:
+            loading = time.monotonic()
+            chain = self._load_chain()
+            chain_load_ms = int((time.monotonic() - loading) * 1000)
+            tip = chain.blocks[-1].block_hash().hex() if chain.blocks else None
+            if requested_tip is not None and requested_tip != tip:
+                return _signer_error(
+                    f"the signing service's chain snapshot is at {tip or 'no tip'}, but the "
+                    f"request expected {requested_tip}; it will not sign against a stale anchor. "
+                    "The node has persisted a block since this request began: retry",
+                    "refused",
+                )
+            started = time.monotonic()
+            self._wallet.scan(chain)
+            spend, indices = self._wallet.build_spend(chain, recipient, amount, fee)
+            payload = C.spend_to_wire(spend, indices, pool=chain.pool)
+            signed_ms = int((time.monotonic() - started) * 1000)
+            return {
+                "v": SIGNER_PROTOCOL_VERSION,
+                "ok": True,
+                "signer_pid": os.getpid(),
+                "fingerprint": self._wallet.fingerprint,
+                "height": chain.height,
+                "tip": tip,
+                "chain_load_ms": chain_load_ms,
+                "signed_ms": signed_ms,
+                "txid": C.transaction_id(payload).hex(),
+                "payload": payload,
+            }

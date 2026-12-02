@@ -65,6 +65,8 @@ The node keeps everything in one directory. For the systemd deployment that is
 | `wallet.keystore` | **The wallet**, encrypted at rest (scrypt + AES-256-GCM, PLAN W-3; see R12). Secret. A fresh node writes it under a passphrase the operator supplies; `--restore` accepts 12/15/18/21/24-word BIP-39 phrases and stores the result encrypted. Mode 0600 where POSIX modes apply. | **The wallet is lost** unless you have this file **and** the passphrase (or the recovery phrase written down on paper). The node **refuses to start** if it is missing while `chain.json` exists. |
 | `wallet.mnemonic` | **Legacy pre-W-3 plaintext wallet.** Read exactly once to migrate it into `wallet.keystore`, then removed. A build of this tree never writes it. See R12. | If it is left behind, the wallet is not actually protected. The node migrates it on next start (or `wallet --encrypt`); it refuses to start if the file cannot be migrated. |
 | `wallet-nonces.sqlite3` | Durable AES-GCM nonce history for keystore writes. Not needed to decrypt anything; regenerated if missing. | Cosmetic. Do **not** restore an older copy of this file while keeping a newer `wallet.keystore`; it must not be rolled back independently (R12). |
+| `wallet-passphrase.dpapi` | **Optional W-4 convenience:** the wallet passphrase protected by the Windows OS keystore (DPAPI, current-user scope), written only by `wallet --keychain-store`. Not a wallet file and not usable outside the same Windows user. See R14.1. | The convenience copy is lost; the wallet is **not** — keep the written passphrase and `wallet.keystore`. Re-run `--keychain-store` after re-keying. |
+| `signer.json` | **Runtime only (W-4):** the signing process's loopback endpoint and per-run session token, 0600 while a `signer` runs; removed on a clean stop. Secret: the token is a signing capability for the life of the run. See R14.2. | Nothing persistent is lost; start the signer again. A stale file is replaced by the next start, and clients pointed at it fail with "unreachable". |
 | `chain.json` | **Since PLAN S-1 this file is a SQLite state database** (WAL, state schema 9): blocks, outputs, spent tags, pool, mempool, supply accounting. The `.json` name is kept because every caller and script finds the state by it. The node never re-verifies it on load (it trusts its own file). `chain.json.database` marks the directory as database-backed; `chain.json.v8.bak` is the pre-migration JSON file, written once and never read automatically. | **The chain is lost.** There is no reachable re-sync (R6). Restore from a verified snapshot (`python scripts/chain_tool.py restore`) or start a new chain from genesis. Do **not** copy `chain.json` by hand while a node is running; make snapshots with `python scripts/chain_tool.py backup`. |
 | `chain.json.database` | Marker recording that `chain.json` was a state database. Used to refuse an old JSON file copied over a live database (which would silently roll the chain back). | The database is still the state; the marker is rewritten on the next save. Remove it only to *intend* a rollback. |
 | `chain.json.v8.bak` | The v8 JSON file the migration replaced. Written once (first migration wins), never read automatically, never deleted by the node. | The pre-migration undo; cosmetic otherwise. Remove it once you are satisfied with the database. |
@@ -97,9 +99,11 @@ Two safety rules for this prototype:
    the first install needs neither flag.
 
 The recovery phrase is **not** in the journal, stdout, `node.log`, or any captured log, and the
-wallet passphrase is never written anywhere by the node. Rehearsed: the phrase appears nowhere
-in the captured stdout/stderr/node.log of any start or restart below, the keystore bytes contain
-no phrase, and the installer is written not to go looking for it in the log.
+wallet passphrase is never written anywhere by the node. (Since W-4 the **operator** can ask for a
+DPAPI-protected copy with `wallet --keychain-store` — R14.1 — which is an explicit action, not a
+node write.) Rehearsed: the phrase appears nowhere in the captured stdout/stderr/node.log of any
+start or restart below, the keystore bytes contain no phrase, and the installer is written not to
+go looking for it in the log.
 
 ---
 
@@ -1326,6 +1330,15 @@ Not rehearsed for W-3: the systemd drop-in that supplies `RADIX_WALLET_PASSPHRAS
 systemd here), and a migration of a *real* pre-W-3 data directory from another machine (only
 hand-built legacy directories were used).
 
+**W-4 (OS keystore + signing process) record — added 2026-12-02, same throwaway-host method.**
+The full procedure is R14; this is what was actually executed against this tree:
+
+| Change | What was executed | Result |
+|---|---|---|
+| W-4 tier 1 (DPAPI) | node start with the unattended passphrase → `wallet --keychain-store` → remove `RADIX_TESTNET_UNATTENDED` and `RADIX_WALLET_PASSPHRASE` → `--wallet-passphrase-keychain wallet` and `--wallet-passphrase-keychain node`; `--keychain-status`; `--keychain-remove` | TESTED: `wallet-passphrase.dpapi` (360 B for the rehearsal passphrase), the passphrase appears in no file, `/api/status` reports `passphrase_source: passphrase_os_keystore` and `unattended: false`, and a missing/wrong copy is a refusal rather than a fallback. Tests: `tests/test_wallet_os_keystore.py` (17) |
+| W-4 tier 2 (signing process) | `signer` subprocess started with `--wallet-passphrase-keychain` and **no** passphrase env/file; a node process holding a *different* wallet and a poisoned local prover asked it to sign a real spend; the node verified and mined the block | TESTED: the real 23,040-byte tagged proof was produced by pid ≠ node pid, the node never called a local prover, the recipient scanned the 100 atoms. Tests: `tests/test_wallet_signer.py` (22, two `slow`); measured 1,858 ms to sign with the Rust prover and 59,881 B of public payload |
+| W-4 not done | hardware wallet, macOS/Linux OS keystore, remote/air-gapped signer, signer-side policy, watch-only node mode | recorded in R14.3 and `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §7; the node-integrated `--signer` mode still holds the seed in the node |
+
 ---
 
 ## 12. W-3: the encrypted wallet (keystore, passphrase, migration)
@@ -1361,6 +1374,12 @@ The passphrase itself is **never written by the node** — not to the data direc
 stdout/stderr or any environment it sets. It exists in the operator's head (or in a file the
 operator created for the unattended path, which is R12.3) and in the process's memory while the
 node runs.
+
+> **W-4 update (2026-12-02):** the operator may now ask the OS keystore to keep a **protected**
+> copy of the passphrase (`wallet --keychain-store`, Windows DPAPI). That file
+> (`wallet-passphrase.dpapi`) is written by that explicit command, not by a node start, and the
+> passphrase is not recoverable from it outside the same Windows user. Section 14 is the full
+> procedure and its limits. The statement above remains true for everything the node itself does.
 
 ### 12.2 Operator workflow
 
@@ -1496,7 +1515,14 @@ access; zeroization (Python cannot reliably wipe secrets); protection against an
 copy being restored (there is no anti-rollback state — an attacker who can replace files can
 restore an old wallet, though it is the same wallet); password quality enforcement (the keystore
 accepts any non-empty passphrase up to 4096 bytes — use a long diceware-style one); and hardware
-custody (PLAN W-4 is open). Old plaintext backups are outside this control entirely (R12.2).
+custody. Old plaintext backups are outside this control entirely (R12.2).
+
+**W-4 (2026-12-02) moves two of those boundaries, and no others:** the passphrase can be kept in
+the Windows OS keystore instead of the environment/a 0600 file (R14.1), and the signing act can be
+delegated to a separate process (R14.2). Hardware custody is still **not** claimed — see
+`docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.4 — and "protection from a local attacker" is unchanged:
+any code running as the same Windows user can unprotect the DPAPI copy exactly as the node does.
+The claim that changed is only the passphrase's **storage location**, not the trust boundary.
 
 Tests: `tests/test_wallet_keystore.py` (envelope), `tests/test_testnet_wallet_keystore.py`
 (node/CLI wiring, migration, refusals, unattended path), and the node/CLI output guards in
@@ -1648,3 +1674,95 @@ cancellation wins the race, and no offline/air-gapped replacement workflow (W-10
 replacement **is** supported since W-1 for transactions this node's wallet built
 (`docs/COIN-SELECTION.md`). Tests: `tests/test_testnet_rbf.py`,
 `tests/test_testnet_multi_input.py`.
+
+---
+
+## 14. W-4: the OS keystore and signing in another process
+
+> **Status: TESTED on one Windows host, 2026-12-02.** The DPAPI backend is Windows-only in this
+> build; the signing process is platform-independent and its process boundary is tested with a
+> real proof. The design and the honest limits are in
+> [`docs/W-4-OS-KEYSTORE-AND-SIGNER.md`](W-4-OS-KEYSTORE-AND-SIGNER.md); this section is the
+> operator procedure.
+
+### 14.1 Keep the passphrase in the OS keystore (tier 1)
+
+The wallet file is still `wallet.keystore` (W-3). The *passphrase* can be protected by Windows
+DPAPI instead of sitting in `RADIX_WALLET_PASSPHRASE` or a 0600 file:
+
+```powershell
+# The wallet must already exist (start the node once, or `wallet --restore`).
+# This verifies the passphrase opens the wallet BEFORE storing it.
+python -m radix_testnet.cli --data-dir $DATA wallet --keychain-store
+
+# Use it with no passphrase in the environment and no passphrase file:
+python -m radix_testnet.cli --data-dir $DATA --wallet-passphrase-keychain node
+
+# Inspect or delete the protected copy (the wallet keystore is never touched):
+python -m radix_testnet.cli --data-dir $DATA wallet --keychain-status
+python -m radix_testnet.cli --data-dir $DATA wallet --keychain-remove
+```
+
+Observed on the rehearsal host: `wallet-passphrase.dpapi` is ~360 bytes, DPAPI protect takes
+~0.27 ms and unprotect ~0.23 ms, and `/api/status` reports
+`"passphrase_source": "passphrase_os_keystore"` with `"unattended": false`. A copy of that file
+on another Windows account or machine does **not** open the wallet. The file is a protected
+**copy** of the passphrase, not a new wallet format: keep the written passphrase, keep
+`wallet.keystore`, and re-run `--keychain-store` after re-keying. Asking for
+`--wallet-passphrase-keychain` when no copy exists (or when it cannot be unprotected) is a
+**refusal** — it does not fall back to the environment or a prompt.
+
+**What it does not do:** any code running as the same Windows user can unprotect it exactly as
+the node does, so a compromised OS session still yields the wallet. It is not hardware custody and
+it is not a TPM. macOS Keychain / Linux Secret Service are not in this build.
+
+### 14.2 Sign in a separate process (tier 2)
+
+The `signer` command unlocks the wallet **once** and holds it. Other processes send it
+`(recipient, amount, fee, chain tip)` and receive the public wire transaction; the seed and the
+spend secret never cross the channel.
+
+```powershell
+# Terminal 1 -- the signing process (its environment needs no passphrase when 14.1 is in place)
+python -m radix_testnet.cli --data-dir $DATA --wallet-passphrase-keychain signer
+# signer       listening on 127.0.0.1:PORT (pid N)
+# descriptor   $DATA\signer.json (0600; it holds the session token)
+# the spend secret stays in THIS process; clients only receive proofs
+
+# Terminal 2 -- ask it to sign and submit the result; this process holds no key
+python -m radix_testnet.cli --data-dir $DATA sign --to rtxm1... --amount 100 --fee 10
+python -m radix_testnet.cli mine
+```
+
+Two properties worth knowing before trusting it:
+
+1. **The signer is trusted.** It holds the key, so it can pay anyone. In this revision it has no
+   amount cap, no recipient allowlist and no confirmation step; a client with the descriptor token
+   can ask it to spend. That is why it listens on loopback only (a hostname or non-loopback
+   address is refused before binding), why `signer.json` is 0600 and its loader refuses a
+   group/other-readable copy, and why the token is per-run.
+2. **The node can still hold the wallet.** `node --signer` delegates the *proof* but the node
+   still unlocks its wallet to scan and report (`node.py`'s wallet lifecycle is a full wallet; a
+   watch-only node mode is a `node.py` change this item could not make). If the spend secret must
+   not be in the node process at all, the separated shape is: keep the funded wallet only in the
+   **signer's** data directory, give the node the public chain and a different wallet, and use
+   `sign` to spend. **That shape is tested for one spend at a shared chain snapshot, not as a
+   continuous deployment:** the signer reloads a chain file from its own data directory, so it
+   either shares the directory with a node (which then loads `wallet.keystore` too, losing the
+   locality) or its snapshot goes stale and the tip check refuses to sign. A watched/feeded chain
+   for a separate signer is in `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §7 as not done.
+   `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.3 states the difference and §3.3 lists the
+   fail-closed cases.
+
+A wrong token, an unknown request field, a stale chain tip or a malformed payload is a named
+refusal; an unreachable signer makes a delegated wallet **fail closed** (no local fallback).
+Ctrl+C stops the signer and removes `signer.json`; a killed signer leaves a stale descriptor that
+the next start replaces.
+
+### 14.3 What W-4 did not deliver
+
+No hardware wallet (the prover is the wallet; `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.4), no
+macOS/Linux OS keystore, no remote (network) signer, no signer-side policy, no replacement or
+cancellation through the signer, no air-gapped workflow (W-10 still open), and no zeroization or
+constant-time claim (C-10 still open). The node-integrated mode does **not** keep the seed out of
+the node process; the separated signer deployment does.

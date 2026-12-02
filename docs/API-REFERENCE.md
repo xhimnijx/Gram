@@ -283,6 +283,7 @@ state. Top-level keys (all present):
 | `wallet` | `{fingerprint, fresh, keystore_file, encrypted, legacy_phrase_file, passphrase_source, unattended}` |
 | `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `rtxm1...` meta-address. **This is the node's wallet under a historical name, not a disbursement service.** |
 | `testnet_faucet` | `{enabled, route, ...}`: the PLAN A-6 faucet. When enabled: `testnet_only`, `network`, `policy`, `source`, `budget`, `what_limits_this`, `what_this_does_not_stop`. When not: `{enabled: false, route: "/api/faucet", why}`. See [`FAUCET.md`](FAUCET.md) |
+| `webhooks` | `{enabled, ...}`: the PLAN A-7 merchant indexer. When enabled: `network`, `event` (`version`, `kinds`, `delivery`), `policy` (consumer host only, `signed`, watch counts -- never the secret or the full URL), `watched`, `index` (indexed tip, tracked payments, `finality_breach`), `delivery` (`pending`, `outbox_max`, `delivered`, `dropped`, `failed_attempts`, `last_error`), `what_this_is_not`. When not: `{enabled: false, why}`. See [`WEBHOOKS.md`](WEBHOOKS.md) |
 | `backend` | `"python"` or `"rust"` |
 | `parameters` | `{q, depth, tag_rows, ring}` |
 | `api` | `{version: "v1", contract: 1, auth: {scheme: "bearer", configured: bool}, tls: {enabled: bool}}` |
