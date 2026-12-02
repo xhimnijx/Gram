@@ -613,16 +613,21 @@ def prove(
     range_bits: tuple[Poly, ...] = (),
     relations: tuple[LinearRelation, ...] = (),
     carry_bits: tuple[Poly, ...] = (),
+    independent_relation_challenges: bool = False,
 ) -> Proof:
     """Fig. 7 with rejection sampling; retries until a mask is accepted.
 
     Expected 2M^2 ~ 3 attempts. A full attempt is rebuilt each time because the
     mask is fresh, so a rejection costs a whole proof.
+
+    ``independent_relation_challenges`` selects the sound mode for a *tuple* of
+    relations; the legacy (default) mode is unchanged byte for byte and is only
+    sound for one relation. See ``verify`` and ``docs/C-1-VALUE-BINDING.md``.
     """
     for _attempt in range(MAX_ATTEMPTS):
         result = _prove_once(
             keys, statement, secret, index, message, rng, parameters, tag_keys, range_bits,
-            relations, carry_bits,
+            relations, carry_bits, independent_relation_challenges,
         )
         if result is not None:
             return result
@@ -641,6 +646,7 @@ def _prove_once(
     range_bits: tuple[Poly, ...] = (),
     relations: tuple[LinearRelation, ...] = (),
     carry_bits: tuple[Poly, ...] = (),
+    independent_relation_challenges: bool = False,
 ) -> "Proof | None":
     """One attempt. Returns None when rejection sampling rejects."""
     sm = _p(parameters)
@@ -795,6 +801,18 @@ def _prove_once(
     # their own stream, because the two constraints must not share a challenge: sharing
     # one lets a prover satisfy the sum while breaking either constraint.
     betas = tuple(_draw(tx, b"beta", sm) for _ in range(range_count))
+    # Independent challenges for a *tuple* of relations. The legacy mode multiplies
+    # every relation's residual by the same `c` and checks their SUM, so two relations
+    # can cancel (`rho_1 = -rho_2`) and both be false while the proof verifies. One
+    # fresh eta_k per relation, drawn after the commitments and before psi, makes the
+    # survivors `c^2 * sum_k eta_k rho_k`; with random eta_k every rho_k must vanish.
+    # No new wire bytes: the etas are derived from the transcript like the alphas.
+    # Drawn only in this mode and only when relations exist, so every existing proof
+    # (which passes no relation, or one) keeps its exact challenge stream.
+    if independent_relation_challenges and relations:
+        relation_challenges = tuple(_draw(tx, b"relation", sm) for _ in relations)
+    else:
+        relation_challenges = None
 
     a_values = {
         position: ring.dot(keys.rows[position - 1], mask, sm)
@@ -890,23 +908,25 @@ def _prove_once(
 
     # Each relation contributes sum_j weight_j * a_{position_j} to psi. The verifier
     # premultiplies the relation by c, so what survives the equation is -c^2 * residual.
-    psi_lin = _add_all(
-        (
-            _add_all(
-                (
-                    ring.mul(
-                        weight,
-                        a_values[position] if position > 0 else a_extra[-position - 1],
-                        sm,
-                    )
-                    for weight, position in zip(relation.weights, relation.positions)
-                ),
-                sm,
-            )
-            for relation in relations
-        ),
-        sm,
-    )
+    # In the independent-challenge mode each relation's contribution is scaled by its
+    # own eta_k, so the survivor is -c^2 * sum_k eta_k * residual_k.
+    psi_lin_terms: list[Poly] = []
+    for position, relation in enumerate(relations):
+        inner = _add_all(
+            (
+                ring.mul(
+                    weight,
+                    a_values[position_] if position_ > 0 else a_extra[-position_ - 1],
+                    sm,
+                )
+                for weight, position_ in zip(relation.weights, relation.positions)
+            ),
+            sm,
+        )
+        if relation_challenges is not None:
+            inner = ring.mul(relation_challenges[position], inner, sm)
+        psi_lin_terms.append(inner)
+    psi_lin = _add_all(psi_lin_terms, sm)
 
     psi = ring.add(
         ring.add(ring.add(ring.mul(alphas[0], psi_sm, sm), psi_bin, sm), psi_range, sm),
@@ -960,8 +980,18 @@ def verify(
     parameters: SmileParameters | None = None,
     tag_keys: "tagmod.TagKeys | None" = None,
     relations: tuple[LinearRelation, ...] = (),
+    independent_relation_challenges: bool = False,
 ) -> bool:
-    """Fig. 9 lines 01-15, plus the optional B3 tag proof."""
+    """Fig. 9 lines 01-15, plus the optional B3 tag proof.
+
+    ``relations`` is the linear-relation primitive. In the default (legacy) mode all
+    relations share the challenge ``c`` and only their *sum* is forced to vanish, so two
+    relations can cancel and both be false while the proof verifies. Pass
+    ``independent_relation_challenges=True`` (both sides) to give each relation its own
+    challenge drawn from the transcript; the wire format is unchanged but the challenge
+    stream differs, so a proof made in one mode does not verify in the other.
+    ``docs/C-1-VALUE-BINDING.md`` has the attack and the argument.
+    """
     sm = _p(parameters)
     try:
         depth = keys.depth
@@ -1135,6 +1165,12 @@ def verify(
         alphas = tuple(_draw(tx, b"alpha", sm) for _ in range(depth + 1))
         range_count = len(keys.range_rows)
         betas = tuple(_draw(tx, b"beta", sm) for _ in range(range_count))
+        # Must mirror the prover exactly: same transcript point, same count, and drawn
+        # only in the independent mode with at least one relation.
+        if independent_relation_challenges and relations:
+            relation_challenges = tuple(_draw(tx, b"relation", sm) for _ in relations)
+        else:
+            relation_challenges = None
         # The bit polynomials are never sent: the check is `f^2 + c f = 0` on the range
         # rows, which is an identity in the committed value, so a verifier needs no
         # witness to confirm that a committed message is binary. That is why this costs
@@ -1168,32 +1204,46 @@ def verify(
         if _draw_ternary(tx, b"c", sm) != proof.challenge:
             return False
 
-        relations_sum = _add_all(
-            (
-                ring.add(
-                    _add_all(
-                        (
-                            ring.mul(
-                                weight,
-                                f[position] if position > 0 else f_extra[-position - 1],
-                                sm,
-                            )
-                            for weight, position in zip(relation.weights, relation.positions)
-                        ),
-                        sm,
-                    ),
-                    ring.mul(
-                        proof.challenge,
-                        relation.constant if relation.constant is not None else ring.zero(sm),
-                        sm,
+        inner_terms = tuple(
+            ring.add(
+                _add_all(
+                    (
+                        ring.mul(
+                            weight,
+                            f[position] if position > 0 else f_extra[-position - 1],
+                            sm,
+                        )
+                        for weight, position in zip(relation.weights, relation.positions)
                     ),
                     sm,
-                )
-                for relation in relations
-            ),
-            sm,
+                ),
+                ring.mul(
+                    proof.challenge,
+                    relation.constant if relation.constant is not None else ring.zero(sm),
+                    sm,
+                ),
+                sm,
+            )
+            for relation in relations
         )
-        relations_sum = ring.mul(proof.challenge, relations_sum, sm)
+        if relation_challenges is None:
+            # Legacy mode: only the SUM of the relation residuals survives (see the
+            # docstring). Kept byte-identical for every existing caller.
+            relations_sum = ring.mul(proof.challenge, _add_all(inner_terms, sm), sm)
+        else:
+            # One challenge per relation: the survivor is -c^2 * sum_k eta_k * rho_k,
+            # so every residual must vanish, not just their sum.
+            relations_sum = _add_all(
+                (
+                    ring.mul(
+                        proof.challenge,
+                        ring.mul(eta, inner_term, sm),
+                        sm,
+                    )
+                    for eta, inner_term in zip(relation_challenges, inner_terms)
+                ),
+                sm,
+            )
 
         range_sum = _add_all(
             (
