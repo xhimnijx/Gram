@@ -7,7 +7,10 @@ cannot be constant-time -- but a later adversarial review (`docs/REVIEWS-2026-12
 captured seed plus a published proof recovers the spend secret. That is fixed (the seed is gone from the process
 boundary and the mask stream is keyed by the proving transcript). The items still open are named at the end
 rather than implied: the Windows temp-file ACL and hard-kill leftovers (both solved by piping the request on
-stdin), keystore scrypt parameters below current guidance, and zeroisation outside the systemd unit.
+stdin), keystore scrypt parameters below current guidance, and zeroisation outside the systemd unit. Two of the
+review's M-items are also closed: **M2** (the Windows temp-file ACL on the request) and **M3** (a hard
+kill leaving the secret on disk) both disappear because the request now travels on the child's stdin --
+it is never a file.
 
 Scope: `radix_core/candidate_b/lattice/` (the reference signer and verifier) and `proof_rust/` (the port).
 Threat model: an attacker who can measure the timing or memory access pattern of a signing operation —

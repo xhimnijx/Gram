@@ -1,4 +1,10 @@
-//! Prover as a subprocess: read a request file, write a proof file.
+//! Prover as a subprocess: read a request on **stdin**, write a proof file.
+//!
+//! The request carries the spend secret in the clear (the ring's secret polynomial), so it must not exist on
+//! disk. It used to be written to a 0600 file inside a 0700 temporary directory and deleted afterwards, which
+//! left two residual problems (C-10 M2, M3): on Windows the file was protected only by whatever ACL `%TEMP%`
+//! inherited and `TEMP`/`TMP` could redirect that, and a hard kill between write and delete left the secret
+//! behind. A pipe has neither problem, and the child is already a separate process, so nothing else changes.
 //!
 //! A subprocess rather than FFI because there are no crates available offline for
 //! `pyo3`, and because the boundary is one call per proof: ~40 ms of process start
@@ -62,13 +68,27 @@ impl<'a> Reader<'a> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let request_path = args.next().expect("request path");
-    let output_path = args.next().expect("output path");
-    // There is no third argument, and that is the fix. The mask stream used to be seeded by a 64-bit
-    // value passed here; a captured seed plus a published proof recovers the spend secret (C-10 C1).
-    // `Rng::from_transcript` below derives the stream from the request itself instead.
+    // One argument: where to write the proof. The request arrives on stdin, because it holds the spend
+    // secret and a pipe is the only place it can be that is not a file. There is no seed argument and never
+    // will be again: the mask stream used to be seeded by a 64-bit value passed here, and a captured seed
+    // plus a published proof recovers the spend secret (C-10 C1). `Rng::from_transcript` below derives the
+    // stream from the request itself instead.
+    let output_path = match args.next() {
+        Some(path) => {
+            if args.next().is_some() {
+                eprintln!("usage: prove_request <proof-output-path>   (request on stdin)");
+                std::process::exit(2);
+            }
+            path
+        }
+        None => {
+            eprintln!("usage: prove_request <proof-output-path>   (request on stdin)");
+            std::process::exit(2);
+        }
+    };
 
-    let data = std::fs::read(&request_path).expect("read request");
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut data).expect("read request from stdin");
     let mut reader = Reader {
         data: &data,
         cursor: 0,
