@@ -84,7 +84,7 @@ the genesis construction script and its output hash before mining starts.
 
 ### Step 3 — resolve recipient discovery
 
-Set `recipient_discovery` to a value the gate accepts (see `launch.MAINNET_DISCOVERY_VALUES`; `REVIEWED_DISCOVERY` was removed with the FRI fiction it belonged to)
+Set `recipient_discovery` to a value the gate accepts (see `launch.MAINNET_DISCOVERY_VALUES`; the older reviewed-discovery list was removed with the proof-system fiction it belonged to)
 (`pq-stealth-address-v1`, `pq-stealth-address-reviewed`, or a reviewed
 `ml-kem-768-static` value). The gate accepts only those; a free-form string is
 refused, so the P0 privacy blocker cannot be waved through by editing wording.
