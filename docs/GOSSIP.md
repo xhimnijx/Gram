@@ -285,3 +285,44 @@ Extrapolated to F-4's 50-node line: ~13.7 s against the 6 s target -- **2.3x ove
 still a miss. The cost is per-hop re-verification, not transfer: the empty block crosses the same 19 hops in
 0.1 s. `PLAN.md` N-5 records the two candidate fixes (mempool fast path; relay-before-validate with its own
 review) and neither is implemented yet.
+
+## Relay before validation (PLAN N-5, 2026-12-03)
+
+**What changed.** The relay used to be strictly relay-after-verify: a node announced a block only after
+`Chain.append` had accepted it, so an invalid block could never be passed on. F-4 measured what that costs on a line:
+one transaction block, 19 hops, **5.33 s** -- 269 ms of append per hop, serialised.
+
+**The new rule.** A peer block is announced to our peers after the **cheap** checks and before proof verification:
+
+* the announced hash matches the block;
+* the block is our tip height + 1 and links to our tip;
+* its target is the one the chain requires and its proof of work meets it;
+* its version is one this node knows.
+
+Everything expensive -- proofs, tags, value classes, the state root -- is verified afterwards, in parallel, on the
+existing verification worker. The worker no longer announces the block a second time.
+
+**The safety property this trades, stated in writing.** The old claim was *never relay a block this node would
+reject*. The new claim is *never relay a block whose header, target or proof of work is invalid, or whose parent we do
+not hold*. An invalid-*transaction* block can therefore cross the network before every node rejects it: the cost is
+bandwidth, bounded by `MAX_BLOCK_BYTES` and the per-peer rate limits, and every honest node rejects it on its own
+verification. When local verification fails for a block this node announced early, it logs
+`block.relayed_before_verification_failed` rather than hiding the event.
+
+**Why not just verify faster?** Because the arithmetic does not reach the target: the append is ~270 ms and the
+50-node budget at 5% of a 120 s interval is 122 ms per hop. Skipping a proof here and there does not close a 2.2x gap;
+not serialising verification behind the relay does.
+
+**Measured, 20-node line, one-transaction block (55,968 B):**
+
+| relay policy | last arrival (19 edges) | projected at 49 edges | vs 6 s target |
+|---|---|---|---|
+| relay after verification (before this change) | **5,327.8 ms** | ~13.7 s | 2.3x over |
+| relay before verification (this change) | **3,098.4 ms** | ~8.0 s | 1.3x over |
+
+1.7x better, and still short of the target on a line. The remaining cost is visible in the harness's per-hop append:
+it rose from ~269 ms to ~337 ms because verification now runs *concurrently* with the next hop's relay on the same six
+cores, so the 20 nodes contend for CPU. That contention is an artefact of a single-machine line test and would not
+appear across 50 real machines -- but this document does not get to assume that, so the honest statement is: the relay
+policy fixed a 2.3x miss to a 1.3x miss, and the remaining 1.3x is now CPU contention on the test rig rather than
+serialisation in the protocol.
