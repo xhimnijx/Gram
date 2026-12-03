@@ -1,0 +1,54 @@
+name: docs
+
+# Everything a documentation change can break, and nothing it cannot. A markdown edit used to start the whole
+# CI -- three python interpreters, the Rust workspace, CodeQL -- for a file no compiler reads. This workflow is
+# the honest scope of that change, and it runs in about a minute.
+
+on:
+  push:
+    paths:
+      - "**/*.md"
+      - "docs/**"
+      - "site/**"
+  pull_request:
+    paths:
+      - "**/*.md"
+      - "docs/**"
+      - "site/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  truth:
+    name: every document is true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e . --quiet
+
+      # A front page that promises a document that is not there is a claim the tree does not support.
+      - name: Every relative markdown link resolves
+        run: python scripts/check_markdown_links.py
+
+      # The figures documents quote -- proof and wire sizes, versions, estimator output, the genesis hash --
+      # are derived from the code, not remembered. A document that states a superseded one fails here.
+      - name: Every quoted figure is the one the code produces
+        run: python scripts/check_docs_truth.py
+
+      - name: The documentation checks, as tests
+        run: |
+          python -m pytest -q \
+            tests/test_markdown_links.py \
+            tests/test_docs_truth.py \
+            tests/test_hygiene.py \
+            tests/test_no_bom.py

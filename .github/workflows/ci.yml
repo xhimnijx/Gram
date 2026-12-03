@@ -2,7 +2,20 @@ name: ci
 
 on:
   push:
+    # A documentation-only change cannot break the prover. Running the 11-minute python matrix, the Rust
+    # workspace and CodeQL for it made every docs batch cost a quarter of an hour of wall clock, which is how a
+    # gate stops being run at all. `.github/workflows/docs.yml` covers what documentation CAN break.
+    # This is safe because `main` has no required status checks (verified against the branch protection API):
+    # a skipped check here cannot leave a merge waiting forever.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "site/**"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "site/**"
 
 # Least privilege. Without this block GITHUB_TOKEN carries the repository's default permissions,
 # which is broader than any job here needs: every one of them reads the checkout and runs tests.
@@ -168,6 +181,10 @@ jobs:
       # support. This caught real breakage when four root documents moved into docs/.
       - name: Every relative markdown link resolves
         run: python scripts/check_markdown_links.py
+      # The documentation must agree with the code. `docs.yml` runs this for documentation-only pushes; this
+      # copy covers a mixed push, where the heavy jobs run anyway and the documents are part of the same claim.
+      - name: Every quoted figure is the one the code produces
+        run: python scripts/check_docs_truth.py
 
   launch-gate:
     name: launch gate is closed

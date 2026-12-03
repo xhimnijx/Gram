@@ -103,3 +103,19 @@ number the code no longer produces.
 
 **If you change a consensus or wire constant**, the checker will tell you which documents disagree. Update them
 in the same commit, or add the dated-record marker where the figure is history. That is the whole rule.
+
+## The working loop (and why it is shaped this way)
+
+Work accumulates into **one branch per batch**, and the branch is pushed once, when the batch is ready:
+
+1. Branch from `main`, do the work, run the local suite **in the background** while continuing to edit.
+2. Push once per batch and open a single pull request. CI runs while the next batch is prepared, not instead of
+   it.
+3. Merge when green, delete the branch, fetch `main`, and start the next batch from `main` — not from the merged
+   branch, which is how a repository accumulates nine dead branches and a merge conflict in every direction.
+4. Documentation-only batches run `.github/workflows/docs.yml` (about a minute) rather than the full matrix.
+   That split is safe because `main` has no required status checks; if checks are ever made required, the split
+   has to be revisited so it cannot leave a merge waiting on a job that the path filter skipped.
+
+A gate that takes a quarter of an hour per push is a gate that gets bypassed. That is the reason for all of the
+above.
