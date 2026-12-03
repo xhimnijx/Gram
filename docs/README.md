@@ -17,7 +17,6 @@ Read in this order. Each one assumes only the previous.
 | [`../vault/`](../vault/) | The full explanation, from A-Level maths upwards |
 | [`PAPER.md`](PAPER.md) | An implementation-study draft, with the claims and their limits |
 | [`DECISIONS.md`](DECISIONS.md) | Every architecture decision, frozen, with the reasoning |
-| [\ANONYMITY.md\](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
 | [`NAMING.md`](NAMING.md) | Why the project is Gram while the packages are still `radix_*` |
 
 ## 2. The security argument — and its holes
@@ -31,6 +30,7 @@ binding, which is original and unreviewed.
 | [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
 | [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) | **Three adversarial reviews**: what they found, what was fixed, what a human should look at next |
 | [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
+| [`DESKTOP.md`](DESKTOP.md) | The three desktop applications -- wallet, node and miner -- as three separate programs |
 
 > **These documents are checked against the code.** `python scripts/check_docs_truth.py` derives the proof, wire, version, estimator and genesis figures and fails on a document that states a superseded one -- or on one that quotes a figure without declaring itself a dated record. CI runs it; see [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 | [`C-1-VALUE-BINDING.md`](C-1-VALUE-BINDING.md) | Why hiding amounts does not work at these parameters (D9) |
