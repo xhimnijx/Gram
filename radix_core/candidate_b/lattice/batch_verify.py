@@ -395,22 +395,42 @@ def tagged_spend_entries(parameters, spend) -> list[BatchEntry]:
     module must not import the testnet package (the lattice layer is below it). Anything with
     `rings`, `tags`, `signatures` and `message()` works.
 
-    The statement is the *value-adjusted* one the chain derives from the ledger: the caller
-    passes the spend that `Chain._check_spend` verifies (`T.value_bound(...)`), not the wire
-    spend with its builder-recorded `proof_rings`.
+    The statement is the one the chain derives from the ledger: the caller passes the spend that
+    `Chain._check_spend` verifies (`T.value_bound(...)`), not the wire spend with its
+    builder-recorded `proof_rings`.
+
+    **P0-1b:** the proved matrix is `[A; A'; 0]` and each member carries the class components the
+    verifier derived, so a member is `(key, tag, b)`. This path used to build `(key, tag)` against
+    `matrix + tag`, which is a different statement from the one consensus verifies -- it would have
+    rejected every valid tagged spend once the class row existed.
     """
-    extended_matrix = tuple(parameters.matrix) + tuple(parameters.tag_matrix)
+    extended_matrix = parameters.extended
     message = spend.message()
     # A value-bound spend (`tagged.value_bound`) has `proof_rings = None`, so `statement_rings()`
     # is `rings`. A locally built spend can carry `proof_rings`; honour it exactly the way
     # `tagged.verify_tagged_spend` does, so a test double verifies against the statement it was
-    # built against. The chain never gets here with one: it derives the adjusted statement itself.
+    # built against.
     statement_rings = (
         spend.statement_rings() if hasattr(spend, "statement_rings") else spend.rings
     )
+    class_bits = getattr(spend, "class_bits", None)
+    if parameters.class_rows and class_bits is None:
+        raise BatchVerifyError(
+            "this statement has class rows but the spend carries no class components; batch "
+            "verification must be handed a spend the ledger adjusted (T.value_bound)"
+        )
     entries = []
-    for ring_keys, tag, signature in zip(statement_rings, spend.tags, spend.signatures):
-        extended_ring = tuple(tuple(key) + tuple(tag) for key in ring_keys)
+    for position, (ring_keys, tag, signature) in enumerate(
+        zip(statement_rings, spend.tags, spend.signatures)
+    ):
+        if parameters.class_rows:
+            bits = class_bits[position]
+            extended_ring = tuple(
+                tuple(key) + tuple(tag) + tuple(member)
+                for key, member in zip(ring_keys, bits)
+            )
+        else:
+            extended_ring = tuple(tuple(key) + tuple(tag) for key in ring_keys)
         statement = S.Statement(
             matrix=extended_matrix, keys=extended_ring, depth=parameters.depth
         )
