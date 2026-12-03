@@ -36,6 +36,24 @@ That builds the Rust prover and verifier, then produces `dist/gram-wallet`, `dis
 (`.exe` on Windows), runs each one's `--selftest`, and refuses to finish if a binary cannot start. CI does the same on
 all three platforms: `.github/workflows/desktop.yml`, artifacts named `gram-desktop-<OS>`.
 
+## What CI produces
+
+Each platform gets the form its users expect, built with tools already on the runner -- no packaging vendor and no
+paid account:
+
+| platform | artifact | what it is |
+|---|---|---|
+| Windows | `gram-desktop-Windows.zip` | the three `.exe` files and a README |
+| macOS | `gram-desktop-macOS.dmg` (and `.tar.gz`) | a disk image to double-click, and a portable tarball |
+| Linux | `gram-desktop-Linux.deb` (and `.tar.gz`) | an installable package putting the three programs in `/usr/local/bin`, and a portable tarball |
+
+Every artifact carries a `README.txt` that says, in as many words, that the build is unsigned, that there is no
+auto-update, and that the token is a testnet token with no value. An unsigned prototype is honest; an unsigned
+prototype that looks official is not.
+
+Installing the deb puts `gram-wallet`, `gram-node` and `gram-miner` on the PATH; each creates its own data directory
+the first time it runs. Uninstalling removes the programs and leaves the data (and says so).
+
 The binaries are **not attached to a release on purpose**. This project's release gate is closed until the
 cryptography has been audited (`docs/BLOCKED.md`, `docs/FORK-POLICY.md`); shipping a signed-looking installer for an
 unaudited consensus system would be the most misleading thing this repository could do. The artifacts are for testing
@@ -47,12 +65,16 @@ and demonstration.
 |---|---|---|---|
 | **node** | the node engine on `127.0.0.1:8642`, P2P on `127.0.0.1:8643` | start and stop the node, show its log, open its data directory | no peer configuration UI, no wallet, no mining |
 | **miner** | the mining engine against **its own chain** | mine continuously, show the log and the blocks it produces | does not attach to the node application; see below |
-| **wallet** | one-shot `status` and `accounts` reads | show the accounts and balances in its data directory | no sending and no wallet creation in the window — those stay on the command line (`gram wallet`), where the passphrase prompt and the node choice live |
+| **wallet** | one-shot `status` and `accounts` reads | show the accounts and balances in its data directory | no sending: in this build the **node is the signer** (see below) |
 
-The wallet window is read-only **on purpose**. A "Send" button that needed a passphrase box, an unlocked keystore, a
-node to submit to and an error path for every one of those would be a worse workflow than the terminal it replaced,
-and building it badly would be a way to lose coins. It is named as a limitation rather than hidden: an application
-that cannot spend is disappointing, and pretending otherwise is worse.
+The wallet window is read-only, and the reason is architectural rather than unfinished: **the node signs.**
+`gram send` posts to a node's `/api/send`, and the node signs from the wallet it holds, so a standalone window has
+nothing to sign with and a "Send" button in it would submit a request that spends someone else's wallet.
+
+The designed way to separate them is the **`gram signer` service** (PLAN W-4): it holds the wallet and signs for other
+processes over a loopback descriptor, and a node delegates to it with `--signer` after checking the fingerprints match.
+That link is written by the operator on purpose, which is the opposite of the implicit coupling this design avoids.
+Until the wallet application grows that role, it reads accounts and says plainly why it cannot spend.
 
 ## Why the applications are not interconnected
 
