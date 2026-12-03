@@ -87,6 +87,23 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 ---
 
+### A-4 client-side signing and mobile need a decision (recorded 2026-12-03)
+
+**What is delivered:** three client SDKs -- Python (stdlib only), JS/TS (zero-dependency ESM) and Rust (ureq + rustls,
+`forbid(unsafe_code)`) -- each tested against a live node, with a test that keeps `docs/API-REFERENCE.md` equal to the
+node's route table. As of 2026-12-03 all three are exercised in CI (an `sdk` job with both toolchains; before it, the
+Rust SDK's tests skipped on every run because the python job has no `cargo`).
+
+**What A-4's wording asks for and the architecture forbids:** *"each SDK builds a transaction, signs it and submits
+it"*. A spend is a SMILE tagged ring signature over the lattice parameters plus the wallet secret, and in this design
+the secret stays inside the node, or inside the `signer` service (W-4) that a node delegates to. An SDK that signs is
+a **light wallet**: the keystore lives on the client and the SDK proves locally. That is a legitimate product and a
+different threat model (client compromise, key storage, no view-key separation), so it is an owner decision rather
+than an SDK feature to slip in.
+
+**Mobile:** not delivered. The Android app is a thin RPC client; on-device keys are PLAN W-9, and the native library
+they need is F-6.
+
 ### W-2 mining rewards need a fork decision (recorded 2026-12-03)
 
 **What is blocked:** the last clause of W-2 -- one-time addressing for **mining rewards**. Payments are fixed (C-8: a
