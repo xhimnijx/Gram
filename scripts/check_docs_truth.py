@@ -222,19 +222,39 @@ REPO_LINK = re.compile(r"https://github\.com/xhimnijx/Gram/(blob|tree)/main/([A-
 
 
 def site_text(path: pathlib.Path | None = None) -> str:
-    """The visible text of the site, so the tags do not hide a stale figure."""
-    import html
+    """The visible text of the site, so the tags do not hide a stale figure.
+
+    `html.parser` rather than a regex: two rounds of regex fixes were attempts to satisfy a query that keeps being
+    right -- a pattern that strips `<script>` is a pattern that eventually meets `<SCRIPT >` or `</script >`. The
+    parser handles every spelling by construction, and the text it returns is what a reader would see.
+    """
+    import html.parser
+
+    class _Text(html.parser.HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.parts: list[str] = []
+            self._skip = 0
+
+        def handle_starttag(self, tag, attrs):  # noqa: ARG002 - signature is the stdlib's
+            if tag in ("script", "style"):
+                self._skip += 1
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style") and self._skip:
+                self._skip -= 1
+
+        def handle_data(self, data):
+            if not self._skip:
+                self.parts.append(data)
 
     path = SITE if path is None else path
     if not path.exists():
         return ""
-    raw = path.read_text(encoding="utf-8")
-    # Case-insensitive on purpose: a filter that only knows lower-case tags is an incomplete filter, and CodeQL is
-    # right to say so even though the stripped text is only scanned and never rendered.
-    raw = re.sub(r"<script.*?</script>", " ", raw, flags=re.S | re.I)
-    raw = re.sub(r"<style.*?</style>", " ", raw, flags=re.S | re.I)
-    raw = re.sub(r"<[^>]+>", " ", raw)
-    return html.unescape(raw)
+    parser = _Text()
+    parser.feed(path.read_text(encoding="utf-8"))
+    parser.close()
+    return "\n".join(parser.parts)
 
 
 def find_stale_site(path: pathlib.Path | None = None) -> list[tuple[str, int, str, str]]:
