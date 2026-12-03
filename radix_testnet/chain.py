@@ -620,11 +620,18 @@ def payload_tags(payload: dict, p: SmileParameters = SMILE) -> tuple[bytes, ...]
 #: a solve time longer than 12 minutes. There is no migration, and version 1 is refused **by name**
 #: below rather than only by the numeric range, so an operator sees the reason and not just "older
 #: than the minimum". See `docs/DECISIONS.md` D13 and `docs/CONSENSUS-SPEC.md` section 15.
-PROTOCOL_VERSION = 2
-MIN_PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
+MIN_PROTOCOL_VERSION = 3
 #: Protocol versions this build refuses by name, with the reason. The numeric range check below
 #: would already refuse version 1; naming it is the difference between "upgrade" and "the reason".
 RETIRED_PROTOCOL_VERSIONS: dict[int, str] = {
+    2: (
+        "it predates P0-1b, the value-class filter: version 2 spends carry a value-bound proof over "
+        "the retired linkable shift, whose soundness argument was refuted (docs/VALUE-BINDING-REVIEW.md). "
+        "Version 3 proves the statement over [A; A'; 0] with one class component per ring member, which "
+        "changes every spend proof's length from 22,528 to 23,296 bytes and therefore every transaction "
+        "id and block hash. There is no migration: start a new chain with a fresh data directory."
+    ),
     1: (
         "it predates the D13 difficulty fix: version 1 weights raw out-of-order timestamp "
         "differences, so legal forward-dated timestamps collapse the target to MAX_TARGET "
@@ -899,15 +906,15 @@ MAX_BLOCK_BYTES = 1_000_000
 MAX_TRANSACTIONS = 256
 MAX_PROOF_BYTES = 64 * 1024
 
-#: The largest value any note may hold, or any input may declare, in atoms (PLAN P0-1).
+#: The largest value any note may hold, or any input may declare, in atoms (PLAN P0-1b).
 #:
-#: ``q/2``, imported rather than restated so the chain and the proof's value shift cannot
-#: disagree. It matters for a specific reason: the value binding decides "does this key hold a
-#: note worth V" by integer equality, then shifts by ``-g*V`` in the field. If V or a note value
-#: could reach a multiple of ``q``, ``g*V`` would be the zero shift and any key would open --
-#: the forgery would come back in a different costume. Below ``q/2`` the only integer in that
-#: range congruent to ``V`` modulo ``q`` is ``V`` itself. The emission cap (about 2^29.1) is two
-#: orders of magnitude below this bound, so no honest note is anywhere near it.
+#: ``q/2``, imported rather than restated so the chain and the proof cannot disagree. The value
+#: binding decides "does this key hold a note worth V" by integer equality against the anchor
+#: ledger, and the class component it writes into the statement is ``0`` or ``1``; the bound keeps
+#: every legal value a plain integer that a canonical 8-byte frame can carry, and keeps it far
+#: below any range where a modular coincidence could make two different declared values compare
+#: equal. The emission cap (about 2^29.1) is two orders of magnitude below this bound, so no
+#: honest note is anywhere near it.
 MAX_ATOM = VB.MAX_ATOM
 
 
@@ -924,7 +931,7 @@ def max_inputs(parameters, params: SmileParameters = SMILE) -> int:
     ``check_limits`` refuses a transaction whose proof bytes exceed ``MAX_PROOF_BYTES``, so the
     number of inputs a transaction can carry is not a policy choice -- it is the budget divided
     by the encoded proof size. At this revision that is
-    ``65536 // 22528 == 2`` proofs: two inputs fit (45,056 bytes), three do not (67,584).
+    ``65536 // 23296 == 2`` proofs: two inputs fit (46,592 bytes), three do not (69,888).
 
     Derived from the encoder rather than restated (``spend.encoded_proof_bytes``), so changing
     the proof shape or the budget moves the limit with it. The bound is enforced in
@@ -1506,8 +1513,12 @@ class Chain:
 
     @property
     def rows(self) -> int:
-        """The height of the proved matrix: k, or k + k' when tags are folded in."""
-        return len(self.parameters.matrix) + self.parameters.tag_rows
+        """The height of the proved matrix: k, plus k' tag rows and the zero class rows."""
+        return (
+            len(self.parameters.matrix)
+            + self.parameters.tag_rows
+            + self.parameters.class_rows
+        )
 
     @property
     def anchor(self) -> bytes:
@@ -2945,10 +2956,11 @@ ENVELOPE_V1 = 1  # retired: position-referenced rings, no output hints
 ENVELOPE_V2 = 2  # retired: position-referenced rings, one-time-addressing hints
 ENVELOPE_V3 = 3  # retired: key-hash-referenced rings, but no value binding (PLAN S-4)
 ENVELOPE_V4 = 4  # retired: key-hash-referenced rings, value-bound proofs, hex/decimal JSON (P0-1)
-ENVELOPE_V5 = 5  # compact envelope: base64url blobs, truncated ring references (PLAN F-2)
-ENVELOPE_VERSION = ENVELOPE_V5
-SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V5})
-RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2, ENVELOPE_V3, ENVELOPE_V4})
+ENVELOPE_V5 = 5  # retired: same fields, but the spend proof was over the retired value shift
+ENVELOPE_V6 = 6  # P0-1b: the proof is over [A; A'; 0] with a class component per ring member
+ENVELOPE_VERSION = ENVELOPE_V6
+SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V6})
+RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2, ENVELOPE_V3, ENVELOPE_V4, ENVELOPE_V5})
 
 #: The exact fields a version 5 envelope carries. A payload with any other field is refused
 #: rather than ignored: an ignored field is a second spelling of one spend, and two spellings
@@ -3152,8 +3164,8 @@ def spend_from_wire(
     position, so a different pool *order* produces the same mapping and the same ring. A plain
     list is accepted too and is resolved by `pool_reference_index`.
 
-    Version 5 only. Retired versions are refused **by name**, and a payload whose field set is not
-    exactly the v5 field set is refused rather than decoded: an ignored field is a second spelling
+    Version 6 only. Retired versions are refused **by name**, and a payload whose field set is not
+    exactly the v6 field set is refused rather than decoded: an ignored field is a second spelling
     of one spend and therefore a second transaction id.
 
     `with_positions=False` skips deriving the local position tuple, which no consensus rule reads;
@@ -3183,6 +3195,15 @@ def spend_from_wire(
                     f"{ENVELOPE_VERSION} is the first envelope whose spend proofs bind the "
                     f"declared input values to real notes; every transaction written before it, "
                     f"and every chain.json containing one, is invalid and must be rebuilt"
+                )
+            if version == ENVELOPE_V5:
+                raise ChainError(
+                    f"transaction envelope version {version} is retired: it carries a spend proof "
+                    "over the retired value shift, whose soundness argument was refuted "
+                    f"(docs/VALUE-BINDING-REVIEW.md). Version {ENVELOPE_VERSION} (P0-1b) carries no "
+                    "shift: the proof is over [A; A'; 0], so every spend proof is 23,296 bytes "
+                    "instead of 22,528, and every transaction id and block hash differs. There is "
+                    "no migration: rebuild the chain"
                 )
             raise ChainError(
                 f"transaction envelope version {version} is retired: it references ring members "

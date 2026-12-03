@@ -47,6 +47,16 @@ class Parameters:
     matrix: tuple[tuple[Poly, ...], ...]
     depth: int
     tag_matrix: tuple[tuple[Poly, ...], ...] = ()
+    #: Zero rows appended after the tag rows (P0-1b, the value-class filter).
+    #:
+    #: A zero row is what makes value binding *exact algebra* rather than a hardness
+    #: assumption: the proved matrix is ``M = [A; A'; 0]``, so ``(M w)_last = 0`` for every
+    #: witness ``w``. A ring member whose per-member component on that row is anything other
+    #: than zero is therefore **not in the image of M at all** -- no witness exists, short or
+    #: long. The prover puts the anchor ledger's class bit there (0 when the member is
+    #: recorded as holding the declared value), so only members that hold the declared value
+    #: can ever be opened. See `radix_core/candidate_b/lattice/value_binding.py`.
+    class_rows: int = 0
     #: The ring algebra this statement was built over. `SmileParameters` and
     #: `Parameters` are different objects -- the first carries modulus, ring degree and
     #: matrix width, the second carries the actual matrices -- and three separate modules
@@ -78,7 +88,9 @@ class Parameters:
         for row in self.matrix + self.tag_matrix:
             if len(row) != width:
                 raise RingSignatureError("every row of A must have the same width")
-        if self.keys.count != len(self.matrix) + len(self.tag_matrix):
+        if type(self.class_rows) is not int or self.class_rows < 0:
+            raise RingSignatureError("class_rows must be a non-negative integer")
+        if self.keys.count != len(self.matrix) + len(self.tag_matrix) + self.class_rows:
             raise RingSignatureError("the key height must match A_ext")
 
     @property
@@ -91,7 +103,12 @@ class Parameters:
 
     @property
     def extended(self) -> tuple[tuple[Poly, ...], ...]:
-        return self.matrix + self.tag_matrix
+        """The proved matrix ``M = [A; A'; 0]``; the trailing rows are identically zero."""
+        if not self.class_rows:
+            return self.matrix + self.tag_matrix
+        width = len(self.matrix[0])
+        zero = tuple((0,) * self.smile.ring_degree for _ in range(width))
+        return self.matrix + self.tag_matrix + tuple(zero for _ in range(self.class_rows))
 
 
 def setup(
@@ -99,20 +116,28 @@ def setup(
     depth: int,
     parameters: SmileParameters | None = None,
     tag_rows: int = 0,
+    class_rows: int = 0,
 ) -> Parameters:
-    """RS.Setup: sample the proof keys, the matrix A and (optionally) A'."""
+    """RS.Setup: sample the proof keys, the matrix A and (optionally) A' and the zero rows."""
     sm = SMILE if parameters is None else parameters
     if tag_rows < 0:
         raise RingSignatureError("tag_rows must not be negative")
+    if class_rows < 0:
+        raise RingSignatureError("class_rows must not be negative")
 
     def row() -> tuple[Poly, ...]:
         return tuple(ring.sample_uniform(rng, sm) for _ in range(sm.matrix_cols))
 
     matrix = tuple(row() for _ in range(sm.matrix_rows))
     tag_matrix = tuple(row() for _ in range(tag_rows))
-    keys = S.setup(rng, depth, sm, row_count=sm.matrix_rows + tag_rows)
+    keys = S.setup(rng, depth, sm, row_count=sm.matrix_rows + tag_rows + class_rows)
     return Parameters(
-        keys=keys, matrix=matrix, depth=depth, tag_matrix=tag_matrix, smile=sm
+        keys=keys,
+        matrix=matrix,
+        depth=depth,
+        tag_matrix=tag_matrix,
+        class_rows=class_rows,
+        smile=sm,
     )
 
 
@@ -263,19 +288,24 @@ def tagged_size_bytes(
     tag_rows: int,
     rows: int | None = None,
     parameters: SmileParameters | None = None,
+    class_rows: int = 0,
 ) -> int:
     """Wire size of a tagged signature: the extended proof plus the published tag.
 
-    The proof is made over ``A_ext = [A; A']``, i.e. ``rows + tag_rows`` rows, so the
-    commitment gains ``tag_rows`` components and the response ``z`` widens by the same
-    amount. The tag ``T = A' s`` is transmitted beside the proof as ``tag_rows`` full
-    ``R_q`` elements (``radix_testnet.chain.encode_tag``), and this includes those
-    bytes. At depth 2 with ``rows = 4``: ``tag_rows = 1`` gives the shipped
-    22,528 + 512 = 23,040 B, and ``tag_rows = 4`` gives 24,832 + 2,048 = 26,880 B.
+    The proof is made over ``A_ext = [A; A'; 0]``, i.e. ``rows + tag_rows + class_rows`` rows,
+    so the commitment gains one component per row and the response ``z`` widens by the same
+    amount. The tag ``T = A' s`` is transmitted beside the proof as ``tag_rows`` full ``R_q``
+    elements (``radix_testnet.chain.encode_tag``), and this includes those bytes. The class
+    components are *not* transmitted: they are derived from the ledger.
+
+    At depth 2 with ``rows = 4``: ``tag_rows = 1, class_rows = 0`` gives 22,528 + 512 = 23,040 B
+    (a spent proof plus its published tag); ``class_rows = 1`` adds 768 B to the proof.
     """
     sm = SMILE if parameters is None else parameters
     if type(tag_rows) is not int or tag_rows < 0:
         raise RingSignatureError("tag_rows must be a non-negative integer")
+    if type(class_rows) is not int or class_rows < 0:
+        raise RingSignatureError("class_rows must be a non-negative integer")
     base_rows = sm.matrix_rows if rows is None else rows
     tag_bytes = tag_rows * sm.ring_degree * 4
     return _proof_size(depth, base_rows + tag_rows, sm) + tag_bytes
@@ -295,6 +325,32 @@ def tag_of(
     return tuple(ring.dot(row, secret, sm) for row in parameters.tag_matrix)
 
 
+def _members(
+    parameters: Parameters,
+    ring_keys: tuple[tuple[Poly, ...], ...],
+    tag: tuple[Poly, ...],
+    class_bits: tuple[tuple[Poly, ...], ...] | None,
+) -> tuple[tuple[Poly, ...], ...]:
+    """Build the proved ring: each member's key, then the tag, then its class components.
+
+    The order matches ``A_ext = [A; A'; 0]``: the class components sit on the zero rows, so any
+    member stamped with a non-zero component is outside the image of the proved matrix.
+    """
+    if not parameters.class_rows:
+        return tuple(key + tag for key in ring_keys)
+    if class_bits is None:
+        raise RingSignatureError("this statement has class rows; one component per member is required")
+    if len(class_bits) != len(ring_keys):
+        raise RingSignatureError("one class component per ring member is required")
+    members = []
+    for key, bits in zip(ring_keys, class_bits):
+        bits = tuple(bits)
+        if len(bits) != parameters.class_rows:
+            raise RingSignatureError("a class component must have one polynomial per class row")
+        members.append(key + tag + bits)
+    return tuple(members)
+
+
 def sign_tagged(
     parameters: Parameters,
     secret: tuple[Poly, ...],
@@ -303,17 +359,20 @@ def sign_tagged(
     message: bytes,
     rng: random.Random,
     params: SmileParameters | None = None,
+    class_bits: tuple[tuple[Poly, ...], ...] | None = None,
 ) -> tuple[S.Proof, tuple[Poly, ...]]:
-    """Sign over the extended ring {(pk_j, T)}, where every member shares T.
+    """Sign over the extended ring {(pk_j, T, class_j)}, where every member shares T.
 
     The mask is derived from `(secret, message, domain, extended ring digest)`; `rng` is unused
     for the same reason as in `sign`, and the digest covers the extended statement
-    `A_ext = [A; A']` with the tag T folded into every ring member. The tagged domain is distinct
-    from the untagged one, so the two protocols can never derive the same mask from the same
-    secret.
+    `A_ext = [A; A'; 0]` with the tag T and each member's class component folded in. The tagged
+    domain is distinct from the untagged one, so the two protocols can never derive the same
+    mask from the same secret.
 
     One witness, one proof. The tag rows are part of the proved relation, so a
-    forger cannot choose T independently of the secret it opened.
+    forger cannot choose T independently of the secret it opened; the zero rows are part of it
+    too, so a forger cannot even *state* a member the ledger does not record as holding the
+    declared value (P0-1b).
     """
     sm = SMILE if params is None else params
     if not parameters.tag_rows:
@@ -322,19 +381,21 @@ def sign_tagged(
         raise RingSignatureError("the ring must have l^m public keys")
     tag = tag_of(parameters, secret, sm)
     try:
-        index = tuple(key + tag for key in ring_keys).index(public + tag)
+        own = ring_keys.index(public)
     except ValueError:
         raise RingSignatureError("the public key is not in the ring") from None
+    members = _members(parameters, ring_keys, tag, class_bits)
+    target = members[own]
     statement = S.Statement(
         matrix=parameters.extended,
-        keys=tuple(key + tag for key in ring_keys),
+        keys=members,
         depth=parameters.depth,
     )
     proof = S.prove(
         parameters.keys,
         statement,
         secret,
-        index,
+        own,
         message,
         _nonce_stream(
             secret, message, b"radix/domain/tagged-signature",
@@ -352,8 +413,9 @@ def verify_tagged(
     message: bytes,
     signature: S.Proof,
     params: SmileParameters | None = None,
+    class_bits: tuple[tuple[Poly, ...], ...] | None = None,
 ) -> bool:
-    """Check the proof against the extended ring built from the published tag."""
+    """Check the proof against the extended ring built from the published tag and class bits."""
     sm = SMILE if params is None else params
     try:
         if not parameters.tag_rows or len(tag) != parameters.tag_rows:
@@ -362,7 +424,7 @@ def verify_tagged(
             return False
         statement = S.Statement(
             matrix=parameters.extended,
-            keys=tuple(key + tag for key in ring_keys),
+            keys=_members(parameters, ring_keys, tag, class_bits),
             depth=parameters.depth,
         )
     except (TypeError, ValueError):

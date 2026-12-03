@@ -70,6 +70,11 @@ class TaggedSpend:
     signatures: tuple[S.Proof, ...]
     tags: tuple[tuple[Poly, ...], ...]
     proof_rings: tuple[tuple[Poly, ...], ...] | None = None
+    #: Per input, per ring member, the class component(s) on the proved matrix's zero rows.
+    #: ``((P0,...,Pn), (b0,...,bn))`` -- one polynomial per member per zero row, ``0`` when the
+    #: anchor ledger records a note of the declared value under that member, ``1`` otherwise.
+    #: Derived state: never serialized, always recomputed from the ledger by `value_bound`.
+    class_bits: tuple[tuple[tuple[Poly, ...], ...], ...] | None = None
 
     def __post_init__(self) -> None:
         count = len(self.input_values)
@@ -85,6 +90,12 @@ class TaggedSpend:
             for statement_ring, referenced_ring in zip(self.proof_rings, self.rings):
                 if len(statement_ring) != len(referenced_ring):
                     raise SpendError("a proof ring must have one key per referenced member")
+        if self.class_bits is not None:
+            if len(self.class_bits) != count:
+                raise SpendError("one class ring per input is required")
+            for bits, referenced_ring in zip(self.class_bits, self.rings):
+                if len(bits) != len(referenced_ring):
+                    raise SpendError("a class ring must have one component per referenced member")
 
     def message(self, p: SmileParameters | None = None) -> bytes:
         return SP._message(self.anchor, self.input_values, self.outputs, self.fee, p)
@@ -111,24 +122,28 @@ class TaggedSpend:
         return self.total_in == self.total_out
 
 
-def _sign(parameters, secret, public, ring_keys, message, rng):
+def _sign(parameters, secret, public, ring_keys, message, rng, class_bits=None):
     """Sign one input, through whichever backend is selected.
 
     The Rust path cannot be a drop-in replacement for `RS.sign_tagged` at the call
     site because it returns the same pair from a subprocess; keeping the choice here
     means `build_tagged_spend` reads the same either way.
 
-    `public` and `ring_keys` are the *value-adjusted* statement the proof must satisfy,
-    not the raw pool keys, when value binding is active.
+    `public` and `ring_keys` are the ring members the proof must satisfy, and
+    `class_bits` are their class components on the proved matrix's zero rows (P0-1b).
     """
     from . import prover
 
     if prover.BACKEND is prover.ProverBackend.RUST:
         from . import rust_backend
 
-        return rust_backend.prove_tagged(parameters, secret, public, ring_keys, message)
+        return rust_backend.prove_tagged(
+            parameters, secret, public, ring_keys, message, class_bits=class_bits
+        )
 
-    return RS.sign_tagged(parameters, secret, public, ring_keys, message, rng)
+    return RS.sign_tagged(
+        parameters, secret, public, ring_keys, message, rng, class_bits=class_bits
+    )
 
 
 def build_tagged_spend(
@@ -151,12 +166,14 @@ def build_tagged_spend(
 
     `note_values` is the ledger's ``key -> {note values}`` map at the anchor
     (``Chain.note_values()``). When it is supplied the proof is built over the
-    value-adjusted rings (PLAN P0-1), so the declared input values are bound to real
-    notes and the proof cannot be produced for a value a ring member does not hold --
-    the prover refuses before computing a proof ("the secret does not open the claimed
-    ring member"). When it is omitted the rings are proved as given; the chain will still
-    derive its own adjusted statement and reject the result, so the omission fails
-    closed on-chain and is only appropriate for unit tests with synthetic rings.
+    **value-class statement** (PLAN P0-1b): every ring member carries a component on the proved
+    matrix's zero row -- ``0`` if the anchor ledger records a note of the declared value under
+    it, ``1`` otherwise -- so only members holding the declared value are openable, and the
+    prover refuses before computing a proof if its own note does not hold the value it is
+    declaring ("this note does not hold the value this spend declares"). When it is omitted the
+    rings are proved as given; the chain will still derive its own statement and reject the
+    result, so the omission fails closed on-chain and is only appropriate for unit tests with
+    synthetic rings.
     """
     if not (len(secrets) == len(publics) == len(rings) == len(input_values)):
         raise SpendError("one secret, ring and value per input are required")
@@ -165,23 +182,24 @@ def build_tagged_spend(
 
     rings = tuple(tuple(ring_keys) for ring_keys in rings)
     if note_values is None:
-        statement_rings = rings
-        statement_publics = tuple(publics)
+        class_bits = None
     else:
-        statement_rings = VB.adjust_rings(rings, input_values, note_values, params)
-        statement_publics = []
-        for public, ring_keys, statement_ring in zip(publics, rings, statement_rings):
+        class_bits = VB.class_rings(rings, input_values, note_values, params)
+        for public, ring_keys, bits, value in zip(publics, rings, class_bits, input_values):
             try:
-                index = ring_keys.index(public)
+                own = ring_keys.index(public)
             except ValueError:
                 raise SpendError("the public key is not in the ring") from None
-            statement_publics.append(statement_ring[index])
-        statement_publics = tuple(statement_publics)
+            if not VB.holds(public, value, note_values):
+                raise SpendError(
+                    "this note does not hold the value this spend declares: the anchor ledger "
+                    "records no note of that value under the key being spent"
+                )
 
     message = SP._message(anchor, input_values, outputs, fee, params)
     signed = tuple(
-        _sign(parameters, secret, public, tuple(ring_keys), message, rng)
-        for secret, public, ring_keys in zip(secrets, statement_publics, statement_rings)
+        _sign(parameters, secret, public, tuple(ring_keys), message, rng, bits)
+        for secret, public, ring_keys, bits in zip(secrets, publics, rings, class_bits or (None,) * len(rings))
     )
     return TaggedSpend(
         anchor=anchor,
@@ -191,21 +209,22 @@ def build_tagged_spend(
         fee=fee,
         signatures=tuple(proof for proof, _tag in signed),
         tags=tuple(tag for _proof, tag in signed),
-        proof_rings=None if note_values is None else tuple(statement_rings),
+        proof_rings=None,
+        class_bits=class_bits,
     )
 
 
-def value_bound(spend: TaggedSpend, note_values) -> TaggedSpend:
-    """The spend as the *chain* must verify it: rings replaced by the adjusted statement.
+def value_bound(spend: TaggedSpend, note_values, params: SmileParameters | None = None) -> TaggedSpend:
+    """The spend as the *chain* must verify it: the class components re-derived from the ledger.
 
     This is the one place the value classes are applied for consensus, and it is
-    deliberately a function of the spend and the ledger only: a spend's own
-    ``proof_rings`` are ignored, so a peer cannot choose the statement its signature is
-    checked against.
+    deliberately a function of the spend and the ledger only: a spend's own ``class_bits`` are
+    discarded and recomputed, so a peer cannot choose the statement its signature is checked
+    against.
     """
     return dataclasses.replace(
         spend,
-        rings=VB.adjust_rings(spend.rings, spend.input_values, note_values),
+        class_bits=VB.class_rings(spend.rings, spend.input_values, note_values, params),
         proof_rings=None,
     )
 
@@ -213,20 +232,29 @@ def value_bound(spend: TaggedSpend, note_values) -> TaggedSpend:
 def verify_tagged_spend(
     parameters: RS.Parameters, spend: TaggedSpend, params: SmileParameters | None = None
 ) -> bool:
-    """Check the ring signature(s) against the value-adjusted statement.
+    """Check the ring signature(s) against the value-class statement.
 
-    Uses ``spend.proof_rings`` when the builder recorded them (a locally built spend) and
-    the referenced rings otherwise. ``Chain._check_spend`` never reaches the fallback: it
-    replaces both with the adjusted statement it derives from the ledger.
+    Uses ``spend.class_bits`` when the builder recorded them (a locally built spend) and
+    derives nothing otherwise: ``Chain._check_spend`` always calls `value_bound` first, so the
+    components it verifies against are the ones the ledger produced.
     """
     try:
         if not spend.balanced:
             return False
         message = spend.message(params)
         rings = spend.statement_rings()
+        bits = spend.class_bits
+        if parameters.class_rows:
+            if bits is None:
+                # A consensus verifier must never fall back to a caller-supplied statement.
+                return False
+        else:
+            bits = None
         return all(
-            RS.verify_tagged(parameters, tuple(ring_keys), tag, message, signature, params)
-            for ring_keys, tag, signature in zip(rings, spend.tags, spend.signatures)
+            RS.verify_tagged(parameters, tuple(ring_keys), tag, message, signature, params, bits_i)
+            for ring_keys, tag, signature, bits_i in zip(
+                rings, spend.tags, spend.signatures, bits or (None,) * len(rings)
+            )
         )
     except (TypeError, ValueError):
         return False

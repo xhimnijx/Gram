@@ -272,7 +272,7 @@ def encoded_proof_bytes(
     must be the ring parameters the transaction is proved under.
     """
     sm = SMILE if params is None else params
-    rows = len(parameters.matrix) + parameters.tag_rows
+    rows = len(parameters.matrix) + parameters.tag_rows + parameters.class_rows
     width = S.masking_width(parameters.depth, sm, rows)
     poly = (0,) * sm.ring_degree
     proof = S.Proof(
