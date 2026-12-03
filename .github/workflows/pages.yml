@@ -62,9 +62,10 @@ jobs:
           if "<script" in html.lower():
               problems.append("index.html loads a script; the site is deliberately script-free")
 
-          # Every relative link points at a file that exists.
+          # Every relative link points at a file that exists. `data:` is not a link: the favicon is an
+          # inline SVG, which is how the page stays free of third-party requests.
           for target in re.findall(r'href="([^"]+)"', html):
-              if target.startswith(("http://", "https://", "#", "mailto:", "//")):
+              if target.startswith(("http://", "https://", "#", "mailto:", "//", "data:")):
                   continue
               path = (site / target.lstrip("/")).resolve()
               if not path.exists():
