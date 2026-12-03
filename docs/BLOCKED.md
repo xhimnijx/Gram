@@ -87,6 +87,25 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 ---
 
+### W-2 mining rewards need a fork decision (recorded 2026-12-03)
+
+**What is blocked:** the last clause of W-2 -- one-time addressing for **mining rewards**. Payments are fixed (C-8: a
+meta-address payment derives a fresh key, and two notes are spent with distinct tags).
+
+**Why it cannot be done wallet-side:** the reward note is built from `block.coinbase`, which is exactly one encoded
+key, and the tag is per-key. Two rewards paid to one key therefore share a tag, and only one of them can ever be
+spent -- a solo miner's other rewards are permanently unspendable. Making them one-time needs either a fresh key per
+block *plus* a way for the wallet to recognize its own rewards, or a hint carried with the reward.
+
+**The two options, both hard forks:**
+
+| option | change | cost |
+|---|---|---|
+| **Fresh reward key per block** | none to the wire format: the miner writes a derived key into the coinbase it already writes | recognition: the wallet must derive `A*shift` per height (~135 ms in Python) to test ownership, so a restore over a long chain is O(blocks) matrix products; no privacy gain, since rewards are public |
+| **Stealth hint on the reward** | the coinbase field (or the reward output) must carry a hint -- a wire-format change | a new envelope/protocol version and genesis, the usual hard-fork machinery, but the privacy story then matches payments |
+
+**What unblocks it:** an owner decision to spend a hard fork on it. This is why it is here and not in a branch.
+
 ## 6. Needs legal, corporate and commercial work
 
 | Item | Blocker |
@@ -167,11 +186,13 @@ Everything else on this page is a consequence of those four.
 1. The harness could not run at all: it invoked the prover with the pre-C1 interface (request path plus the mask
    seed), so against the current binary every run failed or timed out. It now speaks the current protocol --
    request on stdin, no seed -- and produces a **23,296-byte** proof, the shipped size. That part is fixed.
-2. **The attempt distribution it reports is still not a distribution.** Since C-10 C1 the mask stream is derived
-   from the whole request, so the prover is **deterministic per request**; the measurement reuses ONE captured
-   request for every run. Verified directly: sixteen runs of the same request reported exactly **3 attempts each**,
-   so mean, median and p95 are all the same number by construction. A distribution needs many *different*
-   requests, which means re-seeding the ledger or varying the secret per sample.
+2. **The attempt distribution reused one request -- fixed 2026-12-03.** Since C-10 C1 the mask stream is derived
+   from the whole request, so the prover is **deterministic per request**; the measurement reused ONE captured
+   request for every run (sixteen runs of one request reported exactly **3 attempts each**, so mean, median and p95
+   were the same number by construction). The profiler now builds a **distinct spend per sample** and refuses to run
+   if two requests come out identical. Measured on 16 distinct requests: **mean 4.25, median 3, max 16, p95 16**
+   (n=16, so p95 is the max; the tail is real -- one proof needed 16 attempts). That is the distribution the project
+   previously quoted from a different harness (~6 expected), and it is now reproducible from this tool.
 3. The set-matrix multiplication counter reads **zero** after the slot-domain rework, because the counted
    primitive is no longer called.
 
@@ -184,8 +205,8 @@ happening were not.
 
 **What unblocks it:**
 
-* make the attempt-distribution sample **distinct requests** (vary the secret, or re-seed the ledger between
-  samples) so it measures a distribution rather than re-timing one proof;
+* ~~make the attempt-distribution sample distinct requests~~ -- **done 2026-12-03**: a fresh spend per sample, and
+  a guard that refuses identical requests. The measured distribution is in item 2 above;
 * count what the slot-domain path actually executes instead of the retired `mul_crt` call, so the "83% of a
   proof is one operation" claim can be re-derived or withdrawn;
 * then re-measure and update the pins and `docs/F1-PROVER-DEVICE-FIT.md` together. The phone-bound arithmetic
