@@ -144,20 +144,26 @@ def test_o3_f2_the_rust_prover_child_inherits_the_wallet_environment(tmp_path, m
     os.name == "nt",
     reason="POSIX mode bits; this test runs on the ubuntu-latest CI job",
 )
-def test_o3_f3_the_prover_request_file_that_carries_the_spend_secret_is_world_readable(
-    tmp_path, monkeypatch
-):
+def test_o3_f3_the_prover_request_never_becomes_a_file(tmp_path, monkeypatch):
+    """O3-F3, stronger than the finding asked: the request is not a file at all.
+
+    The original defect was that `request.bin`, which carries the spend secret in the clear, was created
+    `0666 & ~umask` and relied on its 0700 parent for protection. The first fix made it 0600; C-10 M2/M3 removed
+    the file (it travels on the child's stdin), which retires the mode question in the best way available.
+
+    The 0600 requirement is kept where a file still exists: the *verification* request. It carries no secret, but
+    a file written by this module is written owner-only, so the next secret-bearing writer inherits the habit.
+    """
     keys, statement, secret = _fake_prover_shapes()
     binary = pathlib.Path(tmp_path) / "prove_request"
     binary.write_bytes(b"")
     captured: dict = {}
 
     def fake_run(argv, **kwargs):
-        request = pathlib.Path(argv[1])
-        captured["request_mode"] = stat.S_IMODE(request.stat().st_mode)
-        captured["request_bytes"] = request.read_bytes()
-        captured["temp_dir_mode"] = stat.S_IMODE(request.parent.stat().st_mode)
-        pathlib.Path(argv[2]).write_bytes(b"")
+        captured["argv"] = list(argv)
+        captured["input"] = kwargs.get("input")
+        captured["files"] = sorted(item.name for item in pathlib.Path(argv[1]).parent.iterdir())
+        pathlib.Path(argv[1]).write_bytes(b"")
         return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"fake prover")
 
     monkeypatch.setattr(R, "binary_path", lambda: binary)
@@ -165,19 +171,17 @@ def test_o3_f3_the_prover_request_file_that_carries_the_spend_secret_is_world_re
     with pytest.raises(R.RustProverError):
         R.prove(keys, statement, secret, 0, b"o3-f3")
 
-    # The request really does carry the secret (that is why the mode matters) ...
+    # The request really does carry the secret -- that is why it must not be a file ...
     from radix_core.candidate_b.lattice import ring
 
     encoded_secret = b"".join(ring.encode(poly, SMILE) for poly in secret)
-    assert encoded_secret in captured["request_bytes"]
-    # ... and the mode is not owner-only.
-    assert S.is_owner_only(captured["temp_dir_mode"]), "the temporary directory is 0700"
-    assert captured["request_mode"] == 0o600, (
-        f"O3-F3: request.bin, which contains the wallet spend secret, was created "
-        f"{captured['request_mode']:o}, not 0600 (rust_backend.py:196). The enclosing "
-        "temporary directory is 0700 today, so this is defence in depth, not a live disclosure "
-        "-- but a secret-bearing file must not rely on its parent for its mode."
+    assert encoded_secret in captured["input"], (
+        "the request should travel to the child on stdin and contain the encoded spend secret"
     )
+    # ... it does not exist on disk while the child runs ...
+    assert captured["files"] == [], f"a file existed while proving: {captured['files']}"
+    # ... and no argument is a path to it.
+    assert len(captured["argv"]) == 2, captured["argv"]
 
 
 # =========================================== O3-F4: passphrase file is warned about, not refused

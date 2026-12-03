@@ -162,19 +162,32 @@ Everything else on this page is a consequence of those four.
 **What is blocked:** the committed F-1 evidence (`experiments/f1-results/prover-profile.json`,
 `spend-builds.json`) and the three tests that assert it.
 
-**Why:** the profiled harness stopped measuring the prover. After the P0-1b class row and the C-10 RNG
-change it reports **one attempt per proof** where the real prover averages ~6, a **set-matrix
-multiplication count of zero** (the slot-domain lever replaced the counted primitive), and **0.14 s per
-proof** against a measured ~1.5 s. Re-running the profiler reproduces these numbers, so they are
-self-consistent and wrong.
+**Why, precisely, as re-established on 2026-12-03:**
+
+1. The harness could not run at all: it invoked the prover with the pre-C1 interface (request path plus the mask
+   seed), so against the current binary every run failed or timed out. It now speaks the current protocol --
+   request on stdin, no seed -- and produces a **23,296-byte** proof, the shipped size. That part is fixed.
+2. **The attempt distribution it reports is still not a distribution.** Since C-10 C1 the mask stream is derived
+   from the whole request, so the prover is **deterministic per request**; the measurement reuses ONE captured
+   request for every run. Verified directly: sixteen runs of the same request reported exactly **3 attempts each**,
+   so mean, median and p95 are all the same number by construction. A distribution needs many *different*
+   requests, which means re-seeding the ledger or varying the secret per sample.
+3. The set-matrix multiplication counter reads **zero** after the slot-domain rework, because the counted
+   primitive is no longer called.
+
+So the numbers are self-consistent and still not evidence, for a reason that can now be attacked directly.
 
 **What was done:** the module is marked `slow`, so it runs in the nightly job rather than the push gate,
 and this entry exists so nobody mistakes a stale re-measurement for evidence. The pins that were simply
 out of date (rows 5 -> 6, request bytes) were updated; the ones that describe a measurement that is not
 happening were not.
 
-**What unblocks it:** repair the profiler's instrumentation — the attempt counter and the set-matrix
-multiplication counter — so it counts what it claims, then re-measure and update the pins and
-`docs/F1-PROVER-DEVICE-FIT.md` together. The phone-bound arithmetic depends on these numbers and must not
-be re-derived from the current ones.
+**What unblocks it:**
+
+* make the attempt-distribution sample **distinct requests** (vary the secret, or re-seed the ledger between
+  samples) so it measures a distribution rather than re-timing one proof;
+* count what the slot-domain path actually executes instead of the retired `mul_crt` call, so the "83% of a
+  proof is one operation" claim can be re-derived or withdrawn;
+* then re-measure and update the pins and `docs/F1-PROVER-DEVICE-FIT.md` together. The phone-bound arithmetic
+  depends on these numbers and must not be re-derived from the current ones.
 \n

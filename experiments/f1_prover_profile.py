@@ -132,6 +132,13 @@ def run_measured(command: list[str], timeout: float = 600.0, stdin_bytes: bytes 
         stderr=subprocess.PIPE,
         cwd=str(ROOT),
     )
+    if stdin_bytes is not None and process.stdin is not None:
+        # The child reads the request first thing, so it drains this pipe as we write. Closing it afterwards is
+        # what tells the child the request ended. Feeding it at the end instead deadlocks: the poll loop below
+        # would wait for a process that is waiting for its stdin.
+        process.stdin.write(stdin_bytes)
+        process.stdin.close()
+        process.stdin = None  # so the drain below does not try to close it twice
     observed = 0.0
     while process.poll() is None:
         value = peak_mib(process.pid)
@@ -141,7 +148,11 @@ def run_measured(command: list[str], timeout: float = 600.0, stdin_bytes: bytes 
             process.kill()
             raise RuntimeError(f"timeout running {command}")
         time.sleep(0.002)
-    stdout, stderr = process.communicate(input=stdin_bytes)
+    # Read the (small) output after the child has exited; it fits in the pipe buffer. `communicate` is not used
+    # because it would try to manage the stdin we already closed.
+    stdout = process.stdout.read() if process.stdout is not None else b""
+    stderr = process.stderr.read() if process.stderr is not None else b""
+    process.wait()
     elapsed = time.perf_counter() - start
     return {
         "seconds": elapsed,
@@ -288,10 +299,13 @@ def measure_rust_prover(captured: list[dict], work: Path, rounds: int) -> dict:
         verify_seconds = []
         verified = []
         verify_peaks = []
+        # The verifier keeps the file protocol: its request is public, and this is the shape the node uses.
+        verify_request_path = work / f"verify_request_{index}.bin"
+        verify_request_path.write_bytes(item["request"])
         verify_path = work / f"proof_verify_{index}.bin"
         verify_path.write_bytes(proofs[0])
         for _ in range(min(rounds, 5)):
-            measured = run_measured([str(VERIFY_BIN), str(request_path), str(verify_path)])
+            measured = run_measured([str(VERIFY_BIN), str(verify_request_path), str(verify_path)])
             verify_seconds.append(measured["seconds"])
             verify_peaks.append(measured["peak_rss_mib"])
             verified.append(measured["returncode"] == 0)

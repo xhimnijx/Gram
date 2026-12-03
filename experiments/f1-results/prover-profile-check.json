@@ -1,0 +1,397 @@
+{
+  "generated_at_utc": "2026-12-03T17:12:07.967294+00:00",
+  "item": "PLAN F-1 -- prover on target devices",
+  "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "python": "3.12.10",
+    "cpu_count_logical": 12,
+    "cpu_percent_at_measurement": 5.7,
+    "ram_gib": 15.87,
+    "cpu": {
+      "Name": "AMD Ryzen 5 5500GT with Radeon Graphics        ",
+      "NumberOfCores": 6,
+      "NumberOfLogicalProcessors": 12,
+      "MaxClockSpeed": 3600,
+      "L2CacheSize": 3072,
+      "L3CacheSize": 16384,
+      "CurrentClockSpeed": 3600
+    },
+    "os": {
+      "Caption": "Microsoft Windows 11 Pro",
+      "Version": "10.0.26300",
+      "TotalVisibleMemorySize": 16645440
+    }
+  },
+  "binaries": {
+    "prove_request": {
+      "path": "proof_rust\\target\\release\\prove_request.exe",
+      "exists": true,
+      "bytes": 967168,
+      "mtime_utc": "2026-12-03T16:36:48.218940+00:00"
+    },
+    "verify_request": {
+      "path": "proof_rust\\target\\release\\verify_request.exe",
+      "exists": true,
+      "bytes": 281600,
+      "mtime_utc": "2026-12-03T12:36:55.708385+00:00"
+    },
+    "f1_profile": {
+      "path": "experiments\\f1_prover_profile\\target\\release\\f1_profile.exe",
+      "exists": true,
+      "bytes": 1125888,
+      "mtime_utc": "2026-12-03T12:52:14.762232+00:00"
+    },
+    "rust_backend_available": true,
+    "rust_backend_staleness": null
+  },
+  "spend": {
+    "inputs": 2,
+    "outputs": 2,
+    "value_atoms": 6000,
+    "fee_atoms": 10,
+    "wallet_build_seconds": 1.18,
+    "wallet_build_seconds_per_input": 0.59,
+    "signature_bytes": [
+      23296,
+      23296
+    ],
+    "request_bytes": [
+      3532144,
+      3532144
+    ],
+    "request_sha256": [
+      "55996f51e94b06d32380d13e512e11a33e4289a177a93a761f41221796f80ff0",
+      "f228653d2181cacfc2c67c454f819f34cd1420efcf14aded98f3cdc892167987"
+    ],
+    "request_shape": [
+      {
+        "depth": 2,
+        "rows": 6,
+        "ring": 1024
+      },
+      {
+        "depth": 2,
+        "rows": 6,
+        "ring": 1024
+      }
+    ]
+  },
+  "rust_shipped": {
+    "inputs": [
+      {
+        "input": 0,
+        "prove_seconds": [
+          0.1436,
+          0.1417
+        ],
+        "prove_median_seconds": 0.1427,
+        "prove_min_seconds": 0.1417,
+        "prove_p95_seconds": 0.1435,
+        "prove_peak_rss_mib": 28.1,
+        "attempts": [
+          2,
+          2
+        ],
+        "attempts_mean": 2,
+        "proof_bytes": 23296,
+        "verify_seconds": [
+          0.1039,
+          0.0904
+        ],
+        "verify_median_seconds": 0.0972,
+        "verify_peak_rss_mib": 27.0,
+        "verified": [
+          true,
+          true
+        ]
+      },
+      {
+        "input": 1,
+        "prove_seconds": [
+          0.2809,
+          0.2869
+        ],
+        "prove_median_seconds": 0.2839,
+        "prove_min_seconds": 0.2809,
+        "prove_p95_seconds": 0.2866,
+        "prove_peak_rss_mib": 28.5,
+        "attempts": [
+          5,
+          5
+        ],
+        "attempts_mean": 5,
+        "proof_bytes": 23296,
+        "verify_seconds": [
+          0.1026,
+          0.0891
+        ],
+        "verify_median_seconds": 0.0959,
+        "verify_peak_rss_mib": 27.0,
+        "verified": [
+          true,
+          true
+        ]
+      }
+    ],
+    "spend_median_seconds": 0.4266,
+    "spend_peak_rss_mib": 28.5,
+    "proof_bytes": 23296
+  },
+  "attempt_distribution": {
+    "proofs": 8,
+    "attempts": [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    "attempts_mean": 2,
+    "attempts_median": 2.0,
+    "attempts_p95": 2,
+    "attempts_max": 2,
+    "max_attempts_allowed_by_prover": 64,
+    "seconds": [
+      0.1462,
+      0.1443,
+      0.1411,
+      0.1437,
+      0.1392,
+      0.1413,
+      0.1444,
+      0.1436
+    ],
+    "seconds_median": 0.1437,
+    "seconds_p95": 0.1462,
+    "seconds_max": 0.1462
+  },
+  "profile": {
+    "shape": {
+      "depth": 2,
+      "rows": 6,
+      "cols": 13,
+      "kappa": 10,
+      "width": 31,
+      "index": 680,
+      "message_len": 6472,
+      "range_count": 0,
+      "carry_count": 0,
+      "request_bytes": 3532144
+    },
+    "stage_names": [
+      "setup_public_check",
+      "sampling",
+      "w_dots",
+      "commitment_dots",
+      "ring_digest_head_cprime",
+      "zprime_product",
+      "set_matrix",
+      "x1",
+      "descent",
+      "final_x_h_alphas",
+      "a_values_dots",
+      "psi_omega",
+      "final_challenge_response"
+    ],
+    "runs": [
+      {
+        "run": 0,
+        "total_ms": 91.908,
+        "attempts": 1,
+        "verified": true,
+        "proof_bytes": 23296,
+        "stage_ns": [
+          1011100,
+          1464600,
+          5191100,
+          8606900,
+          10714700,
+          180400,
+          40620000,
+          1016600,
+          16165000,
+          998800,
+          4611900,
+          287500,
+          952300
+        ],
+        "stage_enters": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "stage_muls": [
+          78,
+          0,
+          388,
+          589,
+          0,
+          13,
+          0,
+          78,
+          38,
+          4,
+          341,
+          22,
+          62
+        ],
+        "stage_slots": [
+          156,
+          0,
+          776,
+          1178,
+          1,
+          26,
+          6145,
+          156,
+          82,
+          11,
+          682,
+          44,
+          125
+        ],
+        "stage_glue": [
+          78,
+          0,
+          390,
+          589,
+          0,
+          13,
+          0,
+          78,
+          39,
+          8,
+          341,
+          22,
+          62
+        ],
+        "alloc_calls": 13866,
+        "alloc_bytes": 30291775,
+        "alloc_peak_live_bytes": 12978016,
+        "verify_ms": 83.39
+      }
+    ],
+    "median_total_ms": 91.908,
+    "median_verify_ms": 83.39,
+    "proof_bytes": 23296,
+    "all_verified": true,
+    "micro": {
+      "mul_crt_hot_us": 13.422,
+      "mul_crt_cold_32mib_us": 13.337,
+      "slots_us": 4.875,
+      "glue_us": 2.012,
+      "shake_mb_per_s": 456.6,
+      "gaussian_ns_per_sample": 220.1,
+      "set_matrix_ms": 39.273,
+      "ring_digest_ms": 9.631,
+      "dot_width31_ms": 0.4
+    },
+    "process_peak_rss_mib": 44.9,
+    "process_seconds": 2.258,
+    "aggregate": {
+      "runs": 1,
+      "total_ns": 91820900,
+      "total_attempts": 1,
+      "stage_share_percent": [
+        1.1,
+        1.6,
+        5.65,
+        9.37,
+        11.67,
+        0.2,
+        44.24,
+        1.11,
+        17.6,
+        1.09,
+        5.02,
+        0.31,
+        1.04
+      ],
+      "stage_ns_per_run": [
+        1011100.0,
+        1464600.0,
+        5191100.0,
+        8606900.0,
+        10714700.0,
+        180400.0,
+        40620000.0,
+        1016600.0,
+        16165000.0,
+        998800.0,
+        4611900.0,
+        287500.0,
+        952300.0
+      ],
+      "stage_enters": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "stage_muls": [
+        78,
+        0,
+        388,
+        589,
+        0,
+        13,
+        0,
+        78,
+        38,
+        4,
+        341,
+        22,
+        62
+      ],
+      "mul_share_percent": [
+        4.84,
+        0.0,
+        24.05,
+        36.52,
+        0.0,
+        0.81,
+        0.0,
+        4.84,
+        2.36,
+        0.25,
+        21.14,
+        1.36,
+        3.84
+      ],
+      "alloc_peak_live_bytes": 12978016,
+      "alloc_calls_median": 13866,
+      "alloc_bytes_median": 30291775
+    }
+  },
+  "python_reference": null,
+  "notes": [
+    "All seconds are wall clock. prove_request/verify_request include process start and request/proof file I/O, which is the deployed subprocess seam.",
+    "Peak RSS is the child's PeakWorkingSetSize, polled every ~2 ms; it is a lower bound on the allocation-relevant peak and is taken as the max over runs.",
+    "The Python figure is one measured proof; the 2-input spend is derived as 2x and labelled as a derivation.",
+    "No phone was measured. Phone projections live in docs/F1-PROVER-DEVICE-FIT.md."
+  ]
+}
