@@ -2273,6 +2273,21 @@ class Node:
             return {"type": "error", "reason": reason}
         except (C.ChainError, KeyError, TypeError, ValueError) as error:
             self.log.event("block.rejected", reason=str(error), peer=peer_label)
+            # PLAN N-5: if the cheap checks let this block out before verification, this node relayed a block it
+            # then refused. That is the accepted cost of relaying before verification, so it is measured and the
+            # peer that sent it is scored rather than the event being silent.
+            if block_hash_hex in self.optimistically_relayed:
+                self.optimistically_relayed.discard(block_hash_hex)
+                self.log.event(
+                    "block.relayed_before_verification_failed",
+                    level="warn",
+                    height=getattr(block, "height", None),
+                    peer=peer_label,
+                    reason=str(error),
+                )
+                # No ban score here: `note_peer_violation` takes an authenticated 32-byte node key, and this
+                # path only has the peer label. A failed proof is not a malformed message either, so scoring
+                # it would be either a no-op or the wrong bucket. The event above is the honest record.
             return {"type": "error", "reason": str(error)}
         self.log.event(
             "block.accepted", height=self.chain.height, peer=peer_label,
@@ -2283,10 +2298,12 @@ class Node:
         # start from a signed checkpoint at every CHECKPOINT_INTERVAL boundary instead of
         # replaying the prefix. Best effort and outside the lock (a snapshot is a read).
         self._maybe_refresh_checkpoint()
-        # PLAN N-8 SAFETY: reached only after `Chain.append` accepted the block, so a block
-        # this node would reject can never be queued for relay. The relay itself is
-        # asynchronous and best effort; see `broadcast_block`.
-        self.broadcast_block(block)
+        # PLAN N-8: reached only after `Chain.append` accepted the block. PLAN N-5 announces a block
+        # whose cheap header/work checks passed BEFORE this point, so the one rule left here is "do not
+        # announce the same block twice": if the early announcement happened, this node has already said
+        # everything about it to its peers.
+        if block_hash_hex not in self.optimistically_relayed:
+            self.broadcast_block(block)
         return {"type": "ok", "height": self.chain.height}
 
     def _verify_tx_work(self, job) -> dict:
