@@ -135,14 +135,42 @@ jobs:
           test -f "$BIN"
           "$BIN" --no-browser --port 8666 --data-dir "$RUNNER_TEMP/radix" &
           PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
           sleep 8
-          python - <<'PY'
-          import json, urllib.request
+          # A released artefact must PROVE IT WORKS, not prove it holds coins. This step used to
+          # assert `status["faucet"]["balance"] > 0`; since the L-8 genesis burn a fresh node's
+          # genesis pays nothing spendable, so that assertion became unsatisfiable and every release
+          # build failed here.
+          #
+          # It now checks the chain IDENTITY: the artefact's genesis must equal the PUBLISHED one. That
+          # catches a binary from a different protocol version -- the failure that made the November
+          # artefacts useless after the D13 hard fork changed every hash -- which a balance check
+          # never could.
+          EXPECTED="$(grep -oE '[0-9a-f]{64}' docs/GENESIS-HASH.md | head -1)"
+          test -n "$EXPECTED"
+          EXPECTED="$EXPECTED" python - <<'PY'
+          import json, os, urllib.request
+
+          expected = os.environ["EXPECTED"]
           status = json.load(urllib.request.urlopen("http://127.0.0.1:8666/api/status"))
-          assert status["faucet"]["balance"] > 0, status
-          print("artefact served:", status["height"], status["faucet"]["balance"])
+
+          assert isinstance(status.get("height"), int), status
+          assert status["height"] == 0, f"a fresh artefact should be at height 0, got {status['height']}"
+
+          # At height 0 the tip IS genesis, so this is a network-identity check.
+          genesis = status.get("tip")
+          assert genesis == expected, (
+              f"this artefact is on a DIFFERENT chain: genesis {genesis} != published {expected}. "
+              "It was built from a different protocol version; rebuild it from the release tag."
+          )
+
+          assert (status.get("wallet") or {}).get("fingerprint"), "the artefact has no wallet fingerprint"
+          assert (status.get("p2p") or {}).get("identity"), "the artefact has no peer identity"
+          assert status.get("backend"), "the artefact did not report a prover backend"
+          params = status.get("parameters") or {}
+          assert params.get("ring") and params.get("q"), f"unexpected parameters: {params}"
+          print("artefact served: height", status["height"], "genesis", genesis[:16], "backend", status["backend"])
           PY
-          kill $PID || true
 
       - uses: actions/upload-artifact@v4
         with:

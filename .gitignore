@@ -36,3 +36,6 @@ build-log.txt
 
 # Private GitHub setup worklist - never pushed (see _github-setup/README.md)
 _github-setup/
+
+# Commit-message scratch files written by tooling; never source.
+_msg.txt
