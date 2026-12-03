@@ -39,3 +39,4 @@ _github-setup/
 
 # Commit-message scratch files written by tooling; never source.
 _msg.txt
+experiments/f1-results/*-check.json
