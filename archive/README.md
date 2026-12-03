@@ -5,6 +5,11 @@ deleted, because the measurements it contains are what justified the current
 direction, and a project that hides its dead ends cannot be trusted about its live
 ones.
 
+> **Naming note.** These are historical records: the project was later renamed from
+> **Radix** to **Gram**, and the documents below deliberately keep the old name and
+> the old `Radix-…` filenames rather than rewriting history. See
+> [`../docs/NAMING.md`](../docs/NAMING.md).
+
 ## `candidate-a/`
 
 The original design: a global depth-64 Merkle tree over notes plus a transparent
@@ -42,6 +47,18 @@ PCS.
 
 It was archived as the designated fallback. `ROADMAP.md` states the three
 conditions that would re-open it.
+
+## `pruned-storage-model/`
+
+The Candidate-A **planning** model that used to be
+`radix_core/pruned_storage_model.py`, with its tests. It computes a conditional
+pruned-node storage total over a 15-year horizon from explicit, non-enforced caps:
+depth-64 path openings, an RDXL proof/statement envelope, full-horizon nullifier and
+commitment uniqueness state, and a 1 TB decimal target. It is not a protocol
+guarantee, it was imported by nothing in `radix_core/` or `radix_testnet/`, and its
+subject (Candidate A) is archived. Removed from the launch tree under PLAN.md Z-7
+and kept as labelled reference material; the live pruning design is
+`docs/S-5-PRUNING.md`.
 
 ## `classical-lsag/`
 

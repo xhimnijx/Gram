@@ -41,50 +41,40 @@ def real_chain(blocks: int = 2):
     return chain, parameters
 
 
-def downgrade_to_v1(payload: dict) -> dict:
-    """Turn a current-format payload into a plausible v1 one.
-
-    v1 predates the ledger accounting, the state root and the coinbase key, so those keys are
-    removed rather than blanked -- which is what a real old file looks like.
-    """
-    old = {key: value for key, value in payload.items() if key not in {
-        "minted", "spent_atoms", "created_atoms", "burned_atoms",
-        "immature", "treasury", "genesis_allocations",
-    }}
-    old["version"] = 1
-    old["blocks"] = [
-        {key: value for key, value in block.items() if key not in {"target", "coinbase", "state_root"}}
-        for block in payload["blocks"]
-    ]
-    return old
-
-
 def write_payload(directory: pathlib.Path, payload: dict) -> pathlib.Path:
     path = directory / store.STATE_FILE
     path.write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
     return path
 
 
-def test_a_v1_database_migrates_forward_and_round_trips():
+def test_a_pre_d13_database_is_refused_by_name_and_left_untouched():
+    """D13 changed the block header and the difficulty rule, so no v9 chain can be reproduced.
+
+    Two independent reasons make refusal the only honest load-time answer: the block version is
+    the first header field (so every block hash changes, genesis included), and the target itself
+    changes on any history with an out-of-order timestamp or a solve over 12 minutes. Re-hashing
+    from genesis is a new chain identity, not a migration. The file must survive the refusal
+    byte-for-byte so an operator can still export it.
+    """
     chain, parameters = real_chain()
-    current = store.chain_to_dict(chain)
-    assert current["version"] == store.STATE_VERSION
+    old = store.chain_to_dict(chain)
+    old["version"] = 9  # what a pre-D13 build wrote
+    assert old["blocks"], "this test needs a chain that actually contains blocks"
 
     with tempfile.TemporaryDirectory() as work:
         directory = pathlib.Path(work)
-        write_payload(directory, downgrade_to_v1(current))
+        path = write_payload(directory, old)
+        original = path.read_bytes()
 
-        loaded = store.load_chain(directory, parameters, lambda *a, **k: True)
+        with pytest.raises(store.StateVersionError) as caught:
+            store.load_chain(directory, parameters, lambda *a, **k: True)
 
-        assert loaded is not None
-        assert loaded.height == chain.height, "the migrated chain lost blocks"
-        assert loaded.minted == 0, "v1 had no accounting, so it migrates as zero minted"
-
-        # The migration was written back, so the next load is already current.
-        on_disk = json.loads((directory / store.STATE_FILE).read_text(encoding="utf-8"))
-        assert on_disk["version"] == store.STATE_VERSION
-        assert on_disk["minted"] == 0
-        assert on_disk["blocks"][0]["state_root"] == ""
+        message = str(caught.value)
+        assert "D13" in message, "the refusal must name the decision that invalidated the file"
+        assert "version 1" in message, "it must name the block version the file holds"
+        assert "fresh data directory" in message
+        assert path.read_bytes() == original, "a refused database was modified"
+        assert not (directory / store.MIGRATION_BACKUP_FILE).exists()
 
 
 def test_a_newer_database_is_refused_with_both_versions_named():
@@ -119,10 +109,12 @@ def test_a_newer_database_is_never_coerced_or_half_loaded():
 
 
 def test_migrating_twice_is_the_same_as_migrating_once():
-    chain, _parameters = real_chain(blocks=2)
-    once = store.migrate(downgrade_to_v1(store.chain_to_dict(chain)))
-    twice = store.migrate(store.migrate(downgrade_to_v1(store.chain_to_dict(chain))))
+    """Idempotence, kept on the payload shape that still migrates: a state with no chain."""
+    payload = {"version": 1, "blocks": []}
+    once = store.migrate(payload)
+    twice = store.migrate(store.migrate(payload))
     assert once == twice
+    assert once["version"] == store.STATE_VERSION
 
 
 def test_migrating_a_current_database_changes_nothing():
@@ -133,14 +125,27 @@ def test_migrating_a_current_database_changes_nothing():
     )
 
 
+def _chainless_payload(version: int) -> dict:
+    """A current-format payload with no chain, which is the only shape a migration may carry."""
+    chain = Chain(parameters=P.parameters(), depth=P.DEPTH)
+    payload = store.chain_to_dict(chain)
+    payload["version"] = version
+    assert payload["blocks"] == []
+    return payload
+
+
 def test_an_interrupted_write_leaves_the_original_database_intact(monkeypatch):
-    """Crash safety: a failure inside the write must not truncate what was already there."""
-    chain, parameters = real_chain(blocks=1)
-    v1 = downgrade_to_v1(store.chain_to_dict(chain))
+    """Crash safety: a failure inside the write must not truncate what was already there.
+
+    A v9 payload with no blocks is the shape that still migrates (a real pre-D13 chain is refused,
+    by design -- see `test_a_pre_d13_database_is_refused_by_name_and_left_untouched`), so this
+    keeps testing the crash-safety mechanism rather than the refusal.
+    """
+    payload = _chainless_payload(9)
 
     with tempfile.TemporaryDirectory() as work:
         directory = pathlib.Path(work)
-        path = write_payload(directory, v1)
+        path = write_payload(directory, payload)
         before = path.read_bytes()
 
         def broken_fsync(fd):  # noqa: ARG001 - signature must match os.fsync
@@ -148,33 +153,40 @@ def test_an_interrupted_write_leaves_the_original_database_intact(monkeypatch):
 
         monkeypatch.setattr(store.os, "fsync", broken_fsync)
 
-        loaded = store.load_chain(directory, parameters, lambda *a, **k: True)
+        loaded = store.load_chain(directory, P.parameters(), lambda *a, **k: True)
 
         # The chain still loaded, because the migration happened in memory and is idempotent.
         assert loaded is not None
-        assert loaded.height == chain.height
-        # And the file is untouched: still v1, still byte-identical.
+        assert loaded.blocks == []
+        # And the file is untouched: still v9, still byte-identical.
         assert path.read_bytes() == before, "an interrupted migration corrupted the original file"
-        assert json.loads(before)["version"] == 1
+        assert json.loads(before)["version"] == 9
+        assert not (directory / store.MIGRATION_BACKUP_FILE).exists(), (
+            "an interrupted migration left a partial backup behind"
+        )
 
-        # With the write fixed, the next load migrates and persists.
+        # With the write fixed, the next load migrates and persists as the database.
         monkeypatch.undo()
-        store.load_chain(directory, parameters, lambda *a, **k: True)
-        assert json.loads(path.read_text(encoding="utf-8"))["version"] == store.STATE_VERSION
+        store.load_chain(directory, P.parameters(), lambda *a, **k: True)
+        info = store.state_info(directory)
+        assert info["format"] == "state-database-wal"
+        assert info["schema_version"] == store.STATE_VERSION
+        assert (directory / store.MIGRATION_BACKUP_FILE).read_bytes() == before
+        assert store.load_chain(directory, P.parameters(), lambda *a, **k: True).blocks == []
 
 
 def test_no_temporary_file_is_left_behind_after_an_interrupted_write(monkeypatch):
-    chain, parameters = real_chain(blocks=1)
+    payload = _chainless_payload(9)
 
     with tempfile.TemporaryDirectory() as work:
         directory = pathlib.Path(work)
-        write_payload(directory, downgrade_to_v1(store.chain_to_dict(chain)))
+        write_payload(directory, payload)
 
         def broken_fsync(fd):  # noqa: ARG001
             raise OSError("disk went away during the write")
 
         monkeypatch.setattr(store.os, "fsync", broken_fsync)
-        store.load_chain(directory, parameters, lambda *a, **k: True)
+        store.load_chain(directory, P.parameters(), lambda *a, **k: True)
 
         leftovers = [item.name for item in directory.iterdir() if item.name.startswith(".tmp-")]
         assert not leftovers, f"interrupted write left temporary files behind: {leftovers}"
@@ -208,9 +220,11 @@ def test_the_fields_made_backward_compatible_are_the_documented_ones():
     """The precedent the item asked for, asserted field by field.
 
     A v1 payload carries none of these, and each is filled with the default the loader has always
-    used rather than failing the load.
+    used rather than failing the load.  The block-field half is asserted on the v1->v2 step
+    directly: a v1 *chain* is now refused at v9->v10 by D13 (block hashes changed), so the step
+    function is where "a missing header field is its documented default" still lives.
     """
-    migrated = store.migrate({"version": 1, "blocks": [{"height": 0}]})
+    migrated = store.migrate({"version": 1, "blocks": []})
 
     assert migrated["minted"] == 0
     assert migrated["spent_atoms"] == 0
@@ -224,17 +238,22 @@ def test_the_fields_made_backward_compatible_are_the_documented_ones():
     assert migrated["mempool"] == []
 
     # Per-block fields, which are header fields and therefore affect the hash.
-    block = migrated["blocks"][0]
+    step = store._migrate_v1_to_v2({"version": 1, "blocks": [{"height": 0}]})
+    block = step["blocks"][0]
     assert block["target"] == 0
     assert block["coinbase"] == ""
     assert block["state_root"] == ""
 
 
 def test_the_migration_does_not_mutate_its_input():
-    """A caller holding the decoded payload must not find it changed underneath them."""
-    payload = {"version": 1, "blocks": [{"height": 0}]}
+    """A caller holding the decoded payload must not find it changed underneath them.
+
+    The chainless shape is used because a v1 *chain* is refused at v9->v10 by D13; the
+    non-mutation property belongs to the registry, not to any particular version.
+    """
+    payload = {"version": 1, "blocks": []}
     store.migrate(payload)
-    assert payload == {"version": 1, "blocks": [{"height": 0}]}, (
+    assert payload == {"version": 1, "blocks": []}, (
         "migrate() mutated the payload it was given"
     )
 
@@ -294,4 +313,102 @@ def test_a_v4_database_with_no_transactions_migrates():
     payload["blocks"] = []
     migrated = store.migrate(payload)
     assert migrated["version"] == store.STATE_VERSION
+
+
+def test_a_pre_f2_database_is_refused_at_load():
+    """A v6 database carrying a version 4 transaction must refuse, naming F-2.
+
+    PLAN F-2 moved the envelope to version 5 (the compact encoding). The version 4 transaction
+    *means* the same thing, but the payload bytes are what the transaction id and a block's
+    transaction root commit to, so every block hash changes. A "migration" would have to rewrite
+    and re-hash every block, which is a new chain identity; the honest load-time answer is refusal
+    by name, exactly as for the two earlier envelope breaks.
+    """
+    from radix_testnet import chain as C, params as P
+
+    base = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    base["version"] = 6
+    base["blocks"] = [{"height": 0, "transactions": [{"v": C.ENVELOPE_V4}]}]
+    with pytest.raises(store.StateVersionError, match="F-2"):
+        store.migrate(base)
+    # The refusal says what is wrong, not just that the build is newer.
+    with pytest.raises(store.StateVersionError, match="transaction root"):
+        store.migrate(base)
+
+
+def test_a_v6_database_with_no_transactions_migrates():
+    """An empty pre-F-2 database has no ids that could change, so it carries forward."""
+    from radix_testnet import chain as C, params as P
+
+    payload = store.chain_to_dict(C.Chain(parameters=P.parameters(), depth=P.DEPTH))
+    payload["version"] = 6
+    payload["blocks"] = []
+    migrated = store.migrate(payload)
+    assert migrated["version"] == store.STATE_VERSION
+
+
+def test_a_v9_document_migrates_losslessly_only_when_it_has_no_chain():
+    """The D13 bump refuses pre-D13 chains; a chainless fixture still exercises the new step.
+
+    This is the honest limit of the migration registry: it can carry state it can reproduce, and
+    D13 is a change after which a pre-D13 chain is not reproducible. The empty shape keeps the
+    machinery testable without pretending the refusal does not exist.
+    """
+    chain, _parameters = real_chain(blocks=2)
+    current = store.chain_to_dict(chain)
+    assert current["blocks"], "this test needs a chain that actually contains blocks"
+    v9 = {key: value for key, value in current.items()}
+    v9["version"] = 9
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.migrate(v9)
+
+    empty = {key: value for key, value in current.items() if key not in {"blocks", "outputs"}}
+    empty["blocks"] = []
+    empty["outputs"] = []
+    empty["version"] = 9
+    migrated = store.migrate(empty)
+    assert migrated == {**empty, "version": 10}
+    assert (9, 10) in {(start, end) for start, end, _function in store.MIGRATIONS}
+
+
+def test_a_newer_database_schema_is_refused_by_name(tmp_path):
+    """A database from a future build must be named, never coerced or half-read."""
+    import sqlite3
+
+    chain, parameters = real_chain(blocks=1)
+    store.save_chain(chain, tmp_path)
+    with sqlite3.connect(tmp_path / store.STATE_FILE) as connection:
+        connection.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+            (str(store.STATE_VERSION + 1),),
+        )
+        connection.commit()
+
+    with pytest.raises(store.StateVersionError) as caught:
+        store.load_chain(tmp_path, parameters, lambda *a, **k: True)
+    message = str(caught.value)
+    assert str(store.STATE_VERSION + 1) in message, "the file's schema version must be named"
+    assert str(store.STATE_VERSION) in message, "the build's schema version must be named"
+    assert "newer" in message.lower()
+
+
+def test_an_older_database_schema_is_refused_with_the_json_path_explained(tmp_path):
+    """There is no database-to-database migration, and D13 closed the JSON path for old chains."""
+    import sqlite3
+
+    chain, parameters = real_chain(blocks=1)
+    store.save_chain(chain, tmp_path)
+    with sqlite3.connect(tmp_path / store.STATE_FILE) as connection:
+        connection.execute(
+            "UPDATE meta SET value = ? WHERE key = 'schema_version'",
+            (str(store.STATE_VERSION - 1),),
+        )
+        connection.commit()
+
+    with pytest.raises(store.StateVersionError) as caught:
+        store.load_chain(tmp_path, parameters, lambda *a, **k: True)
+    message = str(caught.value)
+    assert "older" in message.lower()
+    assert "JSON" in message, "the refusal must say why the JSON migration path does not help"
+    assert "D13" in message, "the refusal must name the decision that invalidated the old chain"
 

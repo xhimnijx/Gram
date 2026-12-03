@@ -1,4 +1,13 @@
-"""Non-production Candidate-A reference core for Radix research."""
+"""Gram core: the Candidate-B lattice cryptography plus the shared primitives.
+
+The launch path is Candidate B -- the SMILE lattice ring signature and the shared
+codecs, providers, wallet keystore and reference checks that `radix_testnet` uses.
+The Candidate-A reference core itself is archived (`archive/candidate-a/`, PLAN Z-1);
+the modules still here that carry "Candidate-A" in their own docstrings are the
+shared primitives it left behind, not a live second architecture.
+
+This package makes no security claim and is not audited. See the repository README.
+"""
 
 from .crypto import nullifier, note_commitment, note_owner, output_leaf, spend_public
 from .entropy import (
@@ -45,14 +54,14 @@ from .rules import BlockHeaderRef, anchor_ok, balance_ok
 from .launch import (
     CANDIDATE_B_PROTOTYPE_SECURITY,
     DEFAULT_GATE,
+    MAINNET_DISCOVERY_VALUES,
     MAINNET_PARAMETERS,
     MAINNET_SWITCH,
     PENDING_GENESIS,
-    PRODUCTION_PROOF_PROFILE,
+    PQ_STEALTH_ADDRESS_V1,
     REQUIRED_MAINNET_SCOPES,
     RESEARCH_PARAMETERS,
-    RESEARCH_PROOF_PROFILE,
-    REVIEWED_DISCOVERY,
+    SMILE_PROOF_PROFILE,
     TESTNET_PARAMETERS,
     UNRESOLVED_DISCOVERY,
     Attestation,
@@ -110,16 +119,16 @@ __all__ = [
     "LaunchGate",
     "LaunchParameters",
     "LaunchRefused",
+    "MAINNET_DISCOVERY_VALUES",
     "MAINNET_PARAMETERS",
     "MAINNET_SWITCH",
     "NetworkMode",
     "PENDING_GENESIS",
-    "PRODUCTION_PROOF_PROFILE",
+    "PQ_STEALTH_ADDRESS_V1",
     "ProofProfile",
     "REQUIRED_MAINNET_SCOPES",
     "RESEARCH_PARAMETERS",
-    "RESEARCH_PROOF_PROFILE",
-    "REVIEWED_DISCOVERY",
+    "SMILE_PROOF_PROFILE",
     "TESTNET_PARAMETERS",
     "UNRESOLVED_DISCOVERY",
     "finalize_genesis",

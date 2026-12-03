@@ -143,7 +143,7 @@ def test_the_spend_route_is_refused_on_a_wildcard_bound_node(wildcard):
     port, node, _tmp = wildcard
 
     status, body = async_json(
-        port, "/api/send", {"to": "rtx1whatever", "amount": 1, "fee": 1}
+        port, "/api/send", {"to": "gram1whatever", "amount": 1, "fee": 1}
     )
 
     assert status == 403, body
@@ -155,7 +155,7 @@ def test_the_spend_route_is_refused_on_a_wildcard_bound_node(wildcard):
 def test_a_query_string_does_not_bypass_the_refusal(wildcard):
     port, _node, _tmp = wildcard
     status, body = async_json(
-        port, "/api/send?bypass=1", {"to": "rtx1whatever", "amount": 1, "fee": 1}
+        port, "/api/send?bypass=1", {"to": "gram1whatever", "amount": 1, "fee": 1}
     )
     assert status == 403, body
 
@@ -166,7 +166,7 @@ def test_browser_headers_cannot_re_enable_the_route(wildcard):
     status, _body = async_json(
         port,
         "/api/send",
-        {"to": "rtx1whatever", "amount": 1, "fee": 1},
+        {"to": "gram1whatever", "amount": 1, "fee": 1},
         headers={
             "Origin": f"http://127.0.0.1:{port}",
             "Sec-Fetch-Site": "same-origin",
@@ -214,7 +214,7 @@ def test_a_loopback_bound_node_still_serves_the_route(loopback):
 
     # A zero amount fails inside `Wallet.build_spend` before any proof work. The 400 (rather
     # than the deployment 403) is what shows the route itself is reachable.
-    status, body = async_json(port, "/api/send", {"to": "rtx1whatever", "amount": 0, "fee": 0})
+    status, body = async_json(port, "/api/send", {"to": "gram1whatever", "amount": 0, "fee": 0})
     assert status == 400, body
     assert "amount must be positive" in body["error"]
     assert node.chain.mempool == {}

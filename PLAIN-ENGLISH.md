@@ -2,7 +2,7 @@
 
 No jargon. This is what exists today, what it does, and what it honestly cannot do
 yet. If a sentence here disagrees with the code, the code wins; `STATUS.md` is the
-dated record and `AUDIT-PACKET-LATTICE.md` is the technical audit.
+dated record and `docs/AUDIT-PACKET-LATTICE.md` is the technical audit.
 
 ## The one-sentence version
 
@@ -74,7 +74,7 @@ real proofs take about 20 seconds each, which is why the full run is ~7 minutes.
 Being blunt, because this is the part that decides whether the project is real:
 
 - **A network exists.** Nodes relay transactions, sync chains, discover peers two hops
-  out and authenticate their messages. It is not encrypted. Earlier versions of this page
+  out and authenticate their messages. Peer frames **are** encrypted (AES-256-GCM, protocol 5). Earlier versions of this page
   said there was no way for two computers to talk; that stopped being true.
   agree on anything.
 - **Consensus exists.** Proof of work, a difficulty that adjusts, a rule for choosing

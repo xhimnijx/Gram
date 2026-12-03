@@ -23,6 +23,14 @@ ledger, as implemented in `radix_core/candidate_b/lattice/` (Python, the specifi
 - `launch.py` describes a Plonky3/STARK design that does not exist here. It must either describe
   Candidate B or be removed; a "mainnet switch" that gates a different system is worse than none,
   because it looks like a safety mechanism and is not one. Formal fix is Z-8.
+  **Amended 2026-12-03 (PLAN Z-8, now done).** `launch.py` describes Candidate B: one SMILE
+  proof profile (1,024 keys, tagged, 23,040 B per input), the shipped node's consensus
+  constants, ML-KEM-768 only where the tree really uses it (the hybrid p2p handshake and the
+  stealth viewing key), and an explicit statement that the gate is **not wired into the
+  node** — the running node does not import it, so opening the gate changes no node's
+  behaviour. The Plonky3/STARK profile, the FRI knobs and the classical-LSAG prototype
+  profile are deleted. What remains open is the wiring: making the node refuse mainnet
+  unless `open_launch_gate` returns is a separate, outstanding change.
 
 **Consequences.**
 
@@ -41,7 +49,7 @@ ledger, as implemented in `radix_core/candidate_b/lattice/` (Python, the specifi
 **The normative sentence.** Amended 2026-12-02 by D9: the "will become confidential" half is withdrawn,
 because C-1 proved it unreachable in this proof system rather than merely unfinished.
 
-> Radix provides **sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
+> Gram provides **signature-level sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
 > signature, and **binds every spend's declared value to a real note** so a spend cannot claim value it
 > does not hold. **Transaction amounts are public in this revision.** Confidential amounts are **not
 > reachable in this proof system** (D9, `docs/C-1-VALUE-BINDING.md`); reaching them would require a
@@ -61,7 +69,7 @@ it, the field is where the change shows up.
 
 **What is claimed now, exactly.**
 
-- An observer cannot tell *which* of 1,024 ring members signed a spend, beyond the anonymity the
+- An observer cannot tell *which* of 1,024 ring members signed a spend **from the signature**, beyond the anonymity the
   ring size and the decoy distribution give.
 - An observer **can** see every input value, every output value, and the fee.
 - The ring is built from the note pool by the chain, not by the sender, so a sender cannot choose a
@@ -100,7 +108,14 @@ amounts as private, whatever a document says.
 
 ---
 
+
+> **Correction, 2026-12-03 (P0-1b review).** The ring size is 1,024; the **effective anonymity set was never 1,024.** A verifier derives, from public data, which ring members the anchor ledger records at the declared value, and only those can be opened. For an amount one key holds, the effective set is **1** and the signature names the spender. This is a consequence of public amounts (D9), not of the value-binding construction: the retired shift leaked the same way. Quantified in [`ANONYMITY.md`](ANONYMITY.md). The owner's requirement stands as written, but the honest description of what ships is 'signature-level 1-in-1,024, effective 1-in-holders'.
+
 ## D3 — Consensus is PoW as designed, with the security budget stated
+
+> **Amended by D13 (2026-12-02).** The difficulty rule's input is now sanitised monotonically and
+> clamped per solve, and the block protocol version is 2. The PoW choice, the window, the slow
+> start and the fork-choice rule are unchanged; see D13 for what the fix invalidates.
 
 **Decision.** Proof of work as implemented: LWMA-90 difficulty with 2× clamps, a slow start over
 the first 4,000 blocks, median-time-past for timestamps, and fork choice by cumulative work
@@ -218,6 +233,17 @@ construction.
 **Follow-on work:** the free verification fix (slot-domain set matrix, measured 3.63x, zero security
 cost) and a binary wire format (−52%) are both scheduled. Neither changes the proof or its guarantees.
 
+> **Update 2026-12-03: the verification fix has landed in Rust.** `proof_rust/src/proof.rs`
+> builds `P` in the slot domain; on a captured real spend it measures **2.88x** on the stage,
+> **1.54x** on the prover and **2.02x** on in-process verification, with **identical proof
+> bytes** (`docs/PROOF-BUDGET.md` §3.1, `experiments/f1-results/set-matrix-slot-*.json`).
+> The binary wire format is unaffected and still outstanding.
+
+> **Amended by D11 (PLAN F-2, 2026-12-02).** S-4's full-hash ring references pushed the version 4
+> envelope to 245,787 B, so the ≤ 120 KB row was exceeded and the ≤ 60 KB binary row was not
+> reachable. A compact envelope (version 5) now measures 109,022 B; the binary column is renegotiated.
+> See D11 for the measured numbers, the reference-truncation argument and the verification-row status.
+
 
 ## D8 — The monetary policy is ratified as implemented
 
@@ -226,21 +252,32 @@ cost) and a binary wire format (−52%) are both scheduled. Neither changes the 
 
 | | |
 |---|---|
-| supply cap | **570,100,000 units** (57,010,000,000 atoms at 2 decimals) |
-| block reward | **1.0 unit** per block, split **90% miner / 10% treasury** |
+| supply cap | **570,100,000 atoms** (5,701,000 units at 100 atoms/unit) -- the *emission schedule's total* |
+| block reward | **2,000 atoms** (20 units) per block at height 0, **decaying linearly to 60 atoms** (0.6 unit) by block 525,600 |
+| split | **90% miner / 10% treasury** of the emission; fees go entirely to the miner |
 | block interval | 120 seconds |
-| tail | **perpetual**, 0.6 unit per block after the cap is reached |
+| tail | **60 atoms per block from block 525,600 until block 1,000,104, then zero** |
+
+*Corrected 2026-12-03.* The table above previously stated the cap in units and gave the atom figure as
+57,010,000,000, the reward as a flat 1.0 unit, and the tail as **perpetual**. All three were wrong, and the
+"perpetual tail" bullet below was reasoning from them. The values are now the ones the code enforces:
+`emission(height)` decays linearly from `INITIAL_REWARD_ATOMS = 2000` to `TAIL_REWARD_ATOMS = 60` over
+`DECAY_BLOCKS = 525,600`, holds 60 until `TAIL_END_BLOCKS = 1,000,104`, then returns **0**, and
+`sum(emission(1 .. TAIL_END_BLOCKS - 1)) == 570,100,000` exactly. The decision -- *the implemented numbers are the
+final ones* -- is unchanged; only its description is now true.
 
 Consequences that are now settled rather than open:
 
-- **The tail never stops.** `TAIL_END_BLOCKS` bounds the *schedule change*, not the emission: after it, a
-  perpetual 0.6/block tail continues. A chain with a hard stop is a chain that eventually has no reward and
-  depends entirely on fees, which this design has never claimed to support.
-- **The treasury accrues forever at 10%**, which means E-4 (allocation and cap table) has a revenue stream
-  to allocate rather than a fixed pot. That item remains open and is a governance question, not a coding one.
-- **"Cap" means the emission schedule's horizon, not a hard ceiling on supply.** Supply approaches
-  570.1M as the schedule completes and then grows at the tail rate forever. Any documentation claiming a
-  fixed maximum supply must say this instead.
+- **The emission ENDS, and that has consequences that must be stated.** After block 1,000,104 there is no
+  block reward at all; the security budget is then fees only. At 120 s/block the schedule completes in about
+  **3.8 years**. That is a real design position (a fixed-supply chain rather than an inflationary one) and it
+  is the one the code takes -- but it means any statement that miners are paid "forever" is false, and the
+  long-run fee market is load-bearing rather than optional. This is recorded as a consequence of the ratified
+  policy, not as an open question: the owner's decision was to keep the implemented numbers.
+- **570,100,000 atoms is a hard ceiling on EMISSION**, which -- with no other issuance path -- keeps total supply
+  at or below it. Unlike the earlier text, there is no tail that grows supply afterwards.
+- **The treasury accrues 10% of emission until the schedule ends**, booked as a burn per D10 with a live figure
+  in `/api/status`, so E-4's allocation question is about a closing stream rather than a perpetual one.
 
 This does not change code. It changes what the code is allowed to claim, and it unblocks E-2 (security
 budget, which needs a revenue curve) and the supply statements in `docs/PAPER.md`.
@@ -312,3 +349,355 @@ The reasoning:
 satisfied while a fund exists that nothing can spend — so it stays open, recorded as a decision rather than an
 omission. If the treasury ever becomes spendable that is a new decision with a new owner, not an increment of
 this one.
+
+## D11 — D7's wire budget, re-stated for the envelope the chain actually writes (PLAN F-2)
+
+**Proposed 2026-12-02 by the F-2 work; the numbers are measured, the signature is still the owner's.**
+D7 says a budget must be one the construction can meet. S-4's change to ring references made D7's
+own numbers wrong: the version 4 envelope measured **245,787 B** for a real 2-in/2-out spend —
+**2.05x** the ≤ 120 KB row, with 131,072 of those bytes ring references. F-2's compact envelope
+(version 5, `docs/WIRE-V5.md`) measures **109,022 B** on the same spend. That is inside D7's ceiling,
+but D7's **≤ 60 KB binary column is not reachable** at this proof size, and the verification row is
+not met at HEAD either. So this is a second renegotiation, and it is written down as one rather than
+folded into the first.
+
+**Measured, on a real spend (`experiments/f2_wire_size.py`, Rust proofs, fixed seeds):**
+
+| quantity | version 5, stealth outputs | version 5, plain outputs |
+|---|---:|---:|
+| 2-in/2-out wire (canonical JSON) | **109,022 B** | 106,054 B |
+| 2-in/2-out binary envelope (12-byte refs) | **77,049 B** | 74,839 B |
+| 2-in/2-out, version 4 (retired) | 245,787 B | 241,367 B |
+| 1-in/2-out wire | 58,832 B | — |
+| 2-in spends per 1 MB block / throughput | 9 / **0.075 tx/s** | 9 / 0.075 tx/s |
+
+**The amended budget, and the number that is defensible:**
+
+| | amended value | measured | verdict |
+|---|---|---|---|
+| wire size per 2-in/2-out spend | **≤ 120,000 B** (D7's own row, unchanged) | 109,022 B | MET (9.1% headroom) |
+| binary envelope, same fields | **≤ 80,000 B** (replaces D7's 60 KB column) | 77,049 B | MET (3.7% headroom) |
+| verification, phone-class | **≤ 400 ms per input until the slot-domain lever is in Rust, then ≤ 200 ms** | 118.7 ms desktop ⇒ 237-356 ms phone | MET at the interim number; the lever landed 2026-12-03 (2.88x stage, 75.4 ms process desktop measured, 132-198 ms phone projected) — returning the row to ≤ 200 ms is the D11 trigger, owner's call |
+| throughput | 0.07-0.15 tx/s | 0.075 tx/s | MET |
+
+**Why 60 KB is withdrawn rather than chased.** The binary envelope at 12-byte references is
+77,049 B. The fields that are not ring references total 52,473 B (two 22,528-byte proofs are
+45,056 of it), so a 60,000 B envelope would leave ≤ 7,527 bytes for 2,048 references — a 30-bit
+identifier. Its birthday probability over a 10^6-key pool is ~1, so it would be a certainty, not a
+risk. The only route to 60 KB is a smaller proof (commitment compression plus entropy coding,
+`docs/COMPRESSION.md`): a proof-format change, both implementations, new soundness review — a
+different work item, not an encoding choice.
+
+**Why the reference is 12 bytes.** It is the one field this decision had to *choose*, and the choice
+is security-relevant: 64-bit references would fit the wire budget and save 12 KB, but at the pool
+size this chain's own throughput target reaches in a decade (49.9M keys) their birthday probability
+is **6.8e-5** — a key that can never receive its funds, about once in 15,000 chain-decades at full
+load. 96 bits make it **6.3e-14** and a directed preimage search 2^96 for 12 KB. Full arithmetic in
+`docs/WIRE-V5.md` §3. A collision is refused by name, never resolved arbitrarily.
+
+**The verification row is part of this renegotiation, not an afterthought.** The shipped Rust
+verifier measures **118.7 ms per input on this desktop** (`docs/BATCH-VERIFICATION.md`), which is
+**237-356 ms** at the documented 2-3x phone penalty. The scheduled slot-domain set-matrix lever has
+no security cost and is measured at 3.63x in the Python reference, but it is **not in the Rust
+verifier yet**. The proposal is therefore phased, not permanent:
+
+* **now:** the phone-class row is **≤ 400 ms per input** until the lever lands. That is the measured
+  desktop number times the upper (3x) phone penalty, rounded up; it is a real device-class number,
+  not a projection pulled from nowhere.
+* **when the slot-domain lever is implemented in `proof_rust` and re-measured:** the row returns to
+  D7's original **≤ 200 ms per input** (the lever lands at ~100-180 ms phone by the documented
+  estimate). This is the trigger, in writing, so the interim number cannot quietly become permanent.
+
+> **Update 2026-12-03: the trigger condition is satisfied, the owner's confirmation is not.**
+> The lever is implemented and re-measured: the set-matrix stage is **2.88x** faster, the
+> shipped verification measures **75.4 ms per input through `verify_request.exe`** (in-process
+> **58.4 ms**, down from 117.9), and re-pricing D7's own 130.9 ms figure gives **~65.9 ms
+> desktop** (`docs/PROOF-BUDGET.md` §3.1). At the documented **2-3x** phone penalty that is
+> **132-198 ms per input**, i.e. inside the ≤ 200 ms row at the central 2x and ~1% outside at
+> 3x. No phone was measured, so this note records the trigger and the numbers rather than
+> declaring the row met; returning the row to ≤ 200 ms is the owner's decision under this D11
+> trigger.
+
+F-2's size work does not change this number in either direction; it is included here because D7's
+done-when covers the whole budget, and renegotiating only the rows that happened to pass would be
+the kind of budget-keeping D7 exists to prevent.
+
+**What is not accepted as a consequence:** no claim that the chain is "Monero-class" in size; no
+claim that the 60 KB column is met, or will be met by an encoding change; and no claim that the
+verification target is met until the slot-domain lever is in the Rust verifier and re-measured.
+*(The lever is now in and re-measured — see the 2026-12-03 update above — so that last condition
+now rests on the owner's confirmation and, for a genuine "met", a phone measurement.)*
+
+**What this obliges.** PLAN F-2 can be closed as *size budget met (120 KB column) and binary/phone
+columns formally renegotiated*, but the verification renegotiation needs the owner's signature in
+this section, exactly as D7 did. The invalidation that came with the change is recorded in
+`docs/CONSENSUS-SPEC.md` §15 note U: envelope version 5, every v4 transaction and `chain.json`
+invalid, state schema moved to 7 by this change (8 at this HEAD, after S-5's storage modes). The
+signed message, the proof format and every proof byte are unchanged.
+
+## D12 — A note is spendable forever; pruning is limited to block bodies (PLAN S-5)
+
+**Decided 2026-12-02 by the S-5 work, as the implementation constraint it had to satisfy: no rule may
+make an idle note unspendable, and no node's local storage may change what it accepts. Owner
+signature is still needed for the "forever" half to be a promise rather than an implementation
+fact.**
+
+S-3 measured storage and stopped at a protocol question: `chain.json` grows 187 KB/block as written
+(45.8 GiB/year) and 145 KB compact, and nothing in the ledger is prunable because spent tags are
+needed forever (double-spend safety), outputs cannot be linked to spends (the tag is linkable but not
+tied to the key) and the ring pool is the set a ring MAY name. The candidates were a **ring window**
+(rings draw only from the last `N` outputs) and **note expiry** (notes unspendable after a height).
+Both were considered and **both are rejected**:
+
+1. **A ring window is note expiry.** If a ring may only name keys created in the last `W` blocks,
+   then a note older than `W` cannot be spent at all — the currency becomes a set of expiring
+   vouchers. `W` large enough to be defensible (years) bounds almost nothing; small enough to bound
+   storage materially (≤ 1 year) destroys the funds of anyone who forgets a wallet for a season.
+   For a payment chain, silently deleting money is a worse failure than growing at 12.7 GiB/year.
+2. **Note expiry alone prunes nothing.** Old keys remain referenceable as decoys, the state root
+   commits every output, and the value binding derives every ring member's value class from the
+   ledger. It only helps combined with the ring window, and then adds nothing.
+3. **Both are hard forks with no measured payoff.** New state-root formula, new block hashes, new
+   genesis identity, every wallet and proof invalid, every vector regenerated. The measured binding
+   limits on a full node are not disk capacity: a new node cannot sync a chain older than 1.67 days
+   (transport), 32 GB of RAM stops at 79 days, and the whole-file rewrite crosses the block interval
+   at 97 days (`docs/HARDWARE.md` §7.2). A funds-expiry rule moves none of them.
+4. **Nothing prunable may depend on local state.** The referenceable set is currently total and a
+   function of consensus alone, which is why every node agrees on it. A pruning policy that a node
+   could choose locally is a consensus split by construction; a policy that changes the set must
+   change it for everyone, i.e. be a consensus rule.
+
+**The decision: prune block bodies only.** A node may run **archival** (every body) or **pruned**
+(every header — including the transaction root, so every historical block hash is exactly
+reproduced — plus the complete ledger, with bodies below a retention horizon replaced by header
+records). The ledger is never pruned by any node in either mode. `docs/S-5-PRUNING.md` records the
+argument, the modes, the measured profiles and the evidence that both modes validate identically
+(`tests/test_s5_pruning.py`; a 10-candidate adversarial battery gives the same verdict, character for
+character, on both).
+
+**Measured consequence** (one 1-in/2-out transaction per block, real coinbase): the state file grows
+**117,208 B/block archival, 51,982 B/block pruned as written** — 28.7 GiB/year versus **12.7
+GiB/year**, and the whole file at 60 blocks is **44.4 % smaller**. The removed term is exactly the
+block bodies; the retained 12.7 GiB/year is the ledger, which no policy in this decision can bound.
+
+**What this obliges.** S-5's pruned mode must never diverge from archival mode in acceptance; a
+pruned node must refuse to serve or replay a body it dropped rather than substitute an empty one
+(`getchain`/`rebuild` do, by name). Serving history from a pruned node is PLAN N-10's
+headers-first/checkpoint sync, not a licence to relax a rule.
+
+**What is not claimed.** No storage bound from this decision: bodies are bounded, the ledger is not.
+No pruning of outputs, spent tags or ring-pool keys, now or by a later "compatible" change. No claim
+that note expiry is technically impossible — only that it is a different currency with a different
+promise, and that nobody has signed up for expiring money here. The state schema moved to 8
+(`docs/CONSENSUS-SPEC.md` §15 note V, §16); **no consensus rule, transaction, block hash, proof,
+state root or genesis block changed**, and the consensus vectors are unchanged.
+
+## D13 — The difficulty rule's timestamp input is sanitised and clamped; the block protocol version is 2
+
+**Decided 2026-12-02, as the security fix for finding D1 of the independent review
+(`docs/LWMA-REVIEW.md`). The implementation is complete and measured; the owner's signature is still
+required for it to be a ratified protocol commitment, exactly as D7/D11/D12 distinguish a proposal
+from a signed decision.**
+
+An independent review measured that the difficulty rule could be collapsed with timestamps that
+break no rule: every sixth block at `real_now + FUTURE_DRIFT`, the other five at
+`median_time_past + 1`. Both timestamp rules pass, yet the target went from genesis to
+`MAX_TARGET` in **14 blocks**; a solo miner reached the 20,000-block simulation cap in 10 hours, and
+a 10 % miner in a mixed chain held the target at `MAX_TARGET` (16,207x mean target, roughly 112x the
+honest block rate over two hours). The root cause is precise: the rule weighted **raw** timestamp
+differences and floored a negative interval at 1 s *after* the subtraction, so each recurring legal
+forward jump was charged in full, every time. The published LWMA-1 resists the same sequence
+(max 1.12x) because it (a) sanitises timestamps monotonically before weighting and (b) clamps each
+solve time to `6T`.
+
+**The decision: implement exactly those two guards in `Chain.next_target`, and retire protocol
+version 1.** The rule is now (§11 of `docs/CONSENSUS-SPEC.md`):
+
+1. **monotone sanitisation.** Each timestamp in the 90-block window is replaced, left to right, by
+   `max(t_i, previous_sanitised + 1)`, starting from the oldest timestamp in the window; the solve
+   time is taken from the sanitised sequence, never from adjacent raw timestamps;
+2. **per-solve clamp.** Each solve time is bounded to `[1, SOLVE_CLAMP * TARGET_INTERVAL]` with
+   `SOLVE_CLAMP = 6`, i.e. `[1, 720]` seconds -- the published-LWMA-1 value. The floor is implied by
+   (1) and is stated for implementers.
+
+**Why both, and why N = 6.** They stop different halves of the attack and either one alone fails on
+a sequence the review's family includes. Measured (`experiments/lwma_dynamics.py`,
+`guard_attribution`, and `tests/test_testnet_difficulty_review.py`):
+sanitisation-only still reaches `MAX_TARGET` on the review's 1-in-6 sequence, because the single
+unclamped ~7200 s borrow carries weight 90 and doubles the target on every block until it leaves the
+window; clamp-only survives 1-in-6 but collapses under alternating forward/backward timestamps,
+because every other block becomes a fresh ~7200 s borrow under the clamp. With both, neither
+strategy reaches `MAX_TARGET` (peak ~1.61x and ~2.06x genesis respectively over the measured window),
+the attacker's block rate falls *below* honest (the clamped borrow makes the average look too fast,
+so the target hardens), and a 10 % mixed attacker leaves the target near equilibrium instead of at
+16,207x. `N = 6` is chosen because it is the published, measured-against value: it bounds one lie to
+1.110x (measured, and pinned in `difficulty_guards`) while changing nothing at all on a chain whose
+blocks are at most 12 minutes apart. A smaller N would bound a lie tighter but would also change
+ordinary slow-block dynamics (a hashrate halving is 240 s blocks; a 2x change is 60 s), and D13 is a
+security fix, not a dynamics redesign.
+
+**What is deliberately NOT changed.**
+
+* **The base stays the tip target.** The same review's finding **D2** is real and still open: with a
+  constant hash rate, exponential mining noise, the tip-base rule shows a ~105x spread in the
+  measured tail (595x before the fix; the guards happen to trim the tail, they do not fix the
+  rule), and it never settles after a 2x hashrate change. Changing the base to a window mean is a
+  candidate fix -- the mean-base arm in `experiments/lwma_dynamics.py` measures 1.34x spread and
+  settles in ~250 blocks -- but it is a **bigger behavioural change than a security fix**: it moves
+  the target on every block of every history, on honest chains included, and needs its own
+  launch-parameter decision and its own re-baselining of the slow-start interaction. The security fix
+  is measurable as a no-op where it cannot bind (`tests/test_testnet_difficulty_review.py` shows
+  bit-identical traces for monotone histories with solves at most 720 s), which is exactly the
+  property a consensus fix of this kind should have. **There is no launched chain, so sequencing the
+  two costs nothing: D2 can be decided before launch as its own change.** Combining them would double
+  the surface of a consensus-critical change and make the security evidence harder to attribute.
+* **No `timestamp > parent.timestamp` block rule.** The review suggested one of the two mechanisms;
+  D13 chooses the DAA input guard, because the defect is that the difficulty rule read raw
+  out-of-order differences, and a block rule would additionally reject blocks the timestamp rules in
+  §10 accept and couple validity to propagation of a legal future-dated block. The DAA now behaves
+  correctly for every timestamp sequence the block rules admit. This is stated normatively in §10 so
+  a third party does not add the rule by guess.
+* **The slow start, the 2x per-block bound, the absolute clamps and the integer-exact arithmetic are
+  unchanged.** The review's D3 (slow-start ceiling with no escape) remains a documented launch
+  assumption, not a code change.
+
+**What this invalidates, exactly.**
+
+* **Block protocol version 1 is retired and refused by name** (`RETIRED_PROTOCOL_VERSIONS`); the
+  accepted range is `[2, 2]`. A version-1 block is not old-but-readable: its rules no longer exist.
+* **Every block hash changes on every chain, genesis included.** The protocol version is the first
+  field of the block header, and genesis is built with `version = PROTOCOL_VERSION`, so block zero,
+  the genesis hash and the network identity all change even for a chain the difficulty change would
+  not have touched.
+* **The target additionally changes on any chain whose difficulty window contained an out-of-order
+  timestamp step or a solve time longer than 720 s.** On a chain whose timestamps are monotone and
+  whose block times are all at most 12 minutes, the target sequence is bit-identical to the pre-D13
+  rule; its block hashes still change because of the version field. That is the exact meaning of
+  "block hashes change for any chain whose difficulty would have differed": every chain's hashes
+  change, and the *difficulty values* change only on the histories the guards can see.
+* **Persisted state**: `STATE_VERSION` is **10**. A v9 `chain.json` or database is refused at load,
+  by name, with the reason (`radix_testnet/store.py` `_migrate_v9_to_v10` and `_validate_schema`).
+  There is no migration; re-hashing from genesis is a new chain identity. An empty (chainless) state
+  fixture still migrates, which keeps the migration registry testable.
+* **The consensus vectors are regenerated** (`docs/vectors/consensus-v1.json`): `protocol_version`
+  is 2, genesis/header/hash vectors change, and a new `difficulty_guards` section pins the two guards,
+  the single-lie bound and the review's attack sequence. **`docs/CONSENSUS-SPEC.md` §3, §5, §10, §11,
+  §12 and §15 note W are normative for this change**, and `docs/CONSENSUS.md` §3.2/§3.4 is updated to
+  match.
+* **The reference is updated to the fixed rule** (`experiments/lwma_reference.py`), so the
+  differential harness means the same thing it did before: 9,201 adversarial histories, atom for
+  atom, zero disagreements (`experiments/lwma_differential.py`). The pre-D13 rule is kept in the
+  reference as `spec_next_target_pre_d13`, explicitly labelled as not a rule any node runs, so the
+  before/after evidence is reproducible rather than a claim.
+
+**What this obliges.** Any later change to `SOLVE_CLAMP`, to the sanitisation step, or to
+`PROTOCOL_VERSION` is a consensus change with the same procedure: vectors regenerated, the
+differential reference and the `lwma_dynamics.py` pre-fix arm updated, the store schema bumped, and a
+decision recorded. The two guards must not be separated "for simplicity": the measurement above is
+that either one alone reopens an attack.
+
+## D14 — The value binding (P0-1) is broken; the anti-inflation claim is withdrawn
+
+**Recorded 2026-12-03, on an independent review reproduced by the author.**
+
+An independent review (`docs/VALUE-BINDING-REVIEW.md`) demonstrated, and I reproduced
+(`tests/test_known_broken_value_binding.py`), that **P0-1's construction does not bind value**. The claim that a
+spend must be backed by a note of exactly the value it declares is **false as shipped**, and every document that said
+otherwise has been corrected.
+
+### The defect, in one paragraph
+
+The construction adjusts each ring member by the declared value: `K_j = P_j - g*V` unless the ledger records that
+`P_j` holds `V`. Its argument assumes the cheater must open `P_j` and therefore must produce a short `x` with
+`A*x = -g*V` and `A'*x = 0`. **But the cheater never opens `P_j`.** They pick a short `s`, compute `K = A*s`, and
+**plant** `P = K + g*V` in the ring pool by paying it any other amount — a 0-atom output is enough, and any key can
+be paid. The verifier then derives `K_j = P - g*V = A*s` for that member, which is exactly the key the attacker can
+open. No preimage is inverted, no short vector is found, and the inhomogeneous M-SIS assumption is never touched: the
+attacker **constructs** the statement instead of breaking it.
+
+### Reproduced
+
+    created_atoms before: 4001
+    created_atoms after : 1000004000     delta: 999,999,999 from a note of ONE atom
+    total_supply(): {..., "consistent": true}
+
+Accepted by the real Python verifier and by `Chain.submit` then `Chain.mine`. The accounting identity balances
+exactly, because it is exact arithmetic over *declared* numbers — which is the defect P0-1 was built to close, now
+reintroduced through the input side.
+
+### What the existing evidence actually proved
+
+Every regression that was cited for P0-1 forges against the spender's **own** key: a real key `A*p` whose note holds
+a different value, declared at `V`. Then the adjusted member is `A*p - g*V`, for which the honest prover has no
+witness, so the prover refuses and the verifier rejects. That is a real property and it still holds. **It is not
+value binding**, and the suite was green because no test planted a key.
+
+### Consequences, stated rather than softened
+
+- **M0 "Safe to demo" is reopened.** Its exit criterion was "no known path to mint coins without a valid proof on a
+  peer-connected node"; there is now such a path.
+- **P0-1 is reopened.** The item's own done-when is not satisfied.
+- **The anti-inflation claim is withdrawn** from `README.md`, `STATUS.md` and this file's D4/D6 language.
+- **The privacy properties are unaffected.** Unlinkability of recipients, ring anonymity and post-quantum security do
+  not depend on the value binding.
+- **The security-budget analysis (E-2) is unaffected as a model**, but its premise — that supply cannot be inflated —
+  is now false, so it describes a chain that cannot exist until this is fixed.
+
+### What would fix it, and what would not
+
+**Would not:** restricting ring membership by age (the attacker waits); requiring the opened member to be a pool key
+(they plant it); requiring every ring member to hold `V` (this collapses the anonymity set and is the design the note
+correctly rejected); making the ring deterministic per block (an attacker who can pay keys can target the set);
+tightening value bounds (the attack uses allowed values).
+
+**Would:** tie the value to the **witness**, not to the key. The note must carry a commitment to `(p, V)`, and the
+spend must prove that the same witness opens a commitment whose value equals the declared value. The existing proof
+system can express `R_q`-linear relations on committed messages; that is the shape required, and it is C-1's
+coin-binding layer — a research item with its own review, not a patch.
+
+### The process point worth keeping
+
+The construction was reviewed by nobody for weeks while nine documents called it sound, and the suite was green the
+whole time because every test asked the right question about the wrong case. The review found it in a day. The
+lesson is not "write more tests"; it is that **an original security argument needs an adversarial reader, and tests
+written by the author of the argument will encode the author's assumptions.**
+
+D13's time-warp went the same way: the code matched the spec, and the spec was wrong.
+
+### D14 resolution (2026-12-03, same day)
+
+**Fixed by P0-1b, the class row.** The proved matrix is now `M = [A; A'; 0]`: one identically zero row,
+and each ring member carries a component on it -- `0` when the anchor ledger records a note of the
+declared value under that member, `1` otherwise. The extractor gives `M·s* = c*·E_ι` (relaxed), so the
+zero row yields `0 = c*·b_ι`; because `b_ι` is a **constant**, `b_ι = 1` forces `c* = 0`, which the
+extractor excludes. The filter is exact **given SMILE's extraction theorem the scheme already assumes**,
+and adds no new assumption. The forged spend cannot be built, no proof exists over a statement that
+stamps the spender out, and a genuine proof made over the attacker's own lying statement is refused by
+both real verifiers. Cost: 22,528 -> 23,296 B per proof; hard fork to protocol version 3 and envelope 6
+with a new genesis.
+
+**The claim is not that this is now safe.** Three adversarial reviews ran the same day and are recorded
+in `docs/REVIEWS-2026-12-03.md`. They found:
+
+* a **critical** defect in an adjacent component -- the Rust prover's mask seed travelled on the child's
+  command line, and a captured seed recovers the spend secret; it was reproduced end to end and is fixed
+  (the seed is gone from the boundary, and the masks are now bound to the transcript, which also closes
+  a long-standing gap against the Python signer);
+* the **Rust/Python differential suite had been dead** for the whole change -- every test errored in a
+  fixture that still implemented the retired shift, and CI did not see it because the file is `slow`.
+  It runs again;
+* the **estimator was pricing a superseded matrix** because the scripts omitted `class_rows`; the re-run
+  gives `2^153.9` classical for B0, not `2^154.8`, and the delta-model per-width correction points the
+  wrong way;
+* the **effective anonymity set is not 1,024** and never was: it is `n_V`, bounded by `S/V`, and public.
+  Recorded in `docs/ANONYMITY.md` and D2's correction.
+
+**The process point, twice over.** This decision originally said the fix would be C-1's coin-binding
+layer, a research programme. That was wrong -- a reviewer showed the C-1 theorem forbids relations on
+*committed messages*, not a statement-level condition, and a single zero row does it. Two days, two
+"this needs a research programme" conclusions that a reviewer overturned in an afternoon: the lesson is
+to state the obstacle precisely enough that it can be attacked, not to state it memorably.
+
+ This one is worse, because the
+argument matched the code and the CASE was wrong.
+

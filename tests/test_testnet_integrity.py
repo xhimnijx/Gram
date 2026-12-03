@@ -67,12 +67,18 @@ def test_a_peer_block_is_appended_with_verification():
 
     This is asserted by inspecting the call site rather than by constructing an invalid
     spend, because building one costs a real proof and the defect was an omission at the
-    call site rather than a wrong comparison.
+    call site rather than a wrong comparison. PLAN N-8 moved that call site onto the
+    verification worker (`_verify_block_work`); `handle_p2p` now only queues, so the check
+    follows the append rather than the socket thread.
     """
-    source = inspect.getsource(N.Node.handle_p2p)
-    block_branch = source[source.index('if kind == "block"') :]
-    assert "verify_transactions=True" in block_branch, (
+    source = inspect.getsource(N.Node._verify_block_work)
+    assert "chain.append(block, verify_transactions=True)" in source, (
         "a block from a peer is applied without verifying its transactions"
+    )
+    handler = inspect.getsource(N.Node.handle_p2p)
+    block_branch = handler[handler.index('if kind == "block"') :]
+    assert "_accept_peer_block" in block_branch, (
+        "the peer block path must hand the block to the verification queue"
     )
 
 

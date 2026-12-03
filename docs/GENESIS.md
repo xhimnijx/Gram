@@ -1,26 +1,35 @@
 # Genesis: deterministic, versioned, and committed
 
 Every node must agree on block zero without talking to anyone. This document says exactly how
-that allocation is produced, how a third party reproduces it, and — in the last section — what is
+that allocation is produced, how a third party reproduces it, and — in the later sections — what is
 still wrong with it.
+
+**The published hash itself lives in [`docs/GENESIS-HASH.md`](GENESIS-HASH.md)**, together with the
+exact inputs that produce it, the history of every superseded hash and the reason each changed, and
+the honest status of third-party reproduction. This document is about *what the allocation is*; the
+hash record is about *what value it has*. If you only need to check someone's genesis, start there.
 
 ## The derivation
 
 ```
 GENESIS_VERSION  "v1"                          radix_testnet/params.py
 genesis_seed()   RADIX_GENESIS_SEED  or  b"radix-testnet-genesis-v1"
+allocation       [( burned_key(0), GENESIS_VALUE * GENESIS_NOTES )]      # burned, not a wallet
+burned_key(i)    SHAKE256("radix/genesis/key/" || version || 0x00 || seed || u32le(i))
+                 expanded into the ring: no secret exists, so nobody can spend it
 genesis_phrase() mnemonic( sha3_256("radix/genesis/phrase/" || version || 0x00 || seed)[:16] )
-genesis_wallet() Wallet.from_mnemonic(phrase, parameters, version)
-allocation       [( wallet.accounts[0].public , GENESIS_VALUE * GENESIS_NOTES )]
+genesis_wallet() Wallet.from_mnemonic(phrase, parameters, version)       # node phrase only, holds 0
 ```
 
-The allocation is a single note of 4,000 atoms to the first account of a derived wallet. Nothing
-is transmitted: a peer cannot hand you an allocation, because every node computes it.
+The allocation is a single note of 4,000 atoms to a **hash-to-key output**, not to any wallet (see
+"The allocation is burned" below). Nothing is transmitted: a peer cannot hand you an allocation,
+because every node computes it.
 
-**Why a phrase at all**, rather than a raw seed: the node persists a recovery phrase beside its
-chain and refuses to start without one (`node.py`). A wallet built from a raw seed has no phrase,
-and the node would fail on first run. The phrase is therefore *derived* from the seed — the point
-is that it is not the BIP-39 test vector, so no phrase anyone can type from memory opens genesis.
+**Why a phrase still exists**, rather than a raw seed: the node persists a recovery phrase beside
+its chain and refuses to start without one (`node.py`). The phrase is therefore *derived* from the
+seed so a fresh node has one, but the wallet it opens holds **nothing** — the genesis coins are on
+the burned key. The phrase is not the BIP-39 test vector, so no phrase anyone can type from memory
+opens genesis.
 
 ## The commitment
 
@@ -51,9 +60,19 @@ print(P.verify_genesis_record(record))
 "
 ```
 
+Two stronger checks live in this tree, and both are documented in
+[`docs/GENESIS-HASH.md`](GENESIS-HASH.md):
+
+```powershell
+python scripts/genesis.py check      # this checkout against the published record, and every old hash
+python scripts/verify_genesis.py     # the specification re-implemented, standard library only
+```
+
 `tests/test_testnet_genesis_tooling.py::test_three_independent_parties_reproduce_the_same_genesis`
-does exactly this with **three separate interpreter processes**, so it demonstrates independence
-rather than asserting it.
+runs three separate interpreter processes and gets one commitment and one hash. That demonstrates
+determinism across processes; it is **not** three independent parties — same machine, same author.
+No independent third party has reproduced the hash yet, and `docs/GENESIS-HASH.md` records that
+status and what would change it.
 
 ## Operator control
 
@@ -143,14 +162,24 @@ picks it up expecting the genesis wallet.
 
 ## Format change
 
-Block zero changes with this work:
+Block zero has changed several times in this tree's history, and the most recent change was a
+protocol bump rather than a genesis change: D13 made the protocol version 2, the version is header
+field 0, so **every block hash changed, genesis included**. The complete record — the current hash,
+its exact inputs, and every superseded hash with the reason it moved — is in
+[`docs/GENESIS-HASH.md`](GENESIS-HASH.md).
+
+The two values this section used to publish, both from before the version field existed, were:
 
 | | genesis block hash |
 |---|---|
-| before (BIP-39 test vector) | `34365ea1ba52230b…` |
-| after (derived from `GENESIS_SEED`) | `04b947060138f31d…` |
+| before (BIP-39 test vector) | `34365ea1ba52230b…` — **superseded** |
+| after (derived from `GENESIS_SEED`) | `04b947060138f31d…` — **superseded** |
 
-Every existing `chain.json` is therefore invalid: a node will compute a different `next_target`
-history and a different tip from the one it persisted. Delete the state directory or start a fresh
-one. This is deliberate — a genesis that could change without invalidating chains would be a
-genesis that could change silently.
+They are kept here as the record of that specific change, not as current values. A hash recorded
+without "superseded" next to it is how somebody ends up checking the wrong chain.
+
+Every existing `chain.json` from before D13 is invalid: a node will compute a different
+`next_target` history and a different tip from the one it persisted, and D13-era state files are
+refused by name at load. Delete the state directory or start a fresh one. This is deliberate — a
+genesis that could change without invalidating chains would be a genesis that could change
+silently.

@@ -1,0 +1,114 @@
+{
+  "item": "PLAN F-1 -- whole-spend wall time on the deployed Rust path",
+  "generated_at_utc": "2026-12-03T12:35:17.934989+00:00",
+  "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "cpu_count_logical": 12,
+    "cpu": {
+      "Name": "AMD Ryzen 5 5500GT with Radeon Graphics        ",
+      "NumberOfCores": 6,
+      "NumberOfLogicalProcessors": 12,
+      "MaxClockSpeed": 3600,
+      "L2CacheSize": 3072,
+      "L3CacheSize": 16384
+    }
+  },
+  "binaries": {
+    "prove_request_available": true,
+    "staleness": null
+  },
+  "spend": {
+    "inputs": 2,
+    "outputs": 2,
+    "proofs": 2,
+    "proof_bytes": [
+      23296,
+      23296
+    ],
+    "wire_bytes": 111070,
+    "value_atoms": 6000,
+    "fee_atoms": 10
+  },
+  "samples": [
+    {
+      "seconds": 1.7741,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    },
+    {
+      "seconds": 1.8592,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    },
+    {
+      "seconds": 1.9328,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    },
+    {
+      "seconds": 1.4983,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    },
+    {
+      "seconds": 1.5845,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    },
+    {
+      "seconds": 1.4983,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    },
+    {
+      "seconds": 1.3341,
+      "proofs": 2,
+      "proof_bytes": [
+        23296,
+        23296
+      ],
+      "wire_bytes": 111070,
+      "outputs": 2
+    }
+  ],
+  "seconds_median": 1.5845,
+  "seconds_min": 1.3341,
+  "seconds_max": 1.9328,
+  "seconds_p95": 1.9328,
+  "peak_harness_rss_mib": 80.71,
+  "notes": [
+    "Wall time of Wallet.build_spend only: note selection, ring assembly, stealth output, two prove_request subprocesses, tagged assembly. A fresh chain and wallet are used per sample.",
+    "The harness process peak is an upper bound on the wallet-side path; it also holds the ledger and both wallets."
+  ]
+}

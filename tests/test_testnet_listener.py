@@ -92,7 +92,9 @@ def test_relayed_transactions_pass_authentication():
     port = server.start()
     try:
         sender.peers = [f"127.0.0.1:{port}"]
-        results = sender.relay_tx({"v": 1, "anchor": "00", "signatures": []})
+        # PLAN N-8: relay is asynchronous by default; this test inspects the outcome, so it
+        # asks for the blocking form.
+        results = sender.relay_tx({"v": 1, "anchor": "00", "signatures": []}, wait=True)
         reply = results[sender.peers[0]]
         # The payload is deliberately invalid, so a payload-level complaint is the success
         # case here. What must NOT appear is an authentication or identity failure -- that

@@ -12,16 +12,19 @@ proof, not a placeholder for it.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import random
+import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from radix_core.candidate_b.lattice import ring, ring_signature as RS
 from radix_core.candidate_b.lattice import value_binding as VB
 from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
-from radix_core.candidate_b.lattice.spend import Output
+from radix_core.candidate_b.lattice.spend import Output, encoded_proof_bytes
 
 from . import merkle
 from . import units as U
@@ -43,6 +46,15 @@ TARGET_INTERVAL = 120
 BOOTSTRAP_BLOCKS = 4000
 BOOTSTRAP_STEP = 100
 LWMA_WINDOW = 90
+#: Per-solve clamp factor N (D13): the difficulty rule weights at most
+#: `SOLVE_CLAMP * TARGET_INTERVAL` seconds for one solve time, and that is the
+#: published-LWMA-1 value (6 x 120 s = a 12-minute ceiling). Together with the
+#: monotone timestamp sanitisation below it is what stops the repeated-forward-dating
+#: time-warp attack: sanitisation charges a forward jump once (as real elapsed time)
+#: instead of once per block, and the clamp bounds the single jump that is charged.
+#: `docs/LWMA-REVIEW.md` D1 and `docs/DECISIONS.md` D13 record the measured attack
+#: and the fix. Changing this number is a consensus change.
+SOLVE_CLAMP = 6
 MEDIAN_WINDOW = 11
 FUTURE_DRIFT = 7200
 
@@ -65,6 +77,25 @@ MEMPOOL_MAX = 64
 GENESIS_TIME = 1_700_000_000
 DECOYS = 1024
 HASH_BYTES = 32
+
+#: PLAN S-5 storage modes. **Not consensus rules.** Both modes run exactly the same validation;
+#: they differ only in how much historical block-body data a node keeps.
+#:
+#: A *pruned* node keeps every block header (height, link, target, timestamp, coinbase, state root
+#: and the committed transaction root, so every historical block hash is still reproducible) and
+#: the complete ledger state, and drops the transaction lists of blocks more than `prune_depth`
+#: below its tip. An *archival* node keeps every body.
+#:
+#: Nothing consensus-visible is pruned, ever, under the current protocol. The ledger state that
+#: validation reads -- every output, every spent tag, and the ring pool -- is retained because a
+#: ring MAY name any key in the pool (so removing a pool key would make a valid proof
+#: unverifiable) and the value binding derives every ring member's value class from the outputs
+#: (so removing an output would change what a proof means). Making old outputs prunable needs a
+#: ring window or note expiry, a consensus change that PLAN S-5 considered and rejected; see
+#: `docs/S-5-PRUNING.md`.
+ARCHIVAL = "archival"
+PRUNED = "pruned"
+STORAGE_MODES = frozenset({ARCHIVAL, PRUNED})
 
 Poly = tuple[int, ...]
 
@@ -117,8 +148,108 @@ def ring_key_hash(key: tuple[Poly, ...], p: SmileParameters = SMILE) -> bytes:
     This is what a transaction carries for every ring member. Two nodes that hold the same key
     in their ring pools derive the same reference no matter where in the pool it sits, which is
     the property a positional index lacks.
+
+    The *wire* carries only a truncation of this digest (envelope version 5, PLAN F-2); the full
+    32 bytes stay the pool's identity and the persisted index. See `ring_key_reference`.
     """
     return _hash(RING_KEY_HASH_DOMAIN + encode_key(key, p))
+
+
+#: Bytes of a ring reference carried on the wire by envelope version 5 (PLAN F-2).
+#:
+#: A wire reference is the first `RING_REFERENCE_BYTES` of `ring_key_hash`. The truncation is a
+#: **wire-size** decision and it is the only place the protocol uses anything shorter than 256
+#: bits for a hash: 1,024 members at 32 bytes is 32 KiB of raw references per input, which is the
+#: single largest field in the envelope. 96 bits is the chosen width because the *birthday* bound
+#: over the pool the chain is designed to grow (D7's 0.07-0.15 tx/s implies up to ~10^8 keys in a
+#: decade) is 6.3e-14, and a directed second-preimage to strip one existing key out of the pool
+#: costs 2^96 hashes. The full arithmetic, including the 64-bit option that was rejected, is in
+#: docs/WIRE-V5.md. The reference names a key; it is not a commitment to it -- the proof binds the
+#: resolved keys themselves, and a collision can only make a reference ambiguous (refused), never
+#: let a spend verify against a key its signer did not choose.
+RING_REFERENCE_BYTES = 12
+
+
+def ring_key_reference(key: tuple[Poly, ...], p: SmileParameters = SMILE) -> bytes:
+    """The wire reference to one ring member: the truncated key hash envelope v5 carries."""
+    return ring_key_hash(key, p)[:RING_REFERENCE_BYTES]
+
+
+_B64URL_TEXT = re.compile(r"[A-Za-z0-9_-]*")
+
+
+def b64url_encode(blob: bytes) -> str:
+    """Canonical unpadded base64url: the one spelling a v5 envelope blob may carry."""
+    return base64.urlsafe_b64encode(bytes(blob)).decode("ascii").rstrip("=")
+
+
+def b64url_decode(text, name: str, *, length: int | None = None) -> bytes:
+    """Decode one canonical unpadded base64url field of a v5 envelope, or refuse by name.
+
+    Strict for the same reason the retired hex fields were strict: a decoder that accepts more
+    than one spelling of the same bytes lets one spend have two transaction ids, and relay dedupe
+    is by id. `base64` alone accepts padding and non-zero trailing bits, so this checks that the
+    canonical re-encoding equals the text, not merely that it decodes.
+    """
+    if not isinstance(text, str):
+        raise ChainError(f"{name} must be base64url text")
+    if not _B64URL_TEXT.fullmatch(text):
+        raise ChainError(f"{name} is not valid base64url")
+    try:
+        blob = base64.b64decode(
+            (text + "=" * (-len(text) % 4)).encode("ascii"), altchars=b"-_", validate=True
+        )
+    except (binascii.Error, ValueError):
+        raise ChainError(f"{name} is not valid base64url") from None
+    if b64url_encode(blob) != text:
+        raise ChainError(f"{name} is not canonical unpadded base64url")
+    if length is not None and len(blob) != length:
+        raise ChainError(f"{name} must be {length} bytes, not {len(blob)}")
+    return blob
+
+
+def hex_decode(text, name: str, *, length: int | None = None) -> bytes:
+    """Decode one canonical lowercase-hex field, or refuse by name.
+
+    `bytes.fromhex` alone accepts upper case and embedded whitespace, so the same bytes have
+    several spellings and one spend would have several transaction ids. The `anchor` is the one
+    field v5 still carries as hex: it is 32 bytes and `radix_testnet/node.py` compares it as text
+    to report a pending replacement's `replaceable` flag, so changing its spelling is a caller
+    change rather than a wire saving (21 bytes on a ~100 KB envelope).
+    """
+    if not isinstance(text, str):
+        raise ChainError(f"{name} must be hex text")
+    try:
+        blob = bytes.fromhex(text)
+    except ValueError:
+        raise ChainError(f"{name} is not valid hex") from None
+    if blob.hex() != text:
+        raise ChainError(f"{name} is not canonical lowercase hex")
+    if length is not None and len(blob) != length:
+        raise ChainError(f"{name} must be {length} bytes, not {len(blob)}")
+    return blob
+
+
+def pool_reference_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]:
+    """Resolve a wire ring reference to the key it names, for every key the pool holds.
+
+    The v5 counterpart of `pool_key_index`: same contract -- only the pool's **contents** are
+    read, never its order -- but keyed by the truncated reference the envelope carries. Two
+    distinct keys with one reference would make resolution ambiguous, so that is refused rather
+    than resolved arbitrarily; the probability is bounded in docs/WIRE-V5.md and a chain that
+    somehow reached it must fail closed, because a guessed resolution would let two nodes verify
+    different rings for the same transaction.
+    """
+    index: dict[bytes, tuple] = {}
+    for key in pool:
+        reference = ring_key_reference(key, p)
+        previous = index.get(reference)
+        if previous is not None and previous != key:
+            raise ChainError(
+                "two distinct ring keys share one key reference, so a ring reference is ambiguous"
+            )
+        index[reference] = key
+    return index
 
 
 def pool_key_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]:
@@ -142,6 +273,306 @@ def pool_key_index(pool: list, p: SmileParameters = SMILE) -> dict[bytes, tuple]
     return index
 
 
+#: The deterministic decoys, generated once per process and shared by every chain.
+#:
+#: `Chain.__post_init__` used to sample 1,024 uniform keys per chain: measured at ~166 ms and
+#: ~24 MB per chain, which a 50-node harness pays fifty times over for byte-identical key
+#: material. The keys are immutable tuples, so sharing them is safe, and their key hashes are
+#: the most expensive part of the pool index to recompute (`ring_key_hash` is ~61 us/key before
+#: any cache), so the shared index is built once too.
+#:
+#: `(keys, by_hash, by_key, hash_function)`: `by_hash` is the digest -> key map and `by_key` the
+#: key -> (first position, digest) map whose first 1,024 entries are exactly `keys`.
+_DECOY_STATE: tuple | None = None
+
+
+def deterministic_decoys() -> tuple[tuple[Poly, ...], ...]:
+    """The 1,024 deterministic decoys every chain starts with, generated once."""
+    return _decoy_state()[0]
+
+
+def _decoy_state() -> tuple:
+    global _DECOY_STATE
+    if _DECOY_STATE is None:
+        rng = random.Random(1024)
+        keys = tuple(
+            tuple(ring.sample_uniform(rng) for _ in range(SMILE.matrix_rows))
+            for _ in range(DECOYS)
+        )
+        by_hash: dict[bytes, tuple] = {}
+        by_key: dict[tuple, tuple[int, bytes]] = {}
+        hash_function = ring_key_hash
+        for position, key in enumerate(keys):
+            digest = hash_function(key)
+            by_hash[digest] = key
+            by_key[key] = (position, digest)
+        _DECOY_STATE = (keys, by_hash, by_key, hash_function)
+    return _DECOY_STATE
+
+
+class KeyPool(list):
+    """The ring pool: keys in insertion order, plus a key-hash index (PLAN S-3).
+
+    The ring pool used to be a plain list, and every ring lookup rebuilt a digest map over the
+    whole pool: `pool_key_index` costs ~61 us per key, so two passes over the 1,024 deterministic
+    decoys cost ~123 ms per transaction before the chain has grown at all, and the cost grows
+    linearly with the pool. The list stays the public interface -- positions are how the wallet
+    and `ring_for` name members locally, and no consensus rule reads a position (PLAN S-4) -- but
+    the key hashes are computed when a key enters the pool and kept in two dicts:
+
+    * ``_by_hash``: ``ring_key_hash(key) -> key``. This is what a wire reference resolves against.
+    * ``_by_key``: ``key -> (first position, digest)``. This is what membership, position lookup
+      and the pool's own serialisation use, and it is why a duplicate position costs nothing: the
+      second position of a key is not a second member of the set a ring must be drawn from.
+
+    Resolution still reads the pool's **contents**, never its order (PLAN S-4). Two pools holding
+    the same keys in different orders produce the same ``_by_hash`` mapping; the test for that is
+    `tests/test_testnet_ring_key_references.py`, and `tests/test_s3_index.py` pins the index
+    itself. A ring reference that resolves through the index therefore cannot become
+    insertion-order-dependent: the index is keyed by a hash of the key.
+
+    Consistency: the index is *derived*, never persisted. Any bulk mutation (slice assignment,
+    sort, insert, ...) invalidates it and it is rebuilt lazily; appends maintain it in place. The
+    one assumption worth naming: if `ring_key_hash` itself is replaced (a test forces a digest
+    collision to prove resolution refuses an ambiguous reference), the cached digests belong to
+    the old function, so the index is rebuilt with the new one before it is used -- otherwise the
+    substitution would be silently invisible.
+    """
+
+    __slots__ = ("_by_hash", "_by_key", "_by_reference", "_ready", "_hash_function")
+
+    def __init__(self, keys=(), *, digests=None):
+        super().__init__()
+        self._by_hash: dict[bytes, tuple] = {}
+        self._by_key: dict[tuple, tuple[int, bytes]] = {}
+        self._by_reference: dict[bytes, tuple] = {}
+        self._ready = False
+        self._hash_function = ring_key_hash
+        if digests is not None:
+            # Paired material must be readable twice; a one-shot iterator would silently produce
+            # an empty index over a non-empty list.
+            keys = tuple(keys)
+        if isinstance(keys, KeyPool) and keys._ready:
+            # Same keys in the same order: the index is a copy, not a re-derivation. This is the
+            # clone path used by the 50-node harness.
+            list.extend(self, keys)
+            self._by_hash = dict(keys._by_hash)
+            self._by_key = dict(keys._by_key)
+            self._by_reference = dict(keys._by_reference)
+            self._ready = True
+            self._hash_function = keys._hash_function
+            return
+        list.extend(self, keys)
+        if digests is not None:
+            for position, (key, digest) in enumerate(zip(keys, digests)):
+                self._record(key, digest, position)
+            self._ready = True
+
+    # -- construction helpers ------------------------------------------------
+    @classmethod
+    def from_index(cls, keys, by_hash: dict, by_key: dict, hash_function=None) -> "KeyPool":
+        """A pool whose index is already known (the shared deterministic decoys)."""
+        pool = cls()
+        list.extend(pool, keys)
+        pool._by_hash = dict(by_hash)
+        pool._by_key = dict(by_key)
+        pool._by_reference = {}
+        pool._ready = True
+        pool._hash_function = ring_key_hash if hash_function is None else hash_function
+        for digest, key in pool._by_hash.items():
+            pool._record_reference(digest, key)
+        return pool
+
+    def _record_reference(self, digest: bytes, key) -> None:
+        """Add one (full digest, key) pair to the truncated-reference index, refusing ambiguity."""
+        reference = digest[:RING_REFERENCE_BYTES]
+        previous = self._by_reference.get(reference)
+        if previous is not None and previous != key:
+            raise ChainError(
+                "two distinct ring keys share one key reference, so a ring reference is ambiguous"
+            )
+        self._by_reference[reference] = key
+
+    def _record(self, key, digest: bytes, position: int) -> None:
+        previous = self._by_hash.get(digest)
+        if previous is not None and previous != key:
+            raise ChainError(
+                "two distinct ring keys share one key hash, so a ring reference is ambiguous"
+            )
+        self._by_hash[digest] = key
+        self._record_reference(digest, key)
+        # A duplicate position is not a second member of the set: keep the first position.
+        self._by_key.setdefault(key, (position, digest))
+
+    def _invalidate(self) -> None:
+        self._by_hash = {}
+        self._by_key = {}
+        self._by_reference = {}
+        self._ready = False
+
+    def _ensure(self) -> None:
+        """Build (or rebuild) the index if it is missing or was invalidated."""
+        if self._ready and self._hash_function is ring_key_hash:
+            return
+        hash_function = ring_key_hash
+        decoy_keys, _, decoy_by_key, decoy_function = _decoy_state()
+        decoys = decoy_by_key if decoy_function is hash_function else None
+        by_hash: dict[bytes, tuple] = {}
+        by_key: dict[tuple, tuple[int, bytes]] = {}
+        by_reference: dict[bytes, tuple] = {}
+        for position, key in enumerate(self):
+            if decoys is not None:
+                known = decoys.get(key)
+                digest = known[1] if known is not None else hash_function(key)
+            else:
+                digest = hash_function(key)
+            previous = by_hash.get(digest)
+            if previous is not None and previous != key:
+                raise ChainError(
+                    "two distinct ring keys share one key hash, so a ring reference is ambiguous"
+                )
+            by_hash[digest] = key
+            reference = digest[:RING_REFERENCE_BYTES]
+            previous = by_reference.get(reference)
+            if previous is not None and previous != key:
+                raise ChainError(
+                    "two distinct ring keys share one key reference, so a ring reference is ambiguous"
+                )
+            by_reference[reference] = key
+            by_key.setdefault(key, (position, digest))
+        self._by_hash = by_hash
+        self._by_key = by_key
+        self._by_reference = by_reference
+        self._ready = True
+        self._hash_function = hash_function
+
+    # -- the index -----------------------------------------------------------
+    @property
+    def by_hash(self) -> dict[bytes, tuple]:
+        """The full 32-byte digest -> key map (identity and persistence)."""
+        self._ensure()
+        return self._by_hash
+
+    @property
+    def by_reference(self) -> dict[bytes, tuple]:
+        """The truncated reference -> key map a v5 wire reference resolves against."""
+        self._ensure()
+        if len(self._by_reference) != len(self._by_hash):
+            # A path that installed `_by_hash` without `_by_reference` (a hand-built pool from
+            # `from_index` before this revision, a test double). Rebuild it rather than resolve
+            # against a partial index.
+            by_reference: dict[bytes, tuple] = {}
+            for digest, key in self._by_hash.items():
+                reference = digest[:RING_REFERENCE_BYTES]
+                previous = by_reference.get(reference)
+                if previous is not None and previous != key:
+                    raise ChainError(
+                        "two distinct ring keys share one key reference, so a ring reference is "
+                        "ambiguous"
+                    )
+                by_reference[reference] = key
+            self._by_reference = by_reference
+        return self._by_reference
+
+    def hash_of(self, key) -> bytes:
+        """The pool's full key hash for one key it holds."""
+        self._ensure()
+        return self._by_key[key][1]
+
+    def reference_of(self, key) -> bytes:
+        """The pool's wire reference (truncated key hash) for one key it holds."""
+        return self.hash_of(key)[:RING_REFERENCE_BYTES]
+
+    def position_of(self, key) -> int:
+        """The first position of one key the pool holds (local, never consensus)."""
+        self._ensure()
+        return self._by_key[key][0]
+
+    def iter_positions(self):
+        """``(key, first position)`` for every *distinct* key, in first-insertion order."""
+        self._ensure()
+        return ((key, value[0]) for key, value in self._by_key.items())
+
+    def filtered(self, keep) -> "KeyPool":
+        """A new pool with only the keys ``keep(key)`` accepts, preserving order and duplicates."""
+        self._ensure()
+        kept = KeyPool()
+        kept._ready = True
+        kept._hash_function = self._hash_function
+        for key in self:
+            if not keep(key):
+                continue
+            list.append(kept, key)
+            known = self._by_key[key]
+            kept._record(key, known[1], len(kept) - 1)
+        return kept
+
+    # -- list interface ------------------------------------------------------
+    def __contains__(self, item):
+        self._ensure()
+        try:
+            return item in self._by_key
+        except TypeError:  # an unhashable object can still be list-equal to something
+            return list.__contains__(self, item)
+
+    def append(self, key, digest: bytes | None = None) -> None:
+        position = len(self)
+        list.append(self, key)
+        if self._ready:
+            if digest is None:
+                digest = self._hash_function(key)
+            self._record(key, digest, position)
+
+    def extend(self, keys) -> None:
+        for key in keys:
+            self.append(key)
+
+    def copy(self) -> "KeyPool":
+        return KeyPool(self)
+
+    def insert(self, index, key) -> None:
+        list.insert(self, index, key)
+        self._invalidate()
+
+    def pop(self, index=-1):
+        value = list.pop(self, index)
+        self._invalidate()
+        return value
+
+    def remove(self, value) -> None:
+        list.remove(self, value)
+        self._invalidate()
+
+    def clear(self) -> None:
+        list.clear(self)
+        self._invalidate()
+
+    def sort(self, *args, **kwargs) -> None:
+        list.sort(self, *args, **kwargs)
+        self._invalidate()
+
+    def reverse(self) -> None:
+        list.reverse(self)
+        self._invalidate()
+
+    def __setitem__(self, index, value) -> None:
+        list.__setitem__(self, index, value)
+        self._invalidate()
+
+    def __delitem__(self, index) -> None:
+        list.__delitem__(self, index)
+        self._invalidate()
+
+    def __iadd__(self, other):
+        self.extend(list(self) if other is self else other)
+        return self
+
+    def __imul__(self, count):
+        list.__imul__(self, count)
+        self._invalidate()
+        return self
+
+
 def tag_to_bytes(tag, p: SmileParameters = SMILE) -> bytes:
     """One wire tag (a tuple of polynomials) as the bytes the tag sets hold.
 
@@ -156,20 +587,62 @@ def tag_to_bytes(tag, p: SmileParameters = SMILE) -> bytes:
 def payload_tags(payload: dict, p: SmileParameters = SMILE) -> tuple[bytes, ...]:
     """The double-spend tags one wire transaction carries, in input order.
 
+    Envelope version 5 carries each tag as one canonical unpadded base64url blob of exactly the
+    bytes the spent-tag set holds, so this is a decode rather than a re-encode. The polynomial
+    form is still accepted because some callers hold a spend-shaped dict that never went through
+    the wire (the wallet's replacement path and several unit tests); `spend_from_wire` itself
+    accepts only the v5 form, so a peer cannot choose the spelling of a tag on the wire.
+
     Kept as a tuple, not a set, because a replacement must match the ORIGINAL transaction's tag
     list exactly -- including a duplicate tag if one ever appears -- and because the order is what
     pairs a tag with its input when a caller inspects a mismatch. `_sync_pending_tags` takes the
     union of these when it derives the pending set.
     """
-    return tuple(tag_to_bytes(tag, p) for tag in payload.get("tags", ()) or ())
+    tags = []
+    for tag in payload.get("tags", ()) or ():
+        if isinstance(tag, str):
+            tags.append(b64url_decode(tag, "a tag"))
+        else:
+            tags.append(tag_to_bytes(tag, p))
+    return tuple(tags)
 
 
 #: The protocol version a block declares. A node refuses a block whose version it does not know,
 #: in EITHER direction: a newer block may carry rules this node would silently misapply, and an
 #: older one may be missing a rule this node depends on. Refusing is the only safe response, because
 #: a block that is misparsed is a consensus split.
-PROTOCOL_VERSION = 1
-MIN_PROTOCOL_VERSION = 1
+#:
+#: **2 (D13):** the difficulty rule now sanitises timestamps monotonically and clamps each solve
+#: time to `SOLVE_CLAMP * TARGET_INTERVAL` before weighting (`Chain.next_target`). Version 1 block
+#: hashes are not reproducible under version 2 for two independent reasons: the version field is
+#: the first bytes of the header, so every block hash changes on every chain, and the measured
+#: target differs on any chain whose difficulty window contained an out-of-order timestamp step or
+#: a solve time longer than 12 minutes. There is no migration, and version 1 is refused **by name**
+#: below rather than only by the numeric range, so an operator sees the reason and not just "older
+#: than the minimum". See `docs/DECISIONS.md` D13 and `docs/CONSENSUS-SPEC.md` section 15.
+PROTOCOL_VERSION = 3
+MIN_PROTOCOL_VERSION = 3
+#: Protocol versions this build refuses by name, with the reason. The numeric range check below
+#: would already refuse version 1; naming it is the difference between "upgrade" and "the reason".
+RETIRED_PROTOCOL_VERSIONS: dict[int, str] = {
+    2: (
+        "it predates P0-1b, the value-class filter: version 2 spends carry a value-bound proof over "
+        "the retired linkable shift, whose soundness argument was refuted (docs/VALUE-BINDING-REVIEW.md). "
+        "Version 3 proves the statement over [A; A'; 0] with one class component per ring member, which "
+        "changes every spend proof's length from 22,528 to 23,296 bytes and therefore every transaction "
+        "id and block hash. There is no migration: start a new chain with a fresh data directory."
+    ),
+    1: (
+        "it predates the D13 difficulty fix: version 1 weights raw out-of-order timestamp "
+        "differences, so legal forward-dated timestamps collapse the target to MAX_TARGET "
+        f"(docs/LWMA-REVIEW.md D1). Version 2 sanitises timestamps monotonically and clamps each "
+        f"solve time to {SOLVE_CLAMP} * {TARGET_INTERVAL} s before weighting. The version field is "
+        "the first field of the block header, and the measured target also changes on any chain "
+        "whose difficulty window held an out-of-order step or a solve over 12 minutes, so version "
+        "1 block hashes are not reproducible under version 2. There is no migration: start a new "
+        "chain with a fresh data directory."
+    ),
+}
 
 #: Height-based activation. A feature listed here is inactive before its height and active from it.
 #:
@@ -208,6 +681,19 @@ class Block:
     #: The protocol version this block was produced under. A node refuses a version it does not
     #: know, in either direction; see PROTOCOL_VERSION.
     version: int = PROTOCOL_VERSION
+    #: The transaction root this block's header committed to, present **only** on a pruned body
+    #: record (PLAN S-5). A pruned node still has to reproduce the historical block hash, and the
+    #: hash is taken over the header, which includes the transaction root -- so the root is kept
+    #: when the transactions themselves are dropped. Empty on every block that carries its
+    #: transactions, where the root is computed from them. This can never be set on a block that
+    #: arrived from a peer: `from_wire` does not read it, and `Chain.append` refuses a block that
+    #: carries it.
+    pruned_transaction_root: bytes = b""
+
+    @property
+    def bodies_pruned(self) -> bool:
+        """Whether this block is a header-only record whose transaction list was pruned."""
+        return bool(self.pruned_transaction_root)
 
     def transaction_root(self) -> bytes:
         """A digest over every transaction this block carries.
@@ -220,7 +706,14 @@ class Block:
 
         Candidates reference every ring member by key hash, so a root commits to *which* notes
         were spent, not merely how many.
+
+        On a pruned body record the transactions are gone and the root that was committed at the
+        time is returned instead (PLAN S-5): the block hash must not change just because a node
+        stopped storing the body, or every pruned node would disagree with every archival one
+        about history.
         """
+        if self.pruned_transaction_root:
+            return self.pruned_transaction_root
         return merkle.root_of_payloads(
             [
                 json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -248,6 +741,16 @@ class Block:
         return _hash(self.header())
 
     def to_wire(self) -> dict:
+        if self.pruned_transaction_root:
+            # Fail closed rather than serve a block with an empty transaction list and a header
+            # hash no peer would accept: a pruned node may not claim to have a body it does not
+            # hold. Serving history from a pruned node needs the headers-first/checkpoint sync of
+            # PLAN N-10; until then `getchain` refuses by name (PLAN S-5).
+            raise ChainError(
+                "this block's transaction body was pruned (PLAN S-5): this node can validate the "
+                f"chain but cannot serve block {self.height}'s body, so it cannot answer a "
+                "whole-chain request. Sync from an archival node, or use checkpoint sync (N-10)."
+            )
         return {
             "version": self.version,
             "height": self.height,
@@ -336,7 +839,17 @@ WORK_UNIT = 1 << 256
 
 
 def block_work(target: int) -> int:
-    """Expected hashes a block at `target` represents.
+    """A block's weight on a RELATIVE scale, `2**256 / target`. **Not a hash count.**
+
+    Fork choice sums this, and ratios and ordering are exactly right because it is monotone in
+    `1 / target`. But the value is not "expected hashes": `Block.meets_power` compares only the
+    first **8 bytes** of the hash against the target, so the expected number of hashes for a
+    block is `2**64 / target`, not `2**256 / target`. At the genesis target (2**50) this function
+    returns 2**206 while the real figure is 2**14.
+
+    The discrepancy is harmless for consensus and load-bearing for anything that reasons about
+    MONEY OR ATTACK COST. Use `expected_hashes_per_block()` for those -- a security-budget model
+    built on this number would be wrong by 2**192.
 
     A guard rather than an exception for a non-positive target: a block decoded from a peer
     with a zero target should be rejected by `append`'s validation, and this function should
@@ -345,6 +858,22 @@ def block_work(target: int) -> int:
     if target <= 0:
         return 0
     return WORK_UNIT // target
+
+
+#: `Block.meets_power` compares this many bytes of the block hash against the target.
+POW_COMPARE_BITS = 64
+
+
+def expected_hashes_per_block(target: int) -> int:
+    """Expected hashes a miner must try to find a block at `target` -- the real number.
+
+    This is the quantity a security-budget or attack-cost calculation must use. It is
+    `2**64 / target` because the proof-of-work check compares an 8-byte prefix, NOT the whole
+    256-bit hash. `block_work` is a different (relative) scale; see its docstring.
+    """
+    if target <= 0:
+        return 0
+    return (1 << POW_COMPARE_BITS) // target
 
 
 #: The height at which the tail stops, chosen so the cumulative emission lands exactly on
@@ -377,24 +906,73 @@ MAX_BLOCK_BYTES = 1_000_000
 MAX_TRANSACTIONS = 256
 MAX_PROOF_BYTES = 64 * 1024
 
-#: The largest value any note may hold, or any input may declare, in atoms (PLAN P0-1).
+#: The largest value any note may hold, or any input may declare, in atoms (PLAN P0-1b).
 #:
-#: ``q/2``, imported rather than restated so the chain and the proof's value shift cannot
-#: disagree. It matters for a specific reason: the value binding decides "does this key hold a
-#: note worth V" by integer equality, then shifts by ``-g*V`` in the field. If V or a note value
-#: could reach a multiple of ``q``, ``g*V`` would be the zero shift and any key would open --
-#: the forgery would come back in a different costume. Below ``q/2`` the only integer in that
-#: range congruent to ``V`` modulo ``q`` is ``V`` itself. The emission cap (about 2^29.1) is two
-#: orders of magnitude below this bound, so no honest note is anywhere near it.
+#: ``q/2``, imported rather than restated so the chain and the proof cannot disagree. The value
+#: binding decides "does this key hold a note worth V" by integer equality against the anchor
+#: ledger, and the class component it writes into the statement is ``0`` or ``1``; the bound keeps
+#: every legal value a plain integer that a canonical 8-byte frame can carry, and keeps it far
+#: below any range where a modular coincidence could make two different declared values compare
+#: equal. The emission cap (about 2^29.1) is two orders of magnitude below this bound, so no
+#: honest note is anywhere near it.
 MAX_ATOM = VB.MAX_ATOM
 
 
+#: Cache for `max_inputs`, keyed by the shape the proof size depends on. The function is pure and
+#: called once per transaction on the block path, where rebuilding a 22,528-byte dummy proof just
+#: to divide a constant would be paid for no reason.
+_MAX_INPUTS_CACHE: dict = {}
+
+
+def max_inputs(parameters, params: SmileParameters = SMILE) -> int:
+    """The most inputs one transaction may carry: the proof budget divided by one proof.
+
+    A tagged spend is **one encoded proof per input** (``radix_testnet.tagged``), and
+    ``check_limits`` refuses a transaction whose proof bytes exceed ``MAX_PROOF_BYTES``, so the
+    number of inputs a transaction can carry is not a policy choice -- it is the budget divided
+    by the encoded proof size. At this revision that is
+    ``65536 // 23296 == 2`` proofs: two inputs fit (46,592 bytes), three do not (69,888).
+
+    Derived from the encoder rather than restated (``spend.encoded_proof_bytes``), so changing
+    the proof shape or the budget moves the limit with it. The bound is enforced in
+    ``_check_spend`` as well as by the block-level proof-size limit: without it, ``submit``
+    would admit a transaction into the mempool that this node could never mine into a block any
+    peer accepts. It is also the bound the wallet's coin selection obeys, so a wallet never
+    builds something unminable (PLAN W-1).
+    """
+    key = (
+        parameters.depth,
+        len(parameters.matrix),
+        parameters.tag_rows,
+        params.modulus,
+        params.ring_degree,
+        params.matrix_cols,
+        params.matrix_rows,
+        params.challenge_dim,
+        params.masking_dim,
+    )
+    limit = _MAX_INPUTS_CACHE.get(key)
+    if limit is None:
+        per_input = encoded_proof_bytes(parameters, params)
+        limit = max(1, MAX_PROOF_BYTES // per_input)
+        _MAX_INPUTS_CACHE[key] = limit
+    return limit
+
+
+
 def transaction_proof_bytes(payload: dict) -> int:
-    """The encoded signature bytes a transaction payload carries."""
+    """The encoded proof bytes a transaction payload carries.
+
+    Envelope version 5 carries each proof as canonical unpadded base64url, so a character costs
+    three quarters of a byte: `len(text) * 3 // 4` is the decoded length for a canonical unpadded
+    spelling (4 characters -> 3 bytes; the 2- and 3-character tails round down correctly). A
+    non-canonical or malformed blob may understate here by at most one byte, which cannot let a
+    transaction through the limit: `spend_from_wire` refuses it before any proof is verified, and
+    `check_limits` is a bound, not a decoder.
+    """
     total = 0
     for blob in payload.get("signatures", ()) or ():
-        # Hex on the wire, so a byte of proof costs two characters.
-        total += len(blob) // 2 if isinstance(blob, str) else len(blob)
+        total += len(blob) * 3 // 4 if isinstance(blob, str) else len(blob)
     return total
 
 
@@ -411,11 +989,22 @@ def check_version(block: "Block") -> None:
     Both directions matter. A newer block may carry rules this node would silently misapply; an
     older one may predate a rule this node depends on. Either way the safe response is refusal: a
     block that is misparsed is a consensus split, and a split is worse than a stalled peer.
+
+    A version this build has explicitly retired is refused **by name**, before the numeric range
+    check, so the message carries the reason (D13) rather than only the two numbers. The numeric
+    check still covers every other old version, including a block with no version field at all
+    (`Block.from_wire` defaults it to 0).
     """
     if block.height == 0:
         # Genesis is the anchor everything else is compared against, so it is exempt: refusing it
         # would leave a node unable to start at all.
         return
+    retired = RETIRED_PROTOCOL_VERSIONS.get(block.version)
+    if retired is not None:
+        raise ChainError(
+            f"block declares protocol version {block.version}, which this build has retired: "
+            f"{retired}"
+        )
     if block.version > PROTOCOL_VERSION:
         raise ChainError(
             f"block declares protocol version {block.version}, newer than this node's "
@@ -614,6 +1203,140 @@ def coinbase_output_id(note: Output, height: int, p: SmileParameters = SMILE) ->
     return _hash(note.encode(p) + b"coinbase" + height.to_bytes(8, "little"))
 
 
+class LedgerJournal:
+    """The ledger rows one in-memory transition added or removed, in order.
+
+    **This is a storage accelerator, not consensus state.** A block apply adds a handful of
+    outputs, tags, pool keys, immature rewards and treasury entries; a whole-file store has to
+    rediscover them by serialising the entire ledger, which is the defect PLAN S-1 exists to
+    remove. Recording the delta as it happens is what lets the database writer persist one block
+    in one transaction whose size is O(block) instead of O(chain).
+
+    The journal is *derived*: every entry corresponds to a mutation that already happened to
+    `Chain.outputs`/`spent_tags`/`pool`/`immature`/`treasury`, and the store's writer checks the
+    recorded deltas against the live counts before trusting them. When the two disagree (a caller
+    replaced a mapping wholesale, a checkpoint restored a state-only ledger, a test forged the
+    ledger) the writer does a full reconcile instead of writing a wrong delta. A journal that is
+    wrong can therefore only make a save slower, never make the persisted ledger diverge.
+
+    Rollback: `append` and `_with_prospective_state_root` snapshot the ledger before an `_apply`
+    and restore it on failure. They take `mark()` first and call `rollback(mark)` with it, so a
+    speculative or refused block leaves no entries behind. `save_chain` calls `clear()` **only
+    after the database transaction commits**, so a failed write keeps the delta for the retry.
+
+    Mempool changes are not journalled: it is bounded by `MEMPOOL_MAX` (64), so the store
+    diffs it by transaction id on every save instead.
+    """
+
+    __slots__ = (
+        "outputs",
+        "tags",
+        "pool_changes",
+        "immature_changes",
+        "treasury_added",
+    )
+
+    #: `pool_changes` entries are `(added, key)` in mutation order. Order is not cosmetic: a key
+    #: can be removed from the pool when a reward to it is immature and re-admitted when that
+    #: reward matures, and within one uncommitted save window both can happen. A writer that
+    #: replayed all inserts before all deletes would leave the key present when the ledger says it
+    #: is absent (or the reverse), so the journal records the sequence, not two sets.
+    #: `immature_changes` is the same shape: `(added, (identifier, height) | identifier)`.
+
+    def __init__(self) -> None:
+        self.outputs: list[tuple[bytes, Output]] = []
+        self.tags: list[bytes] = []
+        self.pool_changes: list[tuple[bool, tuple]] = []
+        self.immature_changes: list[tuple[bool, object]] = []
+        self.treasury_added: list[tuple[int, int]] = []
+
+    # -- recording ----------------------------------------------------------
+    def add_output(self, identifier: bytes, note: Output) -> None:
+        self.outputs.append((identifier, note))
+
+    def add_tag(self, tag: bytes) -> None:
+        self.tags.append(tag)
+
+    def add_pool_key(self, key) -> None:
+        self.pool_changes.append((True, key))
+
+    def remove_pool_key(self, key) -> None:
+        self.pool_changes.append((False, key))
+
+    def add_immature(self, identifier: bytes, height: int) -> None:
+        self.immature_changes.append((True, (identifier, height)))
+
+    def remove_immature(self, identifier: bytes) -> None:
+        self.immature_changes.append((False, identifier))
+
+    def add_treasury(self, height: int, amount: int) -> None:
+        self.treasury_added.append((height, amount))
+
+    # -- lifecycle ----------------------------------------------------------
+    def mark(self) -> tuple[int, int, int, int, int]:
+        """Lengths of every list, for `rollback` after a speculative apply."""
+        return (
+            len(self.outputs),
+            len(self.tags),
+            len(self.pool_changes),
+            len(self.immature_changes),
+            len(self.treasury_added),
+        )
+
+    def rollback(self, mark) -> None:
+        """Truncate back to `mark`, discarding everything a failed `_apply` recorded."""
+        del self.outputs[mark[0] :]
+        del self.tags[mark[1] :]
+        del self.pool_changes[mark[2] :]
+        del self.immature_changes[mark[3] :]
+        del self.treasury_added[mark[4] :]
+
+    def clear(self) -> None:
+        """A committed save consumed the delta; forget it."""
+        self.outputs.clear()
+        self.tags.clear()
+        self.pool_changes.clear()
+        self.immature_changes.clear()
+        self.treasury_added.clear()
+
+    @property
+    def pool_added(self) -> int:
+        return sum(1 for added, _key in self.pool_changes if added)
+
+    @property
+    def pool_removed(self) -> int:
+        return sum(1 for added, _key in self.pool_changes if not added)
+
+    @property
+    def immature_added(self) -> int:
+        return sum(1 for added, _payload in self.immature_changes if added)
+
+    @property
+    def immature_removed(self) -> int:
+        return sum(1 for added, _payload in self.immature_changes if not added)
+
+    def __bool__(self) -> bool:
+        return bool(
+            self.outputs
+            or self.tags
+            or self.pool_changes
+            or self.immature_changes
+            or self.treasury_added
+        )
+
+    def summary(self) -> dict:
+        """Counts only, for a log line or a test; never the key material."""
+        return {
+            "outputs": len(self.outputs),
+            "tags": len(self.tags),
+            "pool_added": self.pool_added,
+            "pool_removed": self.pool_removed,
+            "immature_added": self.immature_added,
+            "immature_removed": self.immature_removed,
+            "treasury_added": len(self.treasury_added),
+        }
+
+
 @dataclass
 class Chain:
     parameters: RS.Parameters
@@ -627,7 +1350,10 @@ class Chain:
     spent_tags: set[bytes] = field(default_factory=set)
     pending_tags: set[bytes] = field(default_factory=set)
     mempool: dict[bytes, dict] = field(default_factory=dict)
-    pool: list[tuple[Poly, ...]] = field(default_factory=list)
+    #: The ring pool: the keys a ring reference may name (PLAN S-3). A `KeyPool`, not a plain
+    #: list, so resolution and membership are dict lookups instead of a digest pass over the
+    #: whole pool per transaction. Positions in it are local and never consensus (PLAN S-4).
+    pool: list[tuple[Poly, ...]] = field(default_factory=KeyPool)
     allocations: dict[bytes, int] = field(default_factory=dict)
     #: The genesis allocation, kept so a replica can be rebuilt from it.
     genesis_allocations: list = field(default_factory=list)
@@ -637,6 +1363,57 @@ class Chain:
     immature: dict = field(default_factory=dict)
     #: The key this node mines to. A foreign block names its own recipient.
     miner_key: tuple | None = None
+    #: PLAN S-5 storage mode: ``ARCHIVAL`` or ``PRUNED``. **Not consensus** -- both modes run the
+    #: same validation. It says how much historical block-body data this node keeps; nothing else.
+    storage_mode: str = ARCHIVAL
+    #: In pruned mode, how many of the tip's block bodies are retained. 0 in archival mode.
+    prune_depth: int = 0
+    #: The highest height whose transaction body this chain does not hold, or -1 if it holds every
+    #: body. Blocks below it are header-only records (`Block.bodies_pruned`); blocks without
+    #: transactions have no body to drop and are kept as ordinary records.
+    pruned_through: int = -1
+    #: How many block bodies were dropped. Cached so `storage_profile()` is O(1) and so a load can
+    #: check the persisted count against the records it actually contains.
+    pruned_bodies: int = 0
+    #: Cached `note_values()` index (PLAN S-3), with the outputs-dict fingerprint it was derived
+    #: from. Derived state: invalidated whenever `outputs` is mutated and rebuilt on demand.
+    _value_classes: dict | None = field(default=None, repr=False, compare=False, init=False)
+    _value_classes_key: tuple | None = field(
+        default=None, repr=False, compare=False, init=False
+    )
+    #: The delta a database-backed store persists per save (PLAN S-1). Derived state: the store
+    #: verifies it against the live counts and falls back to a full reconcile when they disagree.
+    _ledger_journal: LedgerJournal = field(
+        default_factory=LedgerJournal, repr=False, compare=False, init=False
+    )
+
+    # Every write of `pool` goes through the attribute setter, so a caller that replaces the
+    # pool wholesale (`chain.pool = [...]`, which the checkpoint, the tests and older code do)
+    # gets a pool whose index is derived from what it assigned -- never a stale one.
+    #
+    # A wholesale `blocks` replacement (the checkpoint's state-only restore, a test forging a
+    # history) re-derives the pruning counters from the blocks actually present. Without that, a
+    # chain whose blocks were replaced with pruned records would serialise contradictory metadata
+    # ("archival" with pruned records) and refuse to load on the next restart.
+    def __setattr__(self, name, value) -> None:
+        if name == "pool" and not isinstance(value, KeyPool):
+            value = KeyPool(value)
+        object.__setattr__(self, name, value)
+        if name == "blocks" and "pruned_bodies" in self.__dict__:
+            self._recompute_pruning()
+
+    def _recompute_pruning(self) -> None:
+        """Re-derive the pruning counters from `blocks`. Local/cached, never consensus."""
+        pruned = [
+            block.height
+            for block in self.blocks
+            if block is not None and block.bodies_pruned
+        ]
+        # Assign with `object.__setattr__` so this cannot recurse through the hook above.
+        object.__setattr__(self, "pruned_bodies", len(pruned))
+        object.__setattr__(self, "pruned_through", max(pruned) if pruned else -1)
+        if pruned:
+            object.__setattr__(self, "storage_mode", PRUNED)
 
     # ---------------------------------------------------------------- genesis
     def __post_init__(self) -> None:
@@ -645,11 +1422,9 @@ class Chain:
 
             self.verify = prover.verify_tagged
         if not self.pool:
-            rng = random.Random(1024)
-            self.pool = [
-                tuple(ring.sample_uniform(rng) for _ in range(SMILE.matrix_rows))
-                for _ in range(DECOYS)
-            ]
+            keys, by_hash, by_key, hash_function = _decoy_state()
+            self.pool = KeyPool.from_index(keys, by_hash, by_key, hash_function)
+        self._recompute_pruning()
 
     @property
     def decoy_count(self) -> int:
@@ -696,9 +1471,13 @@ class Chain:
             # Identical outputs hash identically, so only the first survives. The
             # pool must likewise not admit the same key twice: a ring of 1024
             # *distinct* members is a soundness condition, not a preference.
-            self.outputs[output_id(note)] = note
+            identifier = output_id(note)
+            self.outputs[identifier] = note
+            self._ledger_journal.add_output(identifier, note)
             if key not in self.pool:
-                self.pool = [*self.pool, key]
+                self.pool.append(key)
+                self._ledger_journal.add_pool_key(key)
+        self._invalidate_value_classes()
         # Canonical order, so the digest does not depend on how the caller listed them.
         canonical = sorted(
             (
@@ -734,8 +1513,12 @@ class Chain:
 
     @property
     def rows(self) -> int:
-        """The height of the proved matrix: k, or k + k' when tags are folded in."""
-        return len(self.parameters.matrix) + self.parameters.tag_rows
+        """The height of the proved matrix: k, plus k' tag rows and the zero class rows."""
+        return (
+            len(self.parameters.matrix)
+            + self.parameters.tag_rows
+            + self.parameters.class_rows
+        )
 
     @property
     def anchor(self) -> bytes:
@@ -755,11 +1538,39 @@ class Chain:
         consulted. That is what lets "this key holds a note worth V" be read from the set of
         notes ever paid to the key without tracking spends per note (which the ring cannot do).
 
-        Recomputed per block and per admission rather than cached: a stale cache would make the
-        verifier derive a different statement from the prover's and reject a valid spend, and
-        the cost here is one pass over the output map.
+        **Indexed (PLAN S-3).** This used to be one pass over the whole output map per block
+        *and per mempool admission*, so the cost of admitting a transaction grew with the ledger.
+        It is now derived once per output-set change and reused: the returned dict is the cached
+        index and callers MUST treat it as read-only (the verifier only looks values up). The
+        cache is invalidated by every path in this file that adds to `outputs`; it is also
+        guarded by an outputs-dict fingerprint, so a caller that replaces the whole `outputs`
+        mapping (the store, the checkpoint path, a test forging a ledger) gets a rebuild rather
+        than a stale statement. A stale statement would be a consensus bug -- the verifier would
+        derive a different value-adjusted ring from the prover's and reject a valid spend. The
+        fingerprint is `(id(outputs), len(outputs))`, which covers every supported mutation: the
+        chain only ever *adds* notes, and a caller replaces the mapping rather than editing it in
+        place. (Overwriting an existing entry at the same length is not a supported path and would
+        not be observed.)
         """
-        return VB.value_classes((note.key, note.value) for note in self.outputs.values())
+        fingerprint = (id(self.outputs), len(self.outputs))
+        cached = self._value_classes
+        if cached is not None and self._value_classes_key == fingerprint:
+            return cached
+        classes = VB.value_classes((note.key, note.value) for note in self.outputs.values())
+        self._value_classes = classes
+        self._value_classes_key = fingerprint
+        return classes
+
+    def _invalidate_value_classes(self) -> None:
+        """Drop the `note_values()` index because `outputs` changed."""
+        self._value_classes = None
+        self._value_classes_key = None
+
+    def pool_key_hash(self, key) -> bytes:
+        """The ring reference for one pool key, from the pool's index (PLAN S-3)."""
+        if isinstance(self.pool, KeyPool):
+            return self.pool.hash_of(key)
+        return ring_key_hash(key)
 
     def _first_pool_positions(self) -> dict:
         """The first pool position of every distinct key, keyed by the key.
@@ -771,7 +1582,12 @@ class Chain:
         tuples resolving to one key sequence let a relay change the transaction id without
         invalidating the proof. The wire now carries a key hash per member, so there is nothing to
         canonicalise and nothing that pool order can change.
+
+        The `KeyPool` keeps this map directly (PLAN S-3), so this is no longer a pass over the
+        pool.
         """
+        if isinstance(self.pool, KeyPool):
+            return dict(self.pool.iter_positions())
         first: dict = {}
         for position, key in enumerate(self.pool):
             first.setdefault(key, position)
@@ -796,14 +1612,33 @@ class Chain:
 
         The deterministic decoys are never removed: no key material for them is known to an
         attacker, and dropping one could take the pool below `DECOYS`.
+
+        This used to rebuild the pool on every block in which *any* reward was immature -- which
+        is most blocks -- at a cost linear in the pool. The index (PLAN S-3) makes the common
+        case a membership test over the immature keys only: a blocked key that is not in the pool
+        cannot be removed from it.
         """
         blocked = self._immature_keys()
         if not blocked:
             return
+        if isinstance(self.pool, KeyPool):
+            removed = [key for key in blocked if key in self.pool]
+            if not removed:
+                return
+            self.pool = self.pool.filtered(lambda candidate: candidate not in blocked)
+            # The store needs to know which pool rows to delete; a key leaves the pool when a
+            # reward to it is immature (AUDIT-2 M-3) and comes back when `_mature_coinbase`
+            # re-admits it (PLAN S-1's incremental write).
+            for key in removed:
+                self._ledger_journal.remove_pool_key(key)
+            return
+        removed = [key for key in self.pool if key in blocked]
         self.pool = [
             *self.pool[: self.decoy_count],
             *(key for key in self.pool[self.decoy_count:] if key not in blocked),
         ]
+        for key in removed:
+            self._ledger_journal.remove_pool_key(key)
 
     def ring_for(self, key: tuple[Poly, ...], rng: random.Random) -> tuple[int, ...]:
         """1024 distinct *pool positions* whose keys form a ring including `key`.
@@ -817,21 +1652,33 @@ class Chain:
         A key with an immature reward is not eligible at all (AUDIT-2 M-3), so asking for it here
         is an error rather than a ring a validator would refuse.
         """
-        first = self._first_pool_positions()
-        try:
-            mine = first[key]
-        except KeyError:
-            raise ChainError("the key is not in the ring pool") from None
+        if isinstance(self.pool, KeyPool):
+            try:
+                mine = self.pool.position_of(key)
+            except KeyError:
+                raise ChainError("the key is not in the ring pool") from None
+        else:
+            try:
+                mine = self._first_pool_positions()[key]
+            except KeyError:
+                raise ChainError("the key is not in the ring pool") from None
         blocked = self._immature_keys()
         if key in blocked:
             raise ChainError(
                 "the key's block reward is still immature, so it is not in the ring pool"
             )
-        candidates = [
-            position
-            for candidate, position in first.items()
-            if position != mine and candidate not in blocked
-        ]
+        if isinstance(self.pool, KeyPool):
+            candidates = [
+                position
+                for candidate, position in self.pool.iter_positions()
+                if position != mine and candidate not in blocked
+            ]
+        else:
+            candidates = [
+                position
+                for candidate, position in self._first_pool_positions().items()
+                if position != mine and candidate not in blocked
+            ]
         if len(candidates) < DECOYS - 1:
             raise ChainError("the ring pool does not contain enough eligible decoys")
         rng.shuffle(candidates)
@@ -857,7 +1704,7 @@ class Chain:
         transaction's payload cannot disagree with its proof (PLAN S-4).
         """
         self._check_admission(spend, indices)
-        payload = spend_to_wire(spend, indices)
+        payload = spend_to_wire(spend, indices, pool=self.pool)
         identifier = transaction_id(payload)
         payload = dict(payload, fee=int(getattr(spend, "fee", 0)))
         admit(self.mempool, identifier, payload, int(getattr(spend, "fee", 0)),
@@ -944,7 +1791,7 @@ class Chain:
         if block_hash is None:
             return False
         try:
-            anchor = bytes.fromhex(payload.get("anchor", ""))
+            anchor = hex_decode(payload.get("anchor"), "the anchor", length=HASH_BYTES)
         except (TypeError, ValueError):
             return False
         return anchor == block_hash()
@@ -1005,7 +1852,7 @@ class Chain:
                 "same inputs, so its outputs are smaller; it does not change what is spent"
             )
         self._check_admission(spend, indices, replacing=identifier)
-        payload = dict(spend_to_wire(spend, indices), fee=new_fee)
+        payload = dict(spend_to_wire(spend, indices, pool=self.pool), fee=new_fee)
         new_identifier = transaction_id(payload)
         if new_identifier == identifier:
             raise ChainError(
@@ -1097,6 +1944,20 @@ class Chain:
         # not assumed.
         if len(set(tags)) != len(tags):
             raise ChainError("the spend uses the same tag twice, spending one key twice")
+        # Bound the input count by the per-transaction proof budget (PLAN W-1). Each input
+        # carries one encoded tagged proof, and `check_limits` refuses a transaction whose
+        # proof bytes exceed MAX_PROOF_BYTES, so a spend over this limit could never be mined.
+        # Refusing it here too means `submit`/`replace` cannot admit a transaction this node
+        # would then be unable to put in a valid block; the two checks derive from the same
+        # constants (`max_inputs`), so they cannot disagree.
+        input_limit = max_inputs(self.parameters)
+        if len(spend.input_values) > input_limit:
+            raise ChainError(
+                f"the spend has {len(spend.input_values)} inputs, over the limit of "
+                f"{input_limit}: each input carries a "
+                f"{encoded_proof_bytes(self.parameters)}-byte proof and MAX_PROOF_BYTES is "
+                f"{MAX_PROOF_BYTES}"
+            )
         if spend.anchor != self.anchor:
             raise ChainError("the spend is anchored to a different block")
         if not spend.balanced:
@@ -1129,7 +1990,10 @@ class Chain:
                     f"an output value of {note.value!r} atoms is outside [0, MAX_ATOM); "
                     "value binding is only sound below q/2 (PLAN P0-1)"
                 )
-        available = pool_key_index(self.pool)
+        # Membership is a dict lookup on the pool's own key-hash index (PLAN S-3): the pool
+        # already holds every key's reference, so this neither re-derives 1,024 digests per ring
+        # nor builds a map over the pool. A reference that resolves must be in the pool, and an
+        # unhashable or unknown object is simply not (the index is keyed by keys it holds).
         blocked = self._immature_keys()
         for ring_keys in spend.rings:
             if len(ring_keys) != DECOYS:
@@ -1148,7 +2012,7 @@ class Chain:
                     "a ring contains a key whose block reward is still immature"
                 )
             for key in ring_keys:
-                if ring_key_hash(key) not in available:
+                if key not in self.pool:
                     raise ChainError(
                         "a ring references a key that is not in the ring pool"
                     )
@@ -1203,10 +2067,9 @@ class Chain:
         cannot read is also not mineable.
         """
         try:
-            if bytes.fromhex(payload["anchor"]) != self.anchor:
+            if hex_decode(payload.get("anchor"), "the anchor", length=HASH_BYTES) != self.anchor:
                 return False
-            tags = payload.get("tags", ()) or ()
-            return not any(self._tag_bytes(tag) in self.spent_tags for tag in tags)
+            return not any(tag in self.spent_tags for tag in payload_tags(payload))
         except (KeyError, TypeError, ValueError):
             return False
 
@@ -1276,11 +2139,41 @@ class Chain:
         return max(MIN_TARGET, GENESIS_TARGET >> halvings)
 
     def next_target(self) -> int:
-        """LWMA over the last 90 solve times, clamped to a factor of two.
+        """LWMA over the last 90 solve times, sanitised, clamped, then bounded to a factor of two.
 
         `docs/CONSENSUS.md` section 3. Linear weighting means the newest solve time
         counts 90 times the oldest, which is what lets the chain absorb a hashrate
         change within the window instead of after it.
+
+        The two guards on the INPUT are the fix for the time-warp attack
+        (`docs/LWMA-REVIEW.md` D1, `docs/DECISIONS.md` D13). They are both required and
+        they are not interchangeable:
+
+        * **Monotone sanitisation.** A timestamp at or before its predecessor is replaced
+          by `predecessor + 1` BEFORE the interval is taken. A miner who forward-dates a
+          block (legal: `FUTURE_DRIFT` is 7200 s) and then timestamps the following blocks
+          backwards below the median (also legal) used to make every forward jump read as
+          a fresh ~7200 s solve. Under sanitisation the successor's timestamp is raised to
+          `previous + 1`, so the borrowed future is charged ONCE and subsequent blocks
+          advance by real elapsed time: five 1 s solves and one 720 s solve per six
+          blocks, which averages back to the target.
+        * **Per-solve clamp.** Sanitisation alone still lets that one charged jump be
+          ~7200 s and the newest solve carries weight 90, so a single borrowed jump would
+          still move the target by more than 2x-worth of weighted time on every block
+          until it slid out of the window. Clamping each solve to
+          `SOLVE_CLAMP * TARGET_INTERVAL` (720 s) bounds it: one lie is worth 1.11x, not
+          a collapse. The clamp alone is not enough either -- alternating a forward-dated
+          block with a median-time-past block repeats the borrow under the clamp.
+
+        Both guards only change the result for a history that contains an out-of-order
+        timestamp step or a solve time longer than `SOLVE_CLAMP * TARGET_INTERVAL`; on an
+        honest chain whose timestamps are monotone and whose blocks are at most 12 minutes
+        apart this function returns exactly what the pre-D13 rule returned.
+
+        What remains: the 2x per-block clamp (bounds the target, not the timestamp graph)
+        and the slow-start ceiling. `base` is still the tip target; the review measures the
+        instability that choice costs (`docs/LWMA-REVIEW.md` D2) and D13 records that the
+        base change is deliberately NOT part of this fix.
         """
         if len(self.blocks) < 2:
             return GENESIS_TARGET
@@ -1289,17 +2182,29 @@ class Chain:
         history = self._recent_blocks(window + 1)
         weighted = 0
         weights = 0
+        # The oldest block in the window is the sanitisation baseline: there is no earlier
+        # block whose timestamp could raise it, and raising it would change the first solve
+        # for no reason.
+        previous = history[0].timestamp
         for position in range(1, window + 1):
             # `position` counts solve times, so it must index the *earlier* block at
             # `position - 1`. Getting this off by one reverses every interval, which
             # clamps them all to 1 second and tightens the target by the maximum factor
             # on every block -- the chain becomes unmineable within about twenty.
-            previous = history[position - 1]
-            current = history[position]
-            # A zero or negative solve time is a timestamp lie, not a fast block.
-            solve = max(1, current.timestamp - previous.timestamp)
+            #
+            # MONOTONE SANITISATION (D13), in the published LWMA-1 form: a timestamp that
+            # is not strictly after its predecessor becomes `previous + 1`. Deriving the
+            # solve time from the sanitised sequence is what makes the DAA a function of
+            # real elapsed time rather than of where a miner chose to place timestamp lies.
+            current = max(history[position].timestamp, previous + 1)
+            # Solve times are bounded to [1, SOLVE_CLAMP * TARGET_INTERVAL]. The floor is
+            # redundant after sanitisation (the interval is at least 1 by construction)
+            # and is stated for a reader implementing from the specification; the ceiling
+            # is the per-solve clamp.
+            solve = min(SOLVE_CLAMP * TARGET_INTERVAL, current - previous)
             weighted += position * solve
             weights += position
+            previous = current
         base = self.tip.target
         # Blocks arriving faster than TARGET_INTERVAL mean the work per block must go
         # UP, which means the target goes DOWN. The ratio is average / interval, not
@@ -1339,9 +2244,14 @@ class Chain:
         The snapshot does not include `pending_tags` because `_apply` no longer touches them: it
         reports which tags the *ledger* has spent, and the mempool is reconciled by the caller
         that owns the transition. (A rollback that silently forgot them was AUDIT-2 L-3.)
+
+        `pool` is snapshotted with `.copy()`, which keeps the `KeyPool` index (PLAN S-3) instead
+        of forcing a rebuild of it on every rollback. The cached value-class index is restored
+        alongside the output map it was derived from, so a speculative apply leaves no stale
+        statement behind.
         """
         saved_outputs = dict(self.outputs)
-        saved_pool = list(self.pool)
+        saved_pool = self.pool.copy() if isinstance(self.pool, KeyPool) else list(self.pool)
         saved_tags = set(self.spent_tags)
         saved_immature = dict(self.immature)
         saved_treasury = dict(self.treasury)
@@ -1349,7 +2259,9 @@ class Chain:
         saved_spent = self.spent_atoms
         saved_created = self.created_atoms
         saved_burned = self.burned_atoms
+        saved_classes = self._value_classes
         saved_blocks = len(self.blocks)
+        saved_journal = self._ledger_journal.mark()
         try:
             self._apply(block, verify_transactions=False)
             computed = self.state_root()
@@ -1364,6 +2276,16 @@ class Chain:
             self.spent_atoms = saved_spent
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
+            # A speculative apply's ledger delta is rolled back with the ledger itself: only the
+            # real apply that follows (PLAN S-1's writer) may leave rows owed to the store.
+            self._ledger_journal.rollback(saved_journal)
+            # The saved outputs are a copy of the pre-apply mapping, so the pre-apply value-class
+            # index still describes them; point its fingerprint at the restored object instead of
+            # forcing an O(outputs) rebuild after every speculative apply.
+            self._value_classes = saved_classes
+            self._value_classes_key = (
+                (id(self.outputs), len(self.outputs)) if saved_classes is not None else None
+            )
         return Block(
             height=block.height,
             previous=block.previous,
@@ -1546,6 +2468,120 @@ class Chain:
             payloads.append(b"tag\x00" + tag)
         return merkle.root_of_payloads(payloads)
 
+    # -------------------------------------------------------- storage (PLAN S-5)
+    def prune_bodies(self, keep_depth: int) -> int:
+        """Drop transaction bodies below `keep_depth` blocks from the tip, in place.
+
+        Returns how many bodies were dropped. **This is not a consensus operation**: it removes no
+        data that any validation rule reads. A block's hash is taken over its header, and the
+        header's transaction root is kept on the pruned record, so every historical block hash is
+        unchanged; the ledger (outputs, spent tags, ring pool, counters) is untouched; difficulty,
+        median-time-past and cumulative work are functions of the headers, which are all kept.
+
+        What a pruned node loses is the ability to *serve* or *replay* the pruned bodies: `to_wire`
+        on a pruned block refuses, and `rebuild` refuses a chain containing one. A node can
+        therefore validate every new block and follow the chain, but it cannot be a peer's
+        whole-chain sync source and cannot adopt a fork by replaying from genesis. Those are
+        `docs/S-5-PRUNING.md` §5's stated limits (PLAN N-10 is the fix for sync).
+
+        The tip's own body is never dropped: `keep_depth` must be at least 1, so a checkpoint
+        snapshot of the tip (`checkpoint.snapshot` serialises `tip.to_wire()`) still works.
+        """
+        if type(keep_depth) is not int or keep_depth < 1:
+            raise ChainError(
+                f"a prune depth of {keep_depth!r} is not a positive integer; a pruned node must "
+                "keep at least the tip block's own body, because a checkpoint snapshot of the tip "
+                "serialises it"
+            )
+        if any(block is None for block in self.blocks):
+            raise ChainError(
+                "cannot prune a chain that has no block history below its tip (it was restored "
+                "from a state-only checkpoint); only a complete chain can be pruned"
+            )
+        horizon = self.height - keep_depth
+        if horizon <= self.pruned_through:
+            # Nothing new to drop: bodies between this horizon and the existing one are already
+            # gone. Record the *actual* retention window, not the requested one, so a profile
+            # never claims to hold a body that was pruned by an earlier, shallower request.
+            object.__setattr__(self, "storage_mode", PRUNED)
+            object.__setattr__(self, "prune_depth", self.height - self.pruned_through)
+            return 0
+        dropped = 0
+        for position, block in enumerate(self.blocks):
+            if block.height > horizon:
+                break
+            if block.bodies_pruned:
+                continue
+            if block.transactions:
+                # `Block` is frozen and its hash must not change, so the replacement carries the
+                # transaction root the header already committed to.
+                self.blocks[position] = replace(
+                    block,
+                    transactions=(),
+                    pruned_transaction_root=block.transaction_root(),
+                )
+                dropped += 1
+        object.__setattr__(self, "storage_mode", PRUNED)
+        object.__setattr__(self, "prune_depth", keep_depth)
+        object.__setattr__(self, "pruned_through", horizon)
+        object.__setattr__(self, "pruned_bodies", self.pruned_bodies + dropped)
+        return dropped
+
+    def storage_profile(self) -> dict:
+        """What this node stores, and what it deliberately does not (PLAN S-5).
+
+        The shape is what `/api/status` should carry under `storage`; `store.storage_profile` adds
+        the measured size of the state file. Every value here is derived from chain state, so both
+        modes report it and neither can report a storage claim that contradicts what it holds.
+
+        The point of the `policy` block is to make the *decision* visible at runtime: a pruned
+        node's ledger is as complete as an archival node's, because none of it is pruneable under
+        the current consensus rules. An operator reading this should not conclude that "pruned"
+        means "less ledger".
+        """
+        mode = self.storage_mode if self.storage_mode in STORAGE_MODES else ARCHIVAL
+        retained = len(self.blocks) - self.pruned_bodies
+        return {
+            "mode": mode,
+            # PLAN S-5 done-when: state it, do not imply it.
+            "validation": "identical to archival mode; only historical body availability differs",
+            "height": self.height,
+            "blocks": len(self.blocks),
+            "bodies_retained": retained,
+            "bodies_pruned": self.pruned_bodies,
+            "prune_depth": self.prune_depth,
+            "pruned_through": self.pruned_through,
+            "ledger": {
+                "outputs": len(self.outputs),
+                "spent_tags": len(self.spent_tags),
+                "ring_pool_keys": len(self.pool),
+                "immature_rewards": len(self.immature),
+            },
+            # False until a consensus rule makes part of the ledger pruneable; see `policy.why`.
+            "consensus_state_pruned": False,
+            "policy": {
+                "block_headers": "all (link, target, timestamp, coinbase, state root, tx root)",
+                "block_bodies": (
+                    "all"
+                    if mode == ARCHIVAL
+                    else f"the {self.prune_depth} most recent blocks; older bodies are dropped"
+                ),
+                "outputs": "all (consensus: value binding and the state root read every note)",
+                "spent_tags": "all (consensus: a tag is checked forever against double spends)",
+                "ring_pool": (
+                    "all distinct keys (consensus: a ring MAY name any key the pool holds, and a "
+                    "pruned key would make a valid proof unverifiable)"
+                ),
+                "why": (
+                    "removing an output or a pool key changes the value-adjusted ring statement and "
+                    "the state root, so a node that pruned one would reject a proof the rest of the "
+                    "network accepts and fork off. Bounding that needs a ring window or note expiry "
+                    "-- a consensus change PLAN S-5 considered and rejected because it makes idle "
+                    "notes unspendable. Pruning is therefore limited to non-consensus block bodies."
+                ),
+            },
+        }
+
     def append(self, block: Block, verify_transactions: bool = True) -> None:
         """Validate a block that came from somewhere else, then apply it.
 
@@ -1554,6 +2590,16 @@ class Chain:
         than silently applied -- the chain has no undo journal, so applying a block
         from a competing branch would corrupt state irrecoverably.
         """
+        if block.bodies_pruned:
+            # A pruned body is a local record, never a block. Its transaction list is empty, so
+            # applying it would advance the tip without its transactions and the ledger it leaves
+            # behind would not be the one its header committed to. Defence in depth: `from_wire`
+            # cannot set the field and `to_wire` will not emit it, but a caller can construct one.
+            raise ChainError(
+                f"block {block.height} is a pruned body record (its transactions were dropped by "
+                "this node's storage policy); a pruned record is not a block and cannot be "
+                "applied or accepted from a peer (PLAN S-5)"
+            )
         check_version(block)
         check_limits(block)
         if block.height != self.height + 1:
@@ -1586,7 +2632,7 @@ class Chain:
         # to know the resulting state is to compute it -- so the state is snapshotted first and
         # restored if the header lied, rather than leaving the chain mutated.
         saved_outputs = dict(self.outputs)
-        saved_pool = list(self.pool)
+        saved_pool = self.pool.copy() if isinstance(self.pool, KeyPool) else list(self.pool)
         saved_tags = set(self.spent_tags)
         saved_immature = dict(self.immature)
         saved_treasury = dict(self.treasury)
@@ -1594,7 +2640,9 @@ class Chain:
         saved_spent = self.spent_atoms
         saved_created = self.created_atoms
         saved_burned = self.burned_atoms
+        saved_classes = self._value_classes
         saved_blocks = len(self.blocks)
+        saved_journal = self._ledger_journal.mark()
         try:
             self._apply(block, verify_transactions=verify_transactions)
             computed = self.state_root()
@@ -1618,6 +2666,16 @@ class Chain:
             self.spent_atoms = saved_spent
             self.created_atoms = saved_created
             self.burned_atoms = saved_burned
+            # The ledger was restored, so the delta a database store would persist must be
+            # discarded with it (PLAN S-1): a refused block must not leave rows owed to the
+            # writer, and a later save must not append a spend the chain never accepted.
+            self._ledger_journal.rollback(saved_journal)
+            # The saved outputs are a copy of the pre-apply mapping, so the pre-apply value-class
+            # index still describes them (see `_with_prospective_state_root`).
+            self._value_classes = saved_classes
+            self._value_classes_key = (
+                (id(self.outputs), len(self.outputs)) if saved_classes is not None else None
+            )
             raise
         # The block is part of our chain now, so the queue must be re-checked against the ledger it
         # produced: entries it confirmed are spent (their tags are on-chain) and entries anchored
@@ -1679,6 +2737,21 @@ class Chain:
         network that allocation would be fixed by the protocol rather than transmitted,
         and this parameter is the honest marker of the shortcut.
         """
+        missing = next(
+            (block for block in blocks if block is None or block.bodies_pruned), None
+        )
+        if missing is not None:
+            # Replaying from genesis needs every body: the ledger state after each block is what
+            # the next block's proofs are checked against. A pruned node cannot be a sync source
+            # for itself either, so it must not silently replay a history it does not hold
+            # (PLAN S-5). Adopting a fork on a pruned node needs checkpoint sync (N-10).
+            height = getattr(missing, "height", "?")
+            raise ChainError(
+                f"cannot replay this chain from genesis: block {height} has no transaction body "
+                "here (this node prunes bodies below a horizon, PLAN S-5). A pruned node can "
+                "validate the tip and follow new blocks, but replaying history needs an archival "
+                "node or checkpoint sync (N-10)."
+            )
         fresh = cls(parameters=parameters, depth=depth, verify=verify)
         fresh.genesis(allocations)
         for block in blocks[1:]:
@@ -1695,6 +2768,16 @@ class Chain:
         the node would accept every one. Measured cost: about 105 ms per transaction
         with the Rust verifier, which is the price of not trusting a stranger.
         """
+        if block.bodies_pruned:
+            # Applying a header-only record would append the block without its transactions: the
+            # ledger would silently disagree with the block's committed state root and every peer
+            # would reject everything this node produced afterwards. Unreachable from `append`
+            # (which refuses first) and from `mine` (which builds a real block); a guard because
+            # the cost of being wrong here is a corrupted ledger, not an error message.
+            raise ChainError(
+                f"cannot apply block {block.height}: its transaction body was pruned (PLAN S-5), "
+                "so the ledger it leaves behind cannot be reconstructed"
+            )
         # The transactions are applied first so the block's fees are known before the
         # coinbase is built: the miner is paid for the block AND for the transactions it
         # chose to include.
@@ -1711,7 +2794,9 @@ class Chain:
         # in a way no prover could predict when it built the proof (PLAN P0-1).
         anchor_value_classes = self.note_values() if verify_transactions else None
         for payload in block.transactions:
-            spend, indices = spend_from_wire(payload, self.pool, self.depth, self.rows)
+            spend, indices = spend_from_wire(
+                payload, self.pool, self.depth, self.rows, with_positions=False
+            )
             # The activation rule is consensus, so it is checked even for a block this node mined
             # or already validated for its signatures.
             self._check_output_activation(spend, block.height)
@@ -1724,15 +2809,22 @@ class Chain:
                 if tag in self.spent_tags:
                     raise ChainError("double spend: this tag has already been used")
             for note in spend.outputs:
-                self.outputs[output_id(note)] = note
+                identifier = output_id(note)
+                self.outputs[identifier] = note
+                self._ledger_journal.add_output(identifier, note)
                 self.created_atoms += note.value
-                # Preserve the historical pool derivation (a repeated output key appends a second
-                # position, which is non-canonical and therefore unreferencable by a valid ring),
-                # except for keys the maturity rule freezes.
-                if note.key not in immature_keys:
-                    self.pool = [*self.pool, note.key]
+                # A key joins the pool **once** (PLAN S-3). Repeating it at a second position
+                # was the historical derivation, but under key-hash references (PLAN S-4) a
+                # duplicate position can never be a distinct member of a valid ring -- a ring
+                # must name 1,024 distinct keys -- and the loader already dropped duplicates
+                # (`store.chain_from_dict` checks membership), so the in-memory pool and its own
+                # reloaded form disagreed. One position per key makes them agree.
+                if note.key not in immature_keys and note.key not in self.pool:
+                    self.pool.append(note.key)
+                    self._ledger_journal.add_pool_key(note.key)
             for tag in spend.tag_bytes():
                 self.spent_tags.add(tag)
+                self._ledger_journal.add_tag(tag)
             # `pending_tags` is deliberately NOT touched here. Applying a block answers a question
             # about the ledger; whether the transaction was in *our* queue is a separate question,
             # and the caller that owns the transition reconciles the queue once (`_reconcile_mempool`
@@ -1757,16 +2849,24 @@ class Chain:
             check_supply(self.minted)
             if treasury_atoms:
                 self.treasury[block.height] = treasury_atoms
+                self._ledger_journal.add_treasury(block.height, treasury_atoms)
             if miner_atoms:
                 note = Output(key=self._decode_key(block.coinbase), value=miner_atoms)
                 identifier = coinbase_output_id(note, block.height)
                 self.outputs[identifier] = note
+                self._ledger_journal.add_output(identifier, note)
                 self.created_atoms += note.value
                 # A reward is not spendable until COINBASE_MATURITY blocks later, so a
                 # chain that reorgs the block out cannot be spent into the new chain.
                 self.immature[identifier] = block.height
+                self._ledger_journal.add_immature(identifier, block.height)
 
         self.blocks.append(block)
+        # The outputs changed, so the `note_values()` index no longer describes the ledger. It is
+        # dropped here rather than maintained incrementally: the next caller rebuilds it from
+        # `outputs` in one pass, and the anchor snapshot this block was checked against is a
+        # separate object that nothing below mutates (PLAN S-3).
+        self._invalidate_value_classes()
         # A reward freezes its key: every pool position holding it is removed, however it got
         # there, so a key with any immature reward cannot be named by a ring (AUDIT-2 M-3). Then
         # rewards that are now deep enough mature and re-admit their keys if nothing is still
@@ -1802,11 +2902,13 @@ class Chain:
         ]
         for identifier in ready:
             del self.immature[identifier]
+            self._ledger_journal.remove_immature(identifier)
         still_immature = self._immature_keys()
         for identifier in ready:
             note = self.outputs[identifier]
             if note.key not in still_immature and note.key not in self.pool:
-                self.pool = [*self.pool, note.key]
+                self.pool.append(note.key)
+                self._ledger_journal.add_pool_key(note.key)
 
 
 #: Signature codec, as a pair of callables so tests can substitute a stub.
@@ -1834,62 +2936,93 @@ def _decode_signature(blob: bytes, depth: int, rows: int):
 #: The transaction envelope versions this node reads.
 #:
 #: Version 1 is the pre-C-8 envelope and version 2 added the C-8 one-time-addressing hint; both
-#: referenced ring members **by their position in the validator's ring pool**. A position is a
-#: function of the order of a mutable list, so two nodes that agreed on every block could resolve
-#: one transaction to different ring keys and refuse a proof that nothing had invalidated
-#: (PLAN S-4). Version 3 references each member by `ring_key_hash`.
+#: referenced ring members **by their position in the validator's ring pool** (PLAN S-4 retired
+#: them). Version 3 referenced each member by `ring_key_hash`; version 4 kept version 3's fields
+#: byte for byte and changed what a spend *means*, checking each signature against the
+#: value-adjusted ring statement derived from the anchor state (PLAN P0-1).
 #:
-#: Version 4 (PLAN P0-1) keeps version 3's fields **byte for byte** and changes what a spend
-#: *means*: the signatures are now checked against the value-adjusted ring statement derived from
-#: the anchor state (section 8.2 of docs/CONSENSUS-SPEC.md), so a declared input value is bound to
-#: a note of that value. A version 3 payload's signatures were made over the unadjusted ring, and
-#: therefore cannot verify under this rule -- every version 3 transaction is invalid by
-#: construction, not merely by policy.
+#: Version 5 (PLAN F-2) is the **compact** envelope and the only one this node reads. It carries
+#: the same fields and the same meaning as version 4, but spells every large value as canonical
+#: unpadded base64url of raw bytes instead of hex or a decimal JSON array, shortens each ring
+#: reference to the first `RING_REFERENCE_BYTES` of its key hash, and drops the redundant `params`
+#: object (the ring degree is a consensus constant of this envelope version).
 #:
-#: **This is a consensus break even though no field moved.** Every transaction payload written
-#: before version 4 is invalid, and therefore every `chain.json` that contains one. A node refuses
-#: a retired payload by name rather than verifying it against a statement its signer never saw.
+#: **Version 5 invalidates every version 4 transaction, and every `chain.json` containing one.**
+#: The payload bytes are what a transaction id commits to, and the payload is what a block's
+#: transaction root and therefore its header hash commit to, so the same logical spend has a
+#: different id and a different block hash in version 5. There is no migration that preserves the
+#: old hashes. A node refuses a retired payload by name rather than silently re-encoding it.
 ENVELOPE_V1 = 1  # retired: position-referenced rings, no output hints
 ENVELOPE_V2 = 2  # retired: position-referenced rings, one-time-addressing hints
 ENVELOPE_V3 = 3  # retired: key-hash-referenced rings, but no value binding (PLAN S-4)
-ENVELOPE_V4 = 4  # key-hash-referenced rings, value-bound spend proofs (PLAN P0-1)
-ENVELOPE_VERSION = ENVELOPE_V4
-SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V4})
-RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2, ENVELOPE_V3})
+ENVELOPE_V4 = 4  # retired: key-hash-referenced rings, value-bound proofs, hex/decimal JSON (P0-1)
+ENVELOPE_V5 = 5  # retired: same fields, but the spend proof was over the retired value shift
+ENVELOPE_V6 = 6  # P0-1b: the proof is over [A; A'; 0] with a class component per ring member
+ENVELOPE_VERSION = ENVELOPE_V6
+SUPPORTED_ENVELOPES = frozenset({ENVELOPE_V6})
+RETIRED_ENVELOPES = frozenset({ENVELOPE_V1, ENVELOPE_V2, ENVELOPE_V3, ENVELOPE_V4, ENVELOPE_V5})
+
+#: The exact fields a version 5 envelope carries. A payload with any other field is refused
+#: rather than ignored: an ignored field is a second spelling of one spend, and two spellings
+#: mean two transaction ids for the same transaction (the relay dedupe is by id).
+_ENVELOPE_FIELDS = frozenset(
+    {"v", "anchor", "input_values", "ring_key_hashes", "outputs", "fee", "signatures", "tags"}
+)
+#: Public name for the version 5 field set, for the specification's vector generator.
+ENVELOPE_FIELDS = _ENVELOPE_FIELDS
+
+#: Decode-allocation bounds. These are **not** consensus rules: the consensus input limit is
+#: `max_inputs` (checked by `_check_spend` with its own named refusal) and the output count is
+#: bounded in practice by `MAX_BLOCK_BYTES`. They exist so a 64 MiB peer message cannot ask a
+#: decoder to build an unbounded Python structure before any consensus rule runs.
+MAX_DECODED_INPUTS = 16
+MAX_DECODED_OUTPUTS = 256
 
 
 def _output_to_wire(note: Output) -> dict:
     """One output as wire data.
 
-    The `hint` key is emitted only when there is a hint, so a transaction that does not use
-    one-time addressing carries no bytes for it.
+    The key is the 2,048-byte encoded public key, not an array of 512 decimal integers; the hint
+    is the raw sealed hint, not its hex. The `hint` key is emitted only when there is a hint, so a
+    transaction that does not use one-time addressing carries no bytes for it.
     """
-    payload = {"key": [list(poly) for poly in note.key], "value": note.value}
+    payload = {"key": b64url_encode(encode_key(note.key)), "value": note.value}
     if note.hint:
-        payload["hint"] = note.hint.hex()
+        payload["hint"] = b64url_encode(note.hint)
     return payload
+
+
+def _decode_output_key(text) -> tuple:
+    """Decode one output public key: exactly `k` canonical ring elements."""
+    blob = b64url_decode(
+        text, "an output key", length=SMILE.matrix_rows * SMILE.full_element_bytes
+    )
+    chunk = SMILE.full_element_bytes
+    try:
+        return tuple(ring.decode(blob[offset : offset + chunk], SMILE) for offset in range(0, len(blob), chunk))
+    except ValueError as error:
+        raise ChainError(f"an output key is not canonical: {error}") from None
 
 
 def _output_from_wire(note: dict) -> Output:
     """Decode one output, including the C-8 hint when present.
 
-    The hint is strict canonical lowercase hex: `bytes.fromhex` alone accepts whitespace and
-    upper case, which would let the same output be written two ways and the same transaction have
-    two ids (the relay dedupe is by id).
+    Every field is strict: the key and the hint must be canonical unpadded base64url, the value
+    must be a JSON INTEGER (`_wire_integer`), and the field set must be exactly `key, value` plus
+    `hint` when present. T-4 finding F2 is the reason: `int()` would accept `"1"`, `1.0` and
+    `True`, and an ignored extra field would let one spend be written two ways -- either way, two
+    transaction ids for one transaction and relay dedupe defeated.
     """
-    hint_text = note.get("hint", "")
-    if not isinstance(hint_text, str):
-        raise ChainError("an output hint must be hex text")
-    try:
-        hint = bytes.fromhex(hint_text)
-    except ValueError:
-        raise ChainError("an output hint is not valid hex") from None
-    if hint.hex() != hint_text:
-        raise ChainError("an output hint is not canonical lowercase hex")
-    try:
-        value = int(note["value"])
-    except (KeyError, TypeError, ValueError):
-        raise ChainError("an output value is not an integer") from None
+    if not isinstance(note, dict):
+        raise ChainError("an output must be a JSON object")
+    fields = set(note)
+    if fields not in ({"key", "value"}, {"key", "value", "hint"}):
+        raise ChainError(
+            f"an output must carry exactly key and value, plus hint when there is one; got "
+            f"{sorted(fields)}"
+        )
+    key = _decode_output_key(note["key"])
+    value = _wire_integer(note.get("value"), "an output value")
     # PLAN P0-1: refuse at the decoder anything the value binding cannot be sound about. The
     # chain also checks this after a spend is rebuilt; doing it here means a hostile payload is
     # rejected before it reaches the ring lookup.
@@ -1898,30 +3031,38 @@ def _output_from_wire(note: dict) -> Output:
             f"an output value of {value} atoms is outside [0, MAX_ATOM); value binding is "
             "only sound below q/2 (PLAN P0-1)"
         )
-    return Output(
-        key=tuple(tuple(int(value) for value in poly) for poly in note["key"]),
-        value=value,
-        hint=hint,
-    )
+    hint = b"" if "hint" not in note else b64url_decode(note["hint"], "an output hint")
+    return Output(key=key, value=value, hint=hint)
+
+
+def _tag_from_wire(text) -> tuple:
+    """Decode one tag: canonical base64url of `tag_rows` full ring elements.
+
+    The polynomial count is not enforced here -- `verify_tagged` requires exactly
+    `parameters.tag_rows` and a spend with any other count cannot verify, so no *accepted*
+    transaction has two tag spellings. The bound below only stops an unbounded allocation.
+    """
+    blob = b64url_decode(text, "a tag")
+    chunk = SMILE.full_element_bytes
+    if not blob:
+        return ()
+    if len(blob) % chunk or len(blob) > 8 * chunk:
+        raise ChainError(f"a tag must be a small multiple of {chunk} bytes, not {len(blob)}")
+    try:
+        return tuple(ring.decode(blob[offset : offset + chunk], SMILE) for offset in range(0, len(blob), chunk))
+    except ValueError as error:
+        raise ChainError(f"a tag is not canonical: {error}") from None
 
 
 def _ring_reference_key(reference, index: dict, p: SmileParameters = SMILE) -> tuple:
     """Resolve one wire ring reference to the key it names.
 
-    The reference is strict canonical lowercase hex of a 32-byte key hash. Strict for the same
-    reason the C-8 hint is strict: `bytes.fromhex` accepts whitespace and upper case, so a second
-    spelling of one reference would give one spend two transaction ids and defeat relay dedupe.
+    The reference is canonical unpadded base64url of `RING_REFERENCE_BYTES` bytes (the truncation
+    is PLAN F-2's wire-size change; the arithmetic is in docs/WIRE-V5.md). Strict for the same
+    reason every envelope field is strict: a second spelling of one reference would give one
+    spend two transaction ids and defeat relay dedupe.
     """
-    if not isinstance(reference, str):
-        raise ChainError("a ring reference must be hex text")
-    try:
-        digest = bytes.fromhex(reference)
-    except ValueError:
-        raise ChainError("a ring reference is not valid hex") from None
-    if len(digest) != HASH_BYTES:
-        raise ChainError(f"a ring reference must be {HASH_BYTES} bytes")
-    if digest.hex() != reference:
-        raise ChainError("a ring reference is not canonical lowercase hex")
+    digest = b64url_decode(reference, "a ring reference", length=RING_REFERENCE_BYTES)
     try:
         return index[digest]
     except KeyError:
@@ -1932,8 +3073,8 @@ def _ring_reference_key(reference, index: dict, p: SmileParameters = SMILE) -> t
         ) from None
 
 
-def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
-    """One transaction as wire data, with each ring member referenced by key hash.
+def spend_to_wire(spend: T.TaggedSpend, indices=None, pool=None) -> dict:
+    """One transaction as version 5 wire data.
 
     `indices` is the caller's local pool-position tuple. It is accepted for call compatibility and
     **deliberately ignored**: the payload is derived from `spend.rings`, the keys the proof binds,
@@ -1941,9 +3082,22 @@ def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
     order. Two nodes holding the same key set in different orders therefore serialise one spend to
     byte-identical wire data -- the same transaction id and the same transaction root (PLAN S-4).
 
+    `pool`, when given, is a `KeyPool` the ring members are known to be in; its reference index is
+    used instead of re-encoding 1,024 keys per input (PLAN S-3). It is an optimisation only: the
+    payload is identical either way, and a key the pool does not hold falls back to the pure
+    derivation.
+
+    Every large field is canonical unpadded base64url of raw bytes: each `ring_key_hashes` entry
+    (`RING_REFERENCE_BYTES` = 12 bytes), each output `key` and `hint`, each `signatures` entry
+    (the encoded proof) and each `tags` entry (the tag bytes). The 32-byte `anchor` stays
+    canonical lowercase hex: it is small, and `radix_testnet/node.py` compares it as text when it
+    reports whether a pending transaction is replaceable, so changing its spelling is a caller
+    change rather than a wire saving. That is the whole of PLAN F-2's wire change; the signed
+    message, the proof format and every proof byte are unchanged.
+
     Like every envelope field, `ring_key_hashes` is part of the canonical payload and therefore of
     the transaction id. It is not part of the **signed message** (section 8): the proof binds the
-    resolved ring keys, and resolution now goes through a hash of the key instead of a pool
+    resolved ring keys, and resolution goes through the key's reference instead of a pool
     position, so the proof format and the signed bytes are unchanged.
     """
     sm = SMILE
@@ -1952,33 +3106,87 @@ def spend_to_wire(spend: T.TaggedSpend, indices=None) -> dict:
         "anchor": spend.anchor.hex(),
         "input_values": list(spend.input_values),
         "ring_key_hashes": [
-            [ring_key_hash(key, sm).hex() for key in ring_keys] for ring_keys in spend.rings
+            [b64url_encode(_key_reference(key, pool, sm)) for key in ring_keys]
+            for ring_keys in spend.rings
         ],
         "outputs": [_output_to_wire(note) for note in spend.outputs],
         "fee": spend.fee,
-        "signatures": [_encode_signature(signature).hex() for signature in spend.signatures],
-        "tags": [
-            [list(poly) for poly in tag] for tag in spend.tags
+        "signatures": [
+            b64url_encode(_encode_signature(signature)) for signature in spend.signatures
         ],
-        "params": {"ring_degree": sm.ring_degree},
+        "tags": [b64url_encode(tag_to_bytes(tag, sm)) for tag in spend.tags],
     }
 
 
+def _key_reference(key, pool, p: SmileParameters = SMILE) -> bytes:
+    """One ring reference, through the pool's index when it has one."""
+    if isinstance(pool, KeyPool):
+        try:
+            return pool.reference_of(key)
+        except KeyError:
+            pass
+    return ring_key_reference(key, p)
+
+
+def _wire_integer(value, name: str) -> int:
+    """An integer from the wire, refusing every JSON value that merely coerces to one.
+
+    T-4 finding F2. `int()` accepts `"1"`, `1.0`, `1.5` and `True`, and a JSON `4.0` compares equal to a
+    version `4`, so a payload could be re-spelled into a different transaction id while decoding to the
+    same spend. A transaction id must be a function of the transaction, not of its JSON spelling.
+
+    `type(value) is int` rather than `isinstance`, because `bool` is a subclass of `int` and `True` would
+    otherwise pass as 1.
+    """
+    if type(value) is not int:
+        raise ChainError(
+            f"{name} must be a JSON integer, not {type(value).__name__} ({value!r}); a wire number that "
+            "merely coerces to an integer would let one spend be written two ways with two different "
+            "transaction ids"
+        )
+    return value
+
+
 def spend_from_wire(
-    payload: dict, pool: list, depth: int, rows: int
-) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...]]:
-    """Rebuild a spend from wire data, resolving its ring references against `pool`.
+    payload: dict, pool: list, depth: int, rows: int, *, with_positions: bool = True
+) -> tuple[T.TaggedSpend, tuple[tuple[int, ...], ...] | None]:
+    """Rebuild a spend from version 5 wire data, resolving its ring references against `pool`.
 
     Resolution reads only the pool's **contents**. Its order is not consumed anywhere, which is the
     property PLAN S-4 exists for: a pool rebuilt or held in a different order still resolves the
-    same names to the same keys. The returned `indices` are this node's local canonical positions,
-    for callers that want them; they are derived state and are never written back into the
-    transaction.
+    same references to the same keys. The returned `indices` are this node's local canonical
+    positions, for callers that want them; they are derived state and are never written back into
+    the transaction.
+
+    When `pool` is a `KeyPool` its reference index is used (PLAN S-3), so resolution costs 1,024
+    dict lookups instead of a digest pass over the whole pool. That is an optimisation with no
+    effect on what resolves: the index is keyed by `ring_key_reference` of the key, never by a
+    position, so a different pool *order* produces the same mapping and the same ring. A plain
+    list is accepted too and is resolved by `pool_reference_index`.
+
+    Version 6 only. Retired versions are refused **by name**, and a payload whose field set is not
+    exactly the v6 field set is refused rather than decoded: an ignored field is a second spelling
+    of one spend and therefore a second transaction id.
+
+    `with_positions=False` skips deriving the local position tuple, which no consensus rule reads;
+    the `_apply` path takes it because it hands the positions nowhere. Callers that show the
+    positions (the node, the wallet) keep the default.
     """
     sm = SMILE
     try:
-        version = payload.get("v")
+        if not isinstance(payload, dict):
+            raise ChainError("a transaction payload must be a JSON object")
+        version = _wire_integer(payload.get("v"), "the envelope version")
         if version in RETIRED_ENVELOPES:
+            if version == ENVELOPE_V4:
+                raise ChainError(
+                    f"transaction envelope version {version} is retired: it is the hex/decimal "
+                    f"JSON envelope, and version {ENVELOPE_VERSION} is the compact one. The "
+                    "transaction id commits to the payload bytes, so the same spend has a "
+                    f"different id -- and every block a different hash -- in version "
+                    f"{ENVELOPE_VERSION}. Every version {version} transaction, and every "
+                    "chain.json containing one, is invalid and must be rebuilt (PLAN F-2)"
+                )
             if version == ENVELOPE_V3:
                 raise ChainError(
                     f"transaction envelope version {version} is retired: its signatures were "
@@ -1987,6 +3195,15 @@ def spend_from_wire(
                     f"{ENVELOPE_VERSION} is the first envelope whose spend proofs bind the "
                     f"declared input values to real notes; every transaction written before it, "
                     f"and every chain.json containing one, is invalid and must be rebuilt"
+                )
+            if version == ENVELOPE_V5:
+                raise ChainError(
+                    f"transaction envelope version {version} is retired: it carries a spend proof "
+                    "over the retired value shift, whose soundness argument was refuted "
+                    f"(docs/VALUE-BINDING-REVIEW.md). Version {ENVELOPE_VERSION} (P0-1b) carries no "
+                    "shift: the proof is over [A; A'; 0], so every spend proof is 23,296 bytes "
+                    "instead of 22,528, and every transaction id and block hash differs. There is "
+                    "no migration: rebuild the chain"
                 )
             raise ChainError(
                 f"transaction envelope version {version} is retired: it references ring members "
@@ -2000,48 +3217,109 @@ def spend_from_wire(
                 f"unknown transaction envelope version {version!r}; this node reads versions "
                 f"{sorted(SUPPORTED_ENVELOPES)}"
             )
-        references = payload.get("ring_key_hashes")
-        if not isinstance(references, list):
+        fields = set(payload)
+        if fields != _ENVELOPE_FIELDS:
+            missing = sorted(_ENVELOPE_FIELDS - fields)
+            unknown = sorted(fields - _ENVELOPE_FIELDS)
+            detail = []
+            if missing:
+                detail.append(f"missing {missing}")
+            if unknown:
+                detail.append(f"unknown {unknown}")
             raise ChainError(
-                "the transaction envelope has no ring_key_hashes list; a transaction written "
-                "before version 3 is invalid and must be rebuilt"
+                f"the transaction envelope does not carry exactly the version "
+                f"{ENVELOPE_VERSION} fields ({' and '.join(detail)}); every envelope field is "
+                "part of the transaction id, so an extra or missing one is a different "
+                "transaction rather than an ignorable decoration"
             )
-        input_values = tuple(int(value) for value in payload["input_values"])
+        references = payload["ring_key_hashes"]
+        if not isinstance(references, list):
+            raise ChainError("ring_key_hashes must be a list of one reference list per input")
+        raw_input_values = payload["input_values"]
+        if not isinstance(raw_input_values, list):
+            raise ChainError("input_values must be a list of declared input values")
+        input_values = tuple(
+            _wire_integer(value, "an input value") for value in raw_input_values
+        )
+        if not 1 <= len(input_values) <= MAX_DECODED_INPUTS:
+            raise ChainError(
+                f"the envelope carries {len(input_values)} inputs; a spend must carry 1.."
+                f"{MAX_DECODED_INPUTS}, and the consensus limit is derived from the proof budget "
+                "and checked before any proof is verified"
+            )
         for value in input_values:
             if not 0 < value < MAX_ATOM:
                 raise ChainError(
                     f"an input value of {value} atoms is outside (0, MAX_ATOM); value binding "
                     "is only sound below q/2 and needs a positive claim (PLAN P0-1)"
                 )
-        index = pool_key_index(pool, sm)
+        if len(references) != len(input_values):
+            raise ChainError(
+                "ring_key_hashes must carry one reference list per input: "
+                f"{len(references)} list(s) for {len(input_values)} input(s)"
+            )
+        if isinstance(pool, KeyPool):
+            index = pool.by_reference
+        else:
+            index = pool_reference_index(pool, sm)
         rings = []
         for ring_references in references:
             if not isinstance(ring_references, list):
-                raise ChainError("each ring in ring_key_hashes must be a list of key hashes")
+                raise ChainError("each ring in ring_key_hashes must be a list of key references")
+            if not 1 <= len(ring_references) <= DECOYS:
+                raise ChainError(
+                    f"a ring in ring_key_hashes must carry 1..{DECOYS} references; a valid ring "
+                    f"carries exactly {DECOYS}"
+                )
             rings.append(
                 tuple(_ring_reference_key(reference, index, sm) for reference in ring_references)
             )
         rings = tuple(rings)
         # Local pool positions for the keys just resolved. Non-consensus: a convenience for the
         # caller, never re-derived into a transaction.
-        first: dict = {}
-        for position, key in enumerate(pool):
-            first.setdefault(key, position)
-        indices = tuple(tuple(first[key] for key in ring_keys) for ring_keys in rings)
-        outputs = tuple(_output_from_wire(note) for note in payload["outputs"])
+        indices = None
+        if with_positions:
+            if isinstance(pool, KeyPool):
+                indices = tuple(
+                    tuple(pool.position_of(key) for key in ring_keys) for ring_keys in rings
+                )
+            else:
+                first: dict = {}
+                for position, key in enumerate(pool):
+                    first.setdefault(key, position)
+                indices = tuple(tuple(first[key] for key in ring_keys) for ring_keys in rings)
+        raw_outputs = payload["outputs"]
+        if not isinstance(raw_outputs, list) or not 1 <= len(raw_outputs) <= MAX_DECODED_OUTPUTS:
+            raise ChainError(
+                f"the envelope must carry 1..{MAX_DECODED_OUTPUTS} outputs, not "
+                f"{len(raw_outputs) if isinstance(raw_outputs, list) else type(raw_outputs).__name__}"
+            )
+        outputs = tuple(_output_from_wire(note) for note in raw_outputs)
+        raw_signatures = payload["signatures"]
+        if not isinstance(raw_signatures, list) or len(raw_signatures) != len(input_values):
+            raise ChainError(
+                "signatures must carry one encoded proof per input: "
+                f"{len(raw_signatures) if isinstance(raw_signatures, list) else type(raw_signatures).__name__} "
+                f"for {len(input_values)} input(s)"
+            )
         signatures = tuple(
-            _decode_signature(bytes.fromhex(blob), depth, rows)
-            for blob in payload["signatures"]
+            _decode_signature(b64url_decode(blob, "a signature"), depth, rows)
+            for blob in raw_signatures
         )
-        tags = tuple(
-            tuple(tuple(int(value) for value in poly) for poly in tag) for tag in payload["tags"]
-        )
+        raw_tags = payload["tags"]
+        if not isinstance(raw_tags, list) or len(raw_tags) != len(input_values):
+            raise ChainError(
+                "tags must carry one tag per input: "
+                f"{len(raw_tags) if isinstance(raw_tags, list) else type(raw_tags).__name__} "
+                f"for {len(input_values)} input(s)"
+            )
+        tags = tuple(_tag_from_wire(tag) for tag in raw_tags)
         spend = T.TaggedSpend(
-            anchor=bytes.fromhex(payload["anchor"]),
+            anchor=hex_decode(payload["anchor"], "the anchor", length=HASH_BYTES),
             input_values=input_values,
             rings=rings,
             outputs=outputs,
-            fee=int(payload["fee"]),
+            fee=_wire_integer(payload["fee"], "the fee"),
             signatures=signatures,
             tags=tags,
         )

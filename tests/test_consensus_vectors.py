@@ -76,10 +76,14 @@ def test_the_constants_are_the_ones_the_code_uses(vectors):
         "genesis_allocation_atoms": P.GENESIS_VALUE * P.GENESIS_NOTES,
         "protocol_version": C.PROTOCOL_VERSION,
         "min_protocol_version": C.MIN_PROTOCOL_VERSION,
+        "retired_protocol_versions": sorted(C.RETIRED_PROTOCOL_VERSIONS),
+        "solve_clamp": C.SOLVE_CLAMP,
+        "solve_time_ceiling_seconds": C.SOLVE_CLAMP * C.TARGET_INTERVAL,
         "finality_depth": C.FINALITY_DEPTH,
         "envelope_version": C.ENVELOPE_VERSION,
         "retired_envelopes": sorted(C.RETIRED_ENVELOPES),
         "ring_key_hash_domain": C.RING_KEY_HASH_DOMAIN.decode("ascii"),
+        "ring_reference_bytes": C.RING_REFERENCE_BYTES,
         "hash_bytes": C.HASH_BYTES,
         "max_atom": C.MAX_ATOM,
         "value_shift_domain": VB.VALUE_SHIFT_TAG.decode("ascii"),
@@ -147,6 +151,10 @@ def test_the_ring_key_reference_reproduces(vectors, index):
     key = tuple(tuple(poly) for poly in vector["key"])
     assert C.ring_key_hash(key).hex() == vector["hash"]
     assert len(C.encode_key(key)) == vectors["ring_references"]["key_bytes"] == 2048
+    # PLAN F-2: the wire carries a 12-byte truncation of that digest, as unpadded base64url.
+    assert C.ring_key_reference(key).hex() == vector["reference"]
+    assert len(C.ring_key_reference(key)) == vectors["ring_references"]["reference_bytes"] == 12
+    assert C.b64url_encode(C.ring_key_reference(key)) == vector["reference_base64url"]
 
 
 def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
@@ -162,9 +170,11 @@ def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
 
 
 def test_the_envelope_version_and_retired_versions_are_recorded(vectors):
-    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 4
-    assert C.RETIRED_ENVELOPES == {1, 2, 3}
-    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3]
+    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 6
+    assert C.RETIRED_ENVELOPES == {1, 2, 3, 4, 5}
+    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3, 4, 5]
+    assert vectors["ring_references"]["reference_bytes"] == C.RING_REFERENCE_BYTES == 12
+    assert vectors["ring_references"]["reference_encoding"] == "unpadded-base64url"
 
 
 # ------------------------------------------------------------ value binding (P0-1)
@@ -408,7 +418,9 @@ def test_difficulty_reproduces(vectors, index):
 def test_the_slow_start_ceiling_binds_on_slow_blocks(vectors):
     """The `slow` case must not ease off, because the schedule caps it.
 
-    This is the interaction LWMA-REVIEW.md lists as unverified, pinned as a vector.
+    This pins the slow-start/measured-rule interaction that L-4's review examines: the ceiling
+    only caps, so it cannot add oscillation, but it does pin the target at MIN_TARGET once the
+    schedule reaches the floor. See `docs/LWMA-REVIEW.md` section 4.6.
     """
     slow = next(v for v in vectors["difficulty"] if v["name"] == "slow")
     assert slow["targets"] == [C.GENESIS_TARGET] * len(slow["targets"]), (
@@ -468,6 +480,140 @@ def test_the_difficulty_rounding_case_is_integer_exact(vectors):
         "the vector's own inputs do not distinguish the legacy float expression from exact "
         "arithmetic, so it would not catch the defect"
     )
+
+
+# ------------------------------------------------------ difficulty input guards (D13)
+
+
+def _pre_d13_target(timestamps: list[int], tip_target: int) -> int:
+    """The rule before D13, recomputed from the vector's own timestamps.
+
+    Kept here (and not imported from the reference) because the point of the vector test is that a
+    second implementation can derive the difference from the *stored inputs* alone.
+    """
+    n = min(C.LWMA_WINDOW, len(timestamps) - 1)
+    window = timestamps[-(n + 1):]
+    solves = [max(1, window[i] - window[i - 1]) for i in range(1, len(window))]
+    weighted = sum((i + 1) * solve for i, solve in enumerate(solves))
+    weights = sum(range(1, n + 1))
+    scaled = tip_target * weighted // (weights * C.TARGET_INTERVAL) if weights else tip_target // 2
+    clamped = max(tip_target // 2, min(tip_target * 2, scaled))
+    return max(C.MIN_TARGET, min(C.MAX_TARGET, clamped))
+
+
+def _sanitised_weighted(chain: C.Chain) -> tuple[int, int]:
+    """The §11-after-D13 weighted solve sum and weight total, recomputed from the chain."""
+    window = [block.timestamp for block in chain.blocks[-min(C.LWMA_WINDOW, chain.height) - 1:]]
+    previous = window[0]
+    weighted = 0
+    weights = 0
+    for position, raw in enumerate(window[1:], start=1):
+        current = max(raw, previous + 1)
+        solve = min(C.SOLVE_CLAMP * C.TARGET_INTERVAL, current - previous)
+        weighted += position * solve
+        weights += position
+        previous = current
+    return weighted, weights
+
+
+def test_the_per_solve_clamp_bounds_one_lying_timestamp(vectors):
+    """D13: one 86,400 s solve is clamped to 720 s, so it buys 1.11x, not the whole 2x clamp."""
+    vector = vectors["difficulty_guards"]["single_lie"]
+    chain = _rebuild_synthetic_difficulty_chain(vector)
+    assert chain.next_target() == vector["next_target"]
+
+    weighted, weights = _sanitised_weighted(chain)
+    expected = vector["tip_target"] * weighted // (weights * C.TARGET_INTERVAL)
+    assert vector["next_target"] == expected
+    assert vector["next_target"] < 2 * vector["tip_target"], (
+        "the per-solve clamp must bind below the 2x per-block clamp for one extreme solve"
+    )
+    assert vector["legacy_pre_d13_target"] == 2 * vector["tip_target"], (
+        "the pre-D13 rule hit the full 2x clamp on the same input; that is the difference "
+        "this vector records"
+    )
+
+
+def test_out_of_order_timestamps_are_sanitised_before_the_solve_is_taken(vectors):
+    """D13: a timestamp at or before its predecessor becomes `previous + 1`, then is clamped."""
+    vector = vectors["difficulty_guards"]["out_of_order"]
+    chain = _rebuild_synthetic_difficulty_chain(vector)
+    assert chain.next_target() == vector["next_target"]
+
+    weighted, weights = _sanitised_weighted(chain)
+    expected = vector["tip_target"] * weighted // (weights * C.TARGET_INTERVAL)
+    assert vector["next_target"] == expected
+
+    timestamps = [block.timestamp for block in chain.blocks]
+    assert vector["legacy_pre_d13_target"] == _pre_d13_target(timestamps, vector["tip_target"])
+    assert vector["legacy_pre_d13_target"] != vector["next_target"], (
+        "the vector's inputs do not distinguish sanitised from raw intervals, so it would not "
+        "catch a regression that dropped sanitisation"
+    )
+
+
+def _rebuild_time_warp_chain(vector) -> C.Chain:
+    """The review's attack sequence, from the seed spec and the stored timestamps/targets."""
+    chain = C.Chain(parameters=P.parameters(), depth=P.DEPTH, verify=lambda *a, **k: True)
+    chain.genesis(P.genesis_allocations(P.parameters()))
+    genesis = chain.tip
+    previous = genesis.block_hash()
+    blocks = [genesis]
+    stamp = C.GENESIS_TIME
+    for _ in range(vector["seed_blocks"] - 1):
+        stamp += vector["seed_interval"]
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=stamp, target=vector["seed_target"],
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    for timestamp, target in zip(vector["timestamps"], vector["targets"]):
+        block = C.Block(
+            height=len(blocks), previous=previous, anchor=genesis.anchor,
+            transactions=(), nonce=0, timestamp=timestamp, target=target,
+        )
+        blocks.append(block)
+        previous = block.block_hash()
+    chain.blocks = blocks
+    return chain
+
+
+def test_the_review_time_warp_sequence_does_not_collapse_the_target(vectors):
+    """D13: the review's legal 1-in-6 attack is neutralised by the shipped rule.
+
+    This is a *code* replay of the vector, not just a data check: the target sequence must be the
+    one the vector stores, every timestamp must pass both rules of §10, and the target must never
+    approach MAX_TARGET (the pre-D13 rule reached it in 14 blocks -- D1). The same stored
+    timestamps fed to the pre-D13 formula are worth the full 2x clamp per block, which is what a
+    chain whose difficulty differed loses to the fork.
+    """
+    vector = vectors["difficulty_guards"]["time_warp_1_in_6"]
+    timestamps = vector["timestamps"]
+    real_nows = vector["real_now"]
+    chain = _rebuild_time_warp_chain(vector)
+    assert chain.next_target() == vector["next_target"]
+
+    for index, (timestamp, real_now) in enumerate(zip(timestamps, real_nows)):
+        preceding = [C.GENESIS_TIME + C.TARGET_INTERVAL * (i + 1)
+                     for i in range(vector["seed_blocks"] - 1)]
+        preceding += timestamps[:index]
+        tail = preceding[-C.MEDIAN_WINDOW:]
+        median = sorted(tail)[len(tail) // 2]
+        assert median < timestamp <= real_now + C.FUTURE_DRIFT, (
+            f"vector block {index + 1} is not a legal timestamp; the vector would be dishonest"
+        )
+
+    assert vector["max_target_over_genesis"] == max(vector["targets"]) / C.GENESIS_TARGET
+    assert max(vector["targets"]) < 2 * C.GENESIS_TARGET, "the target collapsed under the attack"
+    assert vector["next_target"] < C.MAX_TARGET
+
+    # The same stored history through the PRE-D13 formula returns the 2x clamp every time the
+    # attack's backwards steps are in the window: the fork is not cosmetic.
+    full_history = [C.GENESIS_TIME + C.TARGET_INTERVAL * i for i in range(vector["seed_blocks"])]
+    full_history += timestamps
+    assert _pre_d13_target(full_history, vector["targets"][-1]) == vector["legacy_pre_d13_next_target"]
+    assert vector["legacy_pre_d13_next_target"] == 2 * vector["targets"][-1]
 
 
 # ------------------------------------------------------------------------ work

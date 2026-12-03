@@ -372,12 +372,17 @@ def _history_ending_at(history, tip: Block) -> list[Block]:
 def _refuse_pre_value_binding_transactions(blocks) -> None:
     """Refuse a checkpoint whose stored blocks carry a retired transaction envelope.
 
-    PLAN P0-1 changed the transaction envelope to version 4: every version 3 (and older) spend
-    proof was made over the unadjusted ring statement and cannot verify under the value binding.
-    A signed checkpoint is a trust anchor, so an old one would otherwise restore a chain whose
-    recorded blocks this node would refuse to accept from a peer -- and `replay_from` validates
-    only the suffix, so the inconsistency would never surface. Refuse it at the anchor, naming the
-    reason. A synthetic block with no `v` field is not a transaction and is left alone; every real
+    Every retired version is refused at the anchor rather than accepted and left to fail later:
+    a signed checkpoint is a trust anchor, so an old one would restore a chain whose recorded
+    blocks this node would refuse to accept from a peer -- and `replay_from` validates only the
+    suffix, so the inconsistency would never surface.
+
+    * versions 1-3 predate the value binding (PLAN P0-1) and, before that, named ring members by
+      position (PLAN S-4): their signatures cannot verify against this build's statement;
+    * version 4 has the same semantics but the hex/decimal JSON encoding (PLAN F-2), so its
+      transaction ids and block hashes differ from version 5's. There is nothing to repair.
+
+    A synthetic block with no `v` field is not a transaction and is left alone; every real
     transaction carries one.
     """
     from . import chain as C
@@ -389,6 +394,15 @@ def _refuse_pre_value_binding_transactions(blocks) -> None:
             version = payload.get("v")
             if version is None or version in C.SUPPORTED_ENVELOPES:
                 continue
+            if version == C.ENVELOPE_V4:
+                raise CheckpointError(
+                    f"this checkpoint records a transaction with envelope version {version!r}, "
+                    f"but this build speaks version {C.ENVELOPE_VERSION}: PLAN F-2 replaced the "
+                    "hex/decimal JSON envelope with the compact encoding, and the payload is what "
+                    "a transaction id and a block's transaction root commit to, so every block "
+                    "hash differs. The checkpoint is stale and must be re-created from a chain "
+                    "built by this node."
+                )
             raise CheckpointError(
                 f"this checkpoint records a transaction with envelope version {version!r}, but "
                 f"this build speaks version {C.ENVELOPE_VERSION}: PLAN P0-1 bound each spend's "

@@ -80,6 +80,20 @@ def test_the_spec_difficulty_rule_is_integer_exact():
     assert "difficulty_rounding" in text, "the rounding vector is not referenced"
 
 
+def test_the_spec_difficulty_rule_states_the_d13_input_guards():
+    """D13 is a consensus rule: a third party must be able to implement both guards from §11.
+
+    The code, the vectors and the specification are three separate claims; this pins the third.
+    A spec that still says "max(1, solve)" would produce a chain that time-warps.
+    """
+    text = spec_text()
+    assert "A zero or negative solve time MUST be floored to 1 second" not in text, (
+        "the spec still states the vulnerable post-subtraction floor as a rule"
+    )
+    for token in ("sanitised", "SOLVE_CLAMP", "720", "D13"):
+        assert token in text, f"§11 does not state the D13 guard token {token!r}"
+
+
 def test_the_superseded_notes_no_longer_describe_the_old_code():
     """Notes B/F/H were descriptions of code that no longer exists."""
     text = spec_text()
@@ -116,4 +130,9 @@ def test_the_spec_header_sizes_match_the_parameter_arity():
     genesis_header = fixed_with_roots - 32
     assert str(mined_header) in text, f"the spec does not state the {mined_header}-byte header"
     assert str(genesis_header) in text, f"the spec does not state the {genesis_header}-byte header"
-    assert C.PROTOCOL_VERSION == 1  # the spec table's value; a bump must edit this test too
+    assert C.PROTOCOL_VERSION == 3  # the spec table's value; a bump must edit this test too
+    assert C.MIN_PROTOCOL_VERSION == 3
+    # D13: the retired version must be refused by name in the specification as well, because a
+    # second implementation has to know that version 1 blocks are not merely old but invalid.
+    assert "RETIRED_PROTOCOL_VERSIONS" in text
+    assert "D13" in text

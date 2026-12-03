@@ -1,0 +1,1551 @@
+{
+  "baseline_process": {
+    "io": {
+      "read_bytes": 4965655,
+      "read_operations": 459,
+      "write_bytes": 0,
+      "write_operations": 0
+    },
+    "mode": "noop",
+    "modules": {
+      "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+      "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+      "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+      "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+      "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+    },
+    "rss": {
+      "pagefile_bytes": 22536192,
+      "peak_pagefile_bytes": 22536192,
+      "peak_working_set_bytes": 34799616,
+      "working_set_bytes": 34799616
+    },
+    "stderr_tail": [],
+    "wall_ms": 275.7
+  },
+  "machine": {
+    "cold_start": {
+      "files": [
+        "chain.json",
+        "config.json",
+        "node.key",
+        "wallet-nonces.sqlite3",
+        "wallet.keystore"
+      ],
+      "mode": "prepare",
+      "rss": {
+        "pagefile_bytes": 54235136,
+        "peak_pagefile_bytes": 86360064,
+        "peak_working_set_bytes": 101384192,
+        "working_set_bytes": 68755456
+      },
+      "stderr_tail": [
+        "         source: a passphrase file"
+      ],
+      "wall_ms": 1738.3
+    },
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz)",
+    "load_at_start": {
+      "cpu_percent": 1.3,
+      "free_memory_bytes": 4356538368,
+      "ram_total_gib": 15.87
+    },
+    "modules": {
+      "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+      "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+      "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+      "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+      "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+    },
+    "os": "Windows 11 Pro 10.0.26300",
+    "process": "one Python process per startup measurement; one worker process per size",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "workspace_disk_free_gib": 46.8,
+    "workspace_disk_total_gib": 475.8
+  },
+  "machine_load_per_size": {
+    "100": {
+      "cpu_percent": 1.0,
+      "free_memory_bytes": 4348858368,
+      "ram_total_gib": 15.87
+    },
+    "1000": {
+      "cpu_percent": 25.8,
+      "free_memory_bytes": 3914944512,
+      "ram_total_gib": 15.87
+    },
+    "2000": {
+      "cpu_percent": 30.2,
+      "free_memory_bytes": 3807391744,
+      "ram_total_gib": 15.87
+    },
+    "400": {
+      "cpu_percent": 10.1,
+      "free_memory_bytes": 4156526592,
+      "ram_total_gib": 15.87
+    }
+  },
+  "method": {
+    "blocks_per_day": 720,
+    "blocks_per_year": 262800,
+    "chain": "synthetic, real structure, no coinbase (matches S-3 growth model)",
+    "envelope_note": "the payload is built by the node's own chain.spend_to_wire, so the chain has the envelope fields this tree defines; the version is recorded so a result file is never read against the wrong wire format",
+    "envelope_version": 5,
+    "measured_elsewhere_not_here": {
+      "proof_size": 22528,
+      "real_proof_verification": "docs/LATENCY.md: one_tx append real verifier p50 684.6 ms vs stub 361.5 ms"
+    },
+    "proofs": "placeholder 22,528-byte zero blobs; verification stubbed where noted",
+    "replay": "real Chain.append(..., verify_transactions=True), verifier stubbed",
+    "startup": "real Node(data_dir=...) per size, own process, wallet keystore unlocked",
+    "state_version": 7,
+    "target_interval_s": 120
+  },
+  "projections": {
+    "baseline": {
+      "noop_rss_bytes": 34799616
+    },
+    "commodity_thresholds": {
+      "16_gib_ram_blocks_at_startup_peak": 28378,
+      "16_gib_ram_blocks_resident": 72056,
+      "32_gib_ram_blocks_at_startup_peak": 56880,
+      "32_gib_ram_blocks_resident": 144301,
+      "64_gib_ram_blocks_at_startup_peak": 113885,
+      "64_gib_ram_blocks_resident": 288790,
+      "blocks_before_append_exceeds_120s": 660006,
+      "blocks_before_append_exceeds_120s_raw_fit": 520561,
+      "blocks_before_save_exceeds_120s": 69702,
+      "days_before_append_exceeds_120s": 916.7,
+      "days_before_save_exceeds_120s": 96.8
+    },
+    "disk": {
+      "estimate_block_bodies_gb_per_year": 14.7,
+      "estimate_blocks_per_year": 262800,
+      "estimate_compact_state_gb_per_year": 20.9,
+      "estimate_ledger_state_gb_per_year": 6.2,
+      "estimate_state_file_gib_per_year": 25.39,
+      "measured_bytes_per_block_as_written": 103741.0,
+      "measured_bytes_per_block_compact": 79577.9,
+      "measured_wire_bytes_per_transaction": 55860.0
+    },
+    "memory": {
+      "estimate_peak_rss_gib_at_one_year": 147.6,
+      "estimate_resident_gib_at_one_year": 58.2,
+      "measured_resident_bytes_per_block_at_largest": 237801.1,
+      "note": "resident = RSS after startup minus an import-only process's RSS; peak RSS is the startup high-water mark, which includes the parsed JSON and the rewrite",
+      "peak_rss_bytes_vs_file_bytes_fit": {
+        "a": 74817111.468474,
+        "b": 5.810157372,
+        "max_abs_residual": 3024211.857,
+        "n": 4,
+        "points": [
+          [
+            10393678.0,
+            134240256.0
+          ],
+          [
+            41503320.0,
+            318982144.0
+          ],
+          [
+            103723604.0,
+            674463744.0
+          ],
+          [
+            207420685.0,
+            1280909312.0
+          ]
+        ],
+        "r_squared": 0.999974,
+        "residuals": [
+          -965760.3259,
+          3024211.857,
+          -3003829.9345,
+          945378.4034
+        ]
+      },
+      "resident_bytes_vs_blocks_fit": {
+        "a": 44770669.627521,
+        "b": 237801.054139976,
+        "max_abs_residual": 10980404.2325,
+        "n": 4,
+        "points": [
+          [
+            100.0,
+            60733440.0
+          ],
+          [
+            400.0,
+            142311424.0
+          ],
+          [
+            1000.0,
+            293552128.0
+          ],
+          [
+            2000.0,
+            514789376.0
+          ]
+        ],
+        "r_squared": 0.998168,
+        "residuals": [
+          -7817335.0415,
+          2420332.7165,
+          10980404.2325,
+          -5583401.9075
+        ]
+      }
+    },
+    "note": "estimates: linear extension of measured per-block costs",
+    "replay": {
+      "append_ms_vs_blocks_fit": {
+        "a": 141.132028,
+        "b": 0.23024911,
+        "max_abs_residual": 78.3811,
+        "n": 4,
+        "points": [
+          [
+            100.0,
+            189.1
+          ],
+          [
+            400.0,
+            252.6
+          ],
+          [
+            1000.0,
+            293.0
+          ],
+          [
+            2000.0,
+            635.7
+          ]
+        ],
+        "r_squared": 0.930837,
+        "residuals": [
+          24.9431,
+          19.3683,
+          -78.3811,
+          34.0698
+        ]
+      },
+      "component_model": {
+        "constant_overhead_plus_value_bound_plus_resolution_ms": 107.3,
+        "note": "value_bound varied with machine load across runs (168-295 ms); the minimum is used so the year model is not inflated by contention, and it is stated as the least-loaded measurement rather than a typical one. The file also carries the raw per-size components.",
+        "note_values_rebuild_ms_vs_blocks_fit": {
+          "a": -0.964531,
+          "b": 0.010016607,
+          "max_abs_residual": 0.6629,
+          "n": 4,
+          "points": [
+            [
+              100.0,
+              0.7
+            ],
+            [
+              400.0,
+              2.6
+            ],
+            [
+              1000.0,
+              8.5
+            ],
+            [
+              2000.0,
+              19.4
+            ]
+          ],
+          "r_squared": 0.995062,
+          "residuals": [
+            0.6629,
+            -0.4421,
+            -0.5521,
+            0.3313
+          ]
+        }
+      },
+      "components_measured": [
+        {
+          "append_ms": 189.1,
+          "blocks": 100,
+          "note_values_ms": 0.7,
+          "overhead_ms": 10.8,
+          "spend_from_wire_ms": 2.4,
+          "state_root_ms": 10.2,
+          "value_bound_ms": 165.0
+        },
+        {
+          "append_ms": 252.6,
+          "blocks": 400,
+          "note_values_ms": 2.6,
+          "overhead_ms": 32.3,
+          "spend_from_wire_ms": 2.7,
+          "state_root_ms": 39.9,
+          "value_bound_ms": 175.1
+        },
+        {
+          "append_ms": 293.0,
+          "blocks": 1000,
+          "note_values_ms": 8.5,
+          "overhead_ms": -60.1,
+          "spend_from_wire_ms": 2.8,
+          "state_root_ms": 134.9,
+          "value_bound_ms": 206.8
+        },
+        {
+          "append_ms": 635.7,
+          "blocks": 2000,
+          "note_values_ms": 19.4,
+          "overhead_ms": 3.6,
+          "spend_from_wire_ms": 3.1,
+          "state_root_ms": 330.5,
+          "value_bound_ms": 279.0
+        }
+      ],
+      "estimate_append_ms_at_one_year_component_model": 47832.5,
+      "estimate_append_ms_at_one_year_raw_fit": 60650.6,
+      "estimate_blocks_before_append_exceeds_block_interval": 660006,
+      "estimate_days_before_append_exceeds_block_interval": 916.7,
+      "estimate_full_replay_cpu_hours_at_one_year_component_model": 1749.0,
+      "estimate_full_replay_cpu_hours_at_one_year_raw_fit": 2218.9,
+      "estimate_full_replay_plus_proofs_cpu_hours_at_one_year": 1772.6,
+      "estimate_proof_verification_hours_at_one_year": 23.6,
+      "estimate_state_root_share_of_append_at_one_year": 0.943,
+      "estimated_ledger_entries_at_one_year": 788400,
+      "note": "append is measurable only where the chain was generated; a year-sized chain is quadratic in the state-root term, so the year figure is the integral of the fit",
+      "state_root_ms_vs_ledger_entries_fit": {
+        "a": -21.368485,
+        "b": 0.057223643,
+        "max_abs_residual": 15.4136,
+        "n": 4,
+        "points": [
+          [
+            301.0,
+            10.2186
+          ],
+          [
+            1201.0,
+            39.9348
+          ],
+          [
+            3001.0,
+            134.9461
+          ],
+          [
+            6001.0,
+            330.5037
+          ]
+        ],
+        "r_squared": 0.990894,
+        "residuals": [
+          14.3628,
+          -7.4223,
+          -15.4136,
+          8.4731
+        ]
+      }
+    },
+    "save": {
+      "estimate_max_file_bytes_before_save_exceeds_block_interval": 7230980615,
+      "estimate_save_s_at_one_year": 452.6,
+      "live_node_ms_vs_file_bytes_fit": {
+        "a": -63.202146,
+        "b": 1.6604e-05,
+        "max_abs_residual": 104.7163,
+        "n": 4,
+        "points": [
+          [
+            10393678.0,
+            137.3
+          ],
+          [
+            41503320.0,
+            658.2
+          ],
+          [
+            103723604.0,
+            1554.3
+          ],
+          [
+            207420685.0,
+            3425.3
+          ]
+        ],
+        "r_squared": 0.997642,
+        "residuals": [
+          27.9263,
+          32.2843,
+          -104.7163,
+          44.5056
+        ]
+      },
+      "measured_write_throughput_mb_per_s": 60.2,
+      "note": "the live-node fit is the per-block save model; the startup-save fit is reported alongside it because the same call was 3-4x slower inside a just-loaded process under memory pressure at the largest size",
+      "startup_save_ms_vs_file_bytes_fit": {
+        "a": 49.548294,
+        "b": 1.6379e-05,
+        "max_abs_residual": 62.5475,
+        "n": 4,
+        "points": [
+          [
+            10393678.0,
+            166.1
+          ],
+          [
+            41503320.0,
+            754.0
+          ],
+          [
+            103723604.0,
+            1811.0
+          ],
+          [
+            207420685.0,
+            3413.4
+          ]
+        ],
+        "r_squared": 0.9986,
+        "residuals": [
+          -53.6879,
+          24.6627,
+          62.5475,
+          -33.5223
+        ]
+      }
+    },
+    "startup": {
+      "estimate_at_one_year_ms_by_phase": {
+        "committed_state_root_validation_ms": 45093.8,
+        "import_and_interpreter_ms": 519.2,
+        "load_chain_ms": 211636.4,
+        "wallet_unlock_and_derive_ms": 1131.0,
+        "whole_state_rewrite_ms": 452613.7
+      },
+      "estimate_startup_s_at_one_year": 711.0,
+      "load_chain_ms_vs_file_bytes_fit": {
+        "a": 347.221129,
+        "b": 7.75e-06,
+        "max_abs_residual": 91.6458,
+        "n": 4,
+        "points": [
+          [
+            10393678.0,
+            366.4
+          ],
+          [
+            41503320.0,
+            760.5
+          ],
+          [
+            103723604.0,
+            1121.0
+          ],
+          [
+            207420685.0,
+            1954.4
+          ]
+        ],
+        "r_squared": 0.99049,
+        "residuals": [
+          -61.3677,
+          91.6458,
+          -30.0349,
+          -0.2432
+        ]
+      },
+      "measured_import_overhead_ms_median": 519.2,
+      "measured_wallet_init_ms_median": 1131.0,
+      "note": "the total-startup fit is reported but not used: the largest-size run was inflated by memory pressure (save 3-4x slower than the live-node save fit). The year estimate below adds the measured constants to the fits for load, state root and save.",
+      "total_startup_ms_vs_file_bytes_fit_contaminated": {
+        "a": 1923.432251,
+        "b": 2.8147e-05,
+        "max_abs_residual": 276.2912,
+        "n": 4,
+        "points": [
+          [
+            10393678.0,
+            2028.1
+          ],
+          [
+            41503320.0,
+            3367.9
+          ],
+          [
+            103723604.0,
+            4757.8
+          ],
+          [
+            207420685.0,
+            7758.3
+          ]
+        ],
+        "r_squared": 0.993422,
+        "residuals": [
+          -187.8788,
+          276.2912,
+          -85.0971,
+          -3.3154
+        ]
+      }
+    },
+    "steady_state": {
+      "estimate_caught_up_cpu_percent_at_one_year": 39.9,
+      "estimate_caught_up_cpu_percent_with_proofs_at_one_year": 40.1,
+      "idle_cpu_percent_of_one_core": [
+        0.0,
+        0.13,
+        0.0,
+        0.0
+      ],
+      "measured_max_idle_cpu_percent": 0.13,
+      "note": "append cost per new block / 120 s = the CPU duty cycle a caught-up node pays; the proof-verification share is not in this measurement (placeholder proofs) and is cited from docs/LATENCY.md: one_tx_real_verifier append p50 684.6 ms vs one_tx_stub_verifier 361.5 ms, i.e. ~323 ms of proof work per transaction",
+      "raw_append_fit_note": "the raw measured append is dominated by the value-binding cost, which varied with machine load (168-295 ms), so its slope is not usable as a scaling rule; the component model in `replay` is"
+    },
+    "sync_transport": {
+      "estimate_blocks_per_sync_message": 1201,
+      "estimate_catch_up_seconds_at_10_mbit_s": 11744.0,
+      "estimate_days_of_chain_that_fit_in_one_message": 1.67,
+      "max_message_bytes": 67108864,
+      "measured_wire_bytes_per_transaction": 55860.0,
+      "note": "getchain serialises every block into ONE p2p message (node.py::handle_p2p) and is capped at p2p.MAX_MESSAGE; a chain over that cap cannot be synced at all, whatever the hardware"
+    },
+    "write_amplification": {
+      "estimate_gib_written_per_day_at_one_year": 18281.3,
+      "measured_saves_per_day": 720,
+      "measured_state_file_bytes_at_largest_chain": 207420685,
+      "note": "whole-state rewrite per save (S-1 open); not incremental and not append-only"
+    }
+  },
+  "provenance": {
+    "live_tree_diff_after_measurement": "at the time these results were written the live chain.py differed from the measured revision only by an added public alias, ENVELOPE_FIELDS = _ENVELOPE_FIELDS; no wire, storage or validation behaviour differed. Any later change by another agent is not covered by these numbers - re-run experiments/f5_hardware.py, which records the revision it measured.",
+    "measured_module_sha256": {
+      "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+      "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+      "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+      "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+      "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+    },
+    "pinned_revision": true,
+    "rerun": "experiments/f5-results/hardware_profile_rerun_loaded.json (busier machine)",
+    "why": "another agent (F-2, the compact envelope) was editing radix_testnet/chain.py and store.py while this measurement ran, so the measurement was taken from an immutable copy of the tree pinned by the module SHA-256s below rather than from a moving tree"
+  },
+  "rows": [
+    {
+      "baseline_rss_bytes": 34799616,
+      "blocks": 100,
+      "estimated": {},
+      "measured": {
+        "alloc": {
+          "current_bytes": 18999183,
+          "largest_single_allocations": {
+            "load_whole_file_string_bytes": 10075892,
+            "newline_translation_bytes": 317786,
+            "note": "`store.read_json` -> json.load reads the whole file into one str; the save path json.dumps()s the whole document into one str before writing it. The in-memory string is len(text) characters; on Windows the file is larger because text mode writes \\r\\n, and that delta is measured, not assumed.",
+            "on_disk_bytes": 10393678,
+            "save_whole_document_string_bytes": 10075892
+          },
+          "largest_site": {
+            "count": 311072,
+            "site": "C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\\Lib\\json\\decoder.py:354",
+            "size_bytes": 16889234
+          },
+          "note": "Python heap under tracemalloc; the process peak working set (RSS) in the startup measurement includes the interpreter, extension modules and allocator fragmentation, and is the number the hardware spec uses",
+          "peak_bytes": 31191205,
+          "peak_over_state_file": 3.001,
+          "top_sites": [
+            {
+              "count": 311072,
+              "site": "C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_3.12.2800.0_x64__qbz5n2kfra8p0\\Lib\\json\\decoder.py:354",
+              "size_bytes": 16889234
+            },
+            {
+              "count": 2010,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\store.py:387",
+              "size_bytes": 1739856
+            },
+            {
+              "count": 102,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\store.py:528",
+              "size_bytes": 62908
+            },
+            {
+              "count": 1225,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\chain.py:360",
+              "size_bytes": 55125
+            },
+            {
+              "count": 2,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\chain.py:350",
+              "size_bytes": 36952
+            },
+            {
+              "count": 2,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\chain.py:349",
+              "size_bytes": 36952
+            },
+            {
+              "count": 1,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\chain.py:366",
+              "size_bytes": 36888
+            },
+            {
+              "count": 202,
+              "site": "C:\\Users\\Flight Sim\\AppData\\Local\\Temp\\f5-snapshot-192423\\radix_testnet\\store.py:527",
+              "size_bytes": 22305
+            }
+          ],
+          "traceback_frames": 1,
+          "traced_load_ms": 339.2,
+          "whole_file_parse_ms": 51.2,
+          "whole_file_read_ms": 28.4
+        },
+        "alloc_rss": {
+          "pagefile_bytes": 145539072,
+          "peak_pagefile_bytes": 162095104,
+          "peak_working_set_bytes": 173776896,
+          "working_set_bytes": 157614080
+        },
+        "bytes_per_block_as_written": 103936.8,
+        "bytes_per_block_compact": 79712.1,
+        "chain_counts": {
+          "blocks": 101,
+          "distinct_pool_keys": 1225,
+          "height": 100,
+          "outputs": 201,
+          "pool": 1225,
+          "spent_tags": 100
+        },
+        "compact_state_bytes": 7971205,
+        "generation_ms": 555.5,
+        "idle": {
+          "cpu_percent_of_one_core": 0.0,
+          "cpu_seconds": 0.0,
+          "listeners": {
+            "http": true,
+            "p2p": true,
+            "peers_configured": 0
+          },
+          "rss_after": {
+            "pagefile_bytes": 76513280,
+            "peak_pagefile_bytes": 121061376,
+            "peak_working_set_bytes": 133767168,
+            "working_set_bytes": 91394048
+          },
+          "rss_before": {
+            "pagefile_bytes": 82481152,
+            "peak_pagefile_bytes": 121061376,
+            "peak_working_set_bytes": 133767168,
+            "working_set_bytes": 97361920
+          },
+          "rss_growth_bytes": -5967872,
+          "seconds": 12.0
+        },
+        "peak_working_set_bytes": 134240256,
+        "replay": {
+          "append_heights": [
+            101,
+            102,
+            103
+          ],
+          "append_ms": [
+            189.06789999164175,
+            188.8083999947412,
+            219.3362999969395
+          ],
+          "blocks": 100,
+          "height_after": 103,
+          "height_before": 100,
+          "mine_prepare_ms": [
+            13.456200002110563,
+            13.887299995985813,
+            18.028000005870126
+          ],
+          "mode": "replay",
+          "modules": {
+            "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+            "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+            "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+            "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+            "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+            "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+          },
+          "note_values_ms": [
+            0.6451000081142411,
+            0.6585999944945797,
+            0.6578000029549003
+          ],
+          "phases_ms": {
+            "load_chain": 352.9,
+            "save_chain": 130.8,
+            "state_root": 10.1,
+            "wallet_init": 875.7,
+            "wallet_scan": 0.1
+          },
+          "proofs": "placeholder 22,528-byte zero blobs; verification stubbed",
+          "rss": {
+            "pagefile_bytes": 91697152,
+            "peak_pagefile_bytes": 120999936,
+            "peak_working_set_bytes": 133570560,
+            "working_set_bytes": 105607168
+          },
+          "spend_from_wire_ms": [
+            2.4406000011367723,
+            2.7532999956747517,
+            2.403200007393025
+          ],
+          "state_root_ms": [
+            10.093099990626797,
+            10.83420000213664,
+            10.218600000371225
+          ],
+          "stderr_tail": [
+            "         source: a passphrase file"
+          ],
+          "value_bound_ms": [
+            164.70339999068528,
+            165.00979999545962,
+            202.43350000237115
+          ],
+          "wall_ms": 3071.4
+        },
+        "replay_median_append_ms": 189.1,
+        "resident_state_bytes": 60733440,
+        "resident_state_bytes_per_block": 607334.4,
+        "rss_after_startup_bytes": 95533056,
+        "startup": [
+          {
+            "blocks": 100,
+            "chain": {
+              "blocks": 101,
+              "height": 100,
+              "outputs": 201,
+              "pool": 1225,
+              "spent_tags": 100
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 10641005,
+              "read_operations": 38,
+              "write_bytes": 10394260,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 1761.5,
+            "phases_ms": {
+              "load_chain": 448.4,
+              "save_chain": 200.0,
+              "state_root": 17.0,
+              "wallet_init": 993.8,
+              "wallet_scan": 0.1
+            },
+            "rss": {
+              "pagefile_bytes": 82132992,
+              "peak_pagefile_bytes": 121159680,
+              "peak_working_set_bytes": 134250496,
+              "working_set_bytes": 95543296
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27770880,
+              "peak_pagefile_bytes": 27770880,
+              "peak_working_set_bytes": 40284160,
+              "working_set_bytes": 40284160
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 2174.0
+          },
+          {
+            "blocks": 100,
+            "chain": {
+              "blocks": 101,
+              "height": 100,
+              "outputs": 201,
+              "pool": 1225,
+              "spent_tags": 100
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 10641005,
+              "read_operations": 38,
+              "write_bytes": 10394260,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 1460.0,
+            "phases_ms": {
+              "load_chain": 284.4,
+              "save_chain": 132.1,
+              "state_root": 9.9,
+              "wallet_init": 968.2,
+              "wallet_scan": 0.1
+            },
+            "rss": {
+              "pagefile_bytes": 82116608,
+              "peak_pagefile_bytes": 121143296,
+              "peak_working_set_bytes": 134230016,
+              "working_set_bytes": 95522816
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27271168,
+              "peak_pagefile_bytes": 27271168,
+              "peak_working_set_bytes": 39845888,
+              "working_set_bytes": 39845888
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 1882.2
+          }
+        ],
+        "startup_io": {
+          "read_bytes": 10641005,
+          "read_operations": 38,
+          "write_bytes": 10394260,
+          "write_operations": 4
+        },
+        "startup_median_ms": 2028.1,
+        "startup_median_phases_ms": {
+          "load_chain": 366.4,
+          "save_chain": 166.1,
+          "state_root": 13.4,
+          "wallet_init": 981.0,
+          "wallet_scan": 0.1
+        },
+        "state_file_bytes": 10393678,
+        "tip_state_root_ms": 11.1,
+        "tx_wire_bytes_median": 55860,
+        "write_state_file_ms": 137.3
+      }
+    },
+    {
+      "baseline_rss_bytes": 34799616,
+      "blocks": 400,
+      "estimated": {},
+      "measured": {
+        "bytes_per_block_as_written": 103758.3,
+        "bytes_per_block_compact": 79589.6,
+        "chain_counts": {
+          "blocks": 401,
+          "distinct_pool_keys": 1825,
+          "height": 400,
+          "outputs": 801,
+          "pool": 1825,
+          "spent_tags": 400
+        },
+        "compact_state_bytes": 31835847,
+        "generation_ms": 2614.0,
+        "idle": {
+          "cpu_percent_of_one_core": 0.13,
+          "cpu_seconds": 0.0156,
+          "listeners": {
+            "http": true,
+            "p2p": true,
+            "peers_configured": 0
+          },
+          "rss_after": {
+            "pagefile_bytes": 137736192,
+            "peak_pagefile_bytes": 313155584,
+            "peak_working_set_bytes": 326057984,
+            "working_set_bytes": 152887296
+          },
+          "rss_before": {
+            "pagefile_bytes": 167772160,
+            "peak_pagefile_bytes": 313155584,
+            "peak_working_set_bytes": 326057984,
+            "working_set_bytes": 182894592
+          },
+          "rss_growth_bytes": -30007296,
+          "seconds": 12.0
+        },
+        "peak_working_set_bytes": 318982144,
+        "replay": {
+          "append_heights": [
+            401,
+            402,
+            403
+          ],
+          "append_ms": [
+            226.19099999428727,
+            252.5995000032708,
+            359.62480001035146
+          ],
+          "blocks": 400,
+          "height_after": 403,
+          "height_before": 400,
+          "mine_prepare_ms": [
+            43.559199999435805,
+            44.04570000770036,
+            77.45789999898989
+          ],
+          "mode": "replay",
+          "modules": {
+            "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+            "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+            "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+            "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+            "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+            "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+          },
+          "note_values_ms": [
+            2.557100000558421,
+            2.581100008683279,
+            3.2226000039372593
+          ],
+          "phases_ms": {
+            "load_chain": 478.9,
+            "save_chain": 702.8,
+            "state_root": 38.6,
+            "wallet_init": 984.3,
+            "wallet_scan": 0.6
+          },
+          "proofs": "placeholder 22,528-byte zero blobs; verification stubbed",
+          "rss": {
+            "pagefile_bytes": 151846912,
+            "peak_pagefile_bytes": 313192448,
+            "peak_working_set_bytes": 326152192,
+            "working_set_bytes": 165400576
+          },
+          "spend_from_wire_ms": [
+            2.66689999261871,
+            2.4330000014742836,
+            4.152299996349029
+          ],
+          "state_root_ms": [
+            39.40730000613257,
+            39.93480000644922,
+            70.4078999988269
+          ],
+          "stderr_tail": [
+            "         source: a passphrase file"
+          ],
+          "value_bound_ms": [
+            175.0731999927666,
+            172.1572000096785,
+            253.03180000628345
+          ],
+          "wall_ms": 4480.0
+        },
+        "replay_median_append_ms": 252.6,
+        "resident_state_bytes": 142311424,
+        "resident_state_bytes_per_block": 355778.6,
+        "rss_after_startup_bytes": 177111040,
+        "startup": [
+          {
+            "blocks": 400,
+            "chain": {
+              "blocks": 401,
+              "height": 400,
+              "outputs": 801,
+              "pool": 1825,
+              "spent_tags": 400
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 41750647,
+              "read_operations": 38,
+              "write_bytes": 41503902,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 2791.3,
+            "phases_ms": {
+              "load_chain": 802.5,
+              "save_chain": 716.5,
+              "state_root": 50.1,
+              "wallet_init": 1116.3,
+              "wallet_scan": 0.6
+            },
+            "rss": {
+              "pagefile_bytes": 167632896,
+              "peak_pagefile_bytes": 313987072,
+              "peak_working_set_bytes": 327454720,
+              "working_set_bytes": 181522432
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27742208,
+              "peak_pagefile_bytes": 27742208,
+              "peak_working_set_bytes": 40263680,
+              "working_set_bytes": 40263680
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 3291.3
+          },
+          {
+            "blocks": 400,
+            "chain": {
+              "blocks": 401,
+              "height": 400,
+              "outputs": 801,
+              "pool": 1825,
+              "spent_tags": 400
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 41750647,
+              "read_operations": 38,
+              "write_bytes": 41503902,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 3047.4,
+            "phases_ms": {
+              "load_chain": 718.4,
+              "save_chain": 791.6,
+              "state_root": 40.1,
+              "wallet_init": 1433.4,
+              "wallet_scan": 0.4
+            },
+            "rss": {
+              "pagefile_bytes": 158793728,
+              "peak_pagefile_bytes": 297025536,
+              "peak_working_set_bytes": 310509568,
+              "working_set_bytes": 172699648
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27373568,
+              "peak_pagefile_bytes": 27373568,
+              "peak_working_set_bytes": 40013824,
+              "working_set_bytes": 40013824
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 3444.6
+          }
+        ],
+        "startup_io": {
+          "read_bytes": 41750647,
+          "read_operations": 38,
+          "write_bytes": 41503902,
+          "write_operations": 4
+        },
+        "startup_median_ms": 3367.9,
+        "startup_median_phases_ms": {
+          "load_chain": 760.5,
+          "save_chain": 754.0,
+          "state_root": 45.1,
+          "wallet_init": 1274.8,
+          "wallet_scan": 0.5
+        },
+        "state_file_bytes": 41503320,
+        "tip_state_root_ms": 68.3,
+        "tx_wire_bytes_median": 55860,
+        "write_state_file_ms": 658.2
+      }
+    },
+    {
+      "baseline_rss_bytes": 34799616,
+      "blocks": 1000,
+      "estimated": {},
+      "measured": {
+        "bytes_per_block_as_written": 103723.6,
+        "bytes_per_block_compact": 79566.1,
+        "chain_counts": {
+          "blocks": 1001,
+          "distinct_pool_keys": 3025,
+          "height": 1000,
+          "outputs": 2001,
+          "pool": 3025,
+          "spent_tags": 1000
+        },
+        "compact_state_bytes": 79566131,
+        "generation_ms": 8967.4,
+        "idle": {
+          "cpu_percent_of_one_core": 0.0,
+          "cpu_seconds": 0.0,
+          "listeners": {
+            "http": true,
+            "p2p": true,
+            "peers_configured": 0
+          },
+          "rss_after": {
+            "pagefile_bytes": 259629056,
+            "peak_pagefile_bytes": 662331392,
+            "peak_working_set_bytes": 673816576,
+            "working_set_bytes": 274620416
+          },
+          "rss_before": {
+            "pagefile_bytes": 315150336,
+            "peak_pagefile_bytes": 662331392,
+            "peak_working_set_bytes": 673816576,
+            "working_set_bytes": 330141696
+          },
+          "rss_growth_bytes": -55521280,
+          "seconds": 12.0
+        },
+        "peak_working_set_bytes": 674463744,
+        "replay": {
+          "append_heights": [
+            1001,
+            1002,
+            1003
+          ],
+          "append_ms": [
+            293.03020000224933,
+            399.64200000395067,
+            279.71010000328533
+          ],
+          "blocks": 1000,
+          "height_after": 1003,
+          "height_before": 1000,
+          "mine_prepare_ms": [
+            143.92649999354035,
+            183.17220000608359,
+            110.42969999834895
+          ],
+          "mode": "replay",
+          "modules": {
+            "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+            "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+            "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+            "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+            "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+            "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+          },
+          "note_values_ms": [
+            8.503799996105954,
+            6.542600007378496,
+            9.579100005794317
+          ],
+          "phases_ms": {
+            "load_chain": 1210.3,
+            "save_chain": 1548.9,
+            "state_root": 132.3,
+            "wallet_init": 1263.7,
+            "wallet_scan": 1.0
+          },
+          "proofs": "placeholder 22,528-byte zero blobs; verification stubbed",
+          "rss": {
+            "pagefile_bytes": 278446080,
+            "peak_pagefile_bytes": 682545152,
+            "peak_working_set_bytes": 694009856,
+            "working_set_bytes": 292327424
+          },
+          "spend_from_wire_ms": [
+            2.807500000926666,
+            2.5397999997949228,
+            4.3664999975590035
+          ],
+          "state_root_ms": [
+            134.94610000634566,
+            141.67069998802617,
+            98.85900000517722
+          ],
+          "stderr_tail": [
+            "         source: a passphrase file"
+          ],
+          "value_bound_ms": [
+            206.8219000066165,
+            163.42319999239407,
+            208.96770000399556
+          ],
+          "wall_ms": 7087.2
+        },
+        "replay_median_append_ms": 293.0,
+        "resident_state_bytes": 293552128,
+        "resident_state_bytes_per_block": 293552.1,
+        "rss_after_startup_bytes": 328351744,
+        "startup": [
+          {
+            "blocks": 1000,
+            "chain": {
+              "blocks": 1001,
+              "height": 1000,
+              "outputs": 2001,
+              "pool": 3025,
+              "spent_tags": 1000
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 103970931,
+              "read_operations": 38,
+              "write_bytes": 103724186,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 4177.8,
+            "phases_ms": {
+              "load_chain": 943.4,
+              "save_chain": 1913.7,
+              "state_root": 137.8,
+              "wallet_init": 1107.1,
+              "wallet_scan": 1.0
+            },
+            "rss": {
+              "pagefile_bytes": 314466304,
+              "peak_pagefile_bytes": 662290432,
+              "peak_working_set_bytes": 674328576,
+              "working_set_bytes": 328212480
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27447296,
+              "peak_pagefile_bytes": 27447296,
+              "peak_working_set_bytes": 40026112,
+              "working_set_bytes": 40026112
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 4776.9
+          },
+          {
+            "blocks": 1000,
+            "chain": {
+              "blocks": 1001,
+              "height": 1000,
+              "outputs": 2001,
+              "pool": 3025,
+              "spent_tags": 1000
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 103970931,
+              "read_operations": 38,
+              "write_bytes": 103724186,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 4200.4,
+            "phases_ms": {
+              "load_chain": 1298.5,
+              "save_chain": 1708.2,
+              "state_root": 109.7,
+              "wallet_init": 997.4,
+              "wallet_scan": 1.0
+            },
+            "rss": {
+              "pagefile_bytes": 314736640,
+              "peak_pagefile_bytes": 662552576,
+              "peak_working_set_bytes": 674598912,
+              "working_set_bytes": 328491008
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27537408,
+              "peak_pagefile_bytes": 27537408,
+              "peak_working_set_bytes": 40058880,
+              "working_set_bytes": 40058880
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 4738.7
+          }
+        ],
+        "startup_io": {
+          "read_bytes": 103970931,
+          "read_operations": 38,
+          "write_bytes": 103724186,
+          "write_operations": 4
+        },
+        "startup_median_ms": 4757.8,
+        "startup_median_phases_ms": {
+          "load_chain": 1121.0,
+          "save_chain": 1811.0,
+          "state_root": 123.8,
+          "wallet_init": 1052.2,
+          "wallet_scan": 1.0
+        },
+        "state_file_bytes": 103723604,
+        "tip_state_root_ms": 124.3,
+        "tx_wire_bytes_median": 55860,
+        "write_state_file_ms": 1554.3
+      }
+    },
+    {
+      "baseline_rss_bytes": 34799616,
+      "blocks": 2000,
+      "estimated": {},
+      "measured": {
+        "bytes_per_block_as_written": 103710.3,
+        "bytes_per_block_compact": 79556.6,
+        "chain_counts": {
+          "blocks": 2001,
+          "distinct_pool_keys": 5025,
+          "height": 2000,
+          "outputs": 4001,
+          "pool": 5025,
+          "spent_tags": 2000
+        },
+        "compact_state_bytes": 159113212,
+        "generation_ms": 22408.8,
+        "idle": {
+          "cpu_percent_of_one_core": 0.0,
+          "cpu_seconds": 0.0,
+          "listeners": {
+            "http": true,
+            "p2p": true,
+            "peers_configured": 0
+          },
+          "rss_after": {
+            "pagefile_bytes": 463155200,
+            "peak_pagefile_bytes": 1271140352,
+            "peak_working_set_bytes": 1280110592,
+            "working_set_bytes": 478138368
+          },
+          "rss_before": {
+            "pagefile_bytes": 574537728,
+            "peak_pagefile_bytes": 1271140352,
+            "peak_working_set_bytes": 1280110592,
+            "working_set_bytes": 589520896
+          },
+          "rss_growth_bytes": -111382528,
+          "seconds": 12.0
+        },
+        "peak_working_set_bytes": 1280909312,
+        "replay": {
+          "append_heights": [
+            2001,
+            2002,
+            2003
+          ],
+          "append_ms": [
+            539.3591000029119,
+            682.5067000027047,
+            635.6976999959443
+          ],
+          "blocks": 2000,
+          "height_after": 2003,
+          "height_before": 2000,
+          "mine_prepare_ms": [
+            6673.276900008204,
+            1558.4487000014633,
+            653.9436000020942
+          ],
+          "mode": "replay",
+          "modules": {
+            "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+            "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+            "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+            "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+            "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+            "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+          },
+          "note_values_ms": [
+            12.792000008630566,
+            19.415799994021654,
+            43.24359999736771
+          ],
+          "phases_ms": {
+            "load_chain": 2511.0,
+            "save_chain": 3042.9,
+            "state_root": 275.1,
+            "wallet_init": 1328.7,
+            "wallet_scan": 2.0
+          },
+          "proofs": "placeholder 22,528-byte zero blobs; verification stubbed",
+          "rss": {
+            "pagefile_bytes": 485154816,
+            "peak_pagefile_bytes": 1271316480,
+            "peak_working_set_bytes": 1280225280,
+            "working_set_bytes": 497680384
+          },
+          "spend_from_wire_ms": [
+            2.697100004297681,
+            4.630499999620952,
+            3.1218000076478347
+          ],
+          "state_root_ms": [
+            235.073600008036,
+            355.6014000059804,
+            330.5036999954609
+          ],
+          "stderr_tail": [
+            "         source: a passphrase file"
+          ],
+          "value_bound_ms": [
+            168.62360000959598,
+            284.2822999955388,
+            279.01320000819396
+          ],
+          "wall_ms": 20243.5
+        },
+        "replay_median_append_ms": 635.7,
+        "resident_state_bytes": 514789376,
+        "resident_state_bytes_per_block": 257394.7,
+        "rss_after_startup_bytes": 549588992,
+        "startup": [
+          {
+            "blocks": 2000,
+            "chain": {
+              "blocks": 2001,
+              "height": 2000,
+              "outputs": 4001,
+              "pool": 5025,
+              "spent_tags": 2000
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 207668012,
+              "read_operations": 38,
+              "write_bytes": 207421267,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 7004.9,
+            "phases_ms": {
+              "load_chain": 1858.9,
+              "save_chain": 3465.7,
+              "state_root": 298.3,
+              "wallet_init": 1289.6,
+              "wallet_scan": 2.8
+            },
+            "rss": {
+              "pagefile_bytes": 498884608,
+              "peak_pagefile_bytes": 1272643584,
+              "peak_working_set_bytes": 1280962560,
+              "working_set_bytes": 511500288
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27414528,
+              "peak_pagefile_bytes": 27414528,
+              "peak_working_set_bytes": 40001536,
+              "working_set_bytes": 40001536
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 7880.6
+          },
+          {
+            "blocks": 2000,
+            "chain": {
+              "blocks": 2001,
+              "height": 2000,
+              "outputs": 4001,
+              "pool": 5025,
+              "spent_tags": 2000
+            },
+            "committed_state_root_ok": true,
+            "io": {
+              "read_bytes": 207668012,
+              "read_operations": 38,
+              "write_bytes": 207421267,
+              "write_operations": 4
+            },
+            "mode": "startup",
+            "modules": {
+              "radix_testnet/chain.py": "cf49f323de3d0ebb827488f26ff7e1d73209f80165ac7cf3860794d8e586ce89",
+              "radix_testnet/node.py": "2393514fae195101ad7daa20331a93ad419bc77db3d69ba78f324f1189dfa6ca",
+              "radix_testnet/p2p.py": "9ef5eec47c274e734416d042dd83ff0eadaaa829d01876300a45464d368952aa",
+              "radix_testnet/store.py": "ea6a3ec27399f0c6647c76a2330bfe22e56647825c4b8a9de2f62a4f76979016",
+              "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+              "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+            },
+            "node_total_ms": 6939.3,
+            "phases_ms": {
+              "load_chain": 2049.8,
+              "save_chain": 3361.1,
+              "state_root": 311.2,
+              "wallet_init": 1130.1,
+              "wallet_scan": 2.0
+            },
+            "rss": {
+              "pagefile_bytes": 575123456,
+              "peak_pagefile_bytes": 1272532992,
+              "peak_working_set_bytes": 1280856064,
+              "working_set_bytes": 587677696
+            },
+            "rss_before_node": {
+              "pagefile_bytes": 27430912,
+              "peak_pagefile_bytes": 27430912,
+              "peak_working_set_bytes": 39956480,
+              "working_set_bytes": 39956480
+            },
+            "stderr_tail": [
+              "         source: a passphrase file"
+            ],
+            "wall_ms": 7636.0
+          }
+        ],
+        "startup_io": {
+          "read_bytes": 207668012,
+          "read_operations": 38,
+          "write_bytes": 207421267,
+          "write_operations": 4
+        },
+        "startup_median_ms": 7758.3,
+        "startup_median_phases_ms": {
+          "load_chain": 1954.4,
+          "save_chain": 3413.4,
+          "state_root": 304.8,
+          "wallet_init": 1209.8,
+          "wallet_scan": 2.4
+        },
+        "state_file_bytes": 207420685,
+        "tip_state_root_ms": 319.4,
+        "tx_wire_bytes_median": 55860,
+        "write_state_file_ms": 3425.3
+      }
+    }
+  ],
+  "sizes": [
+    100,
+    400,
+    1000,
+    2000
+  ],
+  "when": "2026-12-02T19:24:27"
+}

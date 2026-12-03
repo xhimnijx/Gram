@@ -1,6 +1,6 @@
 """C-9: an address that rejects a single-character typo instead of decoding to a key.
 
-Before this, a testnet address was `rtx1` followed by the bare base64url of the 2048-byte
+Before this, a testnet address was `gram1` followed by the bare base64url of the 2048-byte
 public key. There was no version, no network identity and no checksum, and the decoder
 checked only that the blob happened to hold k polynomials. A single mistyped character
 therefore either decoded to a **different, valid key** -- funds sent into a key nobody
@@ -48,12 +48,12 @@ NON_ALPHABET = "=+/.:! \t\u00e9"
 
 #: The address format is pinned here, not discovered from the implementation.
 STRUCTURE = {
-    "network": 3,
+    "network": 4,
     "separator": 1,
     "version": 1,
     "payload": 2731,
     "checksum": 12,
-    "total": 2748,
+    "total": 2749,
 }
 
 
@@ -72,7 +72,10 @@ def public_key(seed: bytes = b"radix-testnet-address-tests-v1") -> tuple:
 
 KEY = public_key()
 ADDRESS = A.address_of(KEY)
-PAYLOAD = ADDRESS[5:-12]
+_BODY_START = STRUCTURE["network"] + STRUCTURE["separator"] + STRUCTURE["version"]
+PAYLOAD = ADDRESS[_BODY_START : len(ADDRESS) - STRUCTURE["checksum"]]
+TOTAL = STRUCTURE["total"]
+_VERSION_AT = STRUCTURE["network"] + STRUCTURE["separator"]
 CHECKSUM = ADDRESS[-12:]
 
 
@@ -91,19 +94,24 @@ def substituted(address: str, index: int, replacement: str) -> str:
 def test_a_valid_address_round_trips_and_has_the_documented_length():
     assert A.parse_address(ADDRESS) == KEY
     assert A.address_of(KEY) == ADDRESS, "the encoder is deterministic"
-    assert len(ADDRESS) == A.address_length() == STRUCTURE["total"] == 2748
+    assert len(ADDRESS) == A.address_length() == STRUCTURE["total"]
     assert A.payload_byte_length() == 2048
     # QR byte mode tops out at 2953 characters; the format must stay under it.
     assert len(ADDRESS) < 2953
 
 
 def test_the_four_fields_are_present_in_order():
-    assert ADDRESS[: STRUCTURE["network"]] == "rtx"
-    assert ADDRESS[3] == A.SEPARATOR == "1", "separator, kept from the old rtx1 format"
-    assert ADDRESS[4] == str(A.VERSION) == "1", "version byte, one decimal digit"
+    assert ADDRESS[: STRUCTURE["network"]] == A.NETWORK_PREFIXES[A.DEFAULT_NETWORK]
+    assert ADDRESS[STRUCTURE["network"]] == A.SEPARATOR == "1", (
+        "separator, immediately after the network prefix"
+    )
+    assert ADDRESS[len(A.NETWORK_PREFIXES[A.DEFAULT_NETWORK])] == A.SEPARATOR, "separator after the prefix"
+    assert ADDRESS[len(A.NETWORK_PREFIXES[A.DEFAULT_NETWORK]) + 1] == str(A.VERSION) == "1", (
+        "version byte, one decimal digit"
+    )
     assert len(PAYLOAD) == STRUCTURE["payload"]
     assert len(CHECKSUM) == STRUCTURE["checksum"]
-    assert ADDRESS[5:] == PAYLOAD + CHECKSUM
+    assert ADDRESS[_BODY_START:] == PAYLOAD + CHECKSUM
 
 
 def test_the_checksum_is_the_documented_construction_over_all_three_fields():
@@ -125,8 +133,10 @@ def test_the_checksum_is_the_documented_construction_over_all_three_fields():
 
 def test_the_default_network_is_the_testnet():
     assert A.address_of(KEY) == A.address_of(KEY, network="testnet")
-    assert A.address_of(KEY)[:3] == "rtx"
-    assert A.address_of(KEY, network="mainnet")[:3] == "rmn"
+    assert A.address_of(KEY).startswith(A.NETWORK_PREFIXES["testnet"] + A.SEPARATOR)
+    assert A.address_of(KEY, network="mainnet").startswith(
+        A.NETWORK_PREFIXES["mainnet"] + A.SEPARATOR
+    )
 
 
 # ------------------------------------------------------------------ other networks
@@ -149,7 +159,9 @@ def test_a_testnet_address_is_refused_on_another_network_with_both_names():
 def test_relabelling_a_foreign_prefix_as_testnet_fails_the_checksum():
     """The prefix is checksummed, not just parsed: this is not a network check bypass."""
     foreign = A.address_of(KEY, network="mainnet")
-    relabelled = "rtx" + foreign[3:]
+    relabelled = A.NETWORK_PREFIXES["testnet"] + foreign[
+        len(A.NETWORK_PREFIXES["mainnet"]) :
+    ]
     assert len(relabelled) == len(ADDRESS)
     message = parse_error(relabelled)
     assert "checksum" in message
@@ -164,14 +176,14 @@ def test_an_unknown_network_prefix_lists_the_known_ones():
 
 # -------------------------------------------------------------------- old format
 def test_an_old_style_address_is_rejected_and_not_silently_upgraded():
-    """`rtx1` + bare base64url of the key: the format that existed before C-9."""
-    old_style = "rtx1" + A.encode_body(
+    """`gram1` + bare base64url of the key: the format that existed before C-9."""
+    old_style = "gram1" + A.encode_body(
         b"".join(ring.encode(poly, SMILE) for poly in KEY)
     )
-    assert len(old_style) == 2735
+    assert len(old_style) == len("gram") + len(A.SEPARATOR) + STRUCTURE["payload"]
     assert len(old_style) != A.address_length()
     message = parse_error(old_style)
-    assert "exactly 2748" in message
+    assert f"exactly {TOTAL}" in message
     assert "not truncated, padded or upgraded silently" in message
 
 
@@ -179,19 +191,19 @@ def test_an_old_style_address_is_rejected_and_not_silently_upgraded():
 @pytest.mark.parametrize(
     "candidate, shown_length",
     [
-        (ADDRESS[:-1], 2747),  # truncated by one
-        (ADDRESS[:1000] + ADDRESS[1001:], 2747),  # one character deleted mid-payload
-        (ADDRESS + "A", 2749),  # extended by one
-        (ADDRESS + "=", 2749),  # extended by padding
-        (ADDRESS + "!", 2749),  # extended by junk
-        (ADDRESS[:1000] + "A" + ADDRESS[1000:], 2749),  # one character inserted
+        (ADDRESS[:-1], TOTAL - 1),  # truncated by one
+        (ADDRESS[:1000] + ADDRESS[1001:], TOTAL - 1),  # one character deleted mid-payload
+        (ADDRESS + "A", TOTAL + 1),  # extended by one
+        (ADDRESS + "=", TOTAL + 1),  # extended by padding
+        (ADDRESS + "!", TOTAL + 1),  # extended by junk
+        (ADDRESS[:1000] + "A" + ADDRESS[1000:], TOTAL + 1),  # one character inserted
     ],
 )
 def test_truncation_and_extension_by_one_character_are_rejected(candidate, shown_length):
     message = parse_error(candidate)
     assert str(STRUCTURE["total"]) in message
     assert str(shown_length) in message, message
-    assert "exactly 2748 characters" in message
+    assert f"exactly {TOTAL} characters" in message
 
 
 def test_removing_the_leading_character_is_rejected():
@@ -223,7 +235,7 @@ def test_every_single_character_substitution_is_rejected():
                 continue
             accepted.append((index, original, replacement))
 
-    assert attempts == len(ADDRESS) * (len(ALPHABET) - 1) == 173_124
+    assert attempts == len(ADDRESS) * (len(ALPHABET) - 1)
     assert accepted == [], f"{len(accepted)} of {attempts} typos were accepted: {accepted[:5]}"
 
 
@@ -247,7 +259,7 @@ def test_characters_outside_the_alphabet_are_rejected_everywhere():
 
 def test_transpositions_are_rejected():
     """Swapping two characters is a typo the checksum catches because it covers order."""
-    for start in (5, 300, 1500, 2700):
+    for start in (_BODY_START, 300, 1500, 2700):
         index = start
         while ADDRESS[index] == ADDRESS[index + 1]:  # a swap of equal chars changes nothing
             index += 1
@@ -271,17 +283,17 @@ def test_whitespace_and_non_ascii_are_rejected():
 
 # --------------------------------------------------------------- version validity
 def test_the_version_byte_is_validated_before_anything_is_guessed():
-    assert ADDRESS[4] == "1"
+    assert ADDRESS[len(A.NETWORK_PREFIXES[A.DEFAULT_NETWORK]) + 1] == str(A.VERSION)
     for replacement in "023456789":
-        message = parse_error(substituted(ADDRESS, 4, replacement))
+        message = parse_error(substituted(ADDRESS, _VERSION_AT, replacement))
         assert "version" in message, message
-    message = parse_error(substituted(ADDRESS, 4, "A"))
+    message = parse_error(substituted(ADDRESS, _VERSION_AT, "A"))
     assert "decimal digit" in message
 
 
 def test_an_unknown_version_is_refused_even_with_a_matching_checksum():
     """A future-format address is refused, not best-effort parsed as version 1."""
-    forged = "rtx1" + "2" + PAYLOAD + A.checksum_text("testnet", 2, PAYLOAD)
+    forged = "gram1" + "2" + PAYLOAD + A.checksum_text("testnet", 2, PAYLOAD)
     assert len(forged) == len(ADDRESS)
     message = parse_error(forged)
     assert "version 2" in message
@@ -307,7 +319,7 @@ def test_a_non_canonical_payload_with_a_valid_checksum_is_refused():
         )
         assert decoded == same_bytes, "this is precisely the typo that decodes to the same key"
         forged = (
-            "rtx1" + "1" + forged_payload + A.checksum_text("testnet", 1, forged_payload)
+            "gram1" + "1" + forged_payload + A.checksum_text("testnet", 1, forged_payload)
         )
         message = parse_error(forged)
         assert "canonical" in message, message
@@ -349,7 +361,7 @@ def test_the_checksum_is_not_a_trivial_linear_checksum():
 
 # ----------------------------------------------------------------- wallet wiring
 def test_wallet_helpers_delegate_to_the_address_module():
-    assert wallet.ADDRESS_PREFIX == "rtx"
+    assert wallet.ADDRESS_PREFIX == A.NETWORK_PREFIXES[A.DEFAULT_NETWORK]
     assert wallet.address_of(KEY) == A.address_of(KEY)
     assert wallet.parse_address(ADDRESS) == KEY
     assert wallet._encode_body(b"abc") == A.encode_body(b"abc")
@@ -377,7 +389,7 @@ def test_a_real_wallet_account_address_round_trips():
     generated = Wallet(seed=b"radix-testnet-address-c9-v1", parameters=parameters)
     for account in generated.accounts:
         receiving = account.address
-        assert receiving.startswith("rtxm1")
+        assert receiving.startswith("gramm1")
         assert ST.is_meta_address(receiving)
         parsed = ST.MetaAddress.parse(receiving, parameters)
         assert parsed.spend_public == account.public
@@ -385,7 +397,7 @@ def test_a_real_wallet_account_address_round_trips():
         assert parsed.view_public == account.view_public()
 
         plain = account.public_address
-        assert plain.startswith("rtx1")
+        assert plain.startswith("gram1")
         assert len(plain) == A.address_length()
         assert wallet.address_of(account.public) == plain
         assert wallet.parse_address(plain) == account.public
@@ -414,6 +426,6 @@ def test_a_foreign_address_is_refused_before_a_spend_is_built():
 
 
 def test_an_address_is_one_string_and_nothing_else():
-    for value in ("", None, b"rtx1", 0, 1.5):
+    for value in ("", None, b"gram1", 0, 1.5):
         with pytest.raises(A.AddressError):
             A.parse_address(value)

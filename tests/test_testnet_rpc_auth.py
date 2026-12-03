@@ -114,9 +114,9 @@ def test_an_unauthenticated_get_cannot_read_anything(authed, path):
     "path, method, payload",
     [
         ("/rpc/v1/settings", "POST", {"theme": "light"}),
-        ("/rpc/v1/addressbook", "POST", {"name": "evil", "address": "rtx1evil"}),
+        ("/rpc/v1/addressbook", "POST", {"name": "evil", "address": "gram1evil"}),
         ("/rpc/v1/mine", "POST", {}),
-        ("/rpc/v1/send", "POST", {"to": "rtx1whatever", "amount": 1, "fee": 1}),
+        ("/rpc/v1/send", "POST", {"to": "gram1whatever", "amount": 1, "fee": 1}),
         ("/rpc/v1/tx", "POST", {"v": 1, "anchor": "00", "signatures": []}),
     ],
 )
@@ -232,7 +232,7 @@ def test_the_authenticated_send_route_is_reachable(authed):
         "/rpc/v1/send",
         method="POST",
         token=rpc_support.TOKEN,
-        body={"to": "rtx1whatever", "amount": 0, "fee": 0},
+        body={"to": "gram1whatever", "amount": 0, "fee": 0},
     )
     assert status == 400, body
     assert error_code(body) == "rejected"
@@ -252,7 +252,7 @@ def test_the_a2_decision_is_made_explicit(tmp_path):
     node = rpc_support.node_in(tmp_path)
     with rpc_support.served(node, host="0.0.0.0") as (server, _node):
         legacy_status, legacy_body, _headers = rpc_support.call(
-            server, "/api/send", method="POST", body={"to": "rtx1x", "amount": 1, "fee": 1}
+            server, "/api/send", method="POST", body={"to": "gram1x", "amount": 1, "fee": 1}
         )
         assert legacy_status == 403, legacy_body
         assert "/api/send" in legacy_body["error"]
@@ -263,7 +263,7 @@ def test_the_a2_decision_is_made_explicit(tmp_path):
             "/rpc/v1/send",
             method="POST",
             token=rpc_support.TOKEN,
-            body={"to": "rtx1x", "amount": 0, "fee": 0},
+            body={"to": "gram1x", "amount": 0, "fee": 0},
         )
         assert status == 400, body
         assert error_code(body) == "rejected"
@@ -278,7 +278,7 @@ def test_a_network_bind_without_a_token_still_refuses_the_versioned_route(tmp_pa
             "/rpc/v1/send",
             method="POST",
             token=rpc_support.TOKEN,
-            body={"to": "rtx1x", "amount": 1, "fee": 1},
+            body={"to": "gram1x", "amount": 1, "fee": 1},
         )
         assert status == 503, body
         assert error_code(body) == "auth_not_configured"

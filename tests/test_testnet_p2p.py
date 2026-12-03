@@ -109,7 +109,9 @@ def test_a_mined_block_propagates_to_a_peer(two_nodes):
     block = _mine_empty(first)
     assert first.chain.height == 1
 
-    results = first.broadcast_block(block)
+    # PLAN N-8: relaying is asynchronous by default; this test asks for the blocking form
+    # because it asserts delivery at a point in time.
+    results = first.broadcast_block(block, wait=True)
 
     assert list(results.values()) == ["ok"], results
     assert second.chain.height == 1

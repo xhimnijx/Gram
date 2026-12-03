@@ -1,0 +1,148 @@
+# PLAN O-4: Prometheus alerting rules for one Radix testnet node.
+#
+# This file is a real Prometheus rule file (`rule_files:` in deploy/prometheus.yml);
+# `tests/test_o4_monitoring.py` loads it and checks every rule's structure, every metric
+# name in every `expr` against the endpoint's actual exposition, and every `runbook`
+# annotation against a section that exists in docs/RUNBOOKS.md.
+#
+# Thresholds are stated with the reasoning, because a number nobody can argue with is a
+# number nobody will trust. The four required signals (tip lag, peer count, mempool depth,
+# disk pressure) are covered first, then "node not syncing" and "scrape down". Every alert
+# names the runbook section that tells an operator what to DO.
+#
+# Units: `radix_tip_lag_blocks` is local height MINUS best peer height (negative = behind);
+# the expressions below use `radix_peer_best_height - radix_chain_height` so the number in
+# the alert reads as "blocks behind".
+groups:
+  - name: radix-node
+    # The endpoint is scraped every 15 s and is cheap (< 1 ms warm, see
+    # docs/O-4-MONITORING.md). 30 s here keeps `for:` durations meaningful without
+    # evaluating rules more often than the samples arrive.
+    interval: 30s
+    rules:
+      - alert: RadixTipLag
+        # Threshold: 3 blocks back. Target block interval is 120 s (chain.TARGET_INTERVAL),
+        # so 3 blocks is ~6 minutes behind the best peer, and the 5-minute `for:` means the
+        # node has been more than ~11 minutes behind before this fires -- a partition or a
+        # stuck sync, not a single slow block. `radix_peer_height_samples > 0` is the guard
+        # that makes "no peer has told us its height" (a 0 that is not a measurement) not
+        # fire this alert; the no-peers alert below covers that case instead.
+        expr: (radix_peer_height_samples > 0) and (radix_peer_best_height - radix_chain_height > 3)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Radix node is more than 3 blocks behind its best peer"
+          description: >-
+            radix_peer_best_height - radix_chain_height has been above 3 for 5 minutes.
+            The node is authenticated to peers that are ahead of it, so it is partitioned,
+            its sync is failing, or its own chain is stalled. Tip lag is computed from
+            peer-advertised heights; a malicious peer can inflate it, so check the log and
+            compare peers before acting.
+          runbook: "docs/RUNBOOKS.md#monitoring-tip-lag"
+
+      - alert: RadixNoPeers
+        # Threshold: no live peer for 10 minutes. `inbound` is live authenticated inbound
+        # connections (0 without a listener); `radix_peer_store_live` is the number of
+        # addresses that have succeeded at least once and are not considered dead. A node
+        # that has never had a peer (a standalone local testnet) satisfies this by design:
+        # disable this rule for such a node with an `absent`/`job` override rather than
+        # pretending it is wired to a network.
+        expr: (sum(radix_peers{state="inbound"}) == 0) and (radix_peer_store_live == 0)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Radix node has no live peers"
+          description: >-
+            No inbound connection is active and no address in the persisted peer store is
+            live, for 10 minutes. The node is mining/serving alone: it will not see other
+            nodes' blocks and they will not see its blocks, so its chain diverges until it
+            rejoins the network.
+          runbook: "docs/RUNBOOKS.md#monitoring-no-peers"
+
+      - alert: RadixMempoolSaturated
+        # Threshold: 48 pending transactions = 75% of chain.MEMPOOL_MAX (64). Once the pool
+        # is full, admission evicts the lowest fee rate instead of growing, and nothing is
+        # confirmed until a block is mined -- so 75% for 10 minutes means blocks are not
+        # being produced while transactions keep arriving.
+        expr: radix_chain_mempool_transactions > 48
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Radix mempool is over 75% full"
+          description: >-
+            radix_chain_mempool_transactions has been above 48 (of 64) for 10 minutes.
+            Transactions are accumulating faster than blocks are mined. Check that the
+            miner is running (the CLI `mine --watch`, or the wallet's auto-mine setting)
+            and look for a chain that is stalled.
+          runbook: "docs/RUNBOOKS.md#monitoring-mempool"
+
+      - alert: RadixDiskLow
+        # Threshold: below 10% free OR below 1 GiB free, whichever comes first, for 10
+        # minutes. The ratio catches a small filesystem filling; the absolute floor catches
+        # a 10 TB volume that has 9.9% free but is still days away from full. The data
+        # directory is a SQLite database plus WAL and the node log; running out of space
+        # fails the atomic state write, which stops the chain.
+        expr: (radix_disk_free_bytes / radix_disk_total_bytes < 0.10) or (radix_disk_free_bytes < 1073741824)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Radix node disk is below 10% free (or 1 GiB)"
+          description: >-
+            radix_disk_free_bytes / radix_disk_total_bytes is below 0.10, or less than
+            1 GiB remains, for 10 minutes. Free space before the next block, then look at
+            radix_disk_data_dir_bytes, radix_store_chain_file_bytes and radix_store_wal_bytes
+            to see what is growing.
+          runbook: "docs/RUNBOOKS.md#monitoring-disk"
+
+      - alert: RadixDiskCritical
+        # Threshold: below 5% free OR below 512 MiB free, for 5 minutes: the chain will
+        # stop on the next failed state write, so this is a page, not a ticket.
+        expr: (radix_disk_free_bytes / radix_disk_total_bytes < 0.05) or (radix_disk_free_bytes < 536870912)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Radix node disk is critically low (5% or 512 MiB)"
+          description: >-
+            Less than 5% of the filesystem or less than 512 MiB is free. The next block
+            write can fail and halt the chain. Follow the runbook's emergency free-space
+            procedure now.
+          runbook: "docs/RUNBOOKS.md#monitoring-disk"
+
+      - alert: RadixNotSyncing
+        # Threshold: behind by more than 3 blocks (the tip-lag threshold) AND
+        # radix_chain_height has not changed in 10 minutes. This is the "not syncing"
+        # signal: by itself, a static local height is normal for a node waiting for the
+        # next 120 s block; combined with a peer that is ahead, it means the catch-up is
+        # not happening.
+        expr: (radix_peer_height_samples > 0) and (radix_peer_best_height - radix_chain_height > 3) and (changes(radix_chain_height[10m]) == 0)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Radix node is behind a peer and its height is not advancing"
+          description: >-
+            The node is more than 3 blocks behind its best peer and radix_chain_height has
+            not changed for 10 minutes, so it is not merely waiting for the next block. Its
+            sync is failing or it has been partitioned from the peers it knows.
+          runbook: "docs/RUNBOOKS.md#monitoring-not-syncing"
+
+      - alert: RadixNodeDown
+        # `up` is provided by Prometheus for the scrape itself (1 = the last scrape
+        # succeeded), not by the node -- a node that cannot answer /metrics cannot report
+        # its own absence.
+        expr: up{job="radix-node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Radix node metrics scrape is failing"
+          description: >-
+            Prometheus has failed to scrape /metrics for 2 minutes. The node is stopped,
+            unreachable, or its bearer token/URL changed. This is the alert that replaces
+            watching a terminal.
+          runbook: "docs/RUNBOOKS.md#monitoring-node-down"

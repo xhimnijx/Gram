@@ -3,7 +3,7 @@
     python -m radix_testnet.cli node
     python -m radix_testnet.cli status
     python -m radix_testnet.cli mine
-    python -m radix_testnet.cli send --to rtx1... --amount 100 --fee 10
+    python -m radix_testnet.cli send --to gram1... --amount 100 --fee 10
     python -m radix_testnet.cli address
     python -m radix_testnet.cli gui
 
@@ -15,9 +15,16 @@
     python -m radix_testnet.cli settings [--set KEY=VALUE ...]
     python -m radix_testnet.cli tx --file spend.json
     python -m radix_testnet.cli replace --id TXID --cancel --fee 25
-    python -m radix_testnet.cli replace --id TXID --to rtx1... --amount 100 --fee 25
+    python -m radix_testnet.cli replace --id TXID --to gram1... --amount 100 --fee 25
     python -m radix_testnet.cli fees
     python -m radix_testnet.cli label [TXID [TEXT] | --clear TXID]
+
+PLAN W-4 adds the OS-keystore and signing-service commands:
+
+    python -m radix_testnet.cli wallet --keychain-store      # DPAPI-protect the passphrase
+    python -m radix_testnet.cli --wallet-passphrase-keychain node
+    python -m radix_testnet.cli signer                        # the signing process
+    python -m radix_testnet.cli sign --to rtx... --amount 100 # ask it to sign, then submit
 
 Every RPC action has a command here; `docs/CLI.md` is the mapping and the `--json` flag
 prints the raw reply for scripts. Everything prints the TESTNET banner, because the one
@@ -27,6 +34,7 @@ thing this must never be mistaken for is a currency.
 from __future__ import annotations
 
 import argparse
+import pathlib
 import json
 import os
 import sys
@@ -34,11 +42,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
 from . import prover
+from .units import format_atoms
 
 DEFAULT_URL = "http://127.0.0.1:8642"
 
@@ -89,6 +97,119 @@ def _request(url: str, payload: dict | None = None) -> dict:
 def _print_banner() -> None:
     print(TESTNET_BANNER)
     print()
+
+
+def _faucet_request(url: str, payload: dict | None = None) -> dict:
+    """One call to the testnet faucet route (PLAN A-6).
+
+    Deliberately NOT `_request`: the faucet is the one route a remote developer must be able to
+    call without the node's bearer token, so this never rewrites `/api/faucet` to `/rpc/v1` and
+    never attaches the token -- the token authorises the node's whole wallet, which is not what
+    a coin request should carry. The faucet's own limits are the access control.
+    """
+    target = url.rstrip("/") + "/api/faucet"
+    data = None if payload is None else json.dumps(payload).encode()
+    request = urllib.request.Request(
+        target,
+        data=data,
+        headers={"Content-Type": "application/json"} if data else {},
+        method="POST" if data is not None else "GET",
+    )
+    try:
+        # Generous: a payout builds a real proof (~0.5-2 s Rust, 1-2 minutes Python) and then
+        # usually mines the block that confirms it.
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        try:
+            body = json.loads(error.read())
+            detail = body.get("error", str(error)) if isinstance(body, dict) else str(error)
+            if isinstance(detail, dict):
+                detail = detail.get("message", str(error))
+        except Exception:  # noqa: BLE001 - a non-JSON refusal is still a refusal
+            detail = str(error)
+        raise SystemExit(f"refused: {detail}") from None
+    except urllib.error.URLError:
+        raise SystemExit(f"no node at {url} -- start one with: node") from None
+
+
+def _keychain_passphrase(args, data_dir=None) -> bytes | None:
+    """The passphrase the OS keystore holds, when ``--wallet-passphrase-keychain`` was asked for.
+
+    PLAN W-4 tier 1. Deliberately not a fallback chain: asking for the OS keystore and failing
+    is a refusal, not "try the environment instead". A passphrase source that silently changes
+    is how an operator ends up believing the keystore protects something it does not.
+    """
+    if not getattr(args, "wallet_passphrase_keychain", False):
+        return None
+    if getattr(args, "wallet_passphrase_file", None):
+        raise SystemExit(
+            "--wallet-passphrase-keychain and --wallet-passphrase-file are two passphrase "
+            "sources; pass exactly one. (A source that silently wins would hide which one "
+            "unlocked the wallet)"
+        )
+    from . import store
+    from .wallet import KeystoreError, load_wallet_passphrase_from_os_keystore
+
+    directory = Path(data_dir) if data_dir is not None else (args.data_dir or store.default_data_dir())
+    try:
+        return load_wallet_passphrase_from_os_keystore(directory)
+    except KeystoreError as error:
+        raise SystemExit(f"the OS keystore did not provide the passphrase: {error}") from None
+
+
+def _keychain_requested(args) -> bool:
+    return bool(getattr(args, "wallet_passphrase_keychain", False))
+
+
+def command_faucet(args: argparse.Namespace) -> int:
+    """`faucet` -- show the node's testnet faucet, or ask it for coins.
+
+    `POST /api/faucet` takes one address and returns a real payment. Without `--to` this prints
+    the policy, the budget and the source, so a developer learns the limits before asking and an
+    operator can see why a request was refused.
+    """
+    if args.to:
+        receipt = _faucet_request(args.url, {"address": args.to})
+        if args.json:
+            print(json.dumps(receipt, indent=2, sort_keys=True))
+            return 0
+        print(
+            f"paid {receipt['amount']} atoms (fee {receipt['fee']} atoms) to {receipt['address']}"
+        )
+        print(f"txid        {receipt['txid']}")
+        if receipt.get("confirmed"):
+            print(
+                f"confirmed   block {receipt['height']} "
+                f"({receipt['confirmations']} confirmation(s))"
+            )
+        else:
+            print("pending     mine a block with `mine`, then check `history`")
+        print("TESTNET ONLY - no value, and the amount is public on chain")
+        return 0
+    status = _faucet_request(args.url)
+    if args.json:
+        print(json.dumps(status, indent=2, sort_keys=True))
+        return 0
+    policy = status["policy"]
+    budget = status["budget"]
+    source = status["source"]
+    print(f"faucet        ENABLED - {status['network']} only, TESTNET - NO VALUE")
+    print(f"route         {status['route']}")
+    print(f"request       {status['request']}")
+    print(f"payout        {policy['payout_atoms']} atoms, fee {policy['fee_atoms']}")
+    print(
+        f"budget        {budget['remaining_in_window_atoms']} of {policy['budget_atoms']} "
+        f"atoms left in this {policy['budget_window_seconds']} s window"
+    )
+    print(f"per IP        {policy['per_ip_requests']} request(s) per {policy['per_ip_window_seconds']} s")
+    print(
+        f"source        {source['kind']} {source['short']}, balance {source['balance_atoms']} "
+        f"atoms ({source['balance_note']})"
+    )
+    print(f"already paid  {budget['total_spent_atoms']} atoms in total")
+    print("ask for one:  faucet --to <gramm1... full meta-address>")
+    return 0
 
 
 # ------------------------------------------------------- PLAN A-1 (versioned RPC)
@@ -192,19 +313,43 @@ def _print_next_page(payload: dict) -> None:
 
 def command_node(args: argparse.Namespace) -> int:
     from .node import WALLET_KEYSTORE_FILE, Node, serve
+    from .wallet import (
+        SIGNER_DESCRIPTOR_FILE,
+        SignerClient,
+        SignerError,
+        load_signer_descriptor,
+        os_keystore_description,
+    )
+
+    # PLAN W-4 tier 1: the passphrase can come from the OS keystore instead of an environment
+    # variable or a 0600 file. It is an explicit flag, so a node never finds it by accident.
+    keychain_passphrase = _keychain_passphrase(args)
+    signer_argument = getattr(args, "signer", None)
 
     # --data-dir is a top-level option, so it has to be honoured here or a systemd
     # unit would silently write to the default directory instead of the one it names.
-    needs_node = bool(args.data_dir or args.peer or args.wallet_passphrase_file)
+    needs_node = bool(
+        args.data_dir
+        or args.peer
+        or args.wallet_passphrase_file
+        or keychain_passphrase is not None
+        or signer_argument
+    )
     node = (
         Node(
             data_dir=args.data_dir,
             peers=args.peer,
             wallet_passphrase_file=args.wallet_passphrase_file,
+            wallet_passphrase=keychain_passphrase,
         )
         if needs_node
         else None
     )
+    if node is not None and keychain_passphrase is not None:
+        # node.py reports "provided" for a programmatic value; the operator asked for a
+        # specific source and /api/status should say which one it was.
+        node.wallet_passphrase_source = "passphrase_os_keystore"
+        print(f"wallet passphrase from {os_keystore_description()}")
     if node is not None and node.wallet_created:
         # Never print the phrase: this stdout is the systemd journal in the shipped deployment
         # (deploy/radix-node.service), and a phrase in a journal is a wallet key in every log
@@ -215,6 +360,36 @@ def command_node(args: argparse.Namespace) -> int:
         print("required to unlock it and is not stored anywhere. Back up that file AND remember")
         print("the passphrase separately: either one alone cannot restore the wallet.")
         print(f"wallet fingerprint {node.faucet.fingerprint}")
+    if signer_argument:
+        # PLAN W-4 tier 2: /api/send and /rpc/v1/send delegate the proof to another process.
+        # The node's own wallet is still unlocked to scan and report; what moves out is the
+        # **signing**, and a service that holds a different wallet is refused before serving.
+        from . import store
+
+        data_dir = node.data_dir if node is not None else store.default_data_dir()
+        descriptor_path = (
+            data_dir / SIGNER_DESCRIPTOR_FILE
+            if signer_argument is True
+            else Path(signer_argument)
+        )
+        try:
+            descriptor = load_signer_descriptor(descriptor_path)
+            signer_client = SignerClient(descriptor)
+            identity = signer_client.status()
+        except SignerError as error:
+            raise SystemExit(f"the signing service is not usable: {error}") from None
+        if identity.get("fingerprint") != node.faucet.fingerprint:
+            raise SystemExit(
+                "refusing to delegate signing to a service that holds a different wallet: the "
+                f"service reports fingerprint {identity.get('fingerprint')!r}, this node's wallet "
+                f"is {node.faucet.fingerprint!r}. /api/send would spend the service's wallet, "
+                "not this node's"
+            )
+        node.faucet.signer = signer_client
+        print(
+            f"signing       delegated to {descriptor.address} (pid {identity.get('signer_pid')}, "
+            f"wallet {identity.get('fingerprint')}); this process will not sign spends"
+        )
     p2p_port = 0 if args.p2p_port == 0 else (None if args.p2p_port < 0 else args.p2p_port)
     serve(host=args.host, port=args.port, node=node, p2p_port=p2p_port or 0)
     return 0
@@ -230,7 +405,13 @@ def command_status(args: argparse.Namespace) -> int:
     print(f"mempool       {status['mempool']}")
     print(f"utxo          {status['outputs']}")
     print(f"ring pool     {status['pool']}")
-    print(f"faucet        {status['faucet']['balance']} over {status['faucet']['notes']} notes")
+    # E-8: machine-facing output is integer atoms and says so; the display unit is only used where
+    # a human-facing amount is rendered (`fees` below, and the GUI/explorer pages).
+    print(
+        f"faucet        {status['faucet']['balance']} atoms "
+        f"({format_atoms(status['faucet']['balance'])} units) "
+        f"over {status['faucet']['notes']} notes"
+    )
     print(f"backend       {status['backend']}")
     params = status["parameters"]
     print(f"parameters    q = {params['q']}, depth {params['depth']}, ring {params['ring']}, k' {params['tag_rows']}")
@@ -239,7 +420,8 @@ def command_status(args: argparse.Namespace) -> int:
     fees = status.get("fees")
     if fees is not None:
         print(
-            f"fee policy    minimum {fees['minimum_fee_atoms']} atom(s), no fee market "
+            f"fee policy    minimum {fees['minimum_fee_atoms']} atom(s) = "
+            f"{format_atoms(fees['minimum_fee_atoms'])} unit(s), no fee market "
             "(paying more buys no priority; see `fees`)"
         )
     # PLAN A-2: the node reports whether it can sign at all. A CLI user pointed at a node
@@ -303,6 +485,102 @@ def command_send(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_signer(args: argparse.Namespace) -> int:
+    """`signer` -- hold the wallet in THIS process and sign for other processes (PLAN W-4).
+
+    The wallet is unlocked once here and stays in this process's memory. Other processes ask
+    for a signed transaction and receive the public wire payload; they never receive the
+    secret. The service listens on an ephemeral loopback port and publishes an endpoint + a
+    per-run token in a 0600 descriptor beside the keystore (`signer.json`).
+    """
+    from . import params as P
+    from . import store
+    from .node import StateError, resolve_wallet_passphrase
+    from .wallet import SignerError, SignerService, os_keystore_description
+
+    data_dir = args.data_dir or store.default_data_dir()
+    try:
+        passphrase = _keychain_passphrase(args, data_dir)
+        if passphrase is None:
+            passphrase, _source = resolve_wallet_passphrase(
+                passphrase_file=getattr(args, "wallet_passphrase_file", None),
+                confirm=False,
+                action="unlock the wallet for the signing service",
+            )
+    except StateError as error:
+        raise SystemExit(str(error)) from None
+    if _keychain_requested(args):
+        print(f"wallet passphrase from {os_keystore_description()}")
+    try:
+        service = SignerService(
+            data_dir,
+            passphrase,
+            P.parameters(),
+            port=args.port,
+            descriptor_path=args.descriptor,
+        )
+        descriptor = service.start()
+    except SignerError as error:
+        raise SystemExit(f"the signing service did not start: {error}") from None
+    print(f"signer       listening on {descriptor.address} (pid {descriptor.pid})")
+    print(f"wallet       fingerprint {descriptor.fingerprint} at height {descriptor.height}")
+    print(f"descriptor   {service.descriptor_path} (0600; it holds the session token)")
+    print("             the spend secret stays in THIS process; clients only receive proofs")
+    print("             one signing request is served at a time; Ctrl+C stops the service")
+    try:
+        service.wait()
+    except KeyboardInterrupt:
+        print("\nstopping")
+    finally:
+        service.stop()
+    print("signer stopped")
+    return 0
+
+
+def command_sign(args: argparse.Namespace) -> int:
+    """`sign` -- have the signing service prove a spend, then submit the public payload.
+
+    This process never unlocks the wallet and never sees the spend secret: it sends the terms
+    and gets back the same public transaction any node accepts. With ``--out`` the signed
+    transaction is written to a file instead of submitted (`tx --file` submits it later).
+    """
+    from . import store
+    from .wallet import (
+        SIGNER_DESCRIPTOR_FILE,
+        SignerClient,
+        SignerError,
+        load_signer_descriptor,
+    )
+
+    data_dir = args.data_dir or store.default_data_dir()
+    descriptor_path = Path(args.signer) if args.signer else data_dir / SIGNER_DESCRIPTOR_FILE
+    try:
+        descriptor = load_signer_descriptor(descriptor_path)
+        client = SignerClient(descriptor)
+        payload = client.sign_spend(args.to, args.amount, args.fee)
+    except SignerError as error:
+        raise SystemExit(f"cannot sign: {error}") from None
+    answer = client.last_response or {}
+    if not args.json:
+        print(
+            f"signed by the signing service at {descriptor.address} "
+            f"(pid {answer.get('signer_pid')}, wallet {answer.get('fingerprint')}, "
+            f"{answer.get('signed_ms')} ms); this process holds no spend key"
+        )
+    if args.out is not None:
+        Path(args.out).write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
+        print(f"wrote the signed transaction to {args.out}")
+        print(f"submit it with: tx --file {args.out}")
+        return 0
+    result = _request(args.url + "/api/tx", payload)
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0
+    print(f"submitted {result['id']} to the mempool")
+    print("mine it with: mine")
+    return 0
+
+
 def command_blocks(args: argparse.Namespace) -> int:
     """`GET /api/blocks`: the chain from the tip down."""
     payload = _request(_paged_url(args, "/api/blocks", args.limit, args.cursor))
@@ -350,7 +628,7 @@ def command_mempool(args: argparse.Namespace) -> int:
         else:  # a node that predates W-8
             hint = ""
         print(
-            f"{entry['id']}  fee {entry['fee']}  value {entry['value']}  "
+            f"{entry['id']}  fee {entry['fee']} atom(s)  value {entry['value']} atom(s)  "
             f"outputs {entry['outputs']}{hint}"
         )
     _print_next_page(payload)
@@ -364,6 +642,10 @@ def command_accounts(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
+    # E-8: the balance column is raw integer atoms (the API's unit) and the header says so. The
+    # display rendering (`12.34 units`) belongs to the wallet and explorer pages, not to a table
+    # an operator or script may parse.
+    print("index  name        balance(atom)  notes  state   address")
     for account in accounts:
         if account["spent"]:
             state = "spent"
@@ -409,7 +691,7 @@ def command_history(args: argparse.Namespace) -> int:
         suffix = ("  " + "  ".join(notes)) if notes else ""
         print(
             f"{entry['status']:<9}  {entry['id']}  block {height:>5}  "
-            f"value {entry['value']}  fee {entry['fee']}{suffix}"
+            f"value {entry['value']} atom(s)  fee {entry['fee']} atom(s){suffix}"
         )
     hidden = len(entries) - len(shown)
     if hidden:
@@ -584,7 +866,7 @@ def command_replace(args: argparse.Namespace) -> int:
         return 0
     action = "cancellation" if args.cancel else "replacement"
     print(
-        f"submitted {action} {result['id']} (fee {result['fee']}), "
+        f"submitted {action} {result['id']} (fee {result['fee']} atom(s)), "
         f"replacing {result['replaced']}"
     )
     print("mine it with: mine")
@@ -613,7 +895,7 @@ def command_fees(args: argparse.Namespace) -> int:
     print(f"market        {'yes' if fees['market'] else 'no: a flat minimum, not a fee market'}")
     print(
         f"minimum fee   {fees['minimum_fee_atoms']} atom(s) = "
-        f"{fees['minimum_fee_atoms'] / max(1, fees['atoms_per_unit']):.2f} unit(s)"
+        f"{format_atoms(fees['minimum_fee_atoms'])} unit(s)"
     )
     print(
         f"recommended   {fees['recommended_fee_atoms']} atom(s); paying more buys nothing here"
@@ -747,6 +1029,125 @@ def _wallet_from_text(text: str, parameters):
     return Wallet.from_mnemonic(phrase, parameters, version or M.DERIVATION_VERSION)
 
 
+def _wallet_keychain_action(args, data_dir, keystore, legacy, password) -> int:
+    """PLAN W-4 tier 1 actions: store / remove / report the OS-keystore passphrase copy."""
+    from .wallet import (
+        KeystoreError,
+        OS_KEYSTORE_FILE,
+        os_keystore_description,
+        os_keystore_status,
+        read_wallet_keystore,
+        remove_wallet_passphrase_from_os_keystore,
+        save_wallet_passphrase_in_os_keystore,
+    )
+
+    flags = [
+        ("store", getattr(args, "keychain_store", False)),
+        ("remove", getattr(args, "keychain_remove", False)),
+        ("status", getattr(args, "keychain_status", False)),
+    ]
+    actions = [name for name, flag in flags if flag]
+    if len(actions) > 1:
+        raise SystemExit(
+            "--keychain-store, --keychain-remove and --keychain-status are separate actions; "
+            "pass one"
+        )
+    if args.restore or args.encrypt or args.plan is not None or getattr(args, "rescan", False):
+        raise SystemExit(
+            "a --keychain action is standalone: it cannot be combined with --restore, "
+            "--encrypt, --plan or --rescan"
+        )
+    action = actions[0]
+    path = data_dir / OS_KEYSTORE_FILE
+    if action == "status":
+        status = os_keystore_status(data_dir)
+        print(f"backend      {status['backend']}")
+        print(f"available    {status['available']}")
+        print(f"file         {status['file']}")
+        print(f"stored       {'yes' if status['stored'] else 'no'}")
+        if status["stored"]:
+            print(f"readable     {'yes' if status['readable'] else 'NO'}")
+            if status["error"]:
+                print(f"             {status['error']}")
+        if not status["available"]:
+            print("             this build has no OS-keystore backend on this platform")
+        return 0
+    if action == "remove":
+        if remove_wallet_passphrase_from_os_keystore(data_dir):
+            print(f"removed the OS-keystore passphrase copy at {path}")
+            print("the wallet keystore was NOT touched; the passphrase itself is still required")
+        else:
+            print(f"no OS-keystore passphrase at {path}; nothing to remove")
+        return 0
+    # store
+    if _keychain_requested(args):
+        raise SystemExit(
+            "--keychain-store writes the passphrase into the OS keystore; it cannot also load "
+            "it with --wallet-passphrase-keychain"
+        )
+    if not keystore.exists():
+        if legacy.exists():
+            raise SystemExit(
+                f"the wallet at {legacy} is still plaintext; encrypt it first with: wallet --encrypt"
+            )
+        raise SystemExit(
+            f"no wallet at {keystore}: start the node once to create one, then store its passphrase"
+        )
+    passphrase = password(
+        False, "unlock the wallet before storing its passphrase in the OS keystore"
+    )
+    try:
+        # Verify BEFORE storing: a typo must fail here, not as a DPAPI-looking error later.
+        read_wallet_keystore(data_dir, passphrase)
+    except KeystoreError as error:
+        raise SystemExit(
+            f"refusing to store a passphrase that does not open {keystore} ({error}); nothing "
+            "was stored"
+        ) from None
+    save_wallet_passphrase_in_os_keystore(data_dir, passphrase)
+    print(f"stored the passphrase in the OS keystore at {path}")
+    print(f"backend      {os_keystore_description()}")
+    print("use it with  --wallet-passphrase-keychain (node, wallet, signer)")
+    print("WARNING: this protects the passphrase against a stolen FILE, not against code running")
+    print("as this OS user, which can unprotect it exactly as the node does. The wallet keystore")
+    print("is unchanged: this is a protected copy of the passphrase, not a new wallet format.")
+    print("Keep the written passphrase too: changing OS user or deleting this file loses the copy.")
+    return 0
+
+
+def _restore_phrase(args: argparse.Namespace) -> str | None:
+    """The recovery phrase from `--restore`, `--restore-file` or stdin, with a warning on the argument form.
+
+    C-10 H1: the phrase reconstructs the wallet. On argv it is readable by any local process and kept in
+    shell history; from a file or stdin it is not. The argument form still works -- removing it would
+    break the documented recovery path at the worst possible moment -- but it says what it costs.
+    """
+    phrase = getattr(args, "restore", None)
+    path = getattr(args, "restore_file", None)
+    if phrase and path:
+        raise SystemExit("use either --restore or --restore-file, not both")
+    if path:
+        if path == "-":
+            import sys
+
+            phrase = sys.stdin.read()
+        else:
+            import pathlib as _pathlib
+
+            phrase = _pathlib.Path(path).read_text(encoding="utf-8")
+        return " ".join(phrase.split())
+    if phrase:
+        import sys
+
+        print(
+            "warning: --restore puts the recovery phrase on the command line, where another local "
+            "user can read it from the process list and your shell keeps it in history. Use "
+            "--restore-file PATH, or --restore-file - to read it from stdin.",
+            file=sys.stderr,
+        )
+    return phrase
+
+
 def command_wallet(args: argparse.Namespace) -> int:
     """Inspect, migrate or restore the wallet stored beside the chain.
 
@@ -757,6 +1158,10 @@ def command_wallet(args: argparse.Namespace) -> int:
     A pre-W-3 plaintext `wallet.mnemonic` is still readable by this command (with a warning) and
     can be converted with `--encrypt`; the node also converts it automatically on its next start.
     """
+    # C-10 H1: resolve `--restore` / `--restore-file` before any action check, so the file form
+    # triggers the restore path and every downstream use reads the resolved phrase rather than argv.
+    args.restore = _restore_phrase(args)
+
     from . import mnemonic as M
     from . import params as P
     from . import store
@@ -784,6 +1189,9 @@ def command_wallet(args: argparse.Namespace) -> int:
     parameters = P.parameters()
 
     def password(confirm: bool, action: str) -> bytes:
+        keychain = _keychain_passphrase(args, data_dir)
+        if keychain is not None:
+            return keychain
         try:
             return resolve_wallet_passphrase(
                 passphrase_file=args.wallet_passphrase_file,
@@ -792,6 +1200,92 @@ def command_wallet(args: argparse.Namespace) -> int:
             )[0]
         except StateError as error:
             raise SystemExit(str(error)) from None
+
+    if any(
+        getattr(args, name, False)
+        for name in ("keychain_store", "keychain_remove", "keychain_status")
+    ):
+        return _wallet_keychain_action(args, data_dir, keystore, legacy, password)
+
+    if args.plan is not None and (args.restore or args.encrypt):
+        raise SystemExit(
+            "--plan inspects the wallet that is already here; it cannot be combined with "
+            "--restore or --encrypt"
+        )
+
+    if args.plan is not None:
+        # PLAN W-1: show what a spend of this amount would spend, without signing anything.
+        # Coin selection is deterministic, so the plan is the transaction that would be built
+        # (ring decoys differ). This reads the data directory directly, like `--rescan`: no node
+        # and no proof are involved, so an unusable plan is a fast refusal rather than 1-2
+        # minutes of proving followed by a failed send.
+        state_file = data_dir / store.STATE_FILE
+        if not state_file.exists():
+            raise SystemExit(
+                f"no chain at {state_file}: start the node once so there are notes to select from"
+            )
+        try:
+            chain = store.load_chain(data_dir, parameters, None)
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"cannot read {state_file}: {error}") from None
+        if chain is None:  # pragma: no cover - the existence check above already refused
+            raise SystemExit(f"no chain at {state_file}")
+        if keystore.exists():
+            wallet_text = read_wallet_keystore(
+                data_dir, password(False, "unlock the wallet to plan a spend")
+            )
+        elif legacy.exists():
+            wallet_text = read_plaintext_wallet(data_dir)
+        else:
+            raise SystemExit(
+                f"no wallet at {keystore}. Start the node once to create one, or restore an "
+                'existing phrase with: wallet --restore "word1 word2 ..."'
+            )
+        wallet = _wallet_from_text(wallet_text, parameters)
+        wallet.scan(chain)
+        try:
+            selection = wallet.select_notes(args.plan, args.fee)
+        except WalletError as error:
+            raise SystemExit(str(error)) from None
+        from .chain import max_inputs as chain_max_inputs
+
+        limit = chain_max_inputs(parameters)
+        spendable = wallet._spendable_notes()
+        if args.json:
+            import json
+
+            print(
+                json.dumps(
+                    {
+                        "amount": args.plan,
+                        "fee": args.fee,
+                        "input_limit": limit,
+                        "inputs": [
+                            {"value": note.value, "account": note.account, "order": note.order}
+                            for note in selection.notes
+                        ],
+                        "total_in": selection.total_in,
+                        "change": selection.change,
+                        "spendable_notes": len(spendable),
+                        "balance": wallet.balance,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        print(f"plan         {selection.describe()}")
+        for note in selection.notes:
+            print(
+                f"  input      {note.value:>10} atoms  account {note.account}  "
+                f"chain order {note.order}"
+            )
+        print(
+            f"spendable    {wallet.balance} atoms over {len(spendable)} note(s); selectable "
+            f"in one transaction: {limit} input(s)"
+        )
+        print("             nothing was signed; ring decoys are chosen at build time")
+        return 0
 
     if args.restore:
         if (keystore.exists() or legacy.exists()) and not args.force:
@@ -956,15 +1450,34 @@ def command_wallet(args: argparse.Namespace) -> int:
 
 
 def command_gui(args: argparse.Namespace) -> int:
+    """Open the wallet in a standalone window with its own profile, not the user's browser session.
+
+    A wallet URL handed to the default browser is a wallet in a shared session: history, extensions,
+    other tabs, a syncing profile. The app window is isolated. `--window browser` and
+    `--window none` remain available for a user who wants them.
+    """
     url = args.url + "/"
     print(f"opening {url}")
-    webbrowser.open(url)
+    from . import desktop, store
+
+    data_dir = getattr(args, "data_dir", None) or store.default_data_dir()
+    used = desktop.open_local_wallet(
+        url,
+        profile_dir=pathlib.Path(data_dir) / "wallet-window",
+        mode=getattr(args, "window", None) or "app",
+    )
+    if used == "app":
+        print("window   standalone app window (own profile, no tabs)")
+    elif used == "browser":
+        print("window   default browser (shared session; prefer --window app)")
+    else:
+        print(f"the wallet is at {url}")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="radix-testnet",
+        prog="gram-testnet",
         description="A valueless local testnet for the Candidate-B proof.",
     )
     parser.add_argument("--url", default=DEFAULT_URL, help=f"node URL (default {DEFAULT_URL})")
@@ -992,6 +1505,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        help=(
+            "read the wallet passphrase from the OS keystore (Windows DPAPI) instead of a file or "
+            "an environment variable; store one with `wallet --keychain-store` (PLAN W-4)"
+        ),
+    )
+    parser.add_argument(
         "--token-file",
         type=Path,
         default=None,
@@ -1007,7 +1528,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the raw JSON reply instead of a formatted table (for scripts)",
     )
-    parser.add_argument("--version", action="version", version=f"radix-testnet {__version__}")
+    parser.add_argument("--version", action="version", version=f"gram-testnet {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     node = sub.add_parser("node", help="run the node and the GUI")
@@ -1037,6 +1558,23 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="file holding the wallet passphrase for an unattended run (LESS SAFE; docs/RUNBOOKS.md W-3)",
     )
+    node.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="read the wallet passphrase from the OS keystore (Windows DPAPI); PLAN W-4",
+    )
+    node.add_argument(
+        "--signer",
+        nargs="?",
+        const=True,
+        default=None,
+        metavar="DESCRIPTOR",
+        help=(
+            "delegate signing to a running signing service (PLAN W-4): default descriptor "
+            "<data-dir>/signer.json, or name one. The service must hold the same wallet"
+        ),
+    )
     node.set_defaults(func=command_node)
 
     status = sub.add_parser("status", help="chain and node status")
@@ -1045,13 +1583,29 @@ def build_parser() -> argparse.ArgumentParser:
     address = sub.add_parser("address", help="the faucet address")
     address.set_defaults(func=command_address)
 
+    faucet = sub.add_parser(
+        "faucet",
+        help="request testnet coins from the node's faucet, or show its policy (PLAN A-6)",
+    )
+    faucet.add_argument(
+        "--to",
+        default=None,
+        metavar="ADDRESS",
+        help=(
+            "full gramm1... meta-address to pay; without it, print the faucet's policy and "
+            "budget. A payout is a real transaction and is usually confirmed by the time the "
+            "command prints"
+        ),
+    )
+    faucet.set_defaults(func=command_faucet)
+
     mine = sub.add_parser("mine", help="mine the mempool into a block")
     mine.add_argument("--watch", action="store_true", help="keep mining")
     mine.add_argument("--interval", type=float, default=2.0)
     mine.set_defaults(func=command_mine)
 
     send = sub.add_parser("send", help="sign and submit a spend (the node signs)")
-    send.add_argument("--to", required=True, help="recipient rtx1... address")
+    send.add_argument("--to", required=True, help="recipient gram1... address")
     send.add_argument("--amount", type=int, required=True)
     send.add_argument("--fee", type=int, default=10)
     send.set_defaults(func=command_send)
@@ -1194,7 +1748,23 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="confirm where the wallet is stored (the phrase is deliberately never printed)",
     )
-    wallet.add_argument("--restore", metavar="PHRASE", help="install a recovery phrase")
+    wallet.add_argument(
+        "--restore",
+        metavar="PHRASE",
+        help=(
+            "install a recovery phrase. LESS SAFE: the phrase becomes a command-line argument, "
+            "readable from /proc/<pid>/cmdline and kept in shell history (C-10 H1). Prefer "
+            "--restore-file"
+        ),
+    )
+    wallet.add_argument(
+        "--restore-file",
+        metavar="PATH",
+        help=(
+            "install a recovery phrase read from a file, or from stdin with '-' (preferred over "
+            "--restore, whose argument is world-readable on a shared host)"
+        ),
+    )
     wallet.add_argument(
         "--force", action="store_true", help="replace an existing wallet"
     )
@@ -1224,6 +1794,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="stop account discovery after N consecutive unused accounts (default 4)",
     )
     wallet.add_argument(
+        "--plan",
+        type=int,
+        default=None,
+        metavar="AMOUNT",
+        help=(
+            "dry-run coin selection for a spend of AMOUNT atoms: which notes would be spent, the "
+            "change, and how many inputs one transaction may carry; signs nothing (PLAN W-1)"
+        ),
+    )
+    wallet.add_argument(
+        "--fee",
+        type=int,
+        default=10,
+        metavar="ATOMS",
+        help="fee for --plan (default 10)",
+    )
+    wallet.add_argument(
         "--derivation-version", dest="derivation_version", metavar="VERSION", default=None,
         help="derivation version of the phrase (default: what the wallet file records)",
     )
@@ -1234,7 +1821,86 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="file holding the wallet passphrase for an unattended run (LESS SAFE; docs/RUNBOOKS.md W-3)",
     )
+    wallet.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="read the wallet passphrase from the OS keystore (Windows DPAPI); PLAN W-4",
+    )
+    wallet.add_argument(
+        "--keychain-store",
+        action="store_true",
+        help=(
+            "protect the wallet passphrase with the OS keystore and store it beside the "
+            "keystore as wallet-passphrase.dpapi (PLAN W-4). Verifies the passphrase first"
+        ),
+    )
+    wallet.add_argument(
+        "--keychain-remove",
+        action="store_true",
+        help="delete the OS-keystore passphrase copy; the wallet keystore is not touched",
+    )
+    wallet.add_argument(
+        "--keychain-status",
+        action="store_true",
+        help="report the OS-keystore backend and whether a passphrase copy is stored",
+    )
     wallet.set_defaults(func=command_wallet)
+
+    signer = sub.add_parser(
+        "signer",
+        help="run the signing process: it holds the wallet and signs for other processes (W-4)",
+    )
+    signer.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="loopback port to listen on (default 0: ephemeral, published in the descriptor)",
+    )
+    signer.add_argument(
+        "--descriptor",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="where to publish the endpoint + session token (default <data-dir>/signer.json)",
+    )
+    signer.add_argument(
+        "--wallet-passphrase-file",
+        type=Path,
+        default=argparse.SUPPRESS,
+        metavar="PATH",
+        help="file holding the wallet passphrase for an unattended run (LESS SAFE; docs/RUNBOOKS.md W-3)",
+    )
+    signer.add_argument(
+        "--wallet-passphrase-keychain",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="read the wallet passphrase from the OS keystore (Windows DPAPI); PLAN W-4",
+    )
+    signer.set_defaults(func=command_signer)
+
+    sign = sub.add_parser(
+        "sign",
+        help="ask the signing service for a signed spend and submit it (the signer signs, W-4)",
+    )
+    sign.add_argument("--to", required=True, help="recipient gram1.../gramm1... address")
+    sign.add_argument("--amount", type=int, required=True)
+    sign.add_argument("--fee", type=int, default=10)
+    sign.add_argument(
+        "--signer",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="the signing-service descriptor (default <data-dir>/signer.json)",
+    )
+    sign.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="write the signed wire transaction to PATH instead of submitting it",
+    )
+    sign.set_defaults(func=command_sign)
 
     gui = sub.add_parser("gui", help="open the browser GUI")
     gui.set_defaults(func=command_gui)

@@ -1,0 +1,29 @@
+[package]
+name = "radix-sdk"
+version = "0.1.0"
+edition = "2021"
+description = "Rust client for the Gram testnet /rpc/v1 contract (signing stays on the node)"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+# A blocking HTTP client with TLS (rustls); the node can terminate TLS or sit behind
+# a TLS proxy, so a client without HTTPS would not be usable against a real deployment.
+ureq = { version = "2.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# URL parsing/validation for the client's base URL and query encoding.
+url = "2"
+# Address verification needs the same SHA-256 checksum and the same canonical
+# base64url encoding the node uses. Both are small, widely used RustCrypto crates.
+sha2 = "0.10"
+base64 = "0.22"
+
+[dev-dependencies]
+# Nothing extra: the live test reads RADIX_RPC_SDK_URL / RADIX_RPC_SDK_TOKEN and is
+# #[ignore]d, so `cargo test` stays offline; tests/test_sdk_rust.py starts the node
+# and runs it with `--ignored`.
+
+[[example]]
+name = "quickstart"
+path = "examples/quickstart.rs"

@@ -24,7 +24,8 @@ What is asserted
 p2p
     every malformed frame and handshake field produces the parser's own refusal type
     (``p2p.PeerError`` / its ``PeerGone`` subclass), not ``struct.error``, ``IndexError`` or a
-    bare ``ValueError`` (the two known exceptions are pinned below); an announced length above
+    bare ``ValueError`` (the two former exceptions are pinned as fixed contract tests below); an
+    announced length above
     the applicable cap is refused from the four-byte header alone (the fake socket records that
     the payload was never asked for); a refused handshake is never answered with a signed
     welcome; post-handshake frames are AES-256-GCM sealed (the whole body, including ``type``)
@@ -33,39 +34,50 @@ p2p
     dict, and a refusal frame is never handed to business code as an answer.
 
 RPC
-    every documented refusal class either returns its documented status and error code -- never
-    an unexpected 500 or a dropped connection -- or, for the defect classes listed below, asserts
-    exactly the current wrong answer; random body mutations on both ``/rpc/v1`` and ``/api``
+    every documented refusal class returns its documented status and error code -- never an
+    unexpected 500 or a dropped connection (the former defect classes that answered 500 or no
+    status at all are asserted as the documented statuses below); random body mutations on both
+    ``/rpc/v1`` and ``/api``
     return exactly the status implied by parsing the same bytes locally (200 for a JSON object,
     400 otherwise); the query and cursor parsers raise only their own 400 error class for
     arbitrary query strings; oversized bodies are refused from the ``Content-Length`` header
     before any body byte is read.
 
-Real defects found by this harness (asserted as-is, with a comment; NOT fixed here because the
-write scope is tests only, and a fix must not be hidden inside a test change)
------------------------------------------------------------------------------------------
-1. ``p2p.read_frame``: deeply nested JSON raises ``RecursionError``. It is a shape-valid frame
-   that a stranger may send, and it escapes the ``PeerError`` contract.
-2. ``p2p.read_frame``: a JSON integer literal over CPython's 4,300-digit conversion limit raises
-   a plain ``ValueError`` (not ``JSONDecodeError``), so it too escapes the parser's refusal type.
-   Both reach ``handshake_client``/``Peer.call`` callers that catch only ``p2p.PeerError``
-   (for example ``Node.sync_from`` and ``Node.broadcast_block``).
-3. The RPC body parser has the same hole: ``rpc_read_json_body`` catches only
+Real defects found by this harness (all six found here, all fixed, each still pinned)
+-----------------------------------------------------------------------------------
+Every one was the same class: hostile input escaping the documented contract. Each was fixed
+where the contract lives, and the assertion that pinned the wrong answer was flipped to the
+documented one in the same change -- the named defect tests below carry that history and
+reverting a fix makes them fail. The corpus entries that recorded a wrong answer were flipped
+with them (``expected: drop`` -> the documented status).
+
+1. ``p2p.read_frame``: deeply nested JSON raised ``RecursionError``. A shape-valid frame a
+   stranger may send, escaping the ``PeerError`` contract into ``handshake_client``/``Peer.call``
+   callers that catch only ``p2p.PeerError`` (``Node.sync_from``, ``Node.broadcast_block``).
+   Fixed: ``_parse_json_body`` translates it to ``PeerViolation``.
+2. ``p2p.read_frame``: a JSON integer literal over CPython's 4,300-digit conversion limit raised
+   a plain ``ValueError`` (not ``JSONDecodeError``) and escaped the same way. Fixed: the same
+   parser catches ``ValueError`` and translates it.
+3. The RPC body parser had the same hole: ``rpc_read_json_body`` caught only
    ``json.JSONDecodeError``, so a body that is not UTF-8 (``UnicodeDecodeError``, which ordinary
    random bytes reach), a >4,300-digit integer (plain ``ValueError``) or deep nesting
-   (``RecursionError``) makes the handler thread raise and the client gets **no HTTP status at
-   all** (the socket is closed). Documented behaviour is ``400 bad_request``. The mutation
-   harness found the invalid-UTF-8 shape; ``rpc/invalid_utf8.bin`` pins it.
-4. ``limit`` with more than 4,300 digits: ``rpc_page_params`` calls ``text.isdigit()`` then
-   ``int(text)``; the range check is never reached and the GET is dropped with no status.
-   ``docs/RPC.md`` section 7 promises ``400 bad_request`` for a limit above the maximum.
+   (``RecursionError``) made the handler thread raise and the client got **no HTTP status at
+   all** (the socket was closed). The mutation harness found the invalid-UTF-8 shape, which
+   ordinary mutated bodies reach (67 of 220 cases). Fixed: all of them are the documented
+   ``400 bad_request``.
+4. ``limit`` with more than 4,300 digits: ``rpc_page_params`` called ``text.isdigit()`` then
+   ``int(text)``; the range check was never reached and the GET was dropped with no status.
+   Fixed: the length is bounded before conversion, so ``docs/RPC.md`` section 7's
+   ``400 bad_request`` is what a client gets.
 5. ``/rpc/v1/send`` and ``/api/send``: a JSON array/object where ``amount``/``fee`` should be an
-   integer raises ``TypeError`` from the bare ``int(...)``; the handler's typed catch does not
-   include it, so the answer is ``500 internal`` where the contract says ``400 rejected``.
-6. Legacy ``/api`` has the same 5xx-from-client-input shape twice more: ``/api/explorer/*`` with
-   a >4,300-digit ``limit``/``before``/``height`` answers 500 (``docs/EXPLORER.md`` says 400 for
-   a bad number/limit), and ``/api/qr``/``api/qr.png`` with text too large to encode answers 500
-   instead of a 400. Both are pinned.
+   integer raised ``TypeError`` from the bare ``int(...)`` outside the handler's typed catch, so
+   the answer was ``500 internal`` where the contract says ``400 rejected``. Fixed: ``TypeError``
+   is part of the typed refusal on both surfaces.
+6. Legacy ``/api`` had the same 5xx-from-client-input shape twice more: ``/api/explorer/*`` with
+   a >4,300-digit ``limit``/``before``/``height`` answered 500 (``docs/EXPLORER.md`` says 400 for
+   a bad number/limit), and ``/api/qr``/``/api/qr.png`` with text too large to encode answered
+   500 instead of a 400. Fixed: ``explorer._integer`` bounds the length before ``int()``, and the
+   QR routes turn the encoder's ``ValueError`` into ``400``.
 
 Honest limits of a seeded mutator
 ---------------------------------
@@ -331,9 +343,12 @@ def _frame_table():
 def test_p2p_corpus_entries_behave_as_documented():
     """The committed corpus is the reviewed set; each entry must do what the manifest says.
 
-    ``expect: defect`` entries are skipped here and pinned by
-    ``test_p2p_known_defects_escape_read_frame`` -- they assert current WRONG behaviour, so they
-    belong in a named defect test, not in the contract check.
+    ``expect: defect`` entries (asserting current WRONG behaviour) would be skipped here and
+    pinned by a named defect test; none remain -- both ``read_frame`` defects were fixed and their
+    entries now assert the contract. An ``expect`` may be a list where the outcome is genuinely
+    platform-dependent (the deep-nesting frame parses on Linux and raises on Windows because the
+    C JSON decoder's depth handling differs); the contract then is membership in that list, and
+    the named test asserts the part that is platform-independent.
     """
     checked = 0
     for entry in P2P_ENTRIES:
@@ -371,9 +386,16 @@ def test_p2p_corpus_entries_behave_as_documented():
                     outcome, detail = "accept", None
             else:  # pragma: no cover - a manifest typo, not a test outcome
                 raise AssertionError(f"unknown corpus surface {surface!r}")
-            assert outcome == use["expect"], (
-                f"{entry['file']} ({surface}) {use['expect']} expected, got {outcome}: {detail}"
-            )
+            expected = use["expect"]
+            if isinstance(expected, list):
+                assert outcome in expected, (
+                    f"{entry['file']} ({surface}) one of {expected} expected, got "
+                    f"{outcome}: {detail}"
+                )
+            else:
+                assert outcome == expected, (
+                    f"{entry['file']} ({surface}) {expected} expected, got {outcome}: {detail}"
+                )
     assert checked >= 12
 
 
@@ -479,13 +501,14 @@ def _handshake_server_table():
         # v3 is the immediately previous wire format (authenticated, unencrypted frames), so it
         # is refused by name exactly like v1 and v2 -- that is the N-3 version bump.
         ("protocol 3", _json_frame(_valid_hello(proto=3)), p2p.OPEN, "refuse", "protocol"),
-        ("protocol 5", _json_frame(_valid_hello(proto=5)), p2p.OPEN, "refuse", "protocol"),
+        ("future protocol", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 1)), p2p.OPEN, "refuse", "protocol"),
         ("protocol is a string", _json_frame(_valid_hello(proto=str(p2p.PROTOCOL_VERSION))), p2p.OPEN, "refuse", "protocol"),
         ("protocol is null", _json_frame(_valid_hello(proto=None)), p2p.OPEN, "refuse", "protocol"),
         ("protocol is a bool", _json_frame(_valid_hello(proto=True)), p2p.OPEN, "refuse", "protocol"),
-        # Numeric equality means the JSON number 4.0 passes the version comparison. No field is
-        # used as an int afterwards, so this is lenient, not exploitable; pinned so it is visible.
-        ("protocol 4.0 is numerically equal", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 0.0)), p2p.OPEN, "welcome", None),
+        # Numeric equality means the JSON number <current>.0 passes the version comparison. No
+        # field is used as an int afterwards, so this is lenient, not exploitable; pinned so it
+        # is visible.
+        ("<current>.0 is numerically equal", _json_frame(_valid_hello(proto=p2p.PROTOCOL_VERSION + 0.0)), p2p.OPEN, "welcome", None),
         ("classical-only kex", _json_frame(_valid_hello(kex="x25519")), p2p.OPEN, "refuse", "key exchange"),
         ("empty kex", _json_frame(_valid_hello(kex="")), p2p.OPEN, "refuse", "key exchange"),
         ("missing kex", _json_frame(_hello_minus("kex")), p2p.OPEN, "refuse", "key exchange"),
@@ -751,18 +774,19 @@ def _sealed(
     key: bytes = _RECEIVE_KEY,
     transcript: bytes = _TRANSCRIPT,
 ) -> bytes:
-    """One real protocol-4 session frame; ``message`` may be any JSON-serialisable value."""
+    """One real protocol-5 session frame; ``message`` may be any JSON-serialisable value."""
     return p2p._seal_frame(key, transcript, seq, message)
 
 
 def _session_receive_table():
     """Post-handshake probes: (label, bytes, outcome, message fragment).
 
-    The wire format changed in protocol 4 (PLAN N-3): a session frame is no longer JSON with a
-    MAC, it is a cleartext sequence number plus AES-256-GCM ciphertext. Every row below is the
-    same *property* the v3 table asserted -- only a correctly authenticated, in-order frame is
-    accepted, and a refusal is raised rather than returned -- expressed against the encrypted
-    frame, plus the new confidentiality boundary: cleartext (v3-shaped) frames are refused.
+    The wire format changed in protocol 4 (PLAN N-3) and the version number was bumped to 5 by
+    PLAN N-10: a session frame is no longer JSON with a MAC, it is a cleartext sequence number
+    plus AES-256-GCM ciphertext. Every row below is the same *property* the v3 table asserted --
+    only a correctly authenticated, in-order frame is accepted, and a refusal is raised rather
+    than returned -- expressed against the encrypted frame, plus the new confidentiality
+    boundary: cleartext (v1-v3 shaped) frames are refused.
     """
     valid = _sealed({"type": "hello"})
     tampered_tag = valid[:-1] + bytes([valid[-1] ^ 0x01])
@@ -770,16 +794,16 @@ def _session_receive_table():
     rows = [
         ("empty stream", b"", "gone", None),
         ("two-byte header", b"\x00\x00", "gone", None),
-        ("too short to be an encrypted frame", _frame(b"hello"), "refuse", "v4 session frame"),
+        ("too short to be an encrypted frame", _frame(b"hello"), "refuse", "v5 session frame"),
         (
             "cleartext refusal frame is refused, never returned",
-            _json_frame({"type": "p2p.refused", "reason": "stop"}),
+            _json_frame({"type": "p2p.refused", "reason": "a cleartext v3 shape"}),
             "refuse",
             "cleartext",
         ),
         (
             "cleartext business frame is refused",
-            _json_frame({"type": "hello"}),
+            _json_frame({"type": "hello", "note": "a cleartext v3 shape"}),
             "refuse",
             "cleartext",
         ),
@@ -923,7 +947,7 @@ def test_p2p_session_receive_fuzz(capsys):
 # ============================================================================== p2p: defects
 
 
-def test_p2p_known_defects_escape_read_frame():
+def test_p2p_hostile_frames_never_escape_the_error_contract():
     """FIXED: two well-framed inputs used to escape ``read_frame``'s error contract.
 
     A ``RecursionError`` for deep nesting and a plain ``ValueError`` for an integer literal over
@@ -933,9 +957,9 @@ def test_p2p_known_defects_escape_read_frame():
     ``read_frame`` directly and its callers (``Node.sync_from``, ``broadcast_block``, ``relay_tx``)
     catch only ``(p2p.PeerError, OSError)`` -- so a malicious peer's reply could raise out of them.
 
-    Found by this harness (T-3), fixed by widening the catch. These are now ordinary refusals, and
-    this test asserts the CONTRACT rather than the crash: every bad frame becomes a ``PeerError``,
-    on both the server and the client path.
+    Found by this harness (T-3), fixed in ``p2p._parse_json_body`` by widening the translation to
+    ``RecursionError`` and ``ValueError``. This test asserts the CONTRACT rather than the old
+    crash, on both the server and the client path, so reverting either catch fails it.
     """
     deep = _corpus_file("p2p/deep_nesting.bin")
     huge = _corpus_file("p2p/huge_integer.bin")
@@ -1171,13 +1195,19 @@ def _rpc_refusal_cases() -> list[dict]:
 
 
 def test_rpc_corpus_entries_behave_as_documented(io_server):
-    """Every committed RPC probe returns its documented status (``expect: drop`` = defect)."""
+    """Every committed RPC probe returns its documented status.
+
+    ``expect: drop`` would mean a known defect with no HTTP reply; none remain -- the four
+    malformed-body/limit entries this harness once recorded as dropped connections were fixed and
+    flipped to their documented 400. The branch stays so a future defect has to be recorded
+    explicitly here and pinned by a named test, never skipped silently.
+    """
     checked = 0
     for entry in RPC_ENTRIES:
         data = _entry_bytes(entry)
         assert len(data) == entry["bytes"], entry["file"]
         if entry["expect"] == "drop":
-            continue  # pinned by test_rpc_known_defects_unparseable_inputs_drop_the_connection
+            continue  # a known defect: it must have a named pin that asserts the current answer
         checked += 1
         if entry["surface"] == "body":
             headers = {"Content-Type": "application/json"}
@@ -1241,7 +1271,7 @@ def _body_mutations(rng: random.Random, blob: bytes, count: int):
 
 
 def _expected_body_outcome(raw: bytes) -> tuple[int, str | None]:
-    """The documented status for these bytes, plus the known defect that may override it.
+    """The documented status for these bytes, plus a label for a former-defect parse shape.
 
     The server's rule is ``json.loads(raw or b"{}")`` followed by an object check, so the
     expectation is derived from the same stdlib parser: empty means {}, unparseable or
@@ -1249,13 +1279,12 @@ def _expected_body_outcome(raw: bytes) -> tuple[int, str | None]:
     rule, not the server's exception handling -- which is what lets the mutator catch a place
     where the server diverges from it.
 
-    That divergence is DEFECT 3: ``rpc_read_json_body`` catches only ``json.JSONDecodeError``.
-    ``JSONDecodeError`` is a ``ValueError`` subclass, but ``UnicodeDecodeError`` (invalid UTF-8)
-    and ``RecursionError`` (deep nesting) are reachable from ordinary malformed bytes and are
-    not caught, so the handler raises and the client gets no status at all. The mutator hits the
-    invalid-UTF-8 shape on ordinary random bytes, which is why this distinction lives here
-    instead of being skipped: the test asserts today's dropped connection with a comment, and
-    the documented 400 is what it will assert once the catch is widened.
+    The labelled branch is DEFECT 3: ``rpc_read_json_body`` once caught only
+    ``json.JSONDecodeError``, so ``UnicodeDecodeError`` (invalid UTF-8), a plain ``ValueError``
+    (an integer over CPython's 4,300-digit limit) and ``RecursionError`` (deep nesting) escaped
+    and the client got no status at all. The catch was widened and the documented 400 is now
+    what the server must answer; the label survives so the regression stays visible and the
+    branch is asserted as 400 rather than skipped.
     """
     if not raw:
         return 200, None  # docs/RPC.md: an empty body is {}
@@ -1264,25 +1293,26 @@ def _expected_body_outcome(raw: bytes) -> tuple[int, str | None]:
     except json.JSONDecodeError:
         return 400, None  # malformed JSON: caught by the server, documented 400
     except UnicodeDecodeError:
-        return 400, "invalid UTF-8 escapes rpc_read_json_body (UnicodeDecodeError)"
+        return 400, "invalid UTF-8 (UnicodeDecodeError became 400)"
     except RecursionError:  # pragma: no cover - not reachable by a handful of mutated bytes
-        return 400, "deep nesting escapes rpc_read_json_body (RecursionError)"
+        return 400, "deep nesting (RecursionError became 400)"
     except ValueError:  # pragma: no cover - >4,300-digit integer, not reachable here
-        return 400, "over-long integer escapes rpc_read_json_body (ValueError)"
+        return 400, "over-long integer (ValueError became 400)"
     return (200 if isinstance(payload, dict) else 400), None
 
 
 def test_rpc_body_mutation_fuzz(io_server, capsys):
     """220 mutated request bodies through both surfaces; the documented status from a local parse.
 
-    Cases whose bytes hit the known body-parser defect (invalid UTF-8) are asserted as today's
-    dropped connection instead of being skipped; everything else gets the documented 200/400.
+    Cases whose bytes hit the former body-parser defect (invalid UTF-8 is reachable from ordinary
+    random bytes) are asserted as the documented 400, not skipped: the catch was widened and the
+    assertion was flipped with it. Everything else gets the documented 200/400.
     """
     rng = random.Random(FUZZ_SEED ^ 0xB0D7)
     blob = _corpus_file("rpc/valid_settings.json")
     cases = list(_body_mutations(rng, blob, CASES_BODY_MUTATION))
     assert len(cases) == CASES_BODY_MUTATION
-    accepted = refused = defects = 0
+    accepted = refused = hostile_parse = 0
     started = time.perf_counter()
     for index, (label, raw) in enumerate(cases):
         path = "/rpc/v1/settings" if index % 2 == 0 else "/api/settings"
@@ -1290,19 +1320,16 @@ def test_rpc_body_mutation_fuzz(io_server, capsys):
         if path.startswith("/rpc/"):
             headers.update(_AUTH)
         reply = _http(io_server.server, "POST", path, body=raw, headers=headers)
-        expected, defect = _expected_body_outcome(raw)
-        if defect is not None:
-            # DEFECT 3, found by this mutation, asserted as today's behaviour rather than
-            # skipped: the documented answer is 400 ``bad_request`` and the server drops the
-            # connection with no status at all. Flip this assertion (and the corpus/defect
-            # tests) when rpc_read_json_body catches the wider exception set.
-            # FIXED: the body parser now catches the wider exception set, so these are the
-            # documented 400 rather than a dropped connection with no status at all.
+        expected, former_defect = _expected_body_outcome(raw)
+        if former_defect is not None:
+            # The branch that used to assert a dropped connection now asserts the documented
+            # 400. Keeping it separate means a regression back to "no status at all" fails on
+            # the exact input class that found the bug, not as a generic 400 mismatch.
             assert reply.status == 400, (
-                f"body mutation #{index} ({label}, {defect}) on {path}: expected the documented "
-                f"400, got {reply!r}"
+                f"body mutation #{index} ({label}, {former_defect}) on {path}: expected the "
+                f"documented 400, got {reply!r}"
             )
-            defects += 1
+            hostile_parse += 1
             continue
         assert reply.status == expected, (
             f"body mutation #{index} ({label}) on {path}: expected {expected} for "
@@ -1316,16 +1343,15 @@ def test_rpc_body_mutation_fuzz(io_server, capsys):
             refused += 1
     elapsed = time.perf_counter() - started
     assert accepted > 0 and refused > 0
-    # Invalid UTF-8 is reachable from ordinary mutant bytes, so this is a live defect, not a
-    # theoretical one. If this assertion starts failing after the mutator changed, the generator
-    # no longer reaches the defect; if it fails after the server was fixed, move the case to the
-    # documented-400 branch above (that is the point of this pin).
-    assert defects > 0, "the invalid-UTF-8 defect branch was never exercised: check the generator"
+    # Invalid UTF-8 is reachable from ordinary mutant bytes, so this is a live input class, not a
+    # theoretical one. If this assertion starts failing after the generator changed, the generator
+    # no longer reaches it; if it fails after the server regressed, the 400 assertion above fires.
+    assert hostile_parse > 0, "the invalid-UTF-8 branch was never exercised: check the generator"
     assert elapsed < WALL_BUDGET_SECONDS
     with capsys.disabled():
         print(
             f"\nrpc body-mutation fuzz: {len(cases)} cases in {elapsed:.2f}s "
-            f"({accepted} accepted/{refused} documented 400/{defects} DEFECT dropped)"
+            f"({accepted} accepted/{refused} documented 400/{hostile_parse} former-defect 400)"
         )
 
 
@@ -1456,24 +1482,25 @@ def test_rpc_cursor_codec_fuzz(capsys):
 # ============================================================================== RPC: defects
 
 
-def test_rpc_known_defects_unparseable_inputs_drop_the_connection(io_server):
-    """DEFECTS 3 and 4 (found by this harness; NOT fixed here -- write scope is tests only).
+def test_rpc_hostile_bodies_and_giant_limits_get_the_documented_400(io_server):
+    """FIXED DEFECTS 3 and 4: hostile bodies and giant limits used to get no HTTP status at all.
 
-    ``rpc_read_json_body`` catches ``json.JSONDecodeError`` only. A body that is not UTF-8
-    raises ``UnicodeDecodeError``, an integer literal over CPython's 4,300-digit limit raises a
-    plain ``ValueError``, and deep nesting raises ``RecursionError``; none is caught,
-    ``rpc_serve`` has no try around it in ``do_POST``, so socketserver's ``handle_error`` prints
-    a traceback and closes the socket. The client receives **no HTTP status at all** where the
-    contract says 400 ``bad_request``. The invalid-UTF-8 shape is the one ordinary mutant bytes
-    reach: a single bad byte is enough.
+    ``rpc_read_json_body`` caught ``json.JSONDecodeError`` only. A body that is not UTF-8 raised
+    ``UnicodeDecodeError``, an integer literal over CPython's 4,300-digit limit raised a plain
+    ``ValueError``, and deep nesting raised ``RecursionError``; none was caught, ``rpc_serve`` has
+    no try around it in ``do_POST``, so socketserver's ``handle_error`` printed a traceback and
+    closed the socket. The client received **no HTTP status at all** where the contract says 400
+    ``bad_request``. The invalid-UTF-8 shape is the one ordinary mutant bytes reach: a single bad
+    byte is enough (67 of 220 mutated bodies).
 
-    The same shape exists one step earlier for ``limit``: ``rpc_page_params`` calls
-    ``isdigit()`` then ``int()``, so a >4,300-digit limit raises before the range check and the
-    GET is dropped. ``docs/RPC.md`` section 7 promises 400 ``bad_request`` above the maximum.
+    The same shape existed one step earlier for ``limit``: ``rpc_page_params`` called
+    ``isdigit()`` then ``int()``, so a >4,300-digit limit raised before the range check and the
+    GET was dropped. ``docs/RPC.md`` section 7 promises 400 ``bad_request`` above the maximum.
 
-    When the catches are widened (``ValueError``/``RecursionError`` in the body parser, and an
-    ``int()`` guarded in ``rpc_page_params``), flip these assertions to ``400`` with code
-    ``bad_request`` and change the corpus entries from ``expect: drop`` to ``expect: status``.
+    Both catches were widened (``ValueError``/``RecursionError`` in the body parser; a length
+    bound before ``int()`` in ``rpc_page_params``), the assertions were flipped to the documented
+    400, and the corpus entries moved from ``expect: drop`` to ``expect: status``. Reverting
+    either fix makes this test fail on the input that found it.
     """
     for name in (
         "rpc/invalid_utf8.bin",
@@ -1486,9 +1513,9 @@ def test_rpc_known_defects_unparseable_inputs_drop_the_connection(io_server):
             if path.startswith("/rpc/"):
                 headers.update(_AUTH)
             reply = _http(io_server.server, "POST", path, body=body, headers=headers)
-            # FIXED: these used to drop the connection with no status at all. They are now the
-            # documented 400, which is what the contract says and what a client can act on.
             assert reply.status == 400, f"{name} on {path}: expected 400, got {reply!r}"
+            if path.startswith("/rpc/"):
+                assert reply.error_code == "bad_request", (name, path, reply)
     giant = "9" * 5000
     for path in (
         f"/rpc/v1/blocks?limit={giant}",
@@ -1496,29 +1523,29 @@ def test_rpc_known_defects_unparseable_inputs_drop_the_connection(io_server):
         f"/rpc/v1/history?limit={giant}",
     ):
         reply = _http(io_server.server, "GET", path, headers=_AUTH)
-        # FIXED: a 5000-digit limit passes isdigit() and then raises inside int(), which used to
-        # drop the GET with no status. The length is now bounded before conversion, so this is the
-        # documented 400. docs/RPC.md section 7 promises exactly that for a limit above the maximum.
+        # docs/RPC.md section 7 promises exactly this for a limit above the maximum.
         assert reply.status == 400, f"{path[:40]}: expected 400, got {reply!r}"
+        assert reply.error_code == "bad_request", (path[:40], reply)
 
 
-def test_rpc_known_defects_client_typed_fields_are_500(io_server):
-    """DEFECTS 5 and 6 (found by this harness; NOT fixed here -- write scope is tests only).
+def test_rpc_client_typed_fields_get_the_documented_400(io_server):
+    """FIXED DEFECTS 5 and 6: client-typed fields and unencodable text answered 500, now 400.
 
-    ``/rpc/v1/send`` (and its legacy twin ``/api/send``) evaluates ``int(payload["amount"])``
+    ``/rpc/v1/send`` (and its legacy twin ``/api/send``) evaluated ``int(payload["amount"])``
     and ``int(payload["fee"])`` before entering the handler's typed catch, so a JSON array or
-    object where an integer belongs raises ``TypeError`` and is answered ``500 internal``.
+    object where an integer belongs raised ``TypeError`` and was answered ``500 internal``.
     ``docs/RPC.md`` documents 500 as "a bug" and defines 400 ``rejected`` for a node refusal;
-    a client typing its own request wrongly is a 400, not a server fault.
+    a client typing its own request wrongly is a 400, not a server fault. ``TypeError`` is now
+    part of the typed catch on both surfaces.
 
-    The legacy explorer and QR routes have the same 500-from-client-input shape. The explorer's
-    ``_integer`` accepts `[0-9]+` then calls ``int()``, which rejects a >4,300-digit number with
-    a plain ``ValueError`` that ``do_GET``'s broad handler turns into a 500 -- while
-    ``docs/EXPLORER.md`` says a bad number/limit is 400. The QR routes turn segno's "too large"
-    error into a 500 instead of refusing the request.
+    The legacy explorer and QR routes had the same 500-from-client-input shape. The explorer's
+    ``_integer`` matched `[0-9]+` then called ``int()``, which rejected a >4,300-digit number
+    with a plain ``ValueError`` that ``do_GET``'s broad handler turned into a 500 -- while
+    ``docs/EXPLORER.md`` says a bad number/limit is 400; it now bounds the length before
+    conversion. The QR routes let the encoder's "too large" ``ValueError`` escape to the same
+    broad handler; they now answer 400.
 
-    When fixed (typed validation for send fields, guarded ``int`` in explorer, a caught segno
-    error in the QR route), flip these to the documented 400s.
+    Each assertion below is the documented answer, and reverting a fix makes it fail.
     """
     send_headers = {**_AUTH, "Content-Type": "application/json"}
     for path, headers in (
@@ -1526,12 +1553,10 @@ def test_rpc_known_defects_client_typed_fields_are_500(io_server):
         ("/api/send", {"Content-Type": "application/json"}),
     ):
         for payload in (
-            b'{"to": "rtx1x", "amount": [], "fee": 1}',
-            b'{"to": "rtx1x", "amount": 1, "fee": {}}',
+            b'{"to": "gram1x", "amount": [], "fee": 1}',
+            b'{"to": "gram1x", "amount": 1, "fee": {}}',
         ):
             reply = _http(io_server.server, "POST", path, body=payload, headers=headers)
-            # FIXED: int() on a JSON array/object raises TypeError, which fell past the typed catch
-            # into the broad handler's 500. A client typing its own request wrongly is a 400.
             assert reply.status == 400, f"{path}: expected 400, got {reply!r}"
             if path.startswith("/rpc/"):
                 assert reply.error_code == "rejected", reply
@@ -1543,15 +1568,12 @@ def test_rpc_known_defects_client_typed_fields_are_500(io_server):
         f"/api/explorer/block?height={giant}",
     ):
         reply = _http(io_server.server, "GET", path)
-        # FIXED: a digits-only regex matched a 5000-digit string and int() then raised ValueError
-        # over CPython's 4300-digit limit, escaping ExplorerError into a 500. The length is bounded
-        # before conversion now, so this is the documented 400.
         assert reply.status == 400, f"{path[:40]}: expected 400, got {reply!r}"
 
     text = "A" * 4000  # far past what a QR code can encode at any version
     for path in (f"/api/qr?text={text}", f"/api/qr.png?text={text}"):
         reply = _http(io_server.server, "GET", path)
-        assert reply.status == 500, f'{path.split("?")[0]}: expected today\'s 500, got {reply!r}'
+        assert reply.status == 400, f'{path.split("?")[0]}: expected 400, got {reply!r}'
         assert b"too large for a QR code" in reply.body, reply
 
 
@@ -1577,21 +1599,16 @@ def test_io_fuzz_corpus_and_budget_are_fixed():
         total += len(data)
     assert total <= 128 * 1024, f"the corpus grew to {total} bytes"
 
-    # The defect entries are exactly the ones the named defect tests pin, so a fix cannot make
-    # them silently disappear from either place.
+    # The corpus records no known-wrong outcome any more: every defect this harness found was
+    # fixed and its entry flipped to the documented result. A future defect must be recorded as
+    # "defect" (p2p) or "drop" (rpc) here AND pinned by a named test with flip instructions, so a
+    # regression cannot disappear from either place while this assertion fails to notice.
     defects = {
         entry["file"]
         for entry in P2P_ENTRIES
         if any(use["expect"] == "defect" for use in entry["uses"])
     } | {entry["file"] for entry in RPC_ENTRIES if entry.get("expect") == "drop"}
-    assert defects == {
-        "p2p/deep_nesting.bin",
-        "p2p/huge_integer.bin",
-        "rpc/deep_nesting.json",
-        "rpc/huge_integer.json",
-        "rpc/invalid_utf8.bin",
-        "rpc/query_absurd_limit.txt",
-    }
+    assert defects == set(), defects
 
     # Derived entries are derivations, so they cannot drift from the documented generator.
     assert _corpus_file("p2p/deep_nesting.bin") == _frame(

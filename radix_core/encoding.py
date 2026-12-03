@@ -1,4 +1,4 @@
-"""Strict, dependency-free canonical primitives for the experimental Radix v1 profile."""
+"""Strict, dependency-free canonical primitives for the experimental Gram v1 profile."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence

@@ -1,0 +1,284 @@
+{
+ "construct": {
+  "decoy_cache_ms_once": 387.9,
+  "decoys": 1024,
+  "decoys_shared_between_chains": true,
+  "traced_bytes_for_10_chains": 834944,
+  "traced_mib_per_extra_chain": 0.08,
+  "warm_chain_ms_per_chain": 0.096
+ },
+ "growth": {
+  "categories_bytes": {
+   "blocks": 3039882,
+   "extra_pool": 274051,
+   "mempool": 2,
+   "other": 4315,
+   "outputs": 274519,
+   "spent_tags": 24649
+  },
+  "category_share": {
+   "blocks": 0.8403,
+   "extra_pool": 0.0758,
+   "mempool": 0.0,
+   "other": 0.0012,
+   "outputs": 0.0759,
+   "spent_tags": 0.0068
+  },
+  "compact_json_bytes_per_block": 144696.7,
+  "compact_json_bytes_total": 3617418,
+  "growth_ratio_late_over_early": 1.0,
+  "load_avoided_pool_index_ms": 65.564,
+  "load_pool_index_matches": true,
+  "load_state_root_matches": true,
+  "pool_distinct": 1073,
+  "pool_len": 1073,
+  "state_file_bytes_final": 4511019,
+  "state_file_bytes_per_block_early": 186970.8,
+  "state_file_bytes_per_block_late": 186994.1,
+  "timing_ms": {
+   "load": 27.2,
+   "mine": 6.2,
+   "save": 31.4,
+   "save_last_8": 44.1,
+   "submit": 175.0,
+   "submit_median_first_8": 269.0,
+   "submit_median_last_8": 173.1
+  },
+  "transactions": 24,
+  "wire_bytes_per_tx_median": 126309,
+  "year_projection": {
+   "block_bodies_gb_per_year": 33.3,
+   "block_bodies_gib_per_year": 31.0,
+   "blocks_per_year": 262800,
+   "compact_state_gb_per_year": 38.0,
+   "distinct_pool_keys_per_year": 525600,
+   "ledger_state_gb_per_year": 6.3,
+   "ledger_state_gib_per_year": 5.89,
+   "state_file_gib_per_year": 45.77
+  }
+ },
+ "memory": {
+  "index_bytes_per_key": 137.2,
+  "output_note_python_bytes": 20388.7,
+  "pool_key_encoded_bytes": 2048,
+  "pool_key_python_bytes": 20210.5,
+  "sample": 128,
+  "spent_tag_bytes": 610.7,
+  "spent_tag_lookup_us": 0.031,
+  "year_projection": {
+   "index_gib_per_year": 0.067,
+   "notes_gib_per_year": 9.98,
+   "notes_per_year": 525600,
+   "pool_gib_per_year": 9.89,
+   "pool_keys_per_year": 525600,
+   "spent_tags_gib_per_year": 0.15,
+   "spent_tags_per_year": 262800
+  }
+ },
+ "proof_bytes": 22528,
+ "resolve": {
+  "legacy_slope_ms_per_key": 0.098075,
+  "projection": {
+   "note": "legacy = two full-pool passes per transaction (spend_from_wire and _check_spend); projected from the measured linear slope",
+   "one_tx_legacy_ms_at_pool": {
+    "10000": 1961.5,
+    "100000": 19615.1,
+    "1000000": 196150.8,
+    "1025": 201.1
+   }
+  },
+  "ring_size": 1024,
+  "sizes": [
+   {
+    "index_build": {
+     "min_ms": 8.37,
+     "n": 2,
+     "p50_ms": 8.417,
+     "p95_ms": 8.463
+    },
+    "indexed_membership": {
+     "min_ms": 4.172,
+     "n": 3,
+     "p50_ms": 4.209,
+     "p95_ms": 4.259
+    },
+    "indexed_resolution": {
+     "min_ms": 5.025,
+     "n": 3,
+     "p50_ms": 5.092,
+     "p95_ms": 5.174
+    },
+    "indexed_resolution_no_positions": {
+     "min_ms": 0.65,
+     "n": 3,
+     "p50_ms": 0.66,
+     "p95_ms": 0.66
+    },
+    "indexed_us_per_key": 8.21,
+    "legacy_index_build": {
+     "min_ms": 109.189,
+     "n": 2,
+     "p50_ms": 112.496,
+     "p95_ms": 115.804
+    },
+    "legacy_membership": {
+     "min_ms": 99.135,
+     "n": 2,
+     "p50_ms": 103.734,
+     "p95_ms": 108.332
+    },
+    "legacy_resolution": {
+     "min_ms": 123.281,
+     "n": 2,
+     "p50_ms": 124.075,
+     "p95_ms": 124.868
+    },
+    "legacy_us_per_key": 109.75,
+    "pool_size": 1025
+   },
+   {
+    "index_build": {
+     "min_ms": 226.455,
+     "n": 2,
+     "p50_ms": 270.136,
+     "p95_ms": 313.817
+    },
+    "indexed_membership": {
+     "min_ms": 3.895,
+     "n": 3,
+     "p50_ms": 3.91,
+     "p95_ms": 3.976
+    },
+    "indexed_resolution": {
+     "min_ms": 4.703,
+     "n": 3,
+     "p50_ms": 4.728,
+     "p95_ms": 4.905
+    },
+    "indexed_resolution_no_positions": {
+     "min_ms": 0.662,
+     "n": 3,
+     "p50_ms": 0.666,
+     "p95_ms": 0.683
+    },
+    "indexed_us_per_key": 65.95,
+    "legacy_index_build": {
+     "min_ms": 313.635,
+     "n": 2,
+     "p50_ms": 386.287,
+     "p95_ms": 458.939
+    },
+    "legacy_membership": {
+     "min_ms": 114.847,
+     "n": 2,
+     "p50_ms": 115.363,
+     "p95_ms": 115.879
+    },
+    "legacy_resolution": {
+     "min_ms": 258.26,
+     "n": 2,
+     "p50_ms": 326.559,
+     "p95_ms": 394.858
+    },
+    "legacy_us_per_key": 94.31,
+    "pool_size": 4096
+   },
+   {
+    "index_build": {
+     "min_ms": 1371.191,
+     "n": 2,
+     "p50_ms": 1461.926,
+     "p95_ms": 1552.661
+    },
+    "indexed_membership": {
+     "min_ms": 1.969,
+     "n": 3,
+     "p50_ms": 2.057,
+     "p95_ms": 2.264
+    },
+    "indexed_resolution": {
+     "min_ms": 4.644,
+     "n": 3,
+     "p50_ms": 4.725,
+     "p95_ms": 5.018
+    },
+    "indexed_resolution_no_positions": {
+     "min_ms": 0.771,
+     "n": 3,
+     "p50_ms": 0.782,
+     "p95_ms": 0.815
+    },
+    "indexed_us_per_key": 89.23,
+    "legacy_index_build": {
+     "min_ms": 969.167,
+     "n": 2,
+     "p50_ms": 1059.258,
+     "p95_ms": 1149.35
+    },
+    "legacy_membership": {
+     "min_ms": 60.361,
+     "n": 2,
+     "p50_ms": 60.494,
+     "p95_ms": 60.627
+    },
+    "legacy_resolution": {
+     "min_ms": 1390.548,
+     "n": 2,
+     "p50_ms": 1643.014,
+     "p95_ms": 1895.48
+    },
+    "legacy_us_per_key": 64.65,
+    "pool_size": 16384
+   },
+   {
+    "index_build": {
+     "min_ms": 2452.369,
+     "n": 2,
+     "p50_ms": 2811.105,
+     "p95_ms": 3169.842
+    },
+    "indexed_membership": {
+     "min_ms": 3.575,
+     "n": 3,
+     "p50_ms": 3.588,
+     "p95_ms": 3.758
+    },
+    "indexed_resolution": {
+     "min_ms": 2.498,
+     "n": 3,
+     "p50_ms": 2.525,
+     "p95_ms": 3.024
+    },
+    "indexed_resolution_no_positions": {
+     "min_ms": 0.361,
+     "n": 3,
+     "p50_ms": 0.367,
+     "p95_ms": 0.373
+    },
+    "indexed_us_per_key": 85.79,
+    "legacy_index_build": {
+     "min_ms": 2629.81,
+     "n": 2,
+     "p50_ms": 2778.659,
+     "p95_ms": 2927.507
+    },
+    "legacy_membership": {
+     "min_ms": 60.307,
+     "n": 2,
+     "p50_ms": 70.879,
+     "p95_ms": 81.451
+    },
+    "legacy_resolution": {
+     "min_ms": 2942.885,
+     "n": 2,
+     "p50_ms": 2989.911,
+     "p95_ms": 3036.937
+    },
+    "legacy_us_per_key": 84.8,
+    "pool_size": 32768
+   }
+  ]
+ },
+ "ring_size": 1024,
+ "when": "2026-12-02T18:52:48"
+}

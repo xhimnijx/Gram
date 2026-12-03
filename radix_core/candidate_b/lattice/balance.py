@@ -153,9 +153,19 @@ def build(inputs: list[int], outputs: list[int], fee: int,
     range_bits.extend(carry_low)
     range_bits.extend(carry_high)
 
+    # D1 (T-11 arithmetic review): `subring.from_constants` requires exactly one entry per slot -- 32 --
+    # and the carry is a `ring_degree`-coefficient polynomial, so this raised `SubringError` for EVERY
+    # balanced spend. The module's own tests only covered the refusal paths, so the success path had
+    # never run. `setmembership` uses each carry message as a committed message and requires
+    # `len(carry_poly) == sm.ring_degree`, so the carry polynomial is what belongs here.
+    carry_message = tuple(
+        (carry_values[index] % parameters.modulus) if index < len(carry_values) else 0
+        for index in range(parameters.ring_degree)
+    )
+
     return {
         "range_bits": tuple(range_bits),
-        "carry_bits": (subring.from_constants(tuple(carry_values), parameters),),
+        "carry_bits": (carry_message,),
         "carry_bound": bound,
         "amounts": amounts,
         "range_count": len(range_bits),

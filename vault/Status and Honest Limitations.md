@@ -85,7 +85,7 @@ rather than rewritten in place, so the record shows what moved:
   fork choice on total work, emission with a treasury, coinbase maturity, and fees paid to
   the miner.
 - **A peer-to-peer layer exists.** Relay, whole-chain sync with fork reconciliation,
-  authenticated transport, two-hop discovery, checkpointed sync. It is not encrypted.
+  authenticated transport, two-hop discovery, checkpointed sync. Peer frames **are** encrypted (AES-256-GCM, protocol 5); the fact that two nodes are talking is not hidden.
 - **The range constraint is inside the proof.** Two alpha challenges per amount, bit
   polynomials committed and never sent, a non-binary bit refused by the proof, and both
   implementations agreeing on a 22,784-byte proof. The *wallet* still carries amounts in the

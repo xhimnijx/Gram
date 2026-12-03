@@ -91,10 +91,10 @@ REVIEW-FINDINGS.md    the review record, with retractions kept visible
 REVIEW-REQUEST.md     the brief for a third review
 PERFORMANCE.md        measured timings
 TESTNET.md            how to run and build the app
-ARCHITECTURE-DECISION.md  why this design, and what was rejected
-SECURITY-NOTES.md     security-relevant notes
-PRIVACY-MODEL.md      what is hidden and what is not
-MAINNET-SWITCHOVER.md the gate and what would have to be true to open it
+docs/ARCHITECTURE-DECISION.md  why this design, and what was rejected
+docs/SECURITY-NOTES.md     security-relevant notes
+docs/PRIVACY-MODEL.md      what is hidden and what is not
+docs/MAINNET-SWITCHOVER.md the gate and what would have to be true to open it
 ```
 
 ## Principal commits

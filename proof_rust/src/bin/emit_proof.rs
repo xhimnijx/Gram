@@ -58,7 +58,7 @@ fn main() {
     ring[HONEST] = public.clone();
     let statement = Statement::new(matrix, ring, DEPTH).expect("statement");
 
-    let mut rng = Rng::new(2026);
+    let mut rng = Rng::from_seed_for_tests(2026);
     let proof = prove(&keys, &statement, &secret, HONEST, MESSAGE, &mut rng).expect("prove");
 
     let mut blob = proof.encode();

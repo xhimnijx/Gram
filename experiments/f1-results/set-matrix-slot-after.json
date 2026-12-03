@@ -1,0 +1,280 @@
+{
+  "tag": "after",
+  "generated_at_utc": "2026-12-03T01:04:33.051436+00:00",
+  "binaries": {
+    "prove_request": {
+      "path": "C:\\Radix\\proof_rust\\target\\release\\prove_request.exe",
+      "bytes": 841216,
+      "mtime_utc": "2026-12-03T01:04:28.206310+00:00",
+      "sha256": "1a6ee699625224e9f7ae8202b612e2f1e9015e353a4c0e361906bc1edf3257ae"
+    },
+    "verify_request": {
+      "path": "C:\\Radix\\proof_rust\\target\\release\\verify_request.exe",
+      "bytes": 281600,
+      "mtime_utc": "2026-12-03T01:04:28.083789+00:00",
+      "sha256": "b01e5e6701e86640a5cfacf2f1dadb621417ca72649d35204ccccb67d3c6ad31"
+    },
+    "f1_profile": {
+      "path": "C:\\Radix\\experiments\\f1_prover_profile\\target\\release\\f1_profile.exe",
+      "bytes": 995840,
+      "mtime_utc": "2026-12-03T00:58:30.338882+00:00",
+      "sha256": "0d56d86d202ff1f4090c2a0aedae403a0ddcc7584c29783e324c9a2bea3b53f2"
+    }
+  },
+  "request": {
+    "inputs": 2,
+    "request_bytes": [
+      2975088,
+      2975088
+    ],
+    "request_sha256": [
+      "c1523f502dc8abc80c1db76017f97081993eaaebee83d0630f61080561648056",
+      "5bc48413989bbadac0d895c42ae1f8864d4679c3de0af11ae764354fa81ce957"
+    ],
+    "request_shape": [
+      {
+        "depth": 2,
+        "rows": 5,
+        "ring": 1024
+      },
+      {
+        "depth": 2,
+        "rows": 5,
+        "ring": 1024
+      }
+    ]
+  },
+  "proof": {
+    "seed": 271828182,
+    "repeats": 3,
+    "sha256": "777251d46279ba714cdf2bd9a9c389435242c5c7b3505b2f809e94dd2895f92d",
+    "bytes": 22528,
+    "prove_seconds": [
+      0.0887,
+      0.0872,
+      0.0839
+    ],
+    "prove_median_seconds": 0.0872,
+    "identical_across_repeats": true
+  },
+  "verification": {
+    "rust_verifier_returncode": 0,
+    "rust_verifier_seconds": 0.0756,
+    "python_verifier": true,
+    "python_verifier_error": null
+  },
+  "profile": {
+    "median_total_ms": 227.816,
+    "median_verify_ms": 60.425,
+    "proof_bytes": 22528,
+    "all_verified": true,
+    "shape": {
+      "depth": 2,
+      "rows": 5,
+      "cols": 13,
+      "kappa": 10,
+      "width": 30,
+      "index": 680,
+      "message_len": 6472,
+      "range_count": 0,
+      "carry_count": 0,
+      "request_bytes": 2975088
+    },
+    "micro": {
+      "mul_crt_hot_us": 12.734,
+      "mul_crt_cold_32mib_us": 12.786,
+      "slots_us": 4.808,
+      "glue_us": 2.07,
+      "shake_mb_per_s": 461.2,
+      "gaussian_ns_per_sample": 25.4,
+      "set_matrix_ms": 32.436,
+      "ring_digest_ms": 7.922,
+      "dot_width30_ms": 0.382
+    },
+    "stages": {
+      "setup_public_check": {
+        "ns_per_run": 4432340.0,
+        "share_percent": 2.02,
+        "enters": 27
+      },
+      "sampling": {
+        "ns_per_run": 928580.0,
+        "share_percent": 0.42,
+        "enters": 27
+      },
+      "w_dots": {
+        "ns_per_run": 25369400.0,
+        "share_percent": 11.55,
+        "enters": 27
+      },
+      "commitment_dots": {
+        "ns_per_run": 37607480.0,
+        "share_percent": 17.12,
+        "enters": 27
+      },
+      "ring_digest_head_cprime": {
+        "ns_per_run": 43593060.0,
+        "share_percent": 19.85,
+        "enters": 27
+      },
+      "zprime_product": {
+        "ns_per_run": 940800.0,
+        "share_percent": 0.43,
+        "enters": 27
+      },
+      "set_matrix": {
+        "ns_per_run": 69663000.0,
+        "share_percent": 31.72,
+        "enters": 11
+      },
+      "x1": {
+        "ns_per_run": 1835560.0,
+        "share_percent": 0.84,
+        "enters": 11
+      },
+      "descent": {
+        "ns_per_run": 22938380.0,
+        "share_percent": 10.44,
+        "enters": 11
+      },
+      "final_x_h_alphas": {
+        "ns_per_run": 1241620.0,
+        "share_percent": 0.57,
+        "enters": 11
+      },
+      "a_values_dots": {
+        "ns_per_run": 8519420.0,
+        "share_percent": 3.88,
+        "enters": 11
+      },
+      "psi_omega": {
+        "ns_per_run": 614020.0,
+        "share_percent": 0.28,
+        "enters": 11
+      },
+      "final_challenge_response": {
+        "ns_per_run": 1963000.0,
+        "share_percent": 0.89,
+        "enters": 11
+      }
+    },
+    "aggregate": {
+      "runs": 5,
+      "total_ns": 1098233300,
+      "total_attempts": 27,
+      "stage_share_percent": [
+        2.02,
+        0.42,
+        11.55,
+        17.12,
+        19.85,
+        0.43,
+        31.72,
+        0.84,
+        10.44,
+        0.57,
+        3.88,
+        0.28,
+        0.89
+      ],
+      "stage_ns_per_run": [
+        4432340.0,
+        928580.0,
+        25369400.0,
+        37607480.0,
+        43593060.0,
+        940800.0,
+        69663000.0,
+        1835560.0,
+        22938380.0,
+        1241620.0,
+        8519420.0,
+        614020.0,
+        1963000.0
+      ],
+      "stage_enters": [
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11
+      ],
+      "stage_muls": [
+        1755,
+        0,
+        9855,
+        14580,
+        0,
+        351,
+        0,
+        715,
+        396,
+        44,
+        3300,
+        231,
+        660
+      ],
+      "mul_share_percent": [
+        5.5,
+        0.0,
+        30.91,
+        45.72,
+        0.0,
+        1.1,
+        0.0,
+        2.24,
+        1.24,
+        0.14,
+        10.35,
+        0.72,
+        2.07
+      ],
+      "alloc_peak_live_bytes": 10846304,
+      "alloc_calls_median": 48709,
+      "alloc_bytes_median": 109264206
+    }
+  },
+  "comparison": {
+    "request_sha256_equal": true,
+    "proof_sha256_equal": true,
+    "before_proof_sha256": "777251d46279ba714cdf2bd9a9c389435242c5c7b3505b2f809e94dd2895f92d",
+    "after_proof_sha256": "777251d46279ba714cdf2bd9a9c389435242c5c7b3505b2f809e94dd2895f92d",
+    "set_matrix_stage_ns_per_run": {
+      "before": 199224380.0,
+      "after": 69663000.0,
+      "speedup": 2.86
+    },
+    "set_matrix_share_percent": {
+      "before": 57.51,
+      "after": 31.72
+    },
+    "set_matrix_micro_ms": {
+      "before": 91.175,
+      "after": 32.436,
+      "speedup": 2.811
+    },
+    "mul_crt_hot_us_control": {
+      "before": 12.651,
+      "after": 12.734
+    },
+    "prover_total_ms": {
+      "before": 338.688,
+      "after": 227.816,
+      "speedup": 1.487
+    },
+    "verify_ms": {
+      "before": 117.575,
+      "after": 60.425,
+      "speedup": 1.946
+    },
+    "proof_verified_both": true
+  }
+}

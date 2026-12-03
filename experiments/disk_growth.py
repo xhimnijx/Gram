@@ -1,6 +1,12 @@
 """S-8: disk growth and block-apply throughput, measured rather than estimated.
 
-Everything here runs on the real code paths (`Chain.mine`, `Chain.append`, `store.save_chain`), so the
+**S-1 note.** PLAN S-1 replaced the node's whole-file JSON writer with a SQLite database; this
+experiment intentionally measures the *JSON document projection* it was published for (via
+`store.save_chain_document`, the retained old writer), so its numbers stay comparable with
+`docs/S-8-CAPACITY.md`. The database's growth and per-block write are in
+`experiments/s1_database.py` and `docs/S-1-DATABASE.md`.
+
+Everything here runs on the real code paths (`Chain.mine`, `Chain.append`, `store.save_chain_document`), so the
 numbers are what an operator would actually see. Nothing is synthetic except the transactions, which are
 empty blocks -- a block carrying a real spend is dominated by its proof, and `docs/PROOF-BUDGET.md`
 already sizes that.
@@ -38,7 +44,7 @@ def fresh_chain() -> Chain:
 def measure() -> dict:
     chain = fresh_chain()
     data_dir = pathlib.Path(tempfile.mkdtemp(prefix="radix-disk-"))
-    store.save_chain(chain, data_dir)
+    store.save_chain_document(chain, data_dir)
     state_file = data_dir / store.STATE_FILE
     genesis_bytes = state_file.stat().st_size
 
@@ -52,7 +58,7 @@ def measure() -> dict:
         mine_times.append(time.perf_counter() - started)
 
         started = time.perf_counter()
-        store.save_chain(chain, data_dir)
+        store.save_chain_document(chain, data_dir)
         save_times.append(time.perf_counter() - started)
         sizes.append(state_file.stat().st_size)
 
@@ -87,7 +93,7 @@ def disk_full_behaviour() -> dict:
     chain = fresh_chain()
     data_dir = pathlib.Path(tempfile.mkdtemp(prefix="radix-diskfull-"))
     chain.mine(timestamp=chain.tip.timestamp + TARGET_INTERVAL, allow_empty=True)
-    store.save_chain(chain, data_dir)
+    store.save_chain_document(chain, data_dir)
     state_file = data_dir / store.STATE_FILE
     before = state_file.read_bytes()
 
@@ -101,7 +107,7 @@ def disk_full_behaviour() -> dict:
         chain.mine(timestamp=chain.tip.timestamp + TARGET_INTERVAL, allow_empty=True)
         raised = None
         try:
-            store.save_chain(chain, data_dir)
+            store.save_chain_document(chain, data_dir)
         except OSError as error:
             raised = error
     finally:

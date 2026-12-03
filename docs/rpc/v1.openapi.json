@@ -1,0 +1,1902 @@
+{
+  "components": {
+    "headers": {
+      "RateLimit-Limit": {
+        "description": "Requests per 60-second window for the scope that just consumed a request.",
+        "schema": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "RateLimit-Policy": {
+        "description": "The budget, e.g. `120;w=60` (120 requests per 60-second window).",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RateLimit-Remaining": {
+        "description": "Whole requests left in that bucket after this request.",
+        "schema": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "RateLimit-Reset": {
+        "description": "Whole seconds until the bucket is full again.",
+        "schema": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "RateLimit-Scope": {
+        "description": "Which budget the RateLimit-* numbers describe: `ip` before authentication, `token` once a request is authenticated.",
+        "schema": {
+          "enum": [
+            "ip",
+            "token"
+          ],
+          "type": "string"
+        }
+      },
+      "Retry-After": {
+        "description": "Whole seconds to wait before retrying. On 429 it is derived from the bucket state; a 503 auth failure suggests 60. A client may sleep and retry.",
+        "schema": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "WWW-Authenticate": {
+        "description": "The bearer challenge sent with a 401: `Bearer realm=\"radix-rpc\"`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "X-Radix-RPC-Version": {
+        "description": "The integer contract version (X-Radix-RPC-Version), currently 1. It is on every /rpc/v1 reply, including refusals.",
+        "schema": {
+          "const": 1,
+          "type": "integer"
+        }
+      },
+      "X-Request-Id": {
+        "description": "A per-request identifier (16 hex characters). It also appears in the node's JSONL log for refusals and rate limits, so a support report can be correlated with a log line. It is not a nonce and carries no order or replay meaning.",
+        "schema": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "AuthUnavailable": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "auth_not_configured",
+                "contract": 1,
+                "message": "no bearer token is configured on this node"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "503. The route requires authentication but the node cannot authenticate right now. `auth_not_configured` means no token source is configured at all: the descriptor stays available, but every authenticated route fails closed -- there is no 'serve the data unauthenticated because no token was set' fallback. `auth_unavailable` means a configured token source cannot be read or is unusable right now (fail closed on rotation gone wrong). The reply suggests `Retry-After: 60`. See docs/RPC.md section 3.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "auth_not_configured",
+          "auth_unavailable"
+        ]
+      },
+      "BadRequest": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "unknown_parameter",
+                "contract": 1,
+                "message": "GET /rpc/v1/status defines no query parameter 'limit'"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "400. The request was refused before it was acted on. Codes: `bad_request` (malformed JSON body, non-object body, or an unusable page parameter such as `limit` outside 1..200), `unknown_parameter` (a query parameter this route does not define -- a typo is refused, not silently ignored), `token_in_url` (a credential was placed in the query string; the bearer token belongs in the Authorization header), `invalid_cursor` (a paginated route: the cursor was not issued by this node for this list, or is stale after a reorg/eviction), and `rejected` (a write route's operation was refused; `message` is the node's own reason). A POST without a Content-Length, or over the request-body limit, is also a 400 `bad_request` or 413. See docs/RPC.md section 4.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "bad_request",
+          "unknown_parameter",
+          "token_in_url",
+          "invalid_cursor",
+          "rejected"
+        ]
+      },
+      "Internal": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "internal",
+                "contract": 1,
+                "message": "the node failed to answer; the traceback is in node.log"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "500. The node failed to answer. The traceback is written to node.log, not to the reply; `X-Request-Id` correlates the two.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "internal"
+        ]
+      },
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "rate_limited",
+                "contract": 1,
+                "message": "the per-token rate limit is exhausted; retry after 7 s",
+                "retry_after": 7
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "429. One of the node's two budgets is exhausted: the per-IP budget (every request, including unauthenticated ones) or the per-token budget (120 requests/minute, burst 20; the per-IP budget is 240/minute, burst 40). `Retry-After` is a whole number of seconds derived from the bucket state, so a client sleeps and retries. A request refused here was not executed. See docs/RPC.md section 6.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "rate_limited"
+        ]
+      },
+      "RequestTooLarge": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "request_too_large",
+                "contract": 1,
+                "message": "the request body is larger than 1048576 bytes"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "413. The request body is larger than the node's limit (1048576 bytes, 1 MiB). The body is read only after authentication, so an unauthenticated caller never reaches this check.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "request_too_large"
+        ]
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "invalid_token",
+                "contract": 1,
+                "message": "the bearer token in the Authorization header is not one of this node's tokens"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "401. The route requires a bearer token. `unauthenticated` means no usable `Authorization: Bearer <token>` header was sent; `invalid_token` means one was sent and it is not one of this node's tokens. The reply carries `WWW-Authenticate: Bearer realm=\"radix-rpc\"`. Tokens are re-read from the token file on every request. See docs/RPC.md section 3.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/WWW-Authenticate"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "unauthenticated",
+          "invalid_token"
+        ]
+      },
+      "UnsupportedMediaType": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "unsupported_media_type",
+                "contract": 1,
+                "message": "state-changing /rpc/v1 requests require Content-Type: application/json"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "415. A state-changing /rpc/v1 request arrived without `Content-Type: application/json`. Every POST route requires it.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "unsupported_media_type"
+        ]
+      },
+      "WriteUnavailable": {
+        "content": {
+          "application/json": {
+            "example": {
+              "error": {
+                "code": "storage_degraded",
+                "contract": 1,
+                "message": "the node's state database cannot be written"
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "503. A write route cannot act right now. As on a read route, the auth codes `auth_not_configured`/`auth_unavailable` fail closed when the node cannot authenticate the request. In addition `storage_degraded` means the node's state database cannot be written (for example the disk is full): mining, sending and replacing are refused while reads are still served, and the first later successful save clears the mode. A storage_degraded reply does not send Retry-After (fix the disk, then retry). See docs/RPC.md section 4 and docs/S-8-CAPACITY.md.",
+        "headers": {
+          "RateLimit-Limit": {
+            "$ref": "#/components/headers/RateLimit-Limit"
+          },
+          "RateLimit-Policy": {
+            "$ref": "#/components/headers/RateLimit-Policy"
+          },
+          "RateLimit-Remaining": {
+            "$ref": "#/components/headers/RateLimit-Remaining"
+          },
+          "RateLimit-Reset": {
+            "$ref": "#/components/headers/RateLimit-Reset"
+          },
+          "RateLimit-Scope": {
+            "$ref": "#/components/headers/RateLimit-Scope"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          },
+          "X-Radix-RPC-Version": {
+            "$ref": "#/components/headers/X-Radix-RPC-Version"
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/X-Request-Id"
+          }
+        },
+        "x-gram-error-codes": [
+          "auth_not_configured",
+          "auth_unavailable",
+          "storage_degraded"
+        ]
+      }
+    },
+    "schemas": {
+      "Error": {
+        "description": "One refusal. `code` is the machine-readable reason, `message` is human-readable and never contains a token or a traceback (those go to node.log), and `contract` is the integer contract version.",
+        "properties": {
+          "code": {
+            "description": "The machine-readable error code (docs/RPC.md section 4).",
+            "type": "string"
+          },
+          "contract": {
+            "const": 1,
+            "description": "The integer contract version the refusal was made under.",
+            "type": "integer"
+          },
+          "message": {
+            "description": "Human-readable reason; safe to log and to show to an operator.",
+            "type": "string"
+          },
+          "retry_after": {
+            "description": "Present on `rate_limited`; the same value as the Retry-After header.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "versions": {
+            "additionalProperties": true,
+            "description": "Present on `not_found`/`unknown_version`: the path versions this node serves (v1 and the deprecated v0 alias), so a client can tell 'wrong version' from 'wrong path'.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "contract"
+        ],
+        "type": "object"
+      },
+      "ErrorEnvelope": {
+        "description": "The refusal envelope every /rpc/v1 error uses. Structurally it is built by node.py::rpc_error_payload and is therefore exact; the set of codes and their meanings is docs/RPC.md section 4.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
+      "Page": {
+        "description": "The `page` object of a paginated reply (docs/RPC.md section 7). Descriptive: node.py::rpc_page_slice constructs exactly these fields, but the node does not validate a reply against this schema. A cursor is opaque; pass `next_cursor` back verbatim and stop when `has_more` is false.",
+        "properties": {
+          "count": {
+            "description": "How many entries are in this page; may be less than `limit` at the end.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "has_more": {
+            "description": "Whether another page exists.",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "The page size the node used (the requested limit or the default).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_limit": {
+            "const": 200,
+            "description": "The documented maximum page size, so a client does not hard-code it.",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "description": "Opaque continuation token, null exactly when `has_more` is false. URL-safe base64; never parse or construct it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "limit",
+          "count",
+          "has_more",
+          "next_cursor",
+          "max_limit"
+        ],
+        "type": "object",
+        "x-gram-schema-coverage": "descriptive"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "A shared bearer token: `Authorization: Bearer <token>`. Configured by rpc.json token_file (one token per line, re-read on every request so rotation needs no restart) or RADIX_RPC_TOKEN for a single ephemeral token. One token authorises the whole node, including spending from its wallet; there is no read-only token. It is never accepted in a query string (400 token_in_url) and never logged. TLS or loopback is required for the token's confidentiality. See docs/RPC.md section 3.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "TESTNET - NO VALUE - NO SECURITY CLAIM. A research harness: no value, no security claim. The bearer token is a shared credential with full wallet authority, not multi-user identity, and this is not a production API.\n\nThis is the machine-readable form of the frozen `/rpc/v1` contract in `docs/RPC.md`. It is generated from `radix_testnet/node.py::RPC_V1_ROUTES` by `scripts/generate_rpc_spec.py`; do not edit it by hand. The route list is imported from the node's route table (the same table that drives dispatch and the descriptor), so it covers 13 routes / 15 route-method pairs and nothing else.\n\nScope: `/rpc/v1` only. It is a small REST/JSON HTTP contract, not JSON-RPC or gRPC: there is no batching, no subscriptions/streaming and no protocol negotiation beyond the path version and the descriptor. The unversioned `/api` surface and the deprecated `/rpc/v0` alias of it are deliberately not described here -- they are the local GUI protocol, not this contract (docs/RPC.md sections 1-2).\n\nWhat is validated and what is descriptive. **Validated by the node** (and stated precisely in this document): the route/method set, the bearer-token requirement, the `limit`/`cursor` parameters and their bounds, the media type of each 200 body, and the shared error responses (401, 429 with Retry-After, 503 auth_not_configured/auth_unavailable, 400/413/415/500). **Descriptive only**: 200 response bodies and POST request-body field shapes. The node documents those in docs/RPC.md sections 7 and 8 and does not validate responses against a JSON Schema, so their schema objects are marked `x-gram-schema-coverage: descriptive` rather than presented as enforcement. In particular the `/rpc/v1/metrics` 200 body is Prometheus text, and `/rpc/v1/replace` takes one of two genuinely different request forms (a built `tx`, or `to`/`amount`/`cancel` fields the node signs itself), so its body is described loosely on purpose.\n\nRefusals all use the JSON error envelope (components.schemas.ErrorEnvelope) with the codes listed in docs/RPC.md section 4. The 404 `not_found` and 405 `method_not_allowed` replies are routing errors about the path/method itself and are therefore not attached per operation. Every /rpc/v1 reply carries `X-Radix-RPC-Version`, `X-Request-Id` and the `RateLimit-*` budget headers.",
+    "summary": "Versioned, authenticated RPC contract. TESTNET - NO VALUE - NO SECURITY CLAIM.",
+    "title": "Gram testnet RPC (/rpc/v1)",
+    "version": "1"
+  },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "openapi": "3.1.0",
+  "paths": {
+    "/rpc/v1": {
+      "get": {
+        "description": "`GET /rpc/v1` -- the contract descriptor: versions, routes, limits, auth and TLS state.\n\nAnswered without a token: the contract descriptor. It carries the contract name/version, the served path versions, the route list with each route's auth and pagination flags, the limit budget and whether this deployment has a token and TLS configured. It carries no chain, wallet, mempool, peer, settings or address-book data. See docs/RPC.md section 2.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_descriptor",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [],
+        "summary": "the contract descriptor: versions, routes, limits, auth and TLS state",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": false,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "the contract descriptor: versions, routes, limits, auth and TLS state"
+      }
+    },
+    "/rpc/v1/accounts": {
+      "get": {
+        "description": "`GET /rpc/v1/accounts` -- wallet accounts, balances, addresses and spent state.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_accounts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/accounts` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "wallet accounts, balances, addresses and spent state",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "wallet accounts, balances, addresses and spent state"
+      }
+    },
+    "/rpc/v1/addressbook": {
+      "get": {
+        "description": "`GET /rpc/v1/addressbook` -- saved contacts: list, or save (replace) one.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_addressbook",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/addressbook` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "saved contacts: list, or save (replace) one",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "saved contacts: list, or save (replace) one"
+      },
+      "post": {
+        "description": "`POST /rpc/v1/addressbook` -- saved contacts: list, or save (replace) one.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "post_addressbook",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "A JSON object whose fields depend on the route; see docs/RPC.md section 8.",
+                "type": "object",
+                "x-gram-schema-coverage": "descriptive"
+              }
+            }
+          },
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`POST /rpc/v1/addressbook` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/WriteUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "saved contacts: list, or save (replace) one",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "saved contacts: list, or save (replace) one"
+      }
+    },
+    "/rpc/v1/blocks": {
+      "get": {
+        "description": "`GET /rpc/v1/blocks` -- blocks from the tip down.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nPaginated: `limit` and `cursor` are validated by the node, not clamped (`limit` is 1..200, default 50; `cursor` is at most 512 bytes and must be one this node issued for this list). The 200 body carries the list under its documented key plus a `page` object. See docs/RPC.md section 7.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_blocks",
+        "parameters": [
+          {
+            "description": "Page size (docs/RPC.md section 7). Validated by the node: an integer 1..200, default 50. A value outside that range -- including 0 or a negative number -- is `400 bad_request` naming the bound; it is never silently clamped. Asking for more than the maximum is an error, not a smaller page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque continuation token from the previous reply's `page.next_cursor` (docs/RPC.md section 7). At most 512 bytes; URL-safe base64. Never parse or construct it. A cursor that was not issued by this node for this list, or that is stale after a reorg/eviction, is `400 invalid_cursor`; restart from the first page rather than guessing.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Descriptive, not validated: the page envelope documented in docs/RPC.md section 7. The list is under `blocks`; the page metadata is under `page`. Entry shapes are documented there and are additive over time (the contract allows new fields without a version bump), so they are not constrained here.",
+                  "properties": {
+                    "blocks": {
+                      "items": {
+                        "additionalProperties": true,
+                        "description": "One block entry; shape documented in docs/RPC.md, not schema-validated.",
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  },
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/blocks` succeeded: one page of `blocks` plus the `page` object. The schema is descriptive; see docs/RPC.md section 7.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "blocks from the tip down",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": true,
+        "x-gram-purpose": "blocks from the tip down"
+      }
+    },
+    "/rpc/v1/history": {
+      "get": {
+        "description": "`GET /rpc/v1/history` -- confirmed transactions from blocks, then pending ones from the mempool.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nPaginated: `limit` and `cursor` are validated by the node, not clamped (`limit` is 1..200, default 50; `cursor` is at most 512 bytes and must be one this node issued for this list). The 200 body carries the list under its documented key plus a `page` object. See docs/RPC.md section 7.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_history",
+        "parameters": [
+          {
+            "description": "Page size (docs/RPC.md section 7). Validated by the node: an integer 1..200, default 50. A value outside that range -- including 0 or a negative number -- is `400 bad_request` naming the bound; it is never silently clamped. Asking for more than the maximum is an error, not a smaller page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque continuation token from the previous reply's `page.next_cursor` (docs/RPC.md section 7). At most 512 bytes; URL-safe base64. Never parse or construct it. A cursor that was not issued by this node for this list, or that is stale after a reorg/eviction, is `400 invalid_cursor`; restart from the first page rather than guessing.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Descriptive, not validated: the page envelope documented in docs/RPC.md section 7. The list is under `history`; the page metadata is under `page`. Entry shapes are documented there and are additive over time (the contract allows new fields without a version bump), so they are not constrained here.",
+                  "properties": {
+                    "history": {
+                      "items": {
+                        "additionalProperties": true,
+                        "description": "One history entry; shape documented in docs/RPC.md, not schema-validated.",
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  },
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/history` succeeded: one page of `history` plus the `page` object. The schema is descriptive; see docs/RPC.md section 7.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "confirmed transactions from blocks, then pending ones from the mempool",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": true,
+        "x-gram-purpose": "confirmed transactions from blocks, then pending ones from the mempool"
+      }
+    },
+    "/rpc/v1/mempool": {
+      "get": {
+        "description": "`GET /rpc/v1/mempool` -- transactions waiting for a block.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nPaginated: `limit` and `cursor` are validated by the node, not clamped (`limit` is 1..200, default 50; `cursor` is at most 512 bytes and must be one this node issued for this list). The 200 body carries the list under its documented key plus a `page` object. See docs/RPC.md section 7.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_mempool",
+        "parameters": [
+          {
+            "description": "Page size (docs/RPC.md section 7). Validated by the node: an integer 1..200, default 50. A value outside that range -- including 0 or a negative number -- is `400 bad_request` naming the bound; it is never silently clamped. Asking for more than the maximum is an error, not a smaller page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque continuation token from the previous reply's `page.next_cursor` (docs/RPC.md section 7). At most 512 bytes; URL-safe base64. Never parse or construct it. A cursor that was not issued by this node for this list, or that is stale after a reorg/eviction, is `400 invalid_cursor`; restart from the first page rather than guessing.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Descriptive, not validated: the page envelope documented in docs/RPC.md section 7. The list is under `mempool`; the page metadata is under `page`. Entry shapes are documented there and are additive over time (the contract allows new fields without a version bump), so they are not constrained here.",
+                  "properties": {
+                    "mempool": {
+                      "items": {
+                        "additionalProperties": true,
+                        "description": "One mempool entry; shape documented in docs/RPC.md, not schema-validated.",
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  },
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/mempool` succeeded: one page of `mempool` plus the `page` object. The schema is descriptive; see docs/RPC.md section 7.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "transactions waiting for a block",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": true,
+        "x-gram-purpose": "transactions waiting for a block"
+      }
+    },
+    "/rpc/v1/metrics": {
+      "get": {
+        "description": "`GET /rpc/v1/metrics` -- Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure and node health (O-4).\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe 200 body is `text/plain; version=0.0.4; charset=utf-8`, the Prometheus text exposition format, not JSON. Refusals on this route still use the JSON error envelope. See docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_metrics",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain; version=0.0.4; charset=utf-8": {
+                "schema": {
+                  "description": "The Prometheus text exposition format (version 0.0.4). Descriptive: the metric set and naming are documented in docs/RPC.md section 8 and docs/O-4-MONITORING.md, not schema-validated by the node.",
+                  "type": "string",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/metrics` succeeded with Prometheus text, not JSON. Refusals on this route still use the JSON error envelope (docs/RPC.md section 8).",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure and node health (O-4)",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure and node health (O-4)"
+      }
+    },
+    "/rpc/v1/mine": {
+      "post": {
+        "description": "`POST /rpc/v1/mine` -- mine the mempool into a block.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "post_mine",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "A JSON object whose fields depend on the route; see docs/RPC.md section 8.",
+                "type": "object",
+                "x-gram-schema-coverage": "descriptive"
+              }
+            }
+          },
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`POST /rpc/v1/mine` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/WriteUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "mine the mempool into a block",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "mine the mempool into a block"
+      }
+    },
+    "/rpc/v1/replace": {
+      "post": {
+        "description": "`POST /rpc/v1/replace` -- replace a pending transaction with a higher-fee one that spends the same tags, or cancel it by paying it back to this node's wallet (W-8).\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8 (section 8.1 for `POST /rpc/v1/replace`).\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "post_replace",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "A JSON object whose fields depend on the route; see docs/RPC.md section 8.",
+                "type": "object",
+                "x-gram-schema-coverage": "descriptive"
+              }
+            }
+          },
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8 (section 8.1 for this route)). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`POST /rpc/v1/replace` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/WriteUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "replace a pending transaction with a higher-fee one that spends the same tags, or cancel it by paying it back to this node's wallet (W-8)",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "replace a pending transaction with a higher-fee one that spends the same tags, or cancel it by paying it back to this node's wallet (W-8)"
+      }
+    },
+    "/rpc/v1/send": {
+      "post": {
+        "description": "`POST /rpc/v1/send` -- build and sign a spend from this node's wallet.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "post_send",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "A JSON object whose fields depend on the route; see docs/RPC.md section 8.",
+                "type": "object",
+                "x-gram-schema-coverage": "descriptive"
+              }
+            }
+          },
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`POST /rpc/v1/send` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/WriteUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "build and sign a spend from this node's wallet",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "build and sign a spend from this node's wallet",
+        "x-gram-spends-from-wallet": true
+      }
+    },
+    "/rpc/v1/settings": {
+      "get": {
+        "description": "`GET /rpc/v1/settings` -- saved settings: show, or merge values.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/settings` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "saved settings: show, or merge values",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "saved settings: show, or merge values"
+      },
+      "post": {
+        "description": "`POST /rpc/v1/settings` -- saved settings: show, or merge values.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "post_settings",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "A JSON object whose fields depend on the route; see docs/RPC.md section 8.",
+                "type": "object",
+                "x-gram-schema-coverage": "descriptive"
+              }
+            }
+          },
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`POST /rpc/v1/settings` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/WriteUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "saved settings: show, or merge values",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "saved settings: show, or merge values"
+      }
+    },
+    "/rpc/v1/status": {
+      "get": {
+        "description": "`GET /rpc/v1/status` -- chain, wallet, node and RPC status.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "get_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`GET /rpc/v1/status` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/AuthUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "chain, wallet, node and RPC status",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "chain, wallet, node and RPC status"
+      }
+    },
+    "/rpc/v1/tx": {
+      "post": {
+        "description": "`POST /rpc/v1/tx` -- submit an already-built wire transaction.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "operationId": "post_tx",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "description": "A JSON object whose fields depend on the route; see docs/RPC.md section 8.",
+                "type": "object",
+                "x-gram-schema-coverage": "descriptive"
+              }
+            }
+          },
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "type": "object",
+                  "x-gram-schema-coverage": "descriptive"
+                }
+              }
+            },
+            "description": "`POST /rpc/v1/tx` succeeded. The schema is descriptive, not a schema the node validates; the documented shape is in docs/RPC.md section 8.",
+            "headers": {
+              "RateLimit-Limit": {
+                "$ref": "#/components/headers/RateLimit-Limit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "RateLimit-Remaining": {
+                "$ref": "#/components/headers/RateLimit-Remaining"
+              },
+              "RateLimit-Reset": {
+                "$ref": "#/components/headers/RateLimit-Reset"
+              },
+              "RateLimit-Scope": {
+                "$ref": "#/components/headers/RateLimit-Scope"
+              },
+              "X-Radix-RPC-Version": {
+                "$ref": "#/components/headers/X-Radix-RPC-Version"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/X-Request-Id"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/WriteUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "submit an already-built wire transaction",
+        "tags": [
+          "rpc-v1"
+        ],
+        "x-gram-auth": true,
+        "x-gram-paginated": false,
+        "x-gram-purpose": "submit an already-built wire transaction"
+      }
+    }
+  },
+  "servers": [
+    {
+      "description": "Relative to the node's listener: http://127.0.0.1:8642 for a loopback development node, or https://rpc.example.org when the node terminates TLS or sits behind a TLS proxy (docs/RPC.md section 5).",
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "description": "The frozen /rpc/v1 contract. One route (/rpc/v1, the descriptor) is unauthenticated; every other route requires the bearer token.",
+      "name": "rpc-v1"
+    }
+  ],
+  "x-gram-spec": {
+    "check": [
+      "python scripts/generate_rpc_spec.py --check",
+      "python scripts/generate_rpc_sdk.py --check"
+    ],
+    "contract": {
+      "name": "radix-rpc",
+      "path": "/rpc/v1",
+      "version": 1
+    },
+    "coverage": {
+      "descriptive_only": [
+        "200 response bodies: documented in docs/RPC.md sections 7-8, not validated against a JSON Schema by the node; marked with x-gram-schema-coverage: descriptive",
+        "POST request-body field shapes: documented in docs/RPC.md section 8 (8.1 for /replace), read by the handler, not constrained by a server-side schema",
+        "the Prometheus metric set and names (docs/O-4-MONITORING.md)"
+      ],
+      "validated_by_the_node": [
+        "route list, methods, auth requirement and pagination flags come from RPC_V1_ROUTES",
+        "Authorization: Bearer <token> on every route whose route-table entry has auth=true; 401 unauthenticated/invalid_token; 503 auth_not_configured/auth_unavailable when the node cannot authenticate",
+        "limit: integer 1..200 (default 50) on paginated routes; out of range is 400, never a clamp",
+        "cursor: at most 512 bytes on paginated routes; one not issued by this node for this list is 400 invalid_cursor",
+        "the 200 media type: application/json everywhere except /rpc/v1/metrics, which is Prometheus text",
+        "429 rate_limited with Retry-After, from the per-IP and per-token budgets",
+        "503 storage_degraded on write routes whose state database cannot be written"
+      ]
+    },
+    "do_not_edit": "Generated file. Regenerate with `python scripts/generate_rpc_spec.py`.",
+    "drift_gates": "tests/test_rpc_codegen.py",
+    "frozen_document": "docs/RPC.md",
+    "generated_by": "scripts/generate_rpc_spec.py",
+    "limits": {
+      "cursor_max_bytes": 512,
+      "page_default": 50,
+      "page_max": 200,
+      "rate": {
+        "ip": {
+          "burst": 40,
+          "per_minute": 240
+        },
+        "token": {
+          "burst": 20,
+          "per_minute": 120
+        }
+      },
+      "request_body_max_bytes": 1048576
+    },
+    "operation_count": 15,
+    "regenerate": [
+      "python scripts/generate_rpc_spec.py",
+      "python scripts/generate_rpc_sdk.py"
+    ],
+    "route_count": 13,
+    "sdk_generator": "scripts/generate_rpc_sdk.py",
+    "source_of_truth": "radix_testnet/node.py::RPC_V1_ROUTES"
+  }
+}

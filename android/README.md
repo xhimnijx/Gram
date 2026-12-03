@@ -1,6 +1,6 @@
-# Radix Testnet — Android app
+# Gram Testnet — Android app
 
-A native Android wallet for the Radix testnet. One Activity, three dialogs, **no
+A native Android wallet for the Gram testnet. One Activity, three dialogs, **no
 third-party dependencies at all** — the only build dependency is the Android Gradle
 Plugin, which is why the APK is 24 KB.
 
@@ -30,13 +30,13 @@ Plugin, which is why the APK is 24 KB.
 
 The APK is attached to the GitHub release:
 
-**<https://github.com/xhimnijx/Radix/releases>** → download `RadixTestnet-android.apk`
+**<https://github.com/xhimnijx/Gram/releases>** → download `RadixTestnet-android.apk`
 
 1. Copy the APK to the phone (USB, cloud drive, or `adb install`).
 2. Open it. Android will refuse at first: *"For your security your phone is not
    allowed to install unknown apps from this source."* Tap **Settings**, allow the
    app you are installing from (Files, Chrome, …), then go back and install.
-3. It appears as **Radix Testnet**.
+3. It appears as **Gram Testnet**.
 
 Android will warn that the app was not scanned by Play Protect. That is expected:
 the APK is signed with a debug key and is not from the Play Store.

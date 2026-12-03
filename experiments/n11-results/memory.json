@@ -1,0 +1,537 @@
+{
+  "item": "N-11",
+  "title": "Buffer the 64 MB single-message path and the whole-chain-in-memory serialization",
+  "generated_at": "2026-12-02T22:19:41+0000",
+  "machine": {
+    "python": "3.12.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count": 12,
+    "machine": "the shared Windows/CPython reference desktop used by F-5 and S-1",
+    "note": "memory is read from the OS API directly; no measurement-only dependency is used",
+    "ram_total_gib": 15.87,
+    "ram_available_gib": 4.31
+  },
+  "modules": {
+    "radix_testnet/p2p.py": "594fdd61f88cb73aa21041279e6ef18427ca987625303dd4129aa4d62a9a5c86",
+    "radix_testnet/node.py": "f11f5734924a1d4016cee85e38f0e67411179eed28153b4d575f08b27d3d4791",
+    "radix_testnet/store.py": "61e93dd0035911a2c6776a42b711d5fa1bbfb93adf258bed14aaddadf17f618c",
+    "radix_testnet/chain.py": "061598da24a56b6c9e0917e52901ce61fa9354283f9e3fef8e73f495602185e6",
+    "radix_testnet/checkpoint.py": "788202d14c78103bf952e5de7add2ce0fbfd9c38dc9a38c5e5270163be2c1e73",
+    "experiments/f5_hardware.py": "01c514324e1918875303adcc599a9143dae45a056091165b137bd3fae29b8be8",
+    "experiments/n11_memory.py": "64046591077af67112934970f6d87a9b1e3d38e84ee39d3e8bf5c7b64c4e6269"
+  },
+  "bound": {
+    "constant": "radix_testnet.p2p.MAX_MESSAGE_MEMORY_BOUND",
+    "bytes": 67108864,
+    "mib": 64.0,
+    "max_session_message": 16777216,
+    "max_decode_tokens": 250000,
+    "statement": "A peer cannot make this node allocate more than 64 MiB for one message: the frame + plaintext is bounded by 2 x MAX_SESSION_MESSAGE (16 MiB), the JSON text by MAX_SESSION_MESSAGE, and the decoded graph by MAX_DECODE_TOKENS (250,000) structural tokens. This bound is asserted by an RSS measurement in tests/test_n11_memory_bounds.py."
+  },
+  "peer_triggerable": {
+    "bound_bytes": 67108864,
+    "bound_mib": 64.0,
+    "max_session_message": 16777216,
+    "max_decode_tokens": 250000,
+    "attacks": {
+      "declared_64_mib_frame": {
+        "request": "4-byte length prefix claiming 67,108,864 bytes, no body",
+        "node_outcome": "refused: the peer refused the message: peer announced an absurd message: 67108864 bytes, over this node's lim",
+        "peak_rss_delta_bytes": 0,
+        "peak_rss_delta_mib": 0.0,
+        "within_bound": true,
+        "note": "the old single-message path is refused at the length prefix: nothing is read and nothing is allocated"
+      },
+      "max_message_token_flood": {
+        "request": "15.00 MiB JSON of `{\"a\":1},` tokens (5898231 structural tokens)",
+        "node_outcome": "refused",
+        "node_reason": "the peer refused the message: peer sent a JSON message with 5898231 structural tokens, over this node's maximum of 250000 per message. A message is bounded by what it decodes to, not only by its byte length; send it in more messages",
+        "peak_rss_delta_bytes": 32374784,
+        "peak_rss_delta_mib": 30.88,
+        "within_bound": true,
+        "note": "refused by the token budget before json.loads builds the graph"
+      },
+      "max_message_accepted_string": {
+        "request": "16.00 MiB JSON: one string value",
+        "node_outcome": "hello",
+        "peak_rss_delta_bytes": 34463744,
+        "peak_rss_delta_mib": 32.87,
+        "within_bound": true,
+        "note": "the worst ACCEPTED message: the graph is one string, so it is bounded by the frame itself; ~2 copies of the message, not 25"
+      },
+      "max_message_tx_body": {
+        "request": "14.72 MiB tx message: one huge payload string (under the token budget, so it reaches the queue)",
+        "node_outcome": "error",
+        "node_reason": "the envelope version must be a JSON integer, not NoneType (None); a wire number that merely coerces to an integer would let one spend be written two ways with two different transaction ids",
+        "peak_rss_delta_bytes": 46051328,
+        "peak_rss_delta_mib": 43.92,
+        "within_bound": true,
+        "note": "decode + the canonical encoding `transaction_key` hashes + the queue's byte accounting; the job is now charged by its real encoded size (N-11), so the 16 MiB queue bound bounds peer memory"
+      },
+      "getcheckpoint_over_bound": {
+        "request": "getcheckpoint on a node holding a ~20 MiB checkpoint dict",
+        "node_outcome": "checkpoint",
+        "node_reason": "this node's checkpoint is over the per-message bound of 8388608 bytes; sync without a checkpoint",
+        "peak_rss_delta_bytes": 151552,
+        "peak_rss_delta_mib": 0.14,
+        "within_bound": true,
+        "note": "the old path ran json.dumps over the whole state before comparing its length; the shipped path streams the measurement and refuses by name"
+      },
+      "getchain_long_chain": {
+        "request": "getchain on a synthetic 1,000,000-block chain",
+        "node_outcome": "error",
+        "node_reason": "this node's chain is 999999 blocks, over the getchain bound of 256; use getheaders for a bounded catch-up",
+        "peak_rss_delta_bytes": 0,
+        "peak_rss_delta_mib": 0.0,
+        "within_bound": true,
+        "note": "the old code ran list(self.chain.blocks) -- 8 MB of pointers at 1M blocks -- before refusing on height; the shipped code slices only the bounded prefix"
+      }
+    },
+    "worst_peak_rss_delta_bytes": 46051328,
+    "worst_peak_rss_delta_mib": 43.92,
+    "bound_holds": true
+  },
+  "self_inflicted": {
+    "chain_200": {
+      "build": {
+        "blocks": 200,
+        "state_file_bytes": 16957440,
+        "bytes_per_block": 84787.2,
+        "generation_ms": 1318.7,
+        "first_save_ms": 1540.5,
+        "first_save_tracemalloc_peak": 187033,
+        "tx_wire_bytes_median": 55860,
+        "checkpoint_snapshot": {
+          "encoded_bytes": 3582264,
+          "tracemalloc_peak": 8753071,
+          "tracemalloc_peak_to_encoded": 2.443,
+          "snapshot_ms": 410.0,
+          "outputs": 401,
+          "spent_tags": 200,
+          "pool": 1425,
+          "treasury": 0,
+          "immature": 0
+        },
+        "data_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\n11-chain-200-1gnhzpt1"
+      },
+      "load": {
+        "blocks": 201,
+        "state_file_bytes": 16957440,
+        "load_ms": 2526.0,
+        "tracemalloc_peak": 62951749,
+        "tracemalloc_peak_to_file": 3.712,
+        "rss_after": 167288832,
+        "rss_delta": 130711552,
+        "peak_wset_delta": 164265984,
+        "resident_after_bytes": 130711552,
+        "resident_per_block": 650306.2
+      },
+      "node_startup": {
+        "blocks": 200,
+        "state_file_bytes": 16957440,
+        "startup_ms": 1528.1,
+        "phases_ms": {
+          "load_chain": 432.2,
+          "state_root": 19.8,
+          "save_chain": 8.2
+        },
+        "rss_after": 110452736,
+        "rss_delta": 68911104,
+        "peak_wset_delta": 110972928,
+        "peak_wset_to_file": 6.544,
+        "checkpoint_loaded": false,
+        "checkpoint_bytes": null
+      },
+      "per_block_save": {
+        "save_ms": 1286.4,
+        "tracemalloc_peak": 187217,
+        "rss_delta": -7217152,
+        "peak_wset_delta": 282624,
+        "blocks": 202,
+        "note": "the appended block is applied with F-5's synthetic ledger update, which bypasses `Chain._apply`'s journal, so the store correctly falls back to its full reconcile instead of the per-block delta (S-1 measured that delta at 11.4 ms / 0.37 MB). The figure this item needs is the memory peak, which either path bounds at the state, not at the chain length."
+      },
+      "checkpoint": {
+        "blocks": 201,
+        "state_file_bytes": 17039360,
+        "refreshed": true,
+        "skipped_reason": null,
+        "checkpoint_bytes": 3599767,
+        "checkpoint_bound_bytes": 8388608,
+        "refresh_ms": 407.9,
+        "refresh_tracemalloc_peak": 3716595,
+        "refresh_peak_to_encoded": 1.032,
+        "rss_delta": 3424256,
+        "peak_wset_delta": 41054208,
+        "resident_checkpoint_bytes": 3599767,
+        "legacy_control": {
+          "refresh_ms": 252.6,
+          "encoded_bytes": 3599767,
+          "tracemalloc_peak": 12375719,
+          "peak_to_encoded": 3.438,
+          "second_dumps_identical": true,
+          "note": "pre-N-11 refresh: snapshot dict + signing digest json.dumps + save json.dumps + a second json.dumps just to log the length. The shipped path streams the save and caches the size; CP.snapshot itself is unchanged (checkpoint.py is not in this item's scope) so this control still contains one O(ledger) dict."
+        }
+      }
+    },
+    "chain_400": {
+      "build": {
+        "blocks": 400,
+        "state_file_bytes": 33849344,
+        "bytes_per_block": 84623.4,
+        "generation_ms": 3554.9,
+        "first_save_ms": 3259.9,
+        "first_save_tracemalloc_peak": 187977,
+        "tx_wire_bytes_median": 55860,
+        "checkpoint_snapshot": {
+          "encoded_bytes": 7095664,
+          "tracemalloc_peak": 14933969,
+          "tracemalloc_peak_to_encoded": 2.105,
+          "snapshot_ms": 734.7,
+          "outputs": 801,
+          "spent_tags": 400,
+          "pool": 1825,
+          "treasury": 0,
+          "immature": 0
+        },
+        "data_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\n11-chain-400-14xwco62"
+      },
+      "load": {
+        "blocks": 401,
+        "state_file_bytes": 33849344,
+        "load_ms": 4757.9,
+        "tracemalloc_peak": 100849700,
+        "tracemalloc_peak_to_file": 2.979,
+        "rss_after": 237748224,
+        "rss_delta": 201273344,
+        "peak_wset_delta": 234827776,
+        "resident_after_bytes": 201273344,
+        "resident_per_block": 501928.5
+      },
+      "node_startup": {
+        "blocks": 400,
+        "state_file_bytes": 33849344,
+        "startup_ms": 2100.6,
+        "phases_ms": {
+          "load_chain": 610.0,
+          "state_root": 43.6,
+          "save_chain": 7.7
+        },
+        "rss_after": 150228992,
+        "rss_delta": 108597248,
+        "peak_wset_delta": 141291520,
+        "peak_wset_to_file": 4.174,
+        "checkpoint_loaded": false,
+        "checkpoint_bytes": null
+      },
+      "per_block_save": {
+        "save_ms": 3072.5,
+        "tracemalloc_peak": 188177,
+        "rss_delta": -1847296,
+        "peak_wset_delta": 610304,
+        "blocks": 402,
+        "note": "the appended block is applied with F-5's synthetic ledger update, which bypasses `Chain._apply`'s journal, so the store correctly falls back to its full reconcile instead of the per-block delta (S-1 measured that delta at 11.4 ms / 0.37 MB). The figure this item needs is the memory peak, which either path bounds at the state, not at the chain length."
+      },
+      "checkpoint": {
+        "blocks": 401,
+        "state_file_bytes": 33931264,
+        "refreshed": true,
+        "skipped_reason": null,
+        "checkpoint_bytes": 7113167,
+        "checkpoint_bound_bytes": 8388608,
+        "refresh_ms": 634.3,
+        "refresh_tracemalloc_peak": 7321515,
+        "refresh_peak_to_encoded": 1.029,
+        "rss_delta": 7254016,
+        "peak_wset_delta": 46264320,
+        "resident_checkpoint_bytes": 7113167,
+        "legacy_control": {
+          "refresh_ms": 756.5,
+          "encoded_bytes": 7113167,
+          "tracemalloc_peak": 22070199,
+          "peak_to_encoded": 3.103,
+          "second_dumps_identical": true,
+          "note": "pre-N-11 refresh: snapshot dict + signing digest json.dumps + save json.dumps + a second json.dumps just to log the length. The shipped path streams the save and caches the size; CP.snapshot itself is unchanged (checkpoint.py is not in this item's scope) so this control still contains one O(ledger) dict."
+        }
+      }
+    },
+    "chain_600": {
+      "build": {
+        "blocks": 600,
+        "state_file_bytes": 50753536,
+        "bytes_per_block": 84589.2,
+        "generation_ms": 5985.9,
+        "first_save_ms": 4522.1,
+        "first_save_tracemalloc_peak": 191177,
+        "tx_wire_bytes_median": 55860,
+        "checkpoint_snapshot": {
+          "encoded_bytes": 10609063,
+          "tracemalloc_peak": 22406454,
+          "tracemalloc_peak_to_encoded": 2.112,
+          "snapshot_ms": 979.6,
+          "outputs": 1201,
+          "spent_tags": 600,
+          "pool": 2225,
+          "treasury": 0,
+          "immature": 0
+        },
+        "data_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\n11-chain-600-3m3k49ei"
+      },
+      "load": {
+        "blocks": 601,
+        "state_file_bytes": 50753536,
+        "load_ms": 6542.2,
+        "tracemalloc_peak": 139097142,
+        "tracemalloc_peak_to_file": 2.741,
+        "rss_after": 308936704,
+        "rss_delta": 272756736,
+        "peak_wset_delta": 339865600,
+        "resident_after_bytes": 272756736,
+        "resident_per_block": 453838.2
+      },
+      "node_startup": {
+        "blocks": 600,
+        "state_file_bytes": 50753536,
+        "startup_ms": 1943.9,
+        "phases_ms": {
+          "load_chain": 892.6,
+          "state_root": 81.0,
+          "save_chain": 6.7
+        },
+        "rss_after": 190509056,
+        "rss_delta": 148901888,
+        "peak_wset_delta": 186916864,
+        "peak_wset_to_file": 3.683,
+        "checkpoint_loaded": false,
+        "checkpoint_bytes": null
+      },
+      "per_block_save": {
+        "save_ms": 4560.9,
+        "tracemalloc_peak": 191378,
+        "rss_delta": -913408,
+        "peak_wset_delta": 495616,
+        "blocks": 602,
+        "note": "the appended block is applied with F-5's synthetic ledger update, which bypasses `Chain._apply`'s journal, so the store correctly falls back to its full reconcile instead of the per-block delta (S-1 measured that delta at 11.4 ms / 0.37 MB). The figure this item needs is the memory peak, which either path bounds at the state, not at the chain length."
+      },
+      "checkpoint": {
+        "blocks": 601,
+        "state_file_bytes": 50835456,
+        "refreshed": false,
+        "skipped_reason": "the ledger would encode to roughly 10642896 bytes of snapshot, over the 8388608-byte bound a checkpoint can be served at; the previous snapshot is kept and no new one is taken (PLAN N-11)",
+        "checkpoint_bytes": null,
+        "checkpoint_bound_bytes": 8388608,
+        "refresh_ms": 3.8,
+        "refresh_tracemalloc_peak": 114161,
+        "refresh_peak_to_encoded": null,
+        "rss_delta": 45056,
+        "peak_wset_delta": 36065280,
+        "resident_checkpoint_bytes": null,
+        "legacy_control": {
+          "refresh_ms": 1382.7,
+          "encoded_bytes": 10626566,
+          "tracemalloc_peak": 33042650,
+          "peak_to_encoded": 3.109,
+          "second_dumps_identical": true,
+          "note": "pre-N-11 refresh: snapshot dict + signing digest json.dumps + save json.dumps + a second json.dumps just to log the length. The shipped path streams the save and caches the size; CP.snapshot itself is unchanged (checkpoint.py is not in this item's scope) so this control still contains one O(ledger) dict."
+        }
+      }
+    }
+  },
+  "controls": {
+    "1_mib": {
+      "payload_bytes": 1048564,
+      "structural_tokens": 393207,
+      "max_decode_tokens": 250000,
+      "unguarded_json_loads": {
+        "tracemalloc_peak": 26298015,
+        "graph_bytes": 25248168,
+        "multiplier": 25.08,
+        "ms": 174.7
+      },
+      "legacy_transport": {
+        "frame_bytes": 1048588,
+        "tracemalloc_peak": 5243560,
+        "peak_to_frame": 5.001,
+        "note": "chunk list + join + ciphertext slice + plaintext + text, the pre-N-11 receive"
+      },
+      "guarded_reason": "peer sent a JSON message with 393207 structural tokens, over this node's maximum of 250000 per message. A message is bounded by what it decodes to, not only by ",
+      "guarded_receive": {
+        "outcome": "refused",
+        "tracemalloc_peak": 2229642,
+        "peak_to_frame": 2.126,
+        "ms": 3.8,
+        "frame_bytes": 1048592
+      },
+      "getchain_copy": {
+        "blocks": 1000000,
+        "legacy_list_copy_peak": 8000056,
+        "shipped_bounded_slice_peak": 4176,
+        "note": "the shipped path copies GETCHAIN_MAX_BLOCKS+1 pointers and then refuses on height; the old path copied the chain first"
+      },
+      "checkpoint_serving": {
+        "state_encoded_bytes": 21314810,
+        "bound_bytes": 8388608,
+        "legacy_json_dumps_peak": 22108921,
+        "legacy_ms": 73.5,
+        "shipped_streamed_size": null,
+        "shipped_streamed_peak": 16163,
+        "shipped_ms": 25.1,
+        "note": "None means over the cap: the shipped path measures while streaming and refuses, never materialising the document"
+      }
+    },
+    "8_mib": {
+      "payload_bytes": 8388596,
+      "structural_tokens": 3145719,
+      "max_decode_tokens": 250000,
+      "unguarded_json_loads": {
+        "tracemalloc_peak": 209766943,
+        "graph_bytes": 201377064,
+        "multiplier": 25.006,
+        "ms": 2115.0
+      },
+      "legacy_transport": {
+        "frame_bytes": 8388620,
+        "tracemalloc_peak": 41948312,
+        "peak_to_frame": 5.001,
+        "note": "chunk list + join + ciphertext slice + plaintext + text, the pre-N-11 receive"
+      },
+      "guarded_reason": "peer sent a JSON message with 3145719 structural tokens, over this node's maximum of 250000 per message. A message is bounded by what it decodes to, not only by",
+      "guarded_receive": {
+        "outcome": "refused",
+        "tracemalloc_peak": 17237629,
+        "peak_to_frame": 2.055,
+        "ms": 46.4,
+        "frame_bytes": 8388624
+      },
+      "getchain_copy": {
+        "blocks": 1000000,
+        "legacy_list_copy_peak": 8000056,
+        "shipped_bounded_slice_peak": 4176,
+        "note": "the shipped path copies GETCHAIN_MAX_BLOCKS+1 pointers and then refuses on height; the old path copied the chain first"
+      },
+      "checkpoint_serving": {
+        "state_encoded_bytes": 21314810,
+        "bound_bytes": 8388608,
+        "legacy_json_dumps_peak": 22108921,
+        "legacy_ms": 69.3,
+        "shipped_streamed_size": null,
+        "shipped_streamed_peak": 16163,
+        "shipped_ms": 33.9,
+        "note": "None means over the cap: the shipped path measures while streaming and refuses, never materialising the document"
+      }
+    },
+    "16_mib": {
+      "payload_bytes": 16777116,
+      "structural_tokens": 6291414,
+      "max_decode_tokens": 250000,
+      "unguarded_json_loads": {
+        "tracemalloc_peak": 419770975,
+        "graph_bytes": 402992576,
+        "multiplier": 25.02,
+        "ms": 4156.2
+      },
+      "legacy_transport": {
+        "frame_bytes": 16777140,
+        "tracemalloc_peak": 83896256,
+        "peak_to_frame": 5.001,
+        "note": "chunk list + join + ciphertext slice + plaintext + text, the pre-N-11 receive"
+      },
+      "guarded_reason": "peer sent a JSON message with 6291414 structural tokens, over this node's maximum of 250000 per message. A message is bounded by what it decodes to, not only by",
+      "guarded_receive": {
+        "outcome": "refused",
+        "tracemalloc_peak": 33589093,
+        "peak_to_frame": 2.002,
+        "ms": 88.6,
+        "frame_bytes": 16777144
+      },
+      "getchain_copy": {
+        "blocks": 1000000,
+        "legacy_list_copy_peak": 8000056,
+        "shipped_bounded_slice_peak": 4176,
+        "note": "the shipped path copies GETCHAIN_MAX_BLOCKS+1 pointers and then refuses on height; the old path copied the chain first"
+      },
+      "checkpoint_serving": {
+        "state_encoded_bytes": 21314810,
+        "bound_bytes": 8388608,
+        "legacy_json_dumps_peak": 22108921,
+        "legacy_ms": 77.6,
+        "shipped_streamed_size": null,
+        "shipped_streamed_peak": 16163,
+        "shipped_ms": 33.2,
+        "note": "None means over the cap: the shipped path measures while streaming and refuses, never materialising the document"
+      }
+    },
+    "legacy_64_mib_projection": {
+      "old_max_message_bytes": 67108864,
+      "multiplier": 25.02,
+      "projected_peak_bytes": 1679063777,
+      "projected_peak_mib": 1601.3,
+      "note": "extrapolated from the measured 16 MiB unguarded decode multiplier; the exact 64 MiB figure was ~1.6 GiB in the N-11 probe, which is why this experiment does not run the 64 MiB case on a shared desktop"
+    }
+  },
+  "classification": {
+    "peer_triggerable": "A PEER chooses the input, so each of these is a DoS vector: message decode, getcheckpoint serving, getchain serving, and the per-hello cumulative-work walk",
+    "self_inflicted": "The node's own chain size decides these; they are performance costs and, at the time of the old code, multi-GB spikes on a big ledger. Not peer leverage."
+  },
+  "what_was_bounded": [
+    {
+      "path": "message decode",
+      "was": "`json.loads` on every peer frame up to the 64 MiB framing ceiling; measured 25x amplification from a structural JSON payload (a 16 MiB message decodes to ~400 MiB, a 64 MiB one to ~1.6 GiB), which one frame could trigger",
+      "now": "Session frames above MAX_SESSION_MESSAGE (16 MiB) are refused at the length prefix; a message over MAX_DECODE_TOKENS (250,000 structural tokens) is refused before json.loads. The worst accepted message costs ~2 copies of the frame; the worst refused one costs ~2 copies before the refusal.",
+      "evidence": "peer_triggerable.max_message_token_flood / decoded controls"
+    },
+    {
+      "path": "whole-state serialisation for a peer (getcheckpoint)",
+      "was": "json.dumps of the whole ledger snapshot on every request, just to measure it",
+      "now": "the size is cached when the snapshot is streamed to disk and the refusal is O(1); a checkpoint larger than the transfer bound is never taken, held or served",
+      "evidence": "peer_triggerable.getcheckpoint_over_bound + controls.checkpoint_serving"
+    },
+    {
+      "path": "whole-chain copy for a peer (getchain)",
+      "was": "list(self.chain.blocks) copied the whole chain before a height refusal",
+      "now": "only GETCHAIN_MAX_BLOCKS+1 pointers are copied; blocks are sized before to_wire",
+      "evidence": "peer_triggerable.getchain_long_chain + controls.getchain_copy"
+    },
+    {
+      "path": "hello cumulative work",
+      "was": "Chain.cumulative_work() summed and sliced the whole chain for every `hello` -- O(chain) CPU and an O(chain) list allocation per peer message",
+      "now": "cached under (height, tip hash); one walk per chain change",
+      "evidence": "tests/test_n11_memory_bounds.py::test_hello_is_not_a_per_message_chain_walk"
+    },
+    {
+      "path": "checkpoint refresh/save (self-inflicted whole-state)",
+      "was": "CP.snapshot + signing digest json.dumps + save json.dumps + a second json.dumps just to log the length: ~3x the whole ledger per refresh, and the snapshot was retained forever",
+      "now": "the refresh is skipped when the estimated encoded snapshot is over the 8 MiB transfer bound (the previous snapshot is kept); the save is streamed; the size is learned while streaming; the retained snapshot is bounded by the same 8 MiB",
+      "evidence": "self_inflicted.*.checkpoint"
+    }
+  ],
+  "remaining_unbounded": [
+    {
+      "path": "aggregate across concurrent connections",
+      "why": "MAX_MESSAGE_MEMORY_BOUND is per connection and per message. The listener accepts MAX_PEER_CONNECTIONS (64) connections and each may hold one frame, so the theoretical aggregate is 64 x the bound. A node-wide in-flight inbound-byte budget is what would bound that; it belongs with the connection/identity limits (PLAN N-7) and the N-8 budget family rather than with this item's single-message bound.",
+      "peak": "<= 64 x 64 MiB, only with 64 concurrent hostile connections"
+    },
+    {
+      "path": "startup load / whole-state rebuild (self-inflicted)",
+      "why": "store.load_chain builds the whole Chain and ledger in memory; the measured peak is ~2.7-3.7x the state file and grows linearly with the chain. It cannot be streamed without changing the in-memory model (chain.py / store.StateStore lazy interface, S-1 section 7.1), which this item may not edit.",
+      "peak": "measured: 60.0 / 96.2 / 132.7 MiB for 200 / 400 / 600 blocks"
+    },
+    {
+      "path": "CP.snapshot of a ledger under the transfer bound (self-inflicted)",
+      "why": "a snapshot is the whole ledger as one dict. The refresh gate bounds it to an encoded size of 8 MiB, so the dict is bounded, but taking it still allocates that dict; streaming it would need a checkpoint format change (checkpoint.py is not in this item's scope).",
+      "peak": "<= ~3x 8 MiB per refresh, only when the ledger fits the gate"
+    },
+    {
+      "path": "sync_from's delivered-chain list (operator-triggered, not peer-request)",
+      "why": "N-10's sync holds the fetched headers and bodies of the chain it may adopt. The peer chooses the chain's content but the OPERATOR starts the sync and the caps bound its size (SYNC_MAX_HEADERS); N-10 documents the O(headers) memory. Bounding it further is the in-memory block model work.",
+      "peak": "documented in docs/N-10-SYNC.md"
+    }
+  ],
+  "done_when": {
+    "requirement": "a maximum-size message cannot allocate unbounded memory",
+    "evidence": "measure_peer_allocations(): a real node process's peak RSS delta around each hostile request, asserted against p2p.MAX_MESSAGE_MEMORY_BOUND",
+    "bound_holds": true,
+    "worst_peak_rss_delta_mib": 43.92,
+    "bound_mib": 64.0,
+    "test": "tests/test_n11_memory_bounds.py"
+  }
+}

@@ -1,0 +1,653 @@
+{
+  "elapsed_seconds": 32.972,
+  "findings": [
+    "a refused first start is NOT an empty directory: the node had already written its p2p key and wallet keystore before block zero was checked. The chain is untouched, but the wallet is derived from the wrong seed. The plan therefore reseats a whole new data directory instead of only deleting chain.json -- otherwise a retry silently reuses a wallet whose phrase does not match the published seed.",
+    "the chainless-directory preflight is ENVIRONMENT-SENSITIVE: in a clean shell it derives the published genesis and PASSES, while the node will be started with the bad seed. The plan therefore says to run every check with the exact environment the node will see (the systemd unit's Environment= or the operator's shell), never from an unrelated one.",
+    "`chain_tool.py check` PASSES a wrong-genesis chain: it verifies that the ledger is internally consistent, not that block zero is the published identity. It must never be used as the network-identity check.",
+    "`chain_tool backup` also PASSES and writes a snapshot of the wrong-genesis chain: it is an integrity tool. The snapshot is evidence for the incident, and the plan forbids restoring it during recovery without re-checking the genesis.",
+    "the two checks are not substitutes: preflight PASSES a damaged ledger whose genesis is right, and chain_tool check PASSES a wrong-genesis chain that is internally consistent. The plan's triage step runs BOTH, and names which question each answers.",
+    "a ledger-only rollback does NOT require --force when the tip hash is unchanged; --force is about discarding a DIFFERENT chain, not about every recovery. The plan maps each recovery to the question 'does this discard a different ledger?' rather than saying 'always use --force'"
+  ],
+  "generated_utc": "2026-12-03T13:04:25.984070+00:00",
+  "plan": "X-4",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "published_genesis": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+  "python": "3.12.10",
+  "record": "x4-abort-drill",
+  "root": "C:\\Radix",
+  "scenarios": [
+    {
+      "id": "baseline",
+      "notes": [
+        "a correct node served at height 0 with tip == the published genesis, inside the expected-hash guard"
+      ],
+      "steps": [
+        {
+          "action": "publication gate: does this checkout derive the published genesis?",
+          "command": "C:\\Radix\\scripts\\genesis.py check",
+          "exit_code": 0,
+          "id": "baseline.publication-check",
+          "output_tail": "  header bytes         130\n  published record     C:\\Radix\\docs\\GENESIS-HASH.md\n  published            2026-12-03\n  history              5 superseded hash(es) re-derived and matching: burned-key-v2, burned-key-v1, seed-wallet-v1, seed-wallet-preversion, bip39-wallet-preversion\n  third-party status   not-performed\n  NOTE                 a hash that reproduces on the machine that published it has not been reproduced by a third party. See the record's 'Independent verification' section for what is still needed.",
+          "seconds": 2.76,
+          "verdict": "PASS"
+        },
+        {
+          "action": "start a correct node (published expectation set)",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\baseline --backend python node --host 127.0.0.1 --port 52078 --p2p-port -1",
+          "exit_code": null,
+          "id": "baseline.start",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 0, \"level\": \"info\", \"outputs\": 1, \"pool\": 1025, \"ts\": \"2026-12-03T13:03:57\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:03:57\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\baseline\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:03:57\"}",
+          "seconds": 1.665,
+          "verdict": "SERVING height=0"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "baseline.start.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:03:57\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\baseline\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:03:57\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        },
+        {
+          "action": "the start logged the genesis hash and the expected hash (node.log event)",
+          "command": "read baseline/node.log",
+          "exit_code": null,
+          "id": "baseline.identity-logged",
+          "output_tail": "",
+          "seconds": 0.0,
+          "verdict": "GENESIS.LOGGED"
+        },
+        {
+          "action": "identity preflight on the good data directory",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\baseline",
+          "exit_code": 0,
+          "id": "baseline.preflight",
+          "output_tail": "genesis preflight: PASS\n  origin               the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\baseline\n  genesis hash         1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\n  expectation          1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+          "seconds": 0.431,
+          "verdict": "PASS"
+        },
+        {
+          "action": "chain_tool check on the good data directory",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\baseline",
+          "exit_code": 0,
+          "id": "baseline.integrity-check",
+          "output_tail": "tip       1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\nsupply    circulating=4000 genesis=4000 minted=0\nok        the supply identity holds\nok        the tip's state root matches the ledger\nok        the database integrity check passed\nPASS  this data directory is consistent",
+          "seconds": 0.436,
+          "verdict": "PASS"
+        }
+      ],
+      "title": "Known-good node: the publication check, a correct start, and both integrity commands passing. Without this, a fast refusal elsewhere proves only that the drill can fail.",
+      "totals_seconds": {}
+    },
+    {
+      "id": "wrong-genesis-fresh",
+      "notes": [
+        "the refusal names both hashes, so the operator can tell which side is wrong without any further command",
+        "a refused first start is NOT an empty directory: the node had already written its p2p key and wallet keystore before block zero was checked. The chain is untouched, but the wallet is derived from the wrong seed. The plan therefore reseats a whole new data directory instead of only deleting chain.json -- otherwise a retry silently reuses a wallet whose phrase does not match the published seed.",
+        "with RADIX_GENESIS_SEED set, `genesis.py check` exits 2 with a configuration message rather than a hash diff: the publication tool refuses to guess whether the checkout or the environment is wrong",
+        "the chainless-directory preflight is ENVIRONMENT-SENSITIVE: in a clean shell it derives the published genesis and PASSES, while the node will be started with the bad seed. The plan therefore says to run every check with the exact environment the node will see (the systemd unit's Environment= or the operator's shell), never from an unrelated one.",
+        "detect-to-verified-restart is the refusing start, the clean reseat, and the two checks that make 'restarted' mean 'verified': identity and integrity on the new directory"
+      ],
+      "steps": [
+        {
+          "action": "start with the wrong seed but the published expectation",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh --backend python node --host 127.0.0.1 --port 52086 --p2p-port -1",
+          "exit_code": 1,
+          "id": "wrong-fresh.refusal",
+          "output_tail": "Traceback (most recent call last):\n  File \"<frozen runpy>\", line 198, in _run_module_as_main\n  File \"<frozen runpy>\", line 88, in _run_code\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1875, in <module>\n    sys.exit(main())\n             ^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1871, in main\n    return args.func(args)\n           ^^^^^^^^^^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 339, in command_node\n    Node(\n  File \"C:\\Radix\\radix_testnet\\node.py\", line 1545, in __init__\n    raise StateError(\nradix_testnet.node.StateError: genesis hash 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc does not match RADIX_EXPECTED_GENESIS_HASH=1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98: this chain is anchored to a different genesis (a different seed, genesis version, protocol version or allocation), so this node would run on a different network. Refusing to start. Compare against docs/GENESIS-HASH.md; unset the variable only if you intend to run that other chain.",
+          "seconds": 1.472,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "what a refused first start left on disk",
+          "command": "list wrong-fresh",
+          "exit_code": null,
+          "id": "wrong-fresh.leavings",
+          "output_tail": "",
+          "seconds": 0.0,
+          "verdict": "FILES node.key, node.log, wallet-nonces.sqlite3, wallet.keystore"
+        },
+        {
+          "action": "publication check run with the wrong seed still in its environment",
+          "command": "C:\\Radix\\scripts\\genesis.py check",
+          "exit_code": 2,
+          "id": "wrong-fresh.publication-check",
+          "output_tail": "genesis tool: RADIX_GENESIS_SEED is set in this environment, so this is *not* the shipped testnet genesis (its allocation starts from seed 78342d7265686561...). Generate that genesis deliberately with `generate --seed <text>`, or unset the variable to work with the shipped one.",
+          "seconds": 0.192,
+          "verdict": "TOOL-REFUSED"
+        },
+        {
+          "action": "identity preflight on the chainless directory, with the bad node's environment",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh",
+          "exit_code": 1,
+          "id": "wrong-fresh.preflight-same-env",
+          "output_tail": "genesis refusal: genesis hash 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc does not match the expected 1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98 (a fresh chain (no state file at this data directory)): this chain is anchored to a different genesis (a different seed, genesis version, protocol version or allocation), so this node/check would be running on a different network. Refusing. The published testnet value is in docs/GENESIS-HASH.md; unset the expectation only if you intend to run that other chain.",
+          "seconds": 0.456,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "identity preflight on the chainless directory, from a clean environment",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh",
+          "exit_code": 0,
+          "id": "wrong-fresh.preflight-clean-env",
+          "output_tail": "genesis preflight: PASS\n  origin               a fresh chain (no state file at this data directory)\n  genesis hash         1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\n  expectation          1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+          "seconds": 0.451,
+          "verdict": "PASS"
+        },
+        {
+          "action": "reseat: start a fresh directory with the shipped seed and the published expectation",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh-reseat --backend python node --host 127.0.0.1 --port 52091 --p2p-port -1",
+          "exit_code": null,
+          "id": "wrong-fresh.reseat",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 0, \"level\": \"info\", \"outputs\": 1, \"pool\": 1025, \"ts\": \"2026-12-03T13:04:02\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:02\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\wrong-fresh-reseat\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:02\"}",
+          "seconds": 1.626,
+          "verdict": "SERVING height=0"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "wrong-fresh.reseat.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:02\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\wrong-fresh-reseat\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:02\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        },
+        {
+          "action": "post-reseat identity preflight on the new data directory",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh-reseat",
+          "exit_code": 0,
+          "id": "wrong-fresh.verify-preflight",
+          "output_tail": "genesis preflight: PASS\n  origin               the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh-reseat\n  genesis hash         1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\n  expectation          1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+          "seconds": 0.434,
+          "verdict": "PASS"
+        },
+        {
+          "action": "post-reseat integrity check on the new data directory",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-fresh-reseat",
+          "exit_code": 0,
+          "id": "wrong-fresh.verify-integrity",
+          "output_tail": "tip       1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\nsupply    circulating=4000 genesis=4000 minted=0\nok        the supply identity holds\nok        the tip's state root matches the ledger\nok        the database integrity check passed\nPASS  this data directory is consistent",
+          "seconds": 0.438,
+          "verdict": "PASS"
+        }
+      ],
+      "title": "The core abort: a fresh data directory would derive a non-published genesis, the operator's expectation catches it before anything is persisted, and the fix is a clean reseat on the published constants.",
+      "totals_seconds": {
+        "detect_to_verified_restart_seconds": 3.97
+      }
+    },
+    {
+      "id": "wrong-genesis-persisted",
+      "notes": [
+        "without RADIX_EXPECTED_GENESIS_HASH the node serves happily on the wrong genesis; the identity guard is opt-in per process, and an unset expectation is no check",
+        "`chain_tool.py check` PASSES a wrong-genesis chain: it verifies that the ledger is internally consistent, not that block zero is the published identity. It must never be used as the network-identity check.",
+        "the startup refusal is the same guard as the fresh case; here it is comparing a chain that was loaded from disk, which is what makes it the local identity check",
+        "`chain_tool backup` also PASSES and writes a snapshot of the wrong-genesis chain: it is an integrity tool. The snapshot is evidence for the incident, and the plan forbids restoring it during recovery without re-checking the genesis.",
+        "the evidence copy includes node.key and wallet.keystore, so the wrong wallet identity is preserved too; recovery must not copy those files back into the reseated directory",
+        "detect-to-verified-restart includes the preflight, the node's refusal, the reseat and the two verification checks; evidence capture is timed separately because it is a preservation step, but it is in the critical path -- the drill's JSON also records the sum including it"
+      ],
+      "steps": [
+        {
+          "action": "run a node on the wrong seed with NO expectation set (how the wrong chain gets persisted)",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted --backend python node --host 127.0.0.1 --port 52098 --p2p-port -1",
+          "exit_code": null,
+          "id": "wrong-persisted.start-wrong",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 0, \"level\": \"info\", \"outputs\": 1, \"pool\": 1025, \"ts\": \"2026-12-03T13:04:04\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:04\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\wrong-persisted\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:04\"}",
+          "seconds": 1.621,
+          "verdict": "SERVING height=0"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "wrong-persisted.start-wrong.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:04\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\wrong-persisted\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:04\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        },
+        {
+          "action": "chain_tool check on the wrong-genesis chain",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted",
+          "exit_code": 0,
+          "id": "wrong-persisted.integrity-check",
+          "output_tail": "tip       14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc\nsupply    circulating=4000 genesis=4000 minted=0\nok        the supply identity holds\nok        the tip's state root matches the ledger\nok        the database integrity check passed\nPASS  this data directory is consistent",
+          "seconds": 0.44,
+          "verdict": "PASS"
+        },
+        {
+          "action": "identity preflight against the wrong-genesis chain",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted",
+          "exit_code": 1,
+          "id": "wrong-persisted.preflight",
+          "output_tail": "genesis refusal: genesis hash 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc does not match the expected 1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98 (the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted): this chain is anchored to a different genesis (a different seed, genesis version, protocol version or allocation), so this node/check would be running on a different network. Refusing. The published testnet value is in docs/GENESIS-HASH.md; unset the expectation only if you intend to run that other chain.",
+          "seconds": 0.428,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "start the wrong chain with the published expectation set (the node's own refusal)",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted --backend python node --host 127.0.0.1 --port 52106 --p2p-port -1",
+          "exit_code": 1,
+          "id": "wrong-persisted.restart-correct-expectation",
+          "output_tail": "Traceback (most recent call last):\n  File \"<frozen runpy>\", line 198, in _run_module_as_main\n  File \"<frozen runpy>\", line 88, in _run_code\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1875, in <module>\n    sys.exit(main())\n             ^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1871, in main\n    return args.func(args)\n           ^^^^^^^^^^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 339, in command_node\n    Node(\n  File \"C:\\Radix\\radix_testnet\\node.py\", line 1545, in __init__\n    raise StateError(\nradix_testnet.node.StateError: genesis hash 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc does not match RADIX_EXPECTED_GENESIS_HASH=1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98: this chain is anchored to a different genesis (a different seed, genesis version, protocol version or allocation), so this node would run on a different network. Refusing to start. Compare against docs/GENESIS-HASH.md; unset the variable only if you intend to run that other chain.",
+          "seconds": 1.375,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "capture the wrong chain as evidence with chain_tool backup",
+          "command": "C:\\Radix\\scripts\\chain_tool.py backup C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\evidence-wrong-genesis.snapshot",
+          "exit_code": 0,
+          "id": "wrong-persisted.evidence-backup",
+          "output_tail": "PASS  wrote C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\evidence-wrong-genesis.snapshot (69632 bytes, state-database)\n      sha256 7dae0fe2591ed8974185dcf6f96cf18e0ae79a6d2a0d4326932029499545e9fa\n      The snapshot was re-verified after copying; it loads and its ledger matches\n      the state root its own tip committed to.\n      Keep the wallet phrase separately. The chain and the phrase are a matched pair:\n      outputs on the chain belong to keys derived from the phrase.",
+          "seconds": 0.48,
+          "verdict": "PASS"
+        },
+        {
+          "action": "copy the whole wrong data directory aside as evidence",
+          "command": "copytree(wrong-persisted, evidence-wrong-genesis.dir)",
+          "exit_code": 0,
+          "id": "wrong-persisted.evidence-copy",
+          "output_tail": "",
+          "seconds": 0.025,
+          "verdict": "COPIED"
+        },
+        {
+          "action": "reseat: a fresh directory with the published constants",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted-reseat --backend python node --host 127.0.0.1 --port 52111 --p2p-port -1",
+          "exit_code": null,
+          "id": "wrong-persisted.reseat",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 0, \"level\": \"info\", \"outputs\": 1, \"pool\": 1025, \"ts\": \"2026-12-03T13:04:09\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:09\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\wrong-persisted-reseat\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:09\"}",
+          "seconds": 1.612,
+          "verdict": "SERVING height=0"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "wrong-persisted.reseat.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:09\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\wrong-persisted-reseat\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:09\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        },
+        {
+          "action": "post-reseat identity preflight on the new data directory",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted-reseat",
+          "exit_code": 0,
+          "id": "wrong-persisted.verify-preflight",
+          "output_tail": "genesis preflight: PASS\n  origin               the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted-reseat\n  genesis hash         1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\n  expectation          1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+          "seconds": 0.426,
+          "verdict": "PASS"
+        },
+        {
+          "action": "post-reseat integrity check on the new data directory",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\wrong-persisted-reseat",
+          "exit_code": 0,
+          "id": "wrong-persisted.verify-integrity",
+          "output_tail": "tip       1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\nsupply    circulating=4000 genesis=4000 minted=0\nok        the supply identity holds\nok        the tip's state root matches the ledger\nok        the database integrity check passed\nPASS  this data directory is consistent",
+          "seconds": 0.435,
+          "verdict": "PASS"
+        }
+      ],
+      "title": "A node that already ran on the wrong genesis (the expectation was not set) leaves a self-consistent but non-published chain. This is the case that distinguishes an integrity check from a network-identity check.",
+      "totals_seconds": {
+        "detect_to_verified_restart_including_evidence_seconds": 4.781,
+        "detect_to_verified_restart_seconds": 4.276
+      }
+    },
+    {
+      "id": "rollback-restore",
+      "notes": [
+        "the rollback fixture is a real chain at height 2 with tip 00003f576089daad...",
+        "restore without --force is REFUSED when the live tip differs from the snapshot's, as the O-6 drill already found; the refusal names --force and tells the operator to confirm the existing chain is disposable, which is the right checkpoint before discarding a chain",
+        "detect-to-verified-restart is the full HALT -> RESTORE -> VERIFY -> RESTART sequence, not only the two node starts; the per-step rows below show where the half-seconds go"
+      ],
+      "steps": [
+        {
+          "action": "start a correct node once so the directory has a wallet and a chain file",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback --backend python node --host 127.0.0.1 --port 52118 --p2p-port -1",
+          "exit_code": null,
+          "id": "rollback.setup-start",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 0, \"level\": \"info\", \"outputs\": 1, \"pool\": 1025, \"ts\": \"2026-12-03T13:04:11\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:11\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\rollback\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:11\"}",
+          "seconds": 1.618,
+          "verdict": "SERVING height=0"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "rollback.setup-start.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:11\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\rollback\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:11\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        },
+        {
+          "action": "prepare an early-chain fixture (2 empty blocks, in-process)",
+          "command": "store.load_chain(); Chain.mine(allow_empty=True) x 2; store.save_chain()",
+          "exit_code": 0,
+          "id": "rollback.fixture-2-blocks",
+          "output_tail": "",
+          "seconds": 0.339,
+          "verdict": "HEIGHT 2"
+        },
+        {
+          "action": "make a verified snapshot of the good early chain",
+          "command": "C:\\Radix\\scripts\\chain_tool.py backup C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot",
+          "exit_code": 0,
+          "id": "rollback.backup",
+          "output_tail": "PASS  wrote C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot (90112 bytes, state-database)\n      sha256 29ad24bec8ce991408cd146eb3116d8b9a60ec3cd47243bba72c7d94e791a96a\n      The snapshot was re-verified after copying; it loads and its ledger matches\n      the state root its own tip committed to.\n      Keep the wallet phrase separately. The chain and the phrase are a matched pair:\n      outputs on the chain belong to keys derived from the phrase.",
+          "seconds": 0.479,
+          "verdict": "PASS"
+        },
+        {
+          "action": "replace the good state file with the wrong-genesis one (simulated mis-restore)",
+          "command": "copy chain.json over chain.json",
+          "exit_code": 0,
+          "id": "rollback.break",
+          "output_tail": "",
+          "seconds": 0.003,
+          "verdict": "REPLACED"
+        },
+        {
+          "action": "identity preflight notices the replaced chain",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback",
+          "exit_code": 1,
+          "id": "rollback.detect-preflight",
+          "output_tail": "genesis refusal: genesis hash 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc does not match the expected 1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98 (the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback): this chain is anchored to a different genesis (a different seed, genesis version, protocol version or allocation), so this node/check would be running on a different network. Refusing. The published testnet value is in docs/GENESIS-HASH.md; unset the expectation only if you intend to run that other chain.",
+          "seconds": 0.426,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "the node refuses to start on the replaced chain",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback --backend python node --host 127.0.0.1 --port 52125 --p2p-port -1",
+          "exit_code": 1,
+          "id": "rollback.detect-startup",
+          "output_tail": "Traceback (most recent call last):\n  File \"<frozen runpy>\", line 198, in _run_module_as_main\n  File \"<frozen runpy>\", line 88, in _run_code\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1875, in <module>\n    sys.exit(main())\n             ^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1871, in main\n    return args.func(args)\n           ^^^^^^^^^^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 339, in command_node\n    Node(\n  File \"C:\\Radix\\radix_testnet\\node.py\", line 1545, in __init__\n    raise StateError(\nradix_testnet.node.StateError: genesis hash 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc does not match RADIX_EXPECTED_GENESIS_HASH=1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98: this chain is anchored to a different genesis (a different seed, genesis version, protocol version or allocation), so this node would run on a different network. Refusing to start. Compare against docs/GENESIS-HASH.md; unset the variable only if you intend to run that other chain.",
+          "seconds": 1.372,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "chain_tool restore without --force refuses a different ledger",
+          "command": "C:\\Radix\\scripts\\chain_tool.py restore C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot",
+          "exit_code": 1,
+          "id": "rollback.restore-without-force",
+          "output_tail": "REFUSING to overwrite a different ledger without --force.\n      current  tip 14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc at height 0\n      snapshot tip 00003f576089daad8acc59179b0284f241057193600278d65c317544b7e73a1b at height 2\n      Confirm that the existing chain is disposable before using --force.",
+          "seconds": 0.439,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "chain_tool restore --force installs the verified snapshot",
+          "command": "C:\\Radix\\scripts\\chain_tool.py restore C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot --force",
+          "exit_code": 0,
+          "id": "rollback.restore-force",
+          "output_tail": "PASS  restored C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot to C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback\\chain.json\n      format state-database-wal, 90112 bytes\n      sha256 29ad24bec8ce991408cd146eb3116d8b9a60ec3cd47243bba72c7d94e791a96a",
+          "seconds": 0.476,
+          "verdict": "PASS"
+        },
+        {
+          "action": "identity preflight passes after the restore",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback",
+          "exit_code": 0,
+          "id": "rollback.verify-preflight",
+          "output_tail": "genesis preflight: PASS\n  origin               the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback\n  genesis hash         1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\n  expectation          1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+          "seconds": 0.425,
+          "verdict": "PASS"
+        },
+        {
+          "action": "chain_tool check passes after the restore",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback",
+          "exit_code": 0,
+          "id": "rollback.verify-integrity",
+          "output_tail": "tip       00003f576089daad8acc59179b0284f241057193600278d65c317544b7e73a1b\nsupply    circulating=8000 genesis=4000 minted=4000\nok        the supply identity holds\nok        the tip's state root matches the ledger\nok        the database integrity check passed\nPASS  this data directory is consistent",
+          "seconds": 0.436,
+          "verdict": "PASS"
+        },
+        {
+          "action": "restart on the restored chain: same genesis, same height and tip",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback --backend python node --host 127.0.0.1 --port 52131 --p2p-port -1",
+          "exit_code": null,
+          "id": "rollback.restart",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 2, \"level\": \"info\", \"outputs\": 3, \"pool\": 1025, \"ts\": \"2026-12-03T13:04:17\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:17\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\rollback\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:17\"}",
+          "seconds": 1.64,
+          "verdict": "SERVING height=2"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "rollback.restart.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:17\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\rollback\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:17\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        }
+      ],
+      "title": "The rollback half: a good chain with an early block and a verified snapshot; its state file is replaced by a wrong-genesis chain (a mis-restored or copied file). Detect, confirm the restore refusal, force it, verify, restart.",
+      "totals_seconds": {
+        "detect_to_verified_restart_seconds": 5.214
+      }
+    },
+    {
+      "id": "early-ledger-damage",
+      "notes": [
+        "the two checks are not substitutes: preflight PASSES a damaged ledger whose genesis is right, and chain_tool check PASSES a wrong-genesis chain that is internally consistent. The plan's triage step runs BOTH, and names which question each answers.",
+        "the node's own startup check catches ledger damage before serving: the previous node-o6 drill's finding that detection is manual still holds for noticing the problem, but the node will not run on it once started",
+        "a ledger-only rollback does NOT require --force when the tip hash is unchanged; --force is about discarding a DIFFERENT chain, not about every recovery. The plan maps each recovery to the question 'does this discard a different ledger?' rather than saying 'always use --force'",
+        "detect-to-verified-restart is the detection check, the node's state-root refusal, the same-tip restore, the post-restore check and the restart. The identity preflight that PASSED on the damaged ledger is not part of recovery; it is the other arrow of the identity-vs-integrity finding."
+      ],
+      "steps": [
+        {
+          "action": "copy the restored early chain as the damaged-node fixture",
+          "command": "copytree(rollback, early-tamper)",
+          "exit_code": 0,
+          "id": "early-tamper.copy-fixture",
+          "output_tail": "",
+          "seconds": 0.023,
+          "verdict": "COPIED"
+        },
+        {
+          "action": "chain_tool check detects the altered early ledger",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper",
+          "exit_code": 1,
+          "id": "early-tamper.integrity-check",
+          "output_tail": "sha256    355abba025e094dfc65d0924e70cee499bfe8417f34b5ff0327a7834af68d770\nformat    state-database-wal -- SQLite state database (WAL), PLAN S-1; the `.json` name is historical\nschema    10 (this build writes 10; journal mode wal; SQLite 3.49.1)\nwal       0 bytes in the write-ahead log (0 bytes of shared memory)\nFAIL  the tip's committed state root does not match the ledger it produces\n      Restore from a backup; do not hand-edit the state.",
+          "seconds": 0.433,
+          "verdict": "DETECTED"
+        },
+        {
+          "action": "identity preflight on the damaged ledger PASSES (it only checks block zero)",
+          "command": "C:\\Radix\\scripts\\genesis.py preflight --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper",
+          "exit_code": 0,
+          "id": "early-tamper.preflight-pass",
+          "output_tail": "genesis preflight: PASS\n  origin               the chain in C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper\n  genesis hash         1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98\n  expectation          1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+          "seconds": 0.427,
+          "verdict": "PASS"
+        },
+        {
+          "action": "the node refuses to start on the altered ledger (state-root check)",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper --backend python node --host 127.0.0.1 --port 52141 --p2p-port -1",
+          "exit_code": 1,
+          "id": "early-tamper.node-refusal",
+          "output_tail": "Traceback (most recent call last):\n  File \"<frozen runpy>\", line 198, in _run_module_as_main\n  File \"<frozen runpy>\", line 88, in _run_code\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1875, in <module>\n    sys.exit(main())\n             ^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 1871, in main\n    return args.func(args)\n           ^^^^^^^^^^^^^^^\n  File \"C:\\Radix\\radix_testnet\\cli.py\", line 339, in command_node\n    Node(\n  File \"C:\\Radix\\radix_testnet\\node.py\", line 1330, in __init__\n    raise StateError(\nradix_testnet.node.StateError: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper\\chain.json loaded, but its ledger does not match the state root its own last block committed to (committed 9846a3fbee00d0e7..., computed a60f73638bd35c35...). That file is from another chain, was partially restored, or was altered. Move it aside to start a new chain, or restore a backup; the file is left untouched.",
+          "seconds": 0.496,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "restore the same-tip snapshot WITHOUT --force (the tip hash is unchanged)",
+          "command": "C:\\Radix\\scripts\\chain_tool.py restore C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot",
+          "exit_code": 0,
+          "id": "early-tamper.restore-without-force",
+          "output_tail": "PASS  restored C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\rollback.snapshot to C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper\\chain.json\n      format state-database-wal, 90112 bytes\n      sha256 29ad24bec8ce991408cd146eb3116d8b9a60ec3cd47243bba72c7d94e791a96a",
+          "seconds": 0.484,
+          "verdict": "PASS"
+        },
+        {
+          "action": "chain_tool check passes after the rollback",
+          "command": "C:\\Radix\\scripts\\chain_tool.py check C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper",
+          "exit_code": 0,
+          "id": "early-tamper.verify-integrity",
+          "output_tail": "tip       00003f576089daad8acc59179b0284f241057193600278d65c317544b7e73a1b\nsupply    circulating=8000 genesis=4000 minted=4000\nok        the supply identity holds\nok        the tip's state root matches the ledger\nok        the database integrity check passed\nPASS  this data directory is consistent",
+          "seconds": 0.44,
+          "verdict": "PASS"
+        },
+        {
+          "action": "restart serves the restored early chain again",
+          "command": "C:\\Users\\Flight Sim\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\python.exe -u -m radix_testnet.cli --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\early-tamper --backend python node --host 127.0.0.1 --port 52145 --p2p-port -1",
+          "exit_code": null,
+          "id": "early-tamper.restart",
+          "output_tail": "{\"event\": \"chain.ready\", \"height\": 2, \"level\": \"info\", \"outputs\": 3, \"pool\": 1025, \"ts\": \"2026-12-03T13:04:21\"}\n{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:21\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\early-tamper\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:21\"}",
+          "seconds": 1.638,
+          "verdict": "SERVING height=2"
+        },
+        {
+          "action": "stop the rehearsal node (terminate)",
+          "command": "process.terminate()",
+          "exit_code": null,
+          "id": "early-tamper.restart.stop",
+          "output_tail": "{\"auth\": \"none\", \"contract\": 1, \"event\": \"rpc.ready\", \"level\": \"info\", \"metrics\": \"/rpc/v1/metrics\", \"metrics_auth\": \"none\", \"path\": \"/rpc/v1\", \"scheme\": \"http\", \"tls\": false, \"token_file\": null, \"ts\": \"2026-12-03T13:04:21\"}\n{\"event\": \"rpc.auth_not_configured\", \"level\": \"warn\", \"path\": \"/rpc/v1\", \"reason\": \"no bearer token is configured, so the versioned RPC serves only its descriptor; create C:\\\\Users\\\\FLIGHT~1\\\\AppData\\\\Local\\\\Temp\\\\radix-x4-abort-drill-dzfb4o_j\\\\early-tamper\\\\rpc.json with a token_file or set RADIX_RPC_TOKEN\", \"ts\": \"2026-12-03T13:04:21\"}",
+          "seconds": 0.004,
+          "verdict": "STOPPED"
+        }
+      ],
+      "title": "An early ledger is altered in a parseable way (the O-6 corruption class). This is corruption of stored state, NOT a consensus defect in the code -- the plan keeps those distinct, and the defect half stays UNREHEARSED.",
+      "totals_seconds": {
+        "detect_to_verified_restart_seconds": 3.491
+      }
+    },
+    {
+      "id": "regenesis-tooling",
+      "notes": [
+        "a consensus change that moves block zero is caught by `genesis.py check` BEFORE any operator is told anything: it names the changed input (here a hypothetical protocol version 4 -> 3), so the new-genesis branch does not depend on somebody noticing",
+        "the seeded genesis is ddba9e784bd466d4...; the tool did not print the seed, which is the property that makes a secret launch seed possible at all",
+        "the allocation alone reproduces the seeded hash: that is what the publication must carry for a launch whose seed stays private, and what a third party would run. It is tested here mechanically; whether a THIRD PARTY has run it is E-3/X-2's open claim, not this drill's."
+      ],
+      "steps": [
+        {
+          "action": "a hypothetical next protocol version (4) vs the published record: refuse and explain",
+          "command": "C:\\Radix\\scripts\\genesis.py check --protocol-version 4",
+          "exit_code": 1,
+          "id": "regenesis.version-change-detected",
+          "output_tail": "  Action: if the change is intended, add a superseded entry to the history in C:\\Radix\\docs\\GENESIS-HASH.md (hash, header, anchor, reason, date) and update `current`; then re-run `python scripts/genesis.py check` and the publication tests. If it is not intended, this checkout or its environment is wrong and must not be published.\ngenesis check: FAIL\n  - the genesis hash\n  -   because the protocol version changed 3 -> 4; it is the first field of the block header (docs/CONSENSUS-SPEC.md section 5), so every block hash changes\n  - the published header\n  - the published protocol_version (3 != 4)",
+          "seconds": 2.713,
+          "verdict": "REFUSED"
+        },
+        {
+          "action": "derive a hypothetical launch genesis from a secret seed (not published)",
+          "command": "C:\\Radix\\scripts\\genesis.py generate --seed x4-hypothetical-launch-seed-not-a-secret --no-record-check --json --out C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\regenesis-derived.json",
+          "exit_code": 0,
+          "id": "regenesis.seeded-derivation",
+          "output_tail": "  \"header_bytes\": 130,\n  \"header_layout\": \"versioned\",\n  \"network\": \"testnet\",\n  \"network_magic\": \"radix-testnet-v1\",\n  \"protocol_version\": 3\n}",
+          "seconds": 0.216,
+          "verdict": "PASS"
+        },
+        {
+          "action": "reproduce the seeded genesis from its published allocation (no seed in the environment)",
+          "command": "C:\\Radix\\scripts\\genesis.py generate --allocation C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j\\regenesis-derived.json --no-record-check --json",
+          "exit_code": 0,
+          "id": "regenesis.allocation-reproduction",
+          "output_tail": "  \"header_bytes\": 130,\n  \"header_layout\": \"versioned\",\n  \"network\": \"testnet\",\n  \"network_magic\": \"radix-testnet-v1\",\n  \"protocol_version\": 3\n}",
+          "seconds": 0.194,
+          "verdict": "PASS"
+        }
+      ],
+      "title": "The tooling half of 'restart from a new genesis': a hypothetical protocol-version change is caught and explained by the publication check, and a secret-seeded genesis is reproducible from its published allocation. The human/publication half is UNREHEARSED.",
+      "totals_seconds": {}
+    },
+    {
+      "id": "operator-genesis-mismatch",
+      "notes": [
+        "both nodes are on ONE machine, by ONE author: the different genesis is genuinely derived, but this demonstrates the refusal, not a real network disagreement",
+        "the peer handshake refuses the mismatch by name ('different chain') and leaves the local chain untouched; this is the software half of an operator disagreement"
+      ],
+      "steps": [
+        {
+          "action": "create a throwaway wallet (in-process fixture)",
+          "command": "Wallet.from_mnemonic(new_phrase(128))",
+          "exit_code": 0,
+          "id": "mismatch.fixture-wallet",
+          "output_tail": "",
+          "seconds": 0.794,
+          "verdict": "WALLET"
+        },
+        {
+          "action": "construct node A on the shipped genesis (in-process)",
+          "command": "Node(persist=False)",
+          "exit_code": 0,
+          "id": "mismatch.node-a",
+          "output_tail": "",
+          "seconds": 0.031,
+          "verdict": "GENESIS 1101e0d5fe6b6e82..."
+        },
+        {
+          "action": "construct node B on the wrong-seed genesis (in-process, same machine)",
+          "command": "Node(persist=False) with RADIX_GENESIS_SEED=<wrong>",
+          "exit_code": 0,
+          "id": "mismatch.node-b",
+          "output_tail": "",
+          "seconds": 0.025,
+          "verdict": "GENESIS 14b91647000394f0..."
+        },
+        {
+          "action": "sync_from a peer whose block zero differs",
+          "command": "node_a.sync_from('127.0.0.1:52155')",
+          "exit_code": null,
+          "id": "mismatch.sync-refusal",
+          "output_tail": "that peer is on a different chain: its genesis does not match ours",
+          "seconds": 0.008,
+          "verdict": "REFUSED"
+        }
+      ],
+      "title": "Two local nodes derive different block zero; the real p2p sync path refuses the peer. This demonstrates the software check only -- it is not a multi-operator rehearsal.",
+      "totals_seconds": {}
+    }
+  ],
+  "temporary_data_root": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-x4-abort-drill-dzfb4o_j",
+  "unrehearsed": [
+    {
+      "item": "a real multi-operator genesis disagreement",
+      "what_it_would_need": "at least two independent operators (E-3) deriving the genesis separately, a multi-machine stagenet (T-8), and a decision channel that does not exist yet (O-7 / X-5)",
+      "why_not": "requires two independent people, machines and derivations, and a decision about which block zero is canonical. This drill's two nodes were built by one author on one machine; it demonstrates the refusal software, not a disagreement."
+    },
+    {
+      "item": "a public announcement / status page during an abort",
+      "what_it_would_need": "a staffed status page and disclosure channel, and a rehearsal of the text with somebody who is not the author acting as the audience",
+      "why_not": "there is no audience, no status page and no channel (X-5 is open)."
+    },
+    {
+      "item": "an exchange or market-maker notification",
+      "what_it_would_need": "at least one venue operationally ready (E-7), a named contact, and a rehearsal of their deposit/withdrawal halt flow",
+      "why_not": "no exchange, listing or market maker exists (E-7 open)."
+    },
+    {
+      "item": "rolling back a chain with real value on it",
+      "what_it_would_need": "a value-bearing stagenet with mainnet parameters (T-8), mainnet-shaped keys, a compensation/rewrite policy (E-4 / E-5), and a second person to audit the before/after balances",
+      "why_not": "the local chain has no value: the genesis allocation is burned, and the drill never credited a wallet. A rollback that moves or destroys balances was not rehearsed and must not be claimed."
+    },
+    {
+      "item": "the stagenet rehearsal X-4's done-when names",
+      "what_it_would_need": "T-8's stagenet with mainnet parameters, several independent operators, real monitoring (O-4) and a full launch-runbook rehearsal",
+      "why_not": "there is no stagenet (depends on T-8). This rehearsal is a single local node on the testnet constants; calling it a stagenet run would be false."
+    },
+    {
+      "item": "a real consensus defect found in the first N blocks",
+      "what_it_would_need": "a deliberately defective build (the T-1 mutation method), a second implementation to detect the divergence (T-4 / C-15), an adversarial stagenet node, and time for the defect to appear in a real block",
+      "why_not": "the early-ledger scenario corrupted stored state; it did not introduce a defect in the consensus code or a block that is valid to this build and invalid to the rules. Those need a mutated build or an independent verifier."
+    },
+    {
+      "item": "stopping or resuming during an incident with systemd",
+      "what_it_would_need": "the Ubuntu host or a systemd container, with a service unit and journal",
+      "why_not": "the drill used process terminate on one Windows machine; the shipped deployment is systemd on Linux (RUNBOOKS 8.1 marks systemctl stop/mask UNTESTED)."
+    },
+    {
+      "item": "detection time when nobody is watching",
+      "what_it_would_need": "O-4 monitoring/alerting (a genesis expectation check in the health path) and a rehearsal of the alert reaching a human",
+      "why_not": "every timing starts once the operator issues the command. There is no monitoring (O-4), so the time from a wrong genesis appearing to anybody noticing is unbounded and unmeasured."
+    },
+    {
+      "item": "a fork/rollback deeper than the finality window, or changing genesis on a chain with history",
+      "what_it_would_need": "a replay/compensation procedure, the finality policy exercised at depth (FINALITY.md), and a stagenet long enough to have finalised blocks",
+      "why_not": "no reorg command exists beyond adopting a heavier peer chain, and the drill's chains are 0-2 blocks. Rolling an existing history back, or reseating history onto a new genesis, is not implemented as a rehearsal here."
+    }
+  ],
+  "warning": "Every timing is one operator step on one machine, against an empty chain. They are measurements, not targets; a realistic chain, a slower machine or a second process would change them. The human parts of the plan -- a second operator, a public announcement, an exchange, a chain with value on it -- were not rehearsed and are listed under `unrehearsed`.",
+  "wrong_genesis": "14b91647000394f0ece1ade4c76b48809fe8164ea8c65a95a29b92f5c263f6bc",
+  "wrong_seed_description": "a drill seed, not a secret and not a launch seed"
+}

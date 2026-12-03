@@ -1,0 +1,567 @@
+{
+  "block_preparation": {
+    "blocks": [
+      {
+        "block_byte_size": 123154,
+        "height": 1,
+        "prepare_mine_ms": 342.5,
+        "submit_ms": {
+          "max": 775.2,
+          "mean": 775.2,
+          "min": 775.2,
+          "n": 1,
+          "p50": 775.2,
+          "p95": 775.2
+        },
+        "transactions": 1,
+        "wire_bytes": 123345
+      },
+      {
+        "block_byte_size": 984105,
+        "height": 2,
+        "prepare_mine_ms": 1779.7,
+        "submit_ms": {
+          "max": 931.7,
+          "mean": 812.4,
+          "min": 628.3,
+          "n": 8,
+          "p50": 815.0,
+          "p95": 931.7
+        },
+        "transactions": 8,
+        "wire_bytes": 984302
+      }
+    ],
+    "proof_build_ms": {
+      "max": 1575.9,
+      "mean": 1164.3,
+      "min": 632.2,
+      "n": 9,
+      "p50": 1213.8,
+      "p95": 1575.9
+    }
+  },
+  "blocks": [
+    {
+      "height": 1,
+      "transactions": 1,
+      "wire_bytes": 123345
+    },
+    {
+      "height": 2,
+      "transactions": 8,
+      "wire_bytes": 984302
+    }
+  ],
+  "derived": {
+    "edges": 9,
+    "measured_per_hop_ms_p50": 714.8,
+    "measured_per_hop_ms_p50_full_block": 5565.1,
+    "serial_hop_budget_ms_for_6s": 666.7
+  },
+  "empty": [
+    {
+      "all_nodes_height": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "all_nodes_same_tip": true,
+      "arrival_ms_by_node": {
+        "1": 7.8,
+        "2": 17.7,
+        "3": 26.9,
+        "4": 36.2,
+        "5": 45.4,
+        "6": 55.1,
+        "7": 64.3,
+        "8": 73.8,
+        "9": 82.8
+      },
+      "arrival_ms_values": [
+        7.8,
+        17.7,
+        26.9,
+        36.2,
+        45.4,
+        55.1,
+        64.3,
+        73.8,
+        82.8
+      ],
+      "broadcast_call_ms": 86.8,
+      "broadcast_result": {
+        "127.0.0.1:63752": "ok"
+      },
+      "height": 3,
+      "last_arrival_ms": 82.8,
+      "per_hop_append_ms": {
+        "max": 5.5,
+        "mean": 5.1,
+        "min": 4.9,
+        "n": 9,
+        "p50": 5.1,
+        "p95": 5.5
+      },
+      "per_hop_append_ms_values": [
+        5.1,
+        5.3,
+        5.1,
+        5.0,
+        5.0,
+        5.5,
+        4.9,
+        5.2,
+        4.9
+      ],
+      "propagation_ms": {
+        "max": 82.8,
+        "mean": 45.6,
+        "min": 7.8,
+        "n": 9,
+        "p50": 45.4,
+        "p95": 82.8
+      },
+      "receiver_append_counts": {
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1
+      },
+      "tipped_out_waiting": false,
+      "transactions": 0,
+      "trial_wall_s": 0.09,
+      "wire_bytes": 352
+    },
+    {
+      "all_nodes_height": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ],
+      "all_nodes_same_tip": true,
+      "arrival_ms_by_node": {
+        "1": 3.4,
+        "2": 8.6,
+        "3": 14.0,
+        "4": 19.1,
+        "5": 24.8,
+        "6": 30.1,
+        "7": 35.3,
+        "8": 40.8,
+        "9": 46.1
+      },
+      "arrival_ms_values": [
+        3.4,
+        8.6,
+        14.0,
+        19.1,
+        24.8,
+        30.1,
+        35.3,
+        40.8,
+        46.1
+      ],
+      "broadcast_call_ms": 49.9,
+      "broadcast_result": {
+        "127.0.0.1:63752": "ok"
+      },
+      "height": 4,
+      "last_arrival_ms": 46.1,
+      "per_hop_append_ms": {
+        "max": 1.3,
+        "mean": 1.2,
+        "min": 1.1,
+        "n": 9,
+        "p50": 1.1,
+        "p95": 1.3
+      },
+      "per_hop_append_ms_values": [
+        1.2,
+        1.1,
+        1.1,
+        1.1,
+        1.1,
+        1.2,
+        1.1,
+        1.3,
+        1.1
+      ],
+      "propagation_ms": {
+        "max": 46.1,
+        "mean": 24.7,
+        "min": 3.4,
+        "n": 9,
+        "p50": 24.8,
+        "p95": 46.1
+      },
+      "receiver_append_counts": {
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1
+      },
+      "tipped_out_waiting": false,
+      "transactions": 0,
+      "trial_wall_s": 0.05,
+      "wire_bytes": 352
+    },
+    {
+      "all_nodes_height": [
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "all_nodes_same_tip": true,
+      "arrival_ms_by_node": {
+        "1": 3.4,
+        "2": 8.7,
+        "3": 14.2,
+        "4": 19.5,
+        "5": 24.6,
+        "6": 30.2,
+        "7": 35.5,
+        "8": 41.1,
+        "9": 46.9
+      },
+      "arrival_ms_values": [
+        3.4,
+        8.7,
+        14.2,
+        19.5,
+        24.6,
+        30.2,
+        35.5,
+        41.1,
+        46.9
+      ],
+      "broadcast_call_ms": 50.9,
+      "broadcast_result": {
+        "127.0.0.1:63752": "ok"
+      },
+      "height": 5,
+      "last_arrival_ms": 46.9,
+      "per_hop_append_ms": {
+        "max": 1.5,
+        "mean": 1.3,
+        "min": 1.2,
+        "n": 9,
+        "p50": 1.2,
+        "p95": 1.5
+      },
+      "per_hop_append_ms_values": [
+        1.2,
+        1.2,
+        1.2,
+        1.2,
+        1.2,
+        1.4,
+        1.3,
+        1.3,
+        1.5
+      ],
+      "propagation_ms": {
+        "max": 46.9,
+        "mean": 24.9,
+        "min": 3.4,
+        "n": 9,
+        "p50": 24.6,
+        "p95": 46.9
+      },
+      "receiver_append_counts": {
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1
+      },
+      "tipped_out_waiting": false,
+      "transactions": 0,
+      "trial_wall_s": 0.05,
+      "wire_bytes": 352
+    }
+  ],
+  "full": [
+    {
+      "all_nodes_height": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "all_nodes_same_tip": true,
+      "arrival_ms_by_node": {
+        "1": 5973.1,
+        "2": 11620.8,
+        "3": 17107.1,
+        "4": 22444.3,
+        "5": 28198.9,
+        "6": 33390.2,
+        "7": 39027.7,
+        "8": 44680.5,
+        "9": 49676.4
+      },
+      "arrival_ms_values": [
+        5973.1,
+        11620.8,
+        17107.1,
+        22444.3,
+        28198.9,
+        33390.2,
+        39027.7,
+        44680.5,
+        49676.4
+      ],
+      "broadcast_call_ms": 49748.9,
+      "broadcast_result": {
+        "127.0.0.1:63752": "ok"
+      },
+      "height": 2,
+      "last_arrival_ms": 49676.4,
+      "per_hop_append_ms": {
+        "max": 5940.6,
+        "mean": 5468.5,
+        "min": 4948.7,
+        "n": 9,
+        "p50": 5565.1,
+        "p95": 5940.6
+      },
+      "per_hop_append_ms_values": [
+        5940.6,
+        5572.1,
+        5440.3,
+        5290.3,
+        5708.8,
+        5145.3,
+        5565.1,
+        5605.5,
+        4948.7
+      ],
+      "propagation_ms": {
+        "max": 49676.4,
+        "mean": 28013.2,
+        "min": 5973.1,
+        "n": 9,
+        "p50": 28198.9,
+        "p95": 49676.4
+      },
+      "receiver_append_counts": {
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1
+      },
+      "tipped_out_waiting": false,
+      "transactions": 8,
+      "trial_wall_s": 49.75,
+      "wire_bytes": 984302
+    }
+  ],
+  "machine": {
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz)",
+    "cpu_utilisation_sample_percent": 43.4,
+    "modules": {
+      "radix_testnet/chain.py": "9bb23216adca550d0247760b2b6207a541330833218e73eb2d9ac5fae78b1cc6",
+      "radix_testnet/node.py": "403cc98002878f92cd1b0b1d4c40467444ce831153c08fac07aa572df2cc948f",
+      "radix_testnet/p2p.py": "98d3706c8bd329aa773681950b01472fb712dee9afcf05ff7676d79de1185aef",
+      "radix_testnet/prover.py": "7e0f92d397af6b4eb294573664d3c3b3312843a25de543e047db10ce75bc7ab1",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5"
+    },
+    "os": "Windows-11-10.0.26300-SP0",
+    "process": "one Python process; every node an object, every link a loopback socket",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "rust_backend": {
+      "available": true,
+      "binaries": {
+        "prove_request": {
+          "bytes": 839168,
+          "exists": true,
+          "mtime": "2026-12-02T14:11:12"
+        },
+        "verify_request": {
+          "bytes": 275456,
+          "exists": true,
+          "mtime": "2026-12-02T14:11:12"
+        }
+      },
+      "stale": null
+    }
+  },
+  "nodes": 10,
+  "one_tx": [
+    {
+      "all_nodes_height": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "all_nodes_same_tip": true,
+      "arrival_ms_by_node": {
+        "1": 793.1,
+        "2": 1517.9,
+        "3": 2236.7,
+        "4": 2897.9,
+        "5": 3627.0,
+        "6": 4269.5,
+        "7": 5078.7,
+        "8": 6036.9,
+        "9": 6651.6
+      },
+      "arrival_ms_values": [
+        793.1,
+        1517.9,
+        2236.7,
+        2897.9,
+        3627.0,
+        4269.5,
+        5078.7,
+        6036.9,
+        6651.6
+      ],
+      "broadcast_call_ms": 6664.8,
+      "broadcast_result": {
+        "127.0.0.1:63752": "ok"
+      },
+      "height": 1,
+      "last_arrival_ms": 6651.6,
+      "per_hop_append_ms": {
+        "max": 944.3,
+        "mean": 727.1,
+        "min": 600.7,
+        "n": 9,
+        "p50": 714.8,
+        "p95": 944.3
+      },
+      "per_hop_append_ms_values": [
+        779.4,
+        714.8,
+        705.9,
+        648.5,
+        719.1,
+        632.8,
+        798.3,
+        944.3,
+        600.7
+      ],
+      "propagation_ms": {
+        "max": 6651.6,
+        "mean": 3678.8,
+        "min": 793.1,
+        "n": 9,
+        "p50": 3627.0,
+        "p95": 6651.6
+      },
+      "receiver_append_counts": {
+        "1": 1,
+        "2": 1,
+        "3": 1,
+        "4": 1,
+        "5": 1,
+        "6": 1,
+        "7": 1,
+        "8": 1,
+        "9": 1
+      },
+      "tipped_out_waiting": false,
+      "transactions": 1,
+      "trial_wall_s": 6.66,
+      "wire_bytes": 123345
+    }
+  ],
+  "per_hop_append_ms_all_receivers": {
+    "full": {
+      "max": 5940.6,
+      "mean": 5468.5,
+      "min": 4948.7,
+      "n": 9,
+      "p50": 5565.1,
+      "p95": 5940.6
+    },
+    "one_tx": {
+      "max": 944.3,
+      "mean": 727.1,
+      "min": 600.7,
+      "n": 9,
+      "p50": 714.8,
+      "p95": 944.3
+    }
+  },
+  "topology": "line",
+  "topology_edges": 9,
+  "transaction_relay": [
+    {
+      "arrival_ms": {
+        "max": 7173.7,
+        "mean": 7173.7,
+        "min": 7173.7,
+        "n": 9,
+        "p50": 7173.7,
+        "p95": 7173.7
+      },
+      "last_arrival_ms": 7173.7,
+      "nodes_with_tx": 9,
+      "relay_call_ms": 7173.7
+    }
+  ],
+  "trials": {
+    "empty": 3,
+    "full_8_tx": 1,
+    "one_tx": 1,
+    "transaction_relay": 1
+  }
+}

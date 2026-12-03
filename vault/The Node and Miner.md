@@ -92,5 +92,5 @@ rather than starting a fresh chain over unreadable state.
 
 ## What the node is not
 
-No peers, no consensus, no fork choice, no difficulty adjustment. `radix_core/launch.py`
+Peers, consensus, fork choice and LWMA difficulty are all implemented. `radix_core/launch.py`
 holds the mainnet gate and it is closed.

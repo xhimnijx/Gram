@@ -89,16 +89,14 @@
       {
         "file": "p2p/deep_nesting.bin",
         "bytes": 8021,
-        "uses": [{"surface": "frame", "limit": "handshake", "expect": "defect"}],
-        "defect": "RecursionError",
-        "note": "DEFECT: 4,000 nested arrays inside a dict. json.loads raises RecursionError, which read_frame does not catch (it catches UnicodeDecodeError/json.JSONDecodeError only), so a pre-authentication frame escapes the parser's PeerError contract and escapes handshake_client/Node.sync_from callers that only catch p2p.PeerError. Properly a PeerError; asserted as-is."
+        "uses": [{"surface": "frame", "limit": "handshake", "expect": ["refuse", "accept"]}],
+        "note": "WAS A DEFECT, FIXED: 4,000 nested arrays inside a dict. json.loads raised RecursionError, which read_frame did not catch (it caught UnicodeDecodeError/JSONDecodeError only), so a pre-authentication frame escaped the parser's PeerError contract into handshake_client/Node.sync_from callers that catch only p2p.PeerError. read_frame now translates it to a PeerViolation. The outcome is platform-dependent -- the same bytes parse on Linux and raise on Windows because the C JSON decoder's depth handling differs -- so the frame-level use accepts either; test_p2p_hostile_frames_never_escape_the_error_contract asserts the platform-independent part (nothing escapes as a non-PeerError, on the server and the client path)."
       },
       {
         "file": "p2p/huge_integer.bin",
         "bytes": 4921,
-        "uses": [{"surface": "frame", "limit": "handshake", "expect": "defect"}],
-        "defect": "ValueError",
-        "note": "DEFECT: a JSON integer literal over CPython's 4,300-digit int-conversion limit makes json.loads raise a plain ValueError (not JSONDecodeError). read_frame catches only UnicodeDecodeError and JSONDecodeError, so a well-formed 4.9 KB frame escapes as ValueError. Properly a PeerError; asserted as-is."
+        "uses": [{"surface": "frame", "limit": "handshake", "expect": "refuse"}],
+        "note": "WAS A DEFECT, FIXED: a JSON integer literal over CPython's 4,300-digit int-conversion limit made json.loads raise a plain ValueError (not JSONDecodeError), which read_frame did not catch, so a well-formed 4.9 KB frame escaped as ValueError. It is now a PeerViolation ('peer sent malformed JSON'), the parser's own refusal type. Kept as a regression entry: re-widening the catch away from ValueError would make this entry fail."
       }
     ]
   },
@@ -143,9 +141,10 @@
         "surface": "body",
         "method": "POST",
         "path": "/rpc/v1/settings",
-        "expect": "drop",
-        "defect": "one invalid UTF-8 byte makes json.loads raise UnicodeDecodeError, which rpc_read_json_body does not catch (it catches only JSONDecodeError); the handler thread dies and the client gets no HTTP status",
-        "note": "DEFECT: a body that is not UTF-8. Found by the body mutator: ordinary random bytes reach it, so this is not exotic. Documented behaviour is 400 bad_request. Asserted as-is."
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "WAS A DEFECT, FIXED: a body that is not UTF-8 made json.loads raise UnicodeDecodeError, which rpc_read_json_body did not catch (it caught only JSONDecodeError), so the handler thread died and the client got no HTTP status. Found by the body mutator: ordinary random bytes reach it, so it was not exotic. It is now the documented 400 bad_request. Kept as a regression entry: re-narrowing the catch would make this entry fail."
       },
       {
         "file": "rpc/not_an_object.json",
@@ -185,9 +184,10 @@
         "surface": "body",
         "method": "POST",
         "path": "/rpc/v1/settings",
-        "expect": "drop",
-        "defect": "RecursionError in json.loads escapes rpc_read_json_body, which catches only JSONDecodeError; the handler thread dies and the client gets no HTTP status",
-        "note": "DEFECT: 5,000 nested arrays. Should be 400 bad_request; currently the connection is dropped with a traceback on stderr. Asserted as-is."
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "WAS A DEFECT, FIXED: 5,000 nested arrays made json.loads raise RecursionError, which rpc_read_json_body did not catch, so the handler thread died and the client got no HTTP status. It is now the documented 400 bad_request. Kept as a regression entry: re-narrowing the catch would make this entry fail."
       },
       {
         "file": "rpc/huge_integer.json",
@@ -195,9 +195,10 @@
         "surface": "body",
         "method": "POST",
         "path": "/rpc/v1/settings",
-        "expect": "drop",
-        "defect": "a plain ValueError from json.loads (4,300-digit int limit) escapes the JSONDecodeError-only catch; no HTTP status is sent",
-        "note": "DEFECT: a well-formed JSON object whose integer literal is over CPython's 4,300-digit conversion limit. 500 would be documented as a bug and a dropped connection is not documented at all. Asserted as-is."
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "WAS A DEFECT, FIXED: a well-formed JSON object whose integer literal is over CPython's 4,300-digit conversion limit made json.loads raise a plain ValueError, which escaped the JSONDecodeError-only catch and dropped the connection with no status. It is now the documented 400 bad_request. Kept as a regression entry: re-narrowing the catch would make this entry fail."
       },
       {
         "file": "rpc/query_limit_ok.txt",
@@ -226,9 +227,10 @@
         "surface": "query",
         "method": "GET",
         "path": "/rpc/v1/blocks?",
-        "expect": "drop",
-        "defect": "rpc_page_params calls text.isdigit() then int(text); a >4,300-digit limit raises ValueError (isdigit is True) that is not an RpcRequestError, so the GET is dropped with no status",
-        "note": "DEFECT: an absurd limit value (exactly the class docs/RPC.md section 7 promises a 400 for). Currently the connection is closed with no reply. Asserted as-is."
+        "expect": "status",
+        "status": 400,
+        "code": "bad_request",
+        "note": "WAS A DEFECT, FIXED: rpc_page_params called text.isdigit() then int(text); a >4,300-digit limit passed isdigit() and raised ValueError (not RpcRequestError), so the GET was dropped with no status. docs/RPC.md section 7 promises a 400 for a limit above the maximum; the length is now bounded before conversion and this is that documented 400. Kept as a regression entry: removing the bound would make this entry fail."
       },
       {
         "file": "rpc/query_token_in_url.txt",

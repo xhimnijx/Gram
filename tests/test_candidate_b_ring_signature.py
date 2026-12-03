@@ -9,7 +9,7 @@ import random
 
 import pytest
 
-from radix_core.candidate_b.lattice import params, ring, ring_signature as RS
+from radix_core.candidate_b.lattice import params, ring, ring_signature as RS, spend
 
 pytestmark = pytest.mark.slow
 
@@ -41,9 +41,28 @@ def test_signature_verifies(built):
 
 
 def test_size_matches_the_formula(built):
+    """The declared size is the encoder's size, not a formula written beside it.
+
+    This used to assert a 30,000-35,000 byte range as well as equality with
+    ``RS.size_bytes``. Both encoded the same stale layout -- every element at four
+    bytes per coefficient -- so they agreed with each other and disagreed with the
+    encoder by exactly the 10,752 bytes the two packed responses no longer spend.
+    The documented size is 21,760 B (``docs/COMPRESSION.md``, ``PERFORMANCE.md``,
+    ``docs/PROOF-BUDGET.md`` §2.2); ``RS.size_bytes`` now asks ``Proof.encode``.
+    """
     _parameters, _secret, _public, _ring_keys, signature = built
-    assert signature.size_bytes == RS.size_bytes(DEPTH)
-    assert 30_000 <= signature.size_bytes <= 35_000
+    assert signature.size_bytes == RS.size_bytes(DEPTH) == 21_760
+
+
+def test_the_size_helper_agrees_with_the_encoder_the_chain_uses(built):
+    """`spend.encoded_proof_bytes` is what `chain.max_inputs` divides the budget by.
+
+    If the two size helpers disagree, one of them is wrong and the input limit is
+    derived from the wrong one. Both are now measured from `Proof.encode`, so this
+    pins the agreement instead of restating a layout twice.
+    """
+    parameters, _secret, _public, _ring_keys, _signature = built
+    assert RS.size_bytes(DEPTH) == spend.encoded_proof_bytes(parameters) == 21_760
 
 
 def test_a_different_message_is_rejected_fast(built):
@@ -74,8 +93,28 @@ def test_parameters_reject_bad_shapes():
             matrix=tuple(row[:-1] for row in parameters.matrix),
             depth=DEPTH,
         )
+    with pytest.raises(RS.RingSignatureError):
+        RS.Parameters(
+            keys=parameters.keys,
+            matrix=parameters.matrix[:-1] + (parameters.matrix[-1][:-1],),
+            depth=DEPTH,
+        )
     with pytest.raises((RS.RingSignatureError, ValueError)):
         RS.sign(parameters, (), (), tuple(), MESSAGE, rng)
+
+
+def test_parameters_accept_a_statement_at_a_different_ell():
+    """The width check must use the Parameters' own manifest, not the module default.
+
+    `docs/ALPHA-SLOTS.md` records that validating against `SMILE.matrix_cols` made the
+    ``ell = 17`` noise-aware statement impossible to construct. Refusing a width that
+    disagrees with the *carried* manifest must not re-break that: a wide manifest
+    carries its own width, so its matrix remains constructible.
+    """
+    wide = params.SmileParameters(matrix_cols=17)
+    parameters = RS.setup(random.Random(15), DEPTH, wide)
+    assert len(parameters.matrix[0]) == 17
+    assert parameters.smile.matrix_cols == 17
 
 
 def test_replacing_a_non_signer_member_breaks_the_signature(built):

@@ -35,8 +35,8 @@ The paper claims only these. Anything not on this list is not a claim.
 3. Proving costs 475 ms and verification 105.8 ms in Rust on the hardware named in §6.
 4. Four defects were found by differential testing and are reproducible from the artefacts.
 5. A **lattice-estimator run** (commit 67e4e7d) puts the two M-SIS instances at **2^158.0** and
-   **2^154.8** under the classical ADPS16 model, and at 2^182.2 and 2^180.3 under MATZOV. The
-   weakest is therefore **2^154.8**, not the 2^167 the earlier delta model implied: the delta
+   **2^153.9** under the classical ADPS16 model, and at 2^182.2 and 2^179.5 under MATZOV. The
+   weakest is therefore **2^153.9**, not the 2^167 the earlier delta model implied: the delta
    model was optimistic by 12 bits on the second instance and exact on the first. See
    `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
 
@@ -184,7 +184,7 @@ nothing tied it to the data. It now derives the bound from the table's own sigma
 
 Stated plainly, because a paper that hides these is not credible.
 
-- **Value is bound to notes; amounts are not confidential (P0-1, partial).** The inflation
+- **Value is bound to notes; amounts are public by decision (P0-1, D9).** The inflation
   defect this study measured — a spend declaring 1,000,000,000 atoms against a 4,000-atom note
   was built by the real prover, accepted by the real verifier and mined — is closed. Each input
   signature is now checked against a **value-adjusted ring statement** derived from the anchor
@@ -222,23 +222,32 @@ Stated plainly, because a paper that hides these is not credible.
   22,784-byte proof carrying two range messages. What is missing is the relaxed carry bound
   (`z = R f + y`) and the envelope wiring, so the amounts a wallet actually spends are still
   carried in the clear.
-- **One-time addressing is partially built.** The lattice derivation works and is tested:
-  a short `XOF(S)`, the noise-aware `[A | I_k]` statement at `ell = 17`, and the public tag
-  image `T_K = A'·k`. What is missing is deriving `S` from a real KEM rather than a
-  caller-supplied secret, and wiring the meta-address into the wallet. The bound depends on
-  the spend-key distribution: with this proof's uniform-small keys the stealth secret
-  reaches `mu + 2`, not `mu`.
-- **No estimator run.** 2^158 and 2^167 are delta-model figures with named cost models
-  (ADPS16 and MATZOV reported side by side), not output from `lattice-estimator`.
+- **One-time addressing is built and wired, with stated limits.** A meta-address publishes
+  the spend key, its tag image `T_K = A'·k`, and an ML-KEM-768 viewing key; the sender derives
+  a short one-time shift and seals a hint to the viewing key, and the recipient scans by
+  decapsulating hints and spends through the derived tag (`radix_testnet/stealth.py`, PLAN C-8;
+  `docs/DECISIONS.md` D5). The remaining limits are measured rather than hidden: detection
+  costs one KEM decapsulation per hinted output per account with no public filter, and the
+  construction has no independent audit (`docs/W-5-VIEW-KEYS.md`).
+- **The estimator run bounds generic attacks only.** The lattice-estimator run (commit
+  67e4e7d) prices the two M-SIS instances at 2^158.0 and 2^153.9 under the classical ADPS16
+  model (2^182.2 / 2^179.5 under MATZOV); see claim 5, `docs/ESTIMATOR.md` and
+  `docs/vectors/estimator-sis.json`. It models an **unstructured** lattice: this scheme is a
+  module lattice with algebraic structure the estimator does not capture (C-17,
+  `docs/C-17-STRUCTURAL.md`). The figure is the cost of an assumption, not a bit-security
+  statement about the scheme.
 - **The noise-aware statement is wired but not proved sound.** The extraction argument for
   `[A | I_k]` is unwritten; the statement shape works, which is not the same thing.
 - **No audit.** The extraction argument is the paper's; the restatement is signed by a
   reviewer but not proved here.
 - **The sampler's accept/reject test is still floating point.**
-- **The network is authenticated but not encrypted.** Messages carry an HMAC-SHA256 when
-  a shared secret is configured, so a peer cannot alter traffic undetected -- but anything
-  on the path can still read it, and peers are identified by shared secret rather than by
-  a key.
+- **The network is authenticated and encrypted, at frame level.** A peer proves its Ed25519
+  identity in a signed handshake, the session key is a hybrid X25519 + ML-KEM-768 exchange, and
+  every post-handshake frame is AES-256-GCM sealed under a per-direction key (protocol 5;
+  `docs/TRANSPORT-ENCRYPTION.md`). What is still missing is traffic-analysis resistance (frame
+  lengths and timing leak), rekeying for long-lived sessions, and an independent audit of the
+  composition. It is transport confidentiality between two connected nodes, not note-level
+  privacy.
 
 ## 9. Reproducibility
 

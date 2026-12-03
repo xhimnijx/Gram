@@ -10,22 +10,28 @@ PC, your phone and other people can use it.
 > authenticate a remote client — so do not put this on the public internet. The section on access
 > explains what to do instead, and `docs/RUNBOOKS.md` has the tested procedures.
 
-## Read this before you plan anything: the peer layer exists but is unencrypted
+## Read this before you plan anything: the peer layer is authenticated AND encrypted
 
-**Corrected 2026-12-02.** The peer layer is now **protocol 3**: every peer proves possession of
+**Corrected 2026-12-03.** The peer layer is **protocol 5**: every peer proves possession of
 an Ed25519 node key in a signed handshake, the session key is a hybrid of X25519 and **ML-KEM-768**,
-and every frame carries a sequence number and a MAC. A shared secret is no longer used for anything;
-setting `RADIX_P2P_SECRET` produces a warning and is ignored.
+and **every frame after the handshake is AES-256-GCM encrypted**: 4-byte length, 8-byte sequence, then
+ciphertext and tag, with the sequence number as the nonce and the signed transcript as associated data.
+The whole body including the message type is encrypted, so a passive observer cannot read what peers
+exchange or even which message kinds flow. A shared secret is no longer used for anything; setting
+`RADIX_P2P_SECRET` produces a warning and is ignored.
 
 Three consequences you must plan for:
 
-- **v1 and v2 peers are refused, with no downgrade path.** Both ends must run this version. Upgrading
-  one node of a pair does not half-work; it fails closed.
+- **v1 through v4 peers are refused by name, with no downgrade path.** v4 was authenticated but sent
+  frames in the clear; it is retired. Both ends must run this version. Upgrading one node of a pair
+  does not half-work; it fails closed.
 - **Authentication is not authorisation.** With no allowlist every peer is authenticated and attributed
   but still *admitted*. Set `RADIX_P2P_ALLOWED_KEYS` to the other nodes' public keys (from
   `/api/status` -> `p2p.identity`) to make this a closed network. The startup log says which policy is
   active, and so does `/api/status`.
-- The transport is still **not encrypted**. Session keys are post-quantum, the bodies are not.
+- **What is still visible.** Frame lengths and timing, connection direction, and the handshake's
+  public material remain observable: there is no padding and no traffic-analysis resistance. Encryption
+  protects content, not the fact that two nodes are talking. See `docs/TRANSPORT-ENCRYPTION.md`.
 
 Consequences that still matter:
 
@@ -55,8 +61,8 @@ network, never through a port forward.
 
 ```bash
 sudo apt-get install -y git
-git clone https://github.com/xhimnijx/Radix.git
-cd Radix
+git clone https://github.com/xhimnijx/Gram.git
+cd Gram
 sudo ./deploy/install-node.sh
 ```
 
@@ -159,7 +165,7 @@ Back up the whole directory while the service is stopped:
 
 ```bash
 sudo systemctl stop radix-node
-sudo tar czf radix-backup-$(date +%F).tar.gz -C /var/lib radix
+sudo tar czf gram-backup-$(date +%F).tar.gz -C /var/lib radix
 sudo systemctl start radix-node
 ```
 
@@ -178,7 +184,7 @@ The node also writes JSONL events to `/var/lib/radix/node.log`
 ### Upgrading
 
 ```bash
-cd Radix && git pull
+cd Gram && git pull
 sudo ./deploy/install-node.sh     # re-runs rsync, keeps /var/lib/radix
 ```
 

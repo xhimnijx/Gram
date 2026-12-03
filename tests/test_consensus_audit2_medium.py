@@ -221,7 +221,7 @@ def test_relabelling_a_ring_reference_changes_the_id_and_the_proofs_ring():
     ring_members = set(spend.rings[0])
     replacement = next(key for key in chain.pool if key not in ring_members)
     tampered = copy.deepcopy(payload)
-    tampered["ring_key_hashes"][0][0] = C.ring_key_hash(replacement).hex()
+    tampered["ring_key_hashes"][0][0] = C.b64url_encode(C.ring_key_reference(replacement))
 
     assert C.transaction_id(tampered) != C.transaction_id(payload)
     rebuilt, _ = spend_from_wire(tampered, chain.pool, chain.depth, chain.rows)

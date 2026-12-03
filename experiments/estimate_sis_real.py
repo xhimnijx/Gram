@@ -44,7 +44,7 @@ def instances():
 
     rows_k = len(parameters.matrix)
     columns = len(parameters.matrix[0])
-    width = S.masking_width(parameters.depth, sm, rows_k + parameters.tag_rows)
+    width = S.masking_width(parameters.depth, sm, rows_k + parameters.tag_rows + parameters.class_rows)
 
     beta = math.sqrt(S._response_bound(width, sm))
     beta_prime = math.sqrt(S._response_bound(sm.matrix_cols, sm))

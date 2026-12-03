@@ -90,6 +90,10 @@ jobs:
           workspaces: archive/candidate-a/proof_harness
       - name: Toolchain (from rust-toolchain.toml)
         run: rustup show
+      # `rust-toolchain.toml` pins only the channel, so a component is installed by the job that
+      # actually needs it rather than by every `cargo` invocation in the repository.
+      - name: rustfmt (this job is the only one that formats)
+        run: rustup component add rustfmt
       - name: Format
         run: cargo fmt --all -- --check
       - name: Check
@@ -124,6 +128,14 @@ jobs:
         run: cargo build --release --bin prove_request --bin verify_request --manifest-path proof_rust/Cargo.toml
       - name: Rust proves a tagged spend, Python verifies it
         run: python -m pytest -q tests/test_testnet_rust_backend.py
+      # P0-1's done-when says the forgery is refused by the real verifier in BOTH backends, and the
+      # G-1 mutation audit found that claim was not GATED: the `[rust]` parameter of this test ran
+      # only in the slow job, which does not build Rust, so it skipped there and the push gate never
+      # ran it at all. The test itself is sound -- both parameters fail when the fix is reverted --
+      # but a claim that is not gated is a claim that can silently stop being true. This job already
+      # builds both binaries, so this is where it belongs.
+      - name: The value-binding forgery is refused by BOTH real verifiers
+        run: python -m pytest -q tests/test_testnet_inflation_regression.py
 
   # The slow suite: real proofs, about ninety minutes. On a schedule rather than on every push, so
   # the push gate stays fast enough to be honoured -- but it does run, which is why the slow tests
@@ -142,6 +154,20 @@ jobs:
         run: python -m pip install -e ".[test]" -r packaging/requirements/test.lock
       - name: Test (slow only)
         run: python -m pytest -q -m "slow"
+
+  docs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # A front page that promises a document that is not there is a claim the tree does not
+      # support. This caught real breakage when four root documents moved into docs/.
+      - name: Every relative markdown link resolves
+        run: python scripts/check_markdown_links.py
 
   launch-gate:
     name: launch gate is closed

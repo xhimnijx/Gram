@@ -20,20 +20,22 @@ real lattice prover and verifier.
 
 WHAT REPLACED THE POSITION RULES
 ================================
-* the wire field is `ring_key_hashes`: one ordered tuple of 32-byte key hashes per input, in the
-  order the proof binds the keys;
-* resolution reads only the pool's *contents*, never its order (`chain.pool_key_index`), so a
-  rebuilt or reordered pool resolves the same names to the same keys;
+* the wire field is `ring_key_hashes`: one ordered tuple of **references** per input, in the
+  order the proof binds the keys. A reference is the first `RING_REFERENCE_BYTES` (12) bytes of
+  the key's SHA-256, carried as canonical unpadded base64url (PLAN F-2 shortened the wire form;
+  S-4's full 32-byte hash is still what the pool and the persisted index use);
+* resolution reads only the pool's *contents*, never its order (`chain.pool_reference_index`),
+  so a rebuilt or reordered pool resolves the same references to the same keys;
 * the position tuple is **not transmitted at all**. `spend_to_wire` ignores the caller's local
   positions and derives the payload from `spend.rings` -- the keys the proof binds -- so the wire
   and the proof cannot name different rings;
 * distinctness, maturity and pool membership are stated on keys, where soundness lives.
 
-This is a wire-format break: envelope version 3 (now 4, because P0-1 added the value binding; the
-reference form is unchanged and only the version constant moved). Every transaction written before
-it, and every `chain.json` containing one, is invalid. The **signed message and the proof format are
-unchanged**: the proof still binds the resolved ring keys, and only the way the wire *names* those
-keys moved, so the Rust implementation needs no change. That is checked here by
+This is a wire-format break: envelope version 5 (version 4 was S-4's 32-byte-hex form plus P0-1's
+value binding; version 5 is the compact encoding of PLAN F-2). Every transaction written before
+it, and every `chain.json` containing one, is invalid. The **signed message and the proof format
+are unchanged**: the proof still binds the resolved ring keys, and only the way the wire *names*
+those keys moved, so the Rust implementation needs no change. That is checked here by
 `test_the_signed_message_is_unchanged_by_the_new_reference_form`.
 """
 
@@ -191,9 +193,16 @@ def test_the_wire_names_keys_and_carries_no_positions(codes):
     assert "ring_indices" not in payload
     references = payload["ring_key_hashes"]
     assert len(references) == 1 and len(references[0]) == C.DECOYS
-    assert references[0] == [C.ring_key_hash(member).hex() for member in spend.rings[0]]
-    assert all(len(reference) == 2 * C.HASH_BYTES for reference in references[0])
-    assert all(reference == reference.lower() for reference in references[0])
+    assert references[0] == [C.b64url_encode(C.ring_key_reference(member)) for member in spend.rings[0]]
+    assert all(
+        len(reference) == len(C.b64url_encode(bytes(C.RING_REFERENCE_BYTES)))
+        for reference in references[0]
+    )
+    # A reference is the truncated key hash, not a second hash of the key: the pool's persisted
+    # 32-byte identity is the same digest the reference starts with.
+    assert C.ring_key_reference(spend.rings[0][0]) == C.ring_key_hash(spend.rings[0][0])[
+        : C.RING_REFERENCE_BYTES
+    ]
 
 
 def test_the_payload_and_id_do_not_depend_on_the_callers_positions(codes):
@@ -259,7 +268,7 @@ def test_a_reference_that_names_no_pool_key_is_refused(codes):
     chain = chain_with(ORDER_A)
     _spend, _positions, payload = wire_spend(chain)
     payload = dict(payload, ring_key_hashes=[list(payload["ring_key_hashes"][0])])
-    payload["ring_key_hashes"][0][0] = C.ring_key_hash(key(99)).hex()
+    payload["ring_key_hashes"][0][0] = C.b64url_encode(C.ring_key_reference(key(99)))
 
     with pytest.raises(C.ChainError, match="not in the ring pool"):
         C.spend_from_wire(payload, chain.pool, chain.depth, chain.rows)
@@ -268,15 +277,25 @@ def test_a_reference_that_names_no_pool_key_is_refused(codes):
 @pytest.mark.parametrize(
     "mangle, message",
     [
-        (lambda reference: reference.upper(), "not canonical lowercase hex"),
-        (lambda reference: " " + reference, "not canonical lowercase hex"),
-        (lambda reference: reference[:-2], "must be 32 bytes"),
-        (lambda reference: "zz" * 32, "not valid hex"),
-        (lambda reference: reference + "0", "not valid hex"),
-        (lambda reference: 5, "must be hex text"),
+        # A reference is canonical unpadded base64url. Padding, whitespace and any non-alphabet
+        # character are refused, and the decoded length must be exactly the reference width.
+        (lambda reference: reference + "=", "not valid base64url"),
+        (lambda reference: " " + reference, "not valid base64url"),
+        (
+            lambda reference: C.b64url_encode(bytes(C.RING_REFERENCE_BYTES - 1)),
+            "must be 12 bytes",
+        ),
+        (lambda reference: "!" * 16, "not valid base64url"),
+        (
+            lambda reference: C.b64url_encode(bytes(C.RING_REFERENCE_BYTES + 1)),
+            "must be 12 bytes",
+        ),
+        # A truncated spelling decodes but is not the canonical unpadded text of its bytes.
+        (lambda reference: reference[:-1], "not canonical unpadded base64url"),
+        (lambda reference: 5, "must be base64url text"),
     ],
 )
-def test_a_ring_reference_must_be_canonical_lowercase_hex(codes, mangle, message):
+def test_a_ring_reference_must_be_canonical_unpadded_base64url(codes, mangle, message):
     """One reference has one spelling, or one spend would have two transaction ids."""
     chain = chain_with(ORDER_A)
     _spend, _positions, payload = wire_spend(chain)
@@ -302,11 +321,28 @@ def test_two_keys_with_one_reference_are_refused_rather_than_guessed(codes, monk
         C.spend_from_wire(payload, chain.pool, chain.depth, chain.rows)
 
 
+def test_a_truncated_reference_collision_is_refused_even_when_the_full_hashes_differ(monkeypatch):
+    """PLAN F-2's truncation has its own collision check, separate from the 32-byte hash one.
+
+    The pool's identity is the full digest, so a truncation collision is invisible to the full-hash
+    index; the wire index must detect it itself. Forced here by making the reference width zero, so
+    every distinct key shares the empty prefix: the pool must refuse to build rather than resolve
+    an ambiguous name. This is the branch that bounds the 12-byte choice (§docs/WIRE-V5.md §3).
+    """
+    monkeypatch.setattr(C, "RING_REFERENCE_BYTES", 0)
+    pool = [key(1), key(2)]
+    with pytest.raises(C.ChainError, match="ambiguous"):
+        C.pool_reference_index(pool)
+    with pytest.raises(C.ChainError, match="ambiguous"):
+        C.KeyPool(pool).by_reference
+
+
 def test_a_ring_reference_is_a_domain_separated_hash_of_the_encoded_key():
     encoded = C.encode_key(SOURCE)
     assert C.ring_key_hash(SOURCE) == hashlib.sha256(
         C.RING_KEY_HASH_DOMAIN + encoded
     ).digest()
+    assert C.ring_key_reference(SOURCE) == C.ring_key_hash(SOURCE)[: C.RING_REFERENCE_BYTES]
     assert C.ring_key_hash(SOURCE) != hashlib.sha256(encoded).digest(), (
         "the reference is an undomained hash, so it could be confused with another 32-byte id"
     )

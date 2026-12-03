@@ -10,10 +10,11 @@ file pins is the one that makes it worth anything:
 * the hint is **absent from every pre-C-8 note**, byte for byte. The *note frame* is only extended
   when a hint exists, so a note's `output_id`, the state root input and the signed message are the
   pre-C-8 bytes for an unhinted note. (Transaction ids did change in this revision for a different
-  reason: PLAN S-4 replaced positional ring references with key hashes in the envelope.) The vectors
-  pin the note frame, and the envelope vector pins the new payload;
-* the envelope version is a single current version (3, PLAN S-4's key-hash ring references);
-  hints are optional within it, and the retired versions 1 and 2 are refused by name;
+  reason: PLAN S-4 replaced positional ring references with key hashes in the envelope, and PLAN
+  F-2 shortened and re-encoded them.) The vectors pin the note frame, and the envelope vector pins
+  the new payload;
+* the envelope version is a single current version (5, the compact encoding of PLAN F-2); hints are
+  optional within it, and retired versions 1-4 are refused by name;
 * a node that does not understand the hint refuses the block instead of accepting a note it
   cannot detect -- and the persistence layer bumps its schema so an older node refuses a newer
   `chain.json` rather than loading the notes without their hints.
@@ -171,9 +172,10 @@ def test_the_envelope_version_is_the_key_hash_version(stub_signature_codec):
     """One current version for every transaction; hint presence no longer selects it.
 
     C-8 used the version to make the envelope a function of its outputs (`v=2` iff a hint), so a
-    relay could not relabel a hinted transaction as unhinted. S-4 reintroduced a single version, 3,
-    for the key-hash ring reference; hints are optional content inside it, and versions 1 and 2 are
-    retired (refused by `spend_from_wire`), so there is no alternative label to choose.
+    relay could not relabel a hinted transaction as unhinted. S-4 reintroduced a single version for
+    the key-hash ring reference and F-2 replaced its encoding with version 5; hints are optional
+    content inside it, and versions 1-4 are retired (refused by `spend_from_wire`), so there is no
+    alternative label to choose.
     """
     plain = tagged_spend([Output(key=note_key(), value=100)])
     hinted = tagged_spend([Output(key=note_key(), value=100, hint=HINT)])
@@ -182,7 +184,7 @@ def test_the_envelope_version_is_the_key_hash_version(stub_signature_codec):
     hinted_payload = C.spend_to_wire(hinted, ((0,),))
     assert plain_payload["v"] == C.ENVELOPE_VERSION == hinted_payload["v"]
     assert "hint" not in plain_payload["outputs"][0]
-    assert hinted_payload["outputs"][0]["hint"] == HINT.hex()
+    assert hinted_payload["outputs"][0]["hint"] == C.b64url_encode(HINT)
 
     rebuilt, indices = C.spend_from_wire(hinted_payload, [note_key()], P.DEPTH, 1)
     assert indices == ((0,),)
@@ -191,28 +193,62 @@ def test_the_envelope_version_is_the_key_hash_version(stub_signature_codec):
     assert rebuilt.balanced == hinted.balanced
 
 
+def test_the_base64url_field_codec_refuses_non_canonical_spellings():
+    """One byte string, one spelling: the rule every v5 blob field relies on.
+
+    `base64` alone silently ignores the padding bits of the final character, so `"AB"` and `"AA"`
+    decode to the same byte `0x00`. A field decoder that accepted both would give one spend two
+    transaction ids, which is exactly what the relay dedupe (by id) cannot survive.
+    """
+    assert C.b64url_decode("AA", "a field") == b"\x00"
+    assert C.b64url_decode(C.b64url_encode(b"\x00"), "a field") == b"\x00"
+    with pytest.raises(C.ChainError, match="not canonical unpadded base64url"):
+        C.b64url_decode("AB", "a field")
+    with pytest.raises(C.ChainError, match="not valid base64url"):
+        C.b64url_decode("AA==", "a field")
+    with pytest.raises(C.ChainError, match="must be base64url text"):
+        C.b64url_decode(7, "a field")
+    with pytest.raises(C.ChainError, match="must be 2 bytes, not 1"):
+        C.b64url_decode("AA", "a field", length=2)
+
+
 @pytest.mark.parametrize(
     "mutation, message",
     [
         (lambda payload: payload.__setitem__("v", 1), "retired"),
         (lambda payload: payload.__setitem__("v", 2), "retired"),
+        (lambda payload: payload.__setitem__("v", 3), "retired"),
+        (lambda payload: payload.__setitem__("v", 4), "retired"),
         (lambda payload: payload.__setitem__("v", 9), "unknown transaction envelope version"),
-        (lambda payload: payload.__setitem__("v", None), "unknown transaction envelope version"),
+        # None is not a JSON integer. Since the T-4 F2 strict-wire-integer change the envelope
+        # version is type-checked before the version table, so the refusal names the type instead
+        # of an unknown version; the transaction is still refused, and more strictly.
+        (lambda payload: payload.__setitem__("v", None), "must be a JSON integer"),
         (
             lambda payload: payload.pop("ring_key_hashes"),
-            "no ring_key_hashes list",
+            "missing \\['ring_key_hashes'\\]",
         ),
         (
-            lambda payload: payload["outputs"][0].__setitem__("hint", HINT.hex().upper()),
-            "not canonical lowercase hex",
+            # Not a second spelling of the same hint: a base64url alphabet excludes `$`, so this
+            # cannot decode at all. (An overlapping alphabet such as hex IS canonical base64url
+            # for different bytes, which is a different hint with a different signed message --
+            # exactly the property a committed field needs.)
+            lambda payload: payload["outputs"][0].__setitem__("hint", "$$$$"),
+            "not valid base64url",
         ),
         (
-            lambda payload: payload["outputs"][0].__setitem__("hint", "aa bb"),
-            "not canonical lowercase hex",
+            lambda payload: payload["outputs"][0].__setitem__("hint", C.b64url_encode(HINT) + "="),
+            "not valid base64url",
         ),
         (
-            lambda payload: payload["outputs"][0].__setitem__("hint", "not hex"),
-            "not valid hex",
+            lambda payload: payload["outputs"][0].__setitem__("hint", 5),
+            "must be base64url text",
+        ),
+        (
+            lambda payload: payload["outputs"][0].__setitem__(
+                "hint", C.b64url_encode(b"x" * (MAX_HINT_BYTES + 1))
+            ),
+            "at most",
         ),
     ],
 )
@@ -316,18 +352,23 @@ def test_migrating_a_legacy_database_changes_only_the_version_stamp():
     The schema version is bumped so an OLD build refuses a newer file instead of loading the notes
     without their hints. For a file with no hints, the migration must be a stamp and nothing else:
     same outputs, same ids, same transaction payloads, same state root input.
+
+    Since D13 a chainful pre-10 file is refused (block hashes changed), so the version-stamp claim
+    is pinned on the chainless shape that still migrates, and the refusal is asserted separately.
     """
     chain = genesis_chain()
     insert_legacy = apply_note(chain, Output(key=note_key(11), value=25))
     current = store.chain_to_dict(chain)
-    old = dict(current, version=2)
+    old = dict(current, version=2, blocks=[])
     assert "hint" not in repr(old["outputs"])
-    assert all(payload.get("v") == C.ENVELOPE_V1 for block in old["blocks"] for payload in block["transactions"])
+
+    with pytest.raises(store.StateVersionError, match="D13"):
+        store.migrate(dict(current, version=2))
 
     migrated = store.migrate(old)
-    assert migrated == current, "the v2->v3 migration changed something besides the version"
+    assert migrated["version"] == store.STATE_VERSION
     assert migrated["outputs"] == old["outputs"]
-    assert migrated["blocks"] == old["blocks"]
+    assert migrated["blocks"] == old["blocks"] == []
     assert insert_legacy.hex() in {entry["id"] for entry in migrated["outputs"]}
 
 

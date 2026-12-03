@@ -1,0 +1,649 @@
+{
+ "config": {
+  "measurement_processes": 4,
+  "merge_documented": "sizes were measured in separate processes and merged with --merge: the desktop is shared, and one process holding four chains competes with the machine it measures",
+  "node_startup": true,
+  "probes_per_block_save": 2,
+  "sizes_in_result": [
+   100,
+   400,
+   1000,
+   2000
+  ],
+  "sizes_measured_in_this_run": [
+   100,
+   400,
+   1000,
+   2000
+  ],
+  "startup_repeats": 2
+ },
+ "description": "Whole-state JSON document (v8 writer) versus SQLite database (WAL, one transaction per block) on F-5's workload: one 1-in/2-out transaction per block, envelope v5, correctly sized placeholder proofs, lifted difficulty.",
+ "experiment": "S-1 incremental database store",
+ "machine": {
+  "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz)",
+  "load_at_start": {
+   "cpu_percent": 19.0,
+   "free_memory_bytes": 3994476544,
+   "ram_total_gib": 15.87
+  },
+  "modules": {
+   "radix_testnet/chain.py": "3b7444e49b6ef790dcc24d9db1096cc077a138a428ae3da216d19a2f9ab825f2",
+   "radix_testnet/node.py": "4af3a66300eb9a324dba7f6907bdd421c791086a97d795993e66812895234f7b",
+   "radix_testnet/p2p.py": "da2c34c37916fdeda16a939443450618fdcf997a2331b65105c189f6eaf55b57",
+   "radix_testnet/store.py": "2caf6daad43a8212d90dcada2d1c92284c7b0e0150a19873c3666c5cd4b94775",
+   "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+   "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+  },
+  "os": "Windows 11 Pro 10.0.26300",
+  "process": "one Python process per startup measurement; one worker process per size",
+  "python": "3.12.10",
+  "ram_gib": 15.9,
+  "sqlite_version": "3.49.1",
+  "workspace_disk_free_gib": 45.7,
+  "workspace_disk_total_gib": 475.8
+ },
+ "measured_at": "2026-12-02T21:19:00Z",
+ "projections": {
+  "block_interval": {
+   "db_fraction_of_block_interval_at_one_year": 0.0099,
+   "db_save_ms_at_any_size_measured": 11.82,
+   "db_save_ms_spread": 1.12,
+   "interval_s": 120,
+   "json_save_ms_at_one_year": 459772.8,
+   "json_save_s_at_one_year": 459.8,
+   "note": "the database save is flat where the JSON rewrite is a line through file size; the F-5 wall (whole-file rewrite exceeding 120 s at ~97 days) does not exist for the incremental writer"
+  },
+  "bytes_per_block": {
+   "db_bytes_written_per_block": 338942.0,
+   "db_state_bytes": 84134.85,
+   "json_bytes_written_at_largest_measured": 207576431,
+   "json_state_bytes": 103199.85,
+   "note": "the JSON writer writes the whole file, so its per-block cost is the largest measured file, not a median across sizes; the database writes a delta that is flat in chain size",
+   "state_size_reduction_factor": 1.23,
+   "written_reduction_factor_at_largest_measured": 612.4
+  },
+  "json_save_ms_vs_file_bytes_fit": {
+   "a": -89.496112,
+   "b": 1.6956e-05,
+   "max_abs_residual": 122.5059,
+   "n": 4,
+   "points": [
+    [
+     10601333.0,
+     139.2
+    ],
+    [
+     41710991.0,
+     636.2
+    ],
+    [
+     103931381.0,
+     1550.25
+    ],
+    [
+     207628324.0,
+     3486.15
+    ]
+   ],
+   "r_squared": 0.996821,
+   "residuals": [
+    48.9408,
+    18.448,
+    -122.5059,
+    55.1172
+   ]
+  },
+  "json_wall": {
+   "blocks": 68628,
+   "cumulative_bytes_written_to_reach_it": 243028990978874,
+   "days": 95.3,
+   "max_file_bytes": 7082418973,
+   "note": "matches F-5's independent estimate from the same writer (~97 days)"
+  },
+  "json_write_throughput_mb_per_s": 59.0,
+  "model": {
+   "db": "incremental: cost proportional to the block (measured constant)",
+   "json": "whole-state rewrite: cost proportional to file size (fitted)"
+  },
+  "per_year_at_one_transaction_per_block": {
+   "db_bytes_written": 89073957600,
+   "db_bytes_written_per_day": 244038240,
+   "db_gib_written_per_day": 0.227,
+   "db_state_bytes": 22110638580,
+   "db_state_gib": 20.59,
+   "json_bytes_written": 7127377928424000,
+   "json_bytes_written_per_day": 19527062817600,
+   "json_state_bytes": 27120920580,
+   "json_state_gib": 25.26,
+   "json_tib_written_per_day": 17.76,
+   "written_reduction_factor_at_one_year": 80016.4
+  }
+ },
+ "provenance": {
+  "db_schema_version": 9,
+  "envelope_version": 5,
+  "generator": "experiments/f5_hardware.py::build_chain (imported, not copied)",
+  "modules": {
+   "experiments/f5_hardware.py": "01c514324e1918875303adcc599a9143dae45a056091165b137bd3fae29b8be8",
+   "experiments/s1_database.py": "18cfe2fd2c21e6b3af5d6f74046f0c289e895109bac88e66819d10cbf4cfee93",
+   "radix_testnet/chain.py": "3b7444e49b6ef790dcc24d9db1096cc077a138a428ae3da216d19a2f9ab825f2",
+   "radix_testnet/node.py": "4af3a66300eb9a324dba7f6907bdd421c791086a97d795993e66812895234f7b",
+   "radix_testnet/p2p.py": "da2c34c37916fdeda16a939443450618fdcf997a2331b65105c189f6eaf55b57",
+   "radix_testnet/store.py": "2caf6daad43a8212d90dcada2d1c92284c7b0e0150a19873c3666c5cd4b94775",
+   "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5",
+   "radix_testnet/wallet.py": "deea9b77595e162497f3f9a6e25e58ca65495960f4cc4edfeab1e7fed4cf32aa"
+  },
+  "proofs": "placeholder 22,528-byte blobs; bytes real, proving time not measured",
+  "python": "3.12.10",
+  "sqlite": "3.49.1",
+  "state_version": 9
+ },
+ "sizes": [
+  {
+   "blocks": 100,
+   "estimates": {
+    "bytes_written_reduction_factor": 33.79,
+    "db_bytes_written_per_block": 312240,
+    "db_save_ms": 12.29,
+    "json_bytes_written_per_block": 10549430,
+    "json_save_ms": 139.2,
+    "save_time_reduction_factor": 11.33,
+    "state_size_reduction_factor": 1.22
+   },
+   "measured": {
+    "chain_counts": {
+     "height": 100,
+     "outputs": 201,
+     "pool": 1225,
+     "spent_tags": 100
+    },
+    "first_write": {
+     "db": {
+      "bytes_written": 17279666,
+      "file_bytes": 8515584,
+      "format": "sqlite-wal",
+      "ms": 165.4,
+      "wal_and_shm_bytes": 0
+     },
+     "json": {
+      "bytes_written": 10393789,
+      "file_bytes": 10393789,
+      "ms": 193.7
+     }
+    },
+    "generation_ms": 543.8,
+    "machine_load_cpu_percent_at_start": 12.8,
+    "node_startup": {
+     "blocks": 100,
+     "committed_state_root_ok": true,
+     "height": 100,
+     "io": {
+      "read_bytes": 7818641,
+      "read_operations": 1879,
+      "write_bytes": 626,
+      "write_operations": 3
+     },
+     "mode": "node-startup",
+     "phases_ms": {
+      "load_chain": 396.0,
+      "save_chain": 7.4,
+      "state_root": 18.7,
+      "wallet_init": 1492.1,
+      "wallet_scan": 0.2
+     },
+     "rss": {
+      "pagefile_bytes": 73777152,
+      "peak_pagefile_bytes": 112680960,
+      "peak_working_set_bytes": 126210048,
+      "working_set_bytes": 88170496
+     },
+     "rss_before": {
+      "pagefile_bytes": 26296320,
+      "peak_pagefile_bytes": 26296320,
+      "peak_working_set_bytes": 38895616,
+      "working_set_bytes": 38895616
+     },
+     "tip": "24a65834e186cc2ab2a83d59b18525a824c71637ebcc8c8876ee381fcb1ceaee",
+     "total_ms": 2009.8
+    },
+    "on_disk": {
+     "blocks": 103,
+     "db_bytes": 8515584,
+     "db_bytes_per_block": 82675.6,
+     "db_journal_mode": "wal",
+     "db_schema_version": 9,
+     "db_wal_bytes": 0,
+     "json_bytes": 10393789,
+     "json_bytes_per_block": 100910.6
+    },
+    "per_block_save": {
+     "db": {
+      "median_bytes_written": 312240,
+      "median_ms": 12.29,
+      "state_file_bytes": 8687616
+     },
+     "json": {
+      "file_bytes_at_probe": 10601333,
+      "median_bytes_written": 10549430,
+      "median_ms": 139.2
+     },
+     "probes": 2
+    },
+    "startup": {
+     "db": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "79c94d1ee18f4bede8b2b6da16228652e6205598dfd9c8a4f39ca5a686ad3191",
+      "io_write_bytes": 0,
+      "load_ms": 387.2,
+      "peak_working_set_bytes": 86235136,
+      "persist_ms": 5.75,
+      "resident_bytes": 86235136,
+      "startup_ms": 407.2,
+      "state_root_ms": 14.3,
+      "tip": "24a65834e186cc2ab2a83d59b18525a824c71637ebcc8c8876ee381fcb1ceaee"
+     },
+     "json": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "79c94d1ee18f4bede8b2b6da16228652e6205598dfd9c8a4f39ca5a686ad3191",
+      "io_write_bytes": 10393789,
+      "load_ms": 484.8,
+      "peak_working_set_bytes": 128684032,
+      "persist_ms": 214.8,
+      "resident_bytes": 90548224,
+      "startup_ms": 718.0,
+      "state_root_ms": 18.4,
+      "tip": "24a65834e186cc2ab2a83d59b18525a824c71637ebcc8c8876ee381fcb1ceaee"
+     },
+     "peak_rss_ratio_to_file": {
+      "db": 10.127,
+      "json": 12.381
+     },
+     "repeat_count": 2,
+     "state_roots_identical": true,
+     "tips_identical": true
+    },
+    "tx_wire_bytes_median": 55860
+   }
+  },
+  {
+   "blocks": 400,
+   "estimates": {
+    "bytes_written_reduction_factor": 146.95,
+    "db_bytes_written_per_block": 283484,
+    "db_save_ms": 11.04,
+    "json_bytes_written_per_block": 41659098,
+    "json_save_ms": 636.2,
+    "save_time_reduction_factor": 57.63,
+    "state_size_reduction_factor": 1.23
+   },
+   "measured": {
+    "chain_counts": {
+     "height": 400,
+     "outputs": 801,
+     "pool": 1825,
+     "spent_tags": 400
+    },
+    "first_write": {
+     "db": {
+      "bytes_written": 68342370,
+      "file_bytes": 33849344,
+      "format": "sqlite-wal",
+      "ms": 893.6,
+      "wal_and_shm_bytes": 0
+     },
+     "json": {
+      "bytes_written": 41503431,
+      "file_bytes": 41503431,
+      "ms": 518.9
+     }
+    },
+    "generation_ms": 2747.2,
+    "machine_load_cpu_percent_at_start": 18.1,
+    "node_startup": {
+     "blocks": 400,
+     "committed_state_root_ok": true,
+     "height": 400,
+     "io": {
+      "read_bytes": 30129553,
+      "read_operations": 7326,
+      "write_bytes": 626,
+      "write_operations": 3
+     },
+     "mode": "node-startup",
+     "phases_ms": {
+      "load_chain": 534.6,
+      "save_chain": 5.9,
+      "state_root": 39.2,
+      "wallet_init": 1177.6,
+      "wallet_scan": 0.3
+     },
+     "rss": {
+      "pagefile_bytes": 137113600,
+      "peak_pagefile_bytes": 181534720,
+      "peak_working_set_bytes": 195715072,
+      "working_set_bytes": 151089152
+     },
+     "rss_before": {
+      "pagefile_bytes": 26415104,
+      "peak_pagefile_bytes": 26415104,
+      "peak_working_set_bytes": 39006208,
+      "working_set_bytes": 39006208
+     },
+     "tip": "7369966ecc12a781c5e01d142e6962603d975c598f385a907df5eac0f614d052",
+     "total_ms": 1830.3
+    },
+    "on_disk": {
+     "blocks": 403,
+     "db_bytes": 33849344,
+     "db_bytes_per_block": 83993.4,
+     "db_journal_mode": "wal",
+     "db_schema_version": 9,
+     "db_wal_bytes": 0,
+     "json_bytes": 41503431,
+     "json_bytes_per_block": 102986.2
+    },
+    "per_block_save": {
+     "db": {
+      "median_bytes_written": 283484,
+      "median_ms": 11.04,
+      "state_file_bytes": 34017280
+     },
+     "json": {
+      "file_bytes_at_probe": 41710991,
+      "median_bytes_written": 41659098,
+      "median_ms": 636.2
+     },
+     "probes": 2
+    },
+    "startup": {
+     "db": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "eaedf3b4552bf8852e2f22df9c3e931bdaf4855eb932df949a4b862936ea05cc",
+      "io_write_bytes": 0,
+      "load_ms": 744.0,
+      "peak_working_set_bytes": 150300672,
+      "persist_ms": 6.1,
+      "resident_bytes": 150216704,
+      "startup_ms": 807.2,
+      "state_root_ms": 57.1,
+      "tip": "7369966ecc12a781c5e01d142e6962603d975c598f385a907df5eac0f614d052"
+     },
+     "json": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "eaedf3b4552bf8852e2f22df9c3e931bdaf4855eb932df949a4b862936ea05cc",
+      "io_write_bytes": 41503431,
+      "load_ms": 535.0,
+      "peak_working_set_bytes": 320274432,
+      "persist_ms": 684.45,
+      "resident_bytes": 171786240,
+      "startup_ms": 1275.8,
+      "state_root_ms": 56.4,
+      "tip": "7369966ecc12a781c5e01d142e6962603d975c598f385a907df5eac0f614d052"
+     },
+     "peak_rss_ratio_to_file": {
+      "db": 4.44,
+      "json": 7.717
+     },
+     "repeat_count": 2,
+     "state_roots_identical": true,
+     "tips_identical": true
+    },
+    "tx_wire_bytes_median": 55860
+   }
+  },
+  {
+   "blocks": 1000,
+   "estimates": {
+    "bytes_written_reduction_factor": 284.1,
+    "db_bytes_written_per_block": 365644,
+    "db_save_ms": 11.35,
+    "json_bytes_written_per_block": 103879453,
+    "json_save_ms": 1550.25,
+    "save_time_reduction_factor": 136.59,
+    "state_size_reduction_factor": 1.23
+   },
+   "measured": {
+    "chain_counts": {
+     "height": 1000,
+     "outputs": 2001,
+     "pool": 3025,
+     "spent_tags": 1000
+    },
+    "first_write": {
+     "db": {
+      "bytes_written": 172663378,
+      "file_bytes": 84529152,
+      "format": "sqlite-wal",
+      "ms": 2127.0,
+      "wal_and_shm_bytes": 0
+     },
+     "json": {
+      "bytes_written": 103723715,
+      "file_bytes": 103723715,
+      "ms": 1361.8
+     }
+    },
+    "generation_ms": 8276.9,
+    "machine_load_cpu_percent_at_start": 17.3,
+    "node_startup": {
+     "blocks": 1000,
+     "committed_state_root_ok": true,
+     "height": 1000,
+     "io": {
+      "read_bytes": 74747281,
+      "read_operations": 18219,
+      "write_bytes": 626,
+      "write_operations": 3
+     },
+     "mode": "node-startup",
+     "phases_ms": {
+      "load_chain": 1708.9,
+      "save_chain": 7.2,
+      "state_root": 98.1,
+      "wallet_init": 875.1,
+      "wallet_scan": 0.9
+     },
+     "rss": {
+      "pagefile_bytes": 261840896,
+      "peak_pagefile_bytes": 297082880,
+      "peak_working_set_bytes": 310595584,
+      "working_set_bytes": 275484672
+     },
+     "rss_before": {
+      "pagefile_bytes": 26517504,
+      "peak_pagefile_bytes": 26517504,
+      "peak_working_set_bytes": 38981632,
+      "working_set_bytes": 38981632
+     },
+     "tip": "ba24dfa585426217db28781ea904af140dbcfd1d4f80f2ee9a41ae9ecb8fa0c7",
+     "total_ms": 2754.8
+    },
+    "on_disk": {
+     "blocks": 1003,
+     "db_bytes": 84529152,
+     "db_bytes_per_block": 84276.3,
+     "db_journal_mode": "wal",
+     "db_schema_version": 9,
+     "db_wal_bytes": 0,
+     "json_bytes": 103723715,
+     "json_bytes_per_block": 103413.5
+    },
+    "per_block_save": {
+     "db": {
+      "median_bytes_written": 365644,
+      "median_ms": 11.35,
+      "state_file_bytes": 84717568
+     },
+     "json": {
+      "file_bytes_at_probe": 103931381,
+      "median_bytes_written": 103879453,
+      "median_ms": 1550.25
+     },
+     "probes": 2
+    },
+    "startup": {
+     "db": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "42bbb041213af8e807fe5a8930a465066a16c993dc133fe745db5800e9a66873",
+      "io_write_bytes": 0,
+      "load_ms": 1434.8,
+      "peak_working_set_bytes": 270434304,
+      "persist_ms": 6.85,
+      "resident_bytes": 270434304,
+      "startup_ms": 1626.5,
+      "state_root_ms": 184.8,
+      "tip": "ba24dfa585426217db28781ea904af140dbcfd1d4f80f2ee9a41ae9ecb8fa0c7"
+     },
+     "json": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "42bbb041213af8e807fe5a8930a465066a16c993dc133fe745db5800e9a66873",
+      "io_write_bytes": 103723715,
+      "load_ms": 1068.7,
+      "peak_working_set_bytes": 666300416,
+      "persist_ms": 1756.4,
+      "resident_bytes": 320303104,
+      "startup_ms": 2964.9,
+      "state_root_ms": 139.8,
+      "tip": "ba24dfa585426217db28781ea904af140dbcfd1d4f80f2ee9a41ae9ecb8fa0c7"
+     },
+     "peak_rss_ratio_to_file": {
+      "db": 3.199,
+      "json": 6.424
+     },
+     "repeat_count": 2,
+     "state_roots_identical": true,
+     "tips_identical": true
+    },
+    "tx_wire_bytes_median": 55860
+   }
+  },
+  {
+   "blocks": 2000,
+   "estimates": {
+    "bytes_written_reduction_factor": 510.36,
+    "db_bytes_written_per_block": 406724,
+    "db_save_ms": 12.36,
+    "json_bytes_written_per_block": 207576431,
+    "json_save_ms": 3486.15,
+    "save_time_reduction_factor": 282.05,
+    "state_size_reduction_factor": 1.23
+   },
+   "measured": {
+    "chain_counts": {
+     "height": 2000,
+     "outputs": 4001,
+     "pool": 5025,
+     "spent_tags": 2000
+    },
+    "first_write": {
+     "db": {
+      "bytes_written": 351758210,
+      "file_bytes": 168878080,
+      "format": "sqlite-wal",
+      "ms": 4501.0,
+      "wal_and_shm_bytes": 0
+     },
+     "json": {
+      "bytes_written": 207420796,
+      "file_bytes": 207420796,
+      "ms": 3523.4
+     }
+    },
+    "generation_ms": 22808.4,
+    "machine_load_cpu_percent_at_start": 18.2,
+    "node_startup": {
+     "blocks": 2000,
+     "committed_state_root_ok": true,
+     "height": 2000,
+     "io": {
+      "read_bytes": 149106065,
+      "read_operations": 36373,
+      "write_bytes": 626,
+      "write_operations": 3
+     },
+     "mode": "node-startup",
+     "phases_ms": {
+      "load_chain": 2208.7,
+      "save_chain": 5.7,
+      "state_root": 198.0,
+      "wallet_init": 1011.1,
+      "wallet_scan": 1.6
+     },
+     "rss": {
+      "pagefile_bytes": 468660224,
+      "peak_pagefile_bytes": 503353344,
+      "peak_working_set_bytes": 516665344,
+      "working_set_bytes": 482177024
+     },
+     "rss_before": {
+      "pagefile_bytes": 26300416,
+      "peak_pagefile_bytes": 26300416,
+      "peak_working_set_bytes": 38801408,
+      "working_set_bytes": 38801408
+     },
+     "tip": "dd1b3496fb7fe1220d05a0805599d0375cf4fb5a6f95cfbb9a161cb31aa46691",
+     "total_ms": 3490.3
+    },
+    "on_disk": {
+     "blocks": 2003,
+     "db_bytes": 168878080,
+     "db_bytes_per_block": 84312.6,
+     "db_journal_mode": "wal",
+     "db_schema_version": 9,
+     "db_wal_bytes": 0,
+     "json_bytes": 207420796,
+     "json_bytes_per_block": 103555.1
+    },
+    "per_block_save": {
+     "db": {
+      "median_bytes_written": 406724,
+      "median_ms": 12.36,
+      "state_file_bytes": 169066496
+     },
+     "json": {
+      "file_bytes_at_probe": 207628324,
+      "median_bytes_written": 207576431,
+      "median_ms": 3486.15
+     },
+     "probes": 2
+    },
+    "startup": {
+     "db": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "3a22d5af65b86dce8760d7fc947e53fabff1f449cc0541498dfde3e00f2fc801",
+      "io_write_bytes": 0,
+      "load_ms": 2648.9,
+      "peak_working_set_bytes": 477100032,
+      "persist_ms": 5.15,
+      "resident_bytes": 477100032,
+      "startup_ms": 2885.0,
+      "state_root_ms": 230.9,
+      "tip": "dd1b3496fb7fe1220d05a0805599d0375cf4fb5a6f95cfbb9a161cb31aa46691"
+     },
+     "json": {
+      "committed_state_root_ok": true,
+      "computed_state_root": "3a22d5af65b86dce8760d7fc947e53fabff1f449cc0541498dfde3e00f2fc801",
+      "io_write_bytes": 207420796,
+      "load_ms": 1944.3,
+      "peak_working_set_bytes": 1272643584,
+      "persist_ms": 3504.45,
+      "resident_bytes": 579248128,
+      "startup_ms": 5692.4,
+      "state_root_ms": 243.7,
+      "tip": "dd1b3496fb7fe1220d05a0805599d0375cf4fb5a6f95cfbb9a161cb31aa46691"
+     },
+     "peak_rss_ratio_to_file": {
+      "db": 2.825,
+      "json": 6.136
+     },
+     "repeat_count": 2,
+     "state_roots_identical": true,
+     "tips_identical": true
+    },
+    "tx_wire_bytes_median": 55860
+   }
+  }
+ ],
+ "wall_seconds": 67.3
+}

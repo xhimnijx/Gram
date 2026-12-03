@@ -1,0 +1,156 @@
+{
+  "command": "python experiments/f3_parallel.py mempool",
+  "machine": {
+    "available_parallelism": 12,
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz, 16 MB L3)",
+    "cpu_utilisation_sample_percent": 8.8,
+    "modules": {
+      "proof_rust/src/bin/bench_batch.rs": "0ac8d18c0c790d1cf2ccd8379832641909e7920d46417799e8c66c8d3dfdfca6",
+      "proof_rust/src/bin/verify_batch_request.rs": "2dcf1c9c1611bdb1a2f4cc60f1ce29b1dcbd3f9f1ba362b7bc5e2ff8d2473f39",
+      "proof_rust/src/verifier.rs": "51bbda2246a7e39c9dc7f72e33eecd989430d79aa7aab548d53000f118cdb0e9",
+      "radix_core/candidate_b/lattice/batch_verify.py": "c4403ba41f9bb05cf65abafda938501ceb2635c3c18d8f750fef8dccd882b245",
+      "radix_core/candidate_b/lattice/ring.py": "3d34eed3bb621285ae23060c0e641415cc017cc3e1a69542f633b165b7c9cefa",
+      "radix_core/candidate_b/lattice/setmembership.py": "45ca381d6e91aad051045254a9daa15ebe95e1625ce877a763d07e3000909166",
+      "radix_testnet/chain.py": "29c5bd7b3eeea390752a57cb4df83fff9994e5acf51cef4ae7a64b9b439e3fb6",
+      "radix_testnet/node.py": "ab55468804346c912435d4bedc96f5142a22862f322a00e81383a9325c3011dc",
+      "radix_testnet/prover.py": "7e0f92d397af6b4eb294573664d3c3b3312843a25de543e047db10ce75bc7ab1",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5"
+    },
+    "os": "Windows-11-10.0.26300-SP0",
+    "physical_cores_reported_by_os": 12,
+    "process": "one Python process; a subprocess per batch",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "rust_backend": {
+      "available": true,
+      "batch_available": true,
+      "batch_stale": null,
+      "binaries": {
+        "bench_batch": {
+          "bytes": 921088,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:26"
+        },
+        "prove_request": {
+          "bytes": 839168,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:25"
+        },
+        "verify_batch_request": {
+          "bytes": 350208,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:26"
+        },
+        "verify_request": {
+          "bytes": 279552,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:25"
+        }
+      },
+      "stale": null
+    }
+  },
+  "owner_path": {
+    "admitted": 8,
+    "submit_ms": {
+      "max": 430.3,
+      "mean": 427.8,
+      "min": 425.2,
+      "n": 8,
+      "p50": 428.0,
+      "p95": 430.3
+    },
+    "tx_per_s": 2.336
+  },
+  "parameters": {
+    "DECOYS": 1024,
+    "MAX_BLOCK_BYTES": 1000000,
+    "MAX_PROOF_BYTES": 65536,
+    "MAX_TRANSACTIONS": 256,
+    "MEMPOOL_MAX": 64,
+    "PROTOCOL_VERSION": 1,
+    "TARGET_INTERVAL_s": 120,
+    "batch_binary": "C:\\Radix\\proof_rust\\target\\release\\verify_batch_request.exe",
+    "batch_format": 1,
+    "depth": 2,
+    "masking_width": 30,
+    "matrix_rows": 4,
+    "proof_statement_rows": 5,
+    "ring_size": 1024,
+    "tag_rows": 1
+  },
+  "peer_relayed_as_shipped": {
+    "attempts": 468,
+    "completion_s": 30.47,
+    "first_pass_admitted": 2,
+    "first_pass_refused": 6,
+    "limit": "policy (PEER_VERIFY_BURST=2 per 10 s = 0.2 tx/s by construction)",
+    "retried_admitted": 8,
+    "sustained_tx_per_s": 0.263,
+    "verdict": "MISSED"
+  },
+  "peer_relayed_batch_verifier": {
+    "admitted": 8,
+    "completion_ms": {
+      "max": 343.1,
+      "mean": 341.2,
+      "min": 337.7,
+      "n": 8,
+      "p50": 341.5,
+      "p95": 343.1
+    },
+    "note": "a batch of one input cannot use the parallel path; the gain here is the request serialisation and the single process, not concurrency",
+    "sustained_tx_per_s": 2.931
+  },
+  "peer_relayed_concurrent_4_peers": {
+    "admitted": 8,
+    "note": "four threads, one node: every admission runs under node.lock, so the wall time is the sum of the per-transaction costs, not a quarter of it",
+    "per_call_ms": {
+      "max": 1673.2,
+      "mean": 1341.2,
+      "min": 421.8,
+      "n": 8,
+      "p50": 1630.9,
+      "p95": 1673.2
+    },
+    "transactions": 8,
+    "tx_per_s": 2.391,
+    "wall_ms": 3345.2
+  },
+  "peer_relayed_policy_lifted": {
+    "admitted": 8,
+    "completion_ms": {
+      "max": 433.1,
+      "mean": 424.6,
+      "min": 419.1,
+      "n": 8,
+      "p50": 423.2,
+      "p95": 433.1
+    },
+    "limit": "CPU (one proof verification per transaction, under the node lock)",
+    "sustained_tx_per_s": 2.355,
+    "verdict_against_target": "MET"
+  },
+  "policy": {
+    "PEER_VERIFY_BURST": 2,
+    "PEER_VERIFY_INTERVAL_s": 10.0,
+    "design_sustained_tx_per_s": 0.2,
+    "note": "the bucket is in force for the 'before' measurement; it is bypassed on the node object for the counterfactuals, not in the source tree"
+  },
+  "section": "mempool",
+  "targets": {
+    "MEMPOOL_MAX": 64,
+    "block_equivalent_budget_s": 12.0,
+    "block_equivalent_txs": 8,
+    "required_tx_per_s": 0.667,
+    "resync_budget_s": 120
+  },
+  "verdict": {
+    "cpu_ceiling_tx_per_s": 2.355,
+    "limit_as_shipped": "policy",
+    "policy_ceiling_tx_per_s": 0.2,
+    "statement": "The shipped peer path admits at 0.2 tx/s by construction (PEER_VERIFY_BURST=2 per 10 s), which is below the 0.667 tx/s target; the same code with the token bucket lifted admits at the CPU-limited rate, which is above the target. The limit is policy, not CPU. Parallel verification raises the CPU ceiling but cannot raise the policy ceiling, and admission one transaction at a time cannot use a batch at all.",
+    "target_tx_per_s": 0.667
+  }
+}

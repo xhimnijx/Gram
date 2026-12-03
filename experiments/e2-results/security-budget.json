@@ -1,0 +1,66 @@
+{
+  "assumptions": {
+    "joules_per_terahash": 25.0,
+    "electricity_usd_per_kwh": 0.05,
+    "asic_usd_per_terahash": 20.0,
+    "hardware_amortisation_years": 1.0,
+    "atoms_per_unit": 100
+  },
+  "derived": {
+    "blocks_per_year": 262800.0,
+    "finality_seconds": 12000,
+    "genesis_target": 1125899906842624,
+    "min_target": 4294967296,
+    "expected_hashes_at_genesis": 16384,
+    "expected_hashes_at_min_target": 4294967296,
+    "imputed_hashrate_genesis_hs": 136.53333333333333,
+    "imputed_hashrate_min_target_hs": 35791394.13333333,
+    "first_year_miner_revenue_atoms": 358564752,
+    "first_year_miner_revenue_units": 3585647.52,
+    "marginal_cost_usd_per_hash": 3.4722222222222227e-19
+  },
+  "by_price": [
+    {
+      "price_usd_per_unit": 0.001,
+      "annual_security_budget_usd": 3585.65,
+      "hour_usd": 0.41,
+      "day_usd": 9.82,
+      "finality_window_usd": 1.36
+    },
+    {
+      "price_usd_per_unit": 0.01,
+      "annual_security_budget_usd": 35856.48,
+      "hour_usd": 4.09,
+      "day_usd": 98.24,
+      "finality_window_usd": 13.64
+    },
+    {
+      "price_usd_per_unit": 0.1,
+      "annual_security_budget_usd": 358564.75,
+      "hour_usd": 40.93,
+      "day_usd": 982.37,
+      "finality_window_usd": 136.44
+    },
+    {
+      "price_usd_per_unit": 1.0,
+      "annual_security_budget_usd": 3585647.52,
+      "hour_usd": 409.32,
+      "day_usd": 9823.69,
+      "finality_window_usd": 1364.4
+    },
+    {
+      "price_usd_per_unit": 10.0,
+      "annual_security_budget_usd": 35856475.2,
+      "hour_usd": 4093.2,
+      "day_usd": 98236.92,
+      "finality_window_usd": 13644.02
+    },
+    {
+      "price_usd_per_unit": 100.0,
+      "annual_security_budget_usd": 358564752.0,
+      "hour_usd": 40932.05,
+      "day_usd": 982369.18,
+      "finality_window_usd": 136440.16
+    }
+  ]
+}

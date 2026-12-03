@@ -27,8 +27,9 @@ Full history: `REVIEW-FINDINGS.md`. This page is only what is open.
 - **23,808 bytes** for a carry proof with three bit planes and a carry message.
 - Cross-language: `experiments/cross_language_range.py` and `cross_language_carry.py` both
   report AGREE. Rust **refuses a proof whose carry does not match its bits**.
-- Last full fast-suite run: **606 passed, 1 known xfail**; Rust **70 passed**. Thirteen tests
-  were added since and pass individually but have not been re-run as a whole.
+- Last full fast-suite run: **2,177 passed, 15 skipped, 0 failed** (2026-12-03); Rust **~90 passed**.
+  The 15 skips are documented: they are differential rules with no second implementation, plus
+  POSIX file modes on Windows. There are **no xfails** left.
 
 ---
 
@@ -109,8 +110,8 @@ machinery. If the answer is (b), it needs an argument I do not have.
 ## Reproducing
 
 ```powershell
-python -m pytest -q -m "not slow"          # 606 passed, 1 known xfail
-cd proof_rust && cargo test                # 70 passed
+python -m pytest -q -m "not slow"          # ~2,180 passed, 0 failed
+cd proof_rust && cargo test                # ~90 passed
 python experiments/cross_language_range.py # AGREE
 python experiments/cross_language_carry.py # AGREE
 ```

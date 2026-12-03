@@ -1,0 +1,101 @@
+{
+  "derived": {
+    "block_validation_duty_at_8_txs": 0.0649,
+    "mempool_resync_64_txs_estimated_s_at_measured_peer_rate": 310.0
+  },
+  "machine": {
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz)",
+    "cpu_utilisation_sample_percent": 57.3,
+    "modules": {
+      "radix_testnet/chain.py": "9bb23216adca550d0247760b2b6207a541330833218e73eb2d9ac5fae78b1cc6",
+      "radix_testnet/node.py": "ab55468804346c912435d4bedc96f5142a22862f322a00e81383a9325c3011dc",
+      "radix_testnet/p2p.py": "98d3706c8bd329aa773681950b01472fb712dee9afcf05ff7676d79de1185aef",
+      "radix_testnet/prover.py": "7e0f92d397af6b4eb294573664d3c3b3312843a25de543e047db10ce75bc7ab1",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5"
+    },
+    "os": "Windows-11-10.0.26300-SP0",
+    "process": "one Python process; every node an object, every link a loopback socket",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "rust_backend": {
+      "available": true,
+      "binaries": {
+        "prove_request": {
+          "bytes": 839168,
+          "exists": true,
+          "mtime": "2026-12-02T14:11:12"
+        },
+        "verify_request": {
+          "bytes": 275456,
+          "exists": true,
+          "mtime": "2026-12-02T14:11:12"
+        }
+      },
+      "stale": null
+    }
+  },
+  "mempool_sync": {
+    "first_call_fetched": 2,
+    "first_call_ms": 1929.5,
+    "full_8_sync_s": 29.01,
+    "refused_rounds": 98,
+    "rounds_to_full_8": 114,
+    "source_pending": 8,
+    "sustained_tx_per_s": 0.276,
+    "syncer_pending": 8
+  },
+  "owner_path": {
+    "mempool": 12,
+    "submit_ms": {
+      "max": 1193.7,
+      "mean": 992.4,
+      "min": 883.9,
+      "n": 12,
+      "p50": 973.1,
+      "p95": 1116.5
+    },
+    "tx_per_s": 1.028
+  },
+  "payload_bytes": 123014,
+  "peer_relay": {
+    "admission_completion_ms_sorted": {
+      "0": 999.5,
+      "1": 1934.0,
+      "2": 6039.1,
+      "3": 11068.1,
+      "4": 16035.7,
+      "5": 21106.3,
+      "6": 26173.6,
+      "7": 31196.7
+    },
+    "first_batch_admitted": 2,
+    "first_batch_ms": 1778.6,
+    "first_batch_refused": 6,
+    "retried_admitted": 8,
+    "retried_total_s": 31.2,
+    "retry_attempts_while_refused": 396,
+    "sustained_tx_per_s_8_txs": 0.256
+  },
+  "proof_build_ms": {
+    "max": 2637.5,
+    "mean": 1214.7,
+    "min": 834.8,
+    "n": 12,
+    "p50": 1015.1,
+    "p95": 1765.4
+  },
+  "python_backend": {
+    "submit_ms": 11852.2,
+    "tx_per_s": 0.0844
+  },
+  "targets": {
+    "MEMPOOL_MAX": 64,
+    "block_equivalent_budget_s": 12.0,
+    "block_equivalent_txs": 8,
+    "mempool_resync_budget_s": 120,
+    "required_tx_per_s_block_equivalent": 0.667,
+    "required_tx_per_s_resync": 0.533
+  },
+  "transactions": 12
+}

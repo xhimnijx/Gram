@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="UTF-8">
+            <title>The value-binding puzzle &mdash; a worksheet</title>
+            <style>
+/* From extension vscode.github */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.vscode-dark img[src$=\#gh-light-mode-only],
+.vscode-light img[src$=\#gh-dark-mode-only],
+.vscode-high-contrast:not(.vscode-high-contrast-light) img[src$=\#gh-light-mode-only],
+.vscode-high-contrast-light img[src$=\#gh-dark-mode-only] {
+	display: none;
+}
+
+</style>
+            
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/Microsoft/vscode/extensions/markdown-language-features/media/markdown.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/Microsoft/vscode/extensions/markdown-language-features/media/highlight.css">
+<style>
+            body {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, 'Ubuntu', 'Droid Sans', sans-serif;
+                font-size: 14px;
+                line-height: 1.6;
+            }
+        </style>
+        <style>
+.task-list-item {
+    list-style-type: none;
+}
+
+.task-list-item-checkbox {
+    margin-left: -20px;
+    vertical-align: middle;
+    pointer-events: none;
+}
+</style>
+<style>
+:root {
+  --color-note: #0969da;
+  --color-tip: #1a7f37;
+  --color-warning: #9a6700;
+  --color-severe: #bc4c00;
+  --color-caution: #d1242f;
+  --color-important: #8250df;
+}
+
+</style>
+<style>
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-note: #2f81f7;
+    --color-tip: #3fb950;
+    --color-warning: #d29922;
+    --color-severe: #db6d28;
+    --color-caution: #f85149;
+    --color-important: #a371f7;
+  }
+}
+
+</style>
+<style>
+.markdown-alert {
+  padding: 0.5rem 1rem;
+  margin-bottom: 16px;
+  color: inherit;
+  border-left: .25em solid #888;
+}
+
+.markdown-alert>:first-child {
+  margin-top: 0
+}
+
+.markdown-alert>:last-child {
+  margin-bottom: 0
+}
+
+.markdown-alert .markdown-alert-title {
+  display: flex;
+  font-weight: 500;
+  align-items: center;
+  line-height: 1
+}
+
+.markdown-alert .markdown-alert-title .octicon {
+  margin-right: 0.5rem;
+  display: inline-block;
+  overflow: visible !important;
+  vertical-align: text-bottom;
+  fill: currentColor;
+}
+
+.markdown-alert.markdown-alert-note {
+  border-left-color: var(--color-note);
+}
+
+.markdown-alert.markdown-alert-note .markdown-alert-title {
+  color: var(--color-note);
+}
+
+.markdown-alert.markdown-alert-important {
+  border-left-color: var(--color-important);
+}
+
+.markdown-alert.markdown-alert-important .markdown-alert-title {
+  color: var(--color-important);
+}
+
+.markdown-alert.markdown-alert-warning {
+  border-left-color: var(--color-warning);
+}
+
+.markdown-alert.markdown-alert-warning .markdown-alert-title {
+  color: var(--color-warning);
+}
+
+.markdown-alert.markdown-alert-tip {
+  border-left-color: var(--color-tip);
+}
+
+.markdown-alert.markdown-alert-tip .markdown-alert-title {
+  color: var(--color-tip);
+}
+
+.markdown-alert.markdown-alert-caution {
+  border-left-color: var(--color-caution);
+}
+
+.markdown-alert.markdown-alert-caution .markdown-alert-title {
+  color: var(--color-caution);
+}
+
+</style>
+        
+        </head>
+        <body class="vscode-body vscode-light">
+            <span id="markdown-mermaid" aria-hidden="true" data-config="{&quot;darkModeTheme&quot;:&quot;vscode&quot;,&quot;lightModeTheme&quot;:&quot;vscode&quot;,&quot;maxTextSize&quot;:50000,&quot;clickDrag&quot;:&quot;alt&quot;,&quot;showControls&quot;:&quot;onHoverOrFocus&quot;,&quot;resizable&quot;:true,&quot;maxHeight&quot;:&quot;&quot;}"></span>
+				<h1 id="the-value-binding-puzzle--a-worksheet">The value-binding puzzle — a worksheet</h1>
+<p><strong>Goal.</strong> Find a way for this chain to enforce <em>&quot;a spend cannot declare more value than the note it spends holds&quot;</em>,
+without breaking the privacy it already has.</p>
+<p>The current construction is broken (see <code>docs/VALUE-BINDING-REVIEW.md</code>). This file gives you the field, the adversary,
+the constraints, and a checklist to kill your own idea with before you bring it to me.</p>
+<p>Write your attempts under §8. Do not edit anything else — the repo is frozen while you and I work.</p>
+<hr>
+<h2 id="1-the-field">1. The field</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ring</td>
+<td><code>R_q = Z_q[X]/(X^128+1)</code>, <code>q = 4,294,966,337</code></td>
+</tr>
+<tr>
+<td>Why that <code>q</code></td>
+<td><code>ord_256(q) = 4</code>, so <code>X^128+1</code> factors into <strong>32 irreducible quartics</strong> — the ring splits into 32 <code>F_{q^4}</code> slots. This is load-bearing: it is what makes the challenge differences invertible and the extracted index one-hot.</td>
+</tr>
+<tr>
+<td>Ring signature</td>
+<td>SMILE (ePrint 2021/564), 1,024 members</td>
+</tr>
+<tr>
+<td>Matrices</td>
+<td><code>A</code> is <code>k × ℓ</code> = 4 × 13 over <code>R_q</code>; <code>A'</code> is the tag block (1 row)</td>
+</tr>
+<tr>
+<td>What a spend proves</td>
+<td>short <code>s</code> and index <code>j</code> with <code>A·s = P_j</code> and <code>A'·s = T</code> (the per-key double-spend tag)</td>
+</tr>
+<tr>
+<td>Amounts</td>
+<td><strong>public</strong> — <code>DECISIONS.md</code> D9. Hiding them was investigated and does not work at these parameters.</td>
+</tr>
+<tr>
+<td>Wire budget</td>
+<td>~120 KB per transaction; a 2-in-2-out spend measures 109,022 B</td>
+</tr>
+<tr>
+<td><code>MAX_ATOM</code></td>
+<td><code>q/2 = 2,147,483,168</code>. Inputs in <code>(0, MAX_ATOM)</code>, outputs in <code>[0, MAX_ATOM)</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The prover already commits to a one-hot index vector (BDLOP) and proves bit-decomposition relations through a
+range/carry layer (<code>docs/ALPHA-SLOTS.md</code>). So there is more machinery inside the proof than the ring statement alone.</p>
+<h2 id="2-the-adversary--read-this-twice">2. The adversary — read this twice</h2>
+<p>Anything not in this list is arguably out of scope; anything in it, your design must survive.</p>
+<ol>
+<li><strong>Pays any key they like any amount they like, including zero.</strong> There is no ownership check on an output key and no
+cost to adding a key to the ring pool. <em>The pool is the ring's approval set, and the approval set is open.</em></li>
+<li><strong>Chooses which keys are in their ring</strong>, from the pool (1,024 distinct pool keys are required).</li>
+<li><strong>Knows a short <code>s</code> for any key they can compute</strong>, i.e. for any <code>K = A·s</code>. They cannot invert <code>A</code> on a target they
+did not construct (that is the SIS assumption, and it is not the obstacle).</li>
+<li><strong>Chooses the declared input values</strong>, subject only to <code>sum(inputs) == sum(outputs) + fee</code>.</li>
+<li><strong>May be the miner</strong>, so they choose the coinbase key and can include several transactions in one block.</li>
+<li><strong>Can read the ledger</strong>, including which values each key has been paid.</li>
+</ol>
+<h2 id="3-what-is-already-ruled-out-and-why">3. What is already ruled out, and why</h2>
+<p>Do not spend time on these — each was checked and failed:</p>
+<ul>
+<li><strong>Requiring the opened key to be a pool key.</strong> The attacker plants it.</li>
+<li><strong>Restricting ring members by age.</strong> The attacker waits.</li>
+<li><strong>Requiring every ring member to hold <code>V</code>.</strong> This is the design's own rejected option: it collapses the anonymity
+set. <em>(But read §4 — the reason it was rejected may have been too quick.)</em></li>
+<li><strong>Making the ring deterministic per block.</strong> An attacker who can pay keys can target any set.</li>
+<li><strong>Tighter value bounds.</strong> The attack uses legal values.</li>
+<li><strong>Adjusting ring members by the declared value</strong> (the current construction). The verifier's own derivation hands the
+attacker the statement. This is the failure to avoid repeating.</li>
+</ul>
+<h2 id="4-the-question-that-decides-everything">4. The question that decides everything</h2>
+<p><strong>The verifier must become convinced that the opened key holds value <code>V</code> — without learning which key was opened.</strong></p>
+<p>Those two halves are in tension, and the tension is the whole problem. Note the reframing it suggests: if the ring
+signature already proves <em>&quot;the opened key is one of these 1,024 keys&quot;</em>, then the natural way to add a value condition
+is to change <strong>which set</strong> the ring is drawn from — i.e. prove membership in <em>the set of keys that hold <code>V</code></em> rather
+than in the whole pool.</p>
+<p>Work out for yourself whether that works, and specifically:</p>
+<ul>
+<li>What is the <strong>anonymity set</strong> then — how many keys hold a given value? Quantify it for a realistic chain. What
+happens for an unusual amount? Is there a way to keep it large (denominations? fixed note sizes? something else)?</li>
+<li>Is the value class of a key <em>stable</em> enough to be the ring's basis, given reorgs, checkpoints and multi-input
+spends?</li>
+<li>Does the spender leak anything new? Amounts are already public (D9) — is <em>&quot;this spend's input holds value V&quot;</em> new
+information, given the input value <code>V</code> is already in the clear?</li>
+</ul>
+<h2 id="5-why-the-last-attempt-failed--the-sentence-to-keep-in-view">5. Why the last attempt failed — the sentence to keep in view</h2>
+<p>The refuted argument said:</p>
+<blockquote>
+<p>The owner of <code>P_j</code> knows a short <code>p</code> with <code>A·p = P_j</code>, so <code>x = s − p</code> solves <code>A·x = −g·V</code> and <code>A'·x = 0</code>.</p>
+</blockquote>
+<p>Both halves are wrong, and the second is why the attack is free:</p>
+<ul>
+<li><code>A'·x = T − A'·p</code>, which is zero <strong>only if the prover published the tag of <code>P_j</code></strong> — i.e. only if they knew <code>p</code>.</li>
+<li><strong>The cheater never opens <code>P_j</code>.</strong> They open <code>K = A·s</code>, and arrange <code>P = K + g·V</code> to be a pool key. There is no <code>x</code>
+at all.</li>
+</ul>
+<p><strong>The general lesson: if your construction lets the adversary choose a key AFTER choosing the statement, they will
+choose a key that makes the statement true. The key must be fixed independently, or the value must be bound to the
+witness rather than to the key.</strong></p>
+<h2 id="6-the-checklist-to-kill-your-own-idea">6. The checklist to kill your own idea</h2>
+<p>Before writing an attempt down, try to break it with these. If any lands, the idea is dead — that is a good outcome,
+not a wasted hour.</p>
+<ol>
+<li>Can the attacker <strong>plant</strong> a key that makes my condition true, since they can pay any key any amount?</li>
+<li>Does my check depend on <strong>which key was opened</strong>? If yes, the verifier learns it — so what does it learn, and is
+that already public?</li>
+<li>Does my construction need to express a relation the proof system <strong>cannot express</strong>? The C-1 research
+(<code>docs/C-1-VALUE-BINDING.md</code>) argues every relation provable in <code>R_q</code> is a <strong>product of per-slot constraint sets</strong>,
+because the ring splits into 32 independent slots. Integer relations (carries between slots) are not product sets.
+Locate your relation on that boundary — is it per-slot or does it need carries?</li>
+<li>What is the <strong>added proof cost</strong>, in bytes? At the 120 KB budget a 2-in-2-out spend (109,022 B) leaves <strong>13,858 bytes</strong> of headroom.</li>
+<li>Does it still work for <strong>multi-input</strong> spends, where each input has its own ring and secret?</li>
+<li>What happens at the <strong>edges</strong>: <code>V = 0</code>, <code>V = MAX_ATOM</code>, a note paid twice, a note in a reorged branch?</li>
+<li>If your design needs a <strong>new modulus or a new proof system</strong>, say so plainly — that is a different, bigger answer,
+not a mistake.</li>
+</ol>
+<h2 id="7-what-success-looks-like">7. What &quot;success&quot; looks like</h2>
+<p>A construction stated so that someone can implement it:</p>
+<ul>
+<li>the statement the <strong>prover</strong> proves, and what the <strong>verifier</strong> checks, precisely;</li>
+<li>the soundness argument in about 150 words, against the adversary of §2;</li>
+<li>the added assumption, if any;</li>
+<li>added bytes and prover cost;</li>
+<li>the anonymity set it leaves, quantified;</li>
+<li>and <strong>your own attack on it</strong> — how you would break it if you were the adversary.</li>
+</ul>
+<p>&quot;We cannot do this in this architecture, because ___&quot; is a completely acceptable answer and would be genuinely
+useful. It would tell us the project needs a different primitive rather than a patch.</p>
+<h2 id="8-write-your-attempts-here">8. Write your attempts here</h2>
+<p><em>(Your space — nothing below matters until you write something.)</em></p>
+<h3 id="attempt-1">Attempt 1</h3>
+<ul>
+<li></li>
+</ul>
+<h3 id="why-i-think-it-works">Why I think it works</h3>
+<ul>
+<li></li>
+</ul>
+<h3 id="how-i-would-break-it">How I would break it</h3>
+<ul>
+<li></li>
+</ul>
+<hr>
+<h3 id="attempt-2">Attempt 2</h3>
+<ul>
+<li></li>
+</ul>
+<h2 id="9-for-me">9. For me</h2>
+<p>Take your time. The code is at <code>radix_core/candidate_b/lattice/value_binding.py</code> (the broken part) and
+<code>setmembership.py</code> (the proof), and <code>docs/VALUE-BINDING.md</code> is the refuted design note. Nothing is running in the repo
+except your thinking; the theory agent is working separately and we will compare answers.</p>
+<p>If you want something run, ask — a candidate can be tested against the adversary in §2 in a few minutes, and the
+reproduction in <code>tests/test_known_broken_value_binding.py</code> is the pattern to attack a new construction with.</p>
+
+            
+            
+        </body>
+        </html>

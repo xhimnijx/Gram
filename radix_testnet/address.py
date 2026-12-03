@@ -1,6 +1,6 @@
 """Self-validating payment addresses: version byte, network prefix, checksum, strict length.
 
-C-9 of PLAN.md. The address format used to be `rtx1` followed by the bare base64url of
+C-9 of PLAN.md. The address format used to be the old project prefix followed by the bare base64url of
 the 2048-byte public key, with no version, no network identity and no checksum. A single
 mistyped character therefore did one of three things: decoded to a *different, valid*
 key (funds were sent to a key nobody holds), failed late inside a polynomial decoder
@@ -22,7 +22,7 @@ Fields, in order:
     another network is never a decode error.
 
 ``1``
-    Separator, kept from the old format so every testnet address still starts ``rtx1``.
+    Separator. It is part of the prefix match, so ``gramm1`` (a meta-address) can never be mistaken for ``gram1``.
 
 ``<version>``
     A **version byte**, rendered as one decimal digit ``0``-``9``. Only version 1 is
@@ -115,7 +115,7 @@ __all__ = [
     "payload_byte_length",
 ]
 
-#: Field separator, kept from the old format so a testnet address still starts `rtx1`.
+#: Field separator, kept from the old format so a testnet address starts `gram1`.
 SEPARATOR = "1"
 
 #: The address format version this build writes and the only one it reads.
@@ -124,10 +124,10 @@ SUPPORTED_VERSIONS = frozenset({VERSION})
 
 #: Network name -> network prefix. Closed set: unknown prefixes are refused.
 NETWORK_PREFIXES = {
-    "testnet": "rtx",
-    "devnet": "rdv",
-    "stagenet": "rst",
-    "mainnet": "rmn",
+    "testnet": "gram",
+    "devnet": "grmd",
+    "stagenet": "grms",
+    "mainnet": "grmn",
 }
 
 #: The network this process is on. `radix_testnet` is the testnet.

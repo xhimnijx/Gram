@@ -262,23 +262,33 @@ def test_a_replacement_never_evicts_a_third_transaction_when_the_mempool_is_full
 
 @pytest.fixture
 def fake_prover(monkeypatch):
-    """Replace the real tagged prover with a deterministic fake; W-8 is not about proof math."""
+    """Replace the real tagged prover with a deterministic fake; W-8 is not about proof math.
+
+    It mirrors the real seam's output shape for **any** number of inputs -- one signature and one
+    tag per input, tags from `RS.tag_of` so a replacement reproduces the original's tags exactly --
+    and accepts the P0-1 `note_values` argument the wallet now always passes (W-1).
+    """
     import radix_testnet.tagged as T
 
+    calls = []
+
     def fake_build(parameters, secrets, publics, rings, input_values, outputs, fee, anchor,
-                   rng, params=None):
-        tag = RS.tag_of(parameters, secrets[0], SMILE)
+                   rng, params=None, note_values=None):
+        calls.append({"secrets": tuple(secrets), "input_values": tuple(input_values),
+                      "note_values": note_values})
+        tags = tuple(RS.tag_of(parameters, secret, SMILE) for secret in secrets)
         return TaggedSpend(
             anchor=anchor,
             input_values=tuple(input_values),
             rings=tuple(rings),
             outputs=tuple(outputs),
             fee=fee,
-            signatures=(None,),
-            tags=(tag,),
+            signatures=(None,) * len(secrets),
+            tags=tags,
         )
 
     monkeypatch.setattr(T, "build_tagged_spend", fake_build)
+    return calls
 
 
 def wallet_world():
@@ -287,6 +297,19 @@ def wallet_world():
     chain = Chain(parameters=parameters, depth=2, verify=lambda *a, **k: True)
     chain.genesis([(wallet.accounts[0].public, 4000)])
     wallet.scan(chain)
+    return wallet, chain
+
+
+def two_note_wallet_world():
+    """A wallet with **two** spendable notes, in two accounts (PLAN W-1 multi-input)."""
+    parameters = P.parameters()
+    wallet = Wallet(seed=b"radix-rbf-test-wallet-v2", parameters=parameters)
+    chain = Chain(parameters=parameters, depth=2, verify=lambda *a, **k: True)
+    chain.genesis(
+        [(wallet.accounts[0].public, 3000), (wallet.accounts[1].public, 4000)]
+    )
+    wallet.scan(chain)
+    assert wallet.balance == 7000
     return wallet, chain
 
 
@@ -303,6 +326,24 @@ def pending_payload(wallet, chain, *, fee=10, salt=1):
         fee=fee,
         signatures=(None,),
         tags=(tag,),
+    )
+    return C.spend_to_wire(spend, indices), indices
+
+
+def pending_multi_payload(wallet, chain, *, fee=10, salt=1):
+    """A two-input wire transaction this wallet signed (PLAN W-1): accounts 0 and 1's notes."""
+    notes = (wallet.accounts[0].notes[0], wallet.accounts[1].notes[0])
+    indices = tuple(tuple(chain.ring_for(note.key, random.Random(salt + position)))
+                    for position, note in enumerate(notes))
+    total = sum(note.value for note in notes)
+    spend = TaggedSpend(
+        anchor=chain.anchor,
+        input_values=tuple(note.value for note in notes),
+        rings=tuple(tuple(chain.pool[position] for position in ring_) for ring_ in indices),
+        outputs=(Output(key=wallet.accounts[2].public, value=total - fee),),
+        fee=fee,
+        signatures=(None,) * len(notes),
+        tags=tuple(RS.tag_of(wallet.parameters, note.secret, SMILE) for note in notes),
     )
     return C.spend_to_wire(spend, indices), indices
 
@@ -350,14 +391,79 @@ def test_the_wallet_refuses_to_replace_a_transaction_it_cannot_spend(fake_prover
         wallet.build_replacement(chain, original, address_of(stranger.accounts[0].public), 100, 25)
 
 
-def test_the_wallet_refuses_a_multi_input_replacement_and_names_w1(fake_prover):
-    wallet, chain = wallet_world()
-    original, _ = pending_payload(wallet, chain, fee=10)
-    original = dict(original, tags=[[[5] * 128], [[6] * 128]], input_values=[2000, 2000])
-    with pytest.raises(WalletError, match="multi-input"):
+def test_the_wallet_builds_a_multi_input_replacement_with_the_same_tags_and_inputs(fake_prover):
+    """PLAN W-1: a two-input replacement is rebuildable -- same tags, same declared inputs.
+
+    The chain's rule is that a replacement spends exactly the original's tags and declares the
+    same input values, with a strictly higher fee. The wallet now finds *both* notes by their tags
+    and signs both again, rather than refusing the transaction.
+    """
+    wallet, chain = two_note_wallet_world()
+    original, _ = pending_multi_payload(wallet, chain, fee=10)
+    original_id = chain.submit(*_decode(chain, original))
+    recipient = address_of(wallet.accounts[2].public)
+
+    spend, indices = wallet.build_replacement(chain, original, recipient, 6500, 25)
+
+    assert len(spend.input_values) == len(spend.rings) == len(spend.tags) == 2
+    assert spend.input_values == (3000, 4000), "same notes, same declared values"
+    assert spend.tag_bytes() == tuple(C.payload_tags(original)), "identical tag list"
+    assert spend.fee == 25
+    assert spend.total_in == 7000
+    assert sum(note.value for note in spend.outputs) + spend.fee == 7000
+    # The plain-address change rule must skip account 1: its static tag is burned by this very
+    # spend, so a change note paid to it could never be spent.
+    assert [note.value for note in spend.outputs] == [6500, 475]
+    assert spend.outputs[1].key == wallet.accounts[2].public
+    assert spend.anchor == chain.anchor
+
+    new_id = chain.replace(original_id, spend, indices)
+    assert new_id in chain.mempool and original_id not in chain.mempool
+    chain.mine(timestamp=next_timestamp(chain))
+    assert set(spend.tag_bytes()) <= chain.spent_tags
+
+
+def test_the_wallet_refuses_a_replacement_it_does_not_own_every_note_of(fake_prover):
+    """Partial ownership is still a refusal: the wallet cannot sign an input it does not hold."""
+    wallet, chain = two_note_wallet_world()
+    original, _ = pending_multi_payload(wallet, chain, fee=10)
+    # A transaction whose first tag belongs to no note this wallet owns.
+    tampered = dict(original, tags=[[[5] * 128]] + list(original["tags"])[1:])
+    with pytest.raises(WalletError, match="no note this wallet owns has the tags"):
         wallet.build_replacement(
-            chain, original, address_of(wallet.accounts[1].public), 100, 25
+            chain, tampered, address_of(wallet.accounts[2].public), 6500, 25
         )
+
+
+def test_the_wallet_refuses_a_replacement_whose_declared_inputs_disagree(fake_prover):
+    """The declared values are bound to the notes by the proof, so a mismatch is unbuildable."""
+    wallet, chain = two_note_wallet_world()
+    original, _ = pending_multi_payload(wallet, chain, fee=10)
+    tampered = dict(original, input_values=[2500, 4000])
+    with pytest.raises(WalletError, match="declares input values"):
+        wallet.build_replacement(
+            chain, tampered, address_of(wallet.accounts[2].public), 6500, 25
+        )
+
+
+def test_a_multi_input_cancellation_pays_the_whole_input_value_back(fake_prover):
+    """Cancelling a two-input spend returns the sum of both inputs, less the higher fee."""
+    wallet, chain = two_note_wallet_world()
+    original, _ = pending_multi_payload(wallet, chain, fee=10)
+    identifier = chain.submit(*_decode(chain, original))
+
+    spend, indices = wallet.cancel_spend(chain, original, 25)
+
+    assert spend.input_values == (3000, 4000)
+    assert len(spend.outputs) == 1, "a cancellation keeps the whole value in one output"
+    assert spend.outputs[0].value == 6975
+    assert spend.outputs[0].hint, "the returned funds must land on a fresh one-time key"
+    assert spend.tag_bytes() == tuple(C.payload_tags(original))
+
+    new_id = chain.replace(identifier, spend, indices)
+    block = chain.mine(timestamp=next_timestamp(chain))
+    assert [C.transaction_id(tx) for tx in block.transactions] == [new_id]
+    assert set(C.payload_tags(original)) <= chain.spent_tags
 
 
 def test_cancel_is_a_replacement_that_pays_the_note_back_to_this_wallet(fake_prover):
@@ -801,7 +907,7 @@ def test_the_replace_command_posts_a_corrected_payment(monkeypatch, capsys):
         "--id",
         "cd" * 8,
         "--to",
-        "rtxm1recipient",
+        "gramm1recipient",
         "--amount",
         "90",
         "--fee",
@@ -810,7 +916,7 @@ def test_the_replace_command_posts_a_corrected_payment(monkeypatch, capsys):
     assert code == 0
     assert calls[-1]["payload"] == {
         "id": "cd" * 8,
-        "to": "rtxm1recipient",
+        "to": "gramm1recipient",
         "amount": 90,
         "fee": 25,
     }

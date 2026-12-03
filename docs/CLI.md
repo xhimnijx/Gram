@@ -18,7 +18,7 @@ both: with `--token-file` (or `RADIX_RPC_TOKEN`) every command below switches to
 and sends the token, and without it the CLI is the loopback client it always was. Everything
 else about the commands — arguments, output, exit codes — is the same.
 
-Everything is a **valueless testnet** (`TESTNET - NO VALUE - NO SECURITY CLAIM`) and every
+Everything is a **valueless testnet** (`GRAM TESTNET -- NO VALUE, NO SECURITY CLAIM`) and every
 command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 
 ## Global options
@@ -29,11 +29,12 @@ command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 | `--data-dir PATH` | where the chain and wallet live; used by `node` and `wallet` only |
 | `--backend {python,rust}` | prover implementation (default `rust`; `python` is the slow reference oracle) |
 | `--token-file PATH` | bearer token file from `/rpc/v1` (PLAN A-1); switches the CLI to the versioned contract. `RADIX_RPC_TOKEN` in the environment works too; the flag wins if both are set. A token is **never** accepted as part of `--url` |
+| `--wallet-passphrase-keychain` | read the wallet passphrase from the OS keystore (Windows DPAPI) instead of a file or an environment variable (PLAN W-4). Store one with `wallet --keychain-store`; asking for it when none is stored is a refusal, never a fallback to the environment |
 | `--json` | print the raw JSON reply instead of a formatted table, for scripts |
 | `--version` | print the version and exit |
 
-Global options go **before** the subcommand: `radix-testnet --json blocks`, not
-`radix-testnet blocks --json`.
+Global options go **before** the subcommand: `gram-testnet --json blocks`, not
+`gram-testnet blocks --json`.
 
 ## Endpoint-to-CLI mapping
 
@@ -48,6 +49,8 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 | `/api/history` | GET | `history` | confirmed and pending transactions |
 | `/api/addressbook` | GET, POST | `addressbook` | list contacts, or save one |
 | `/api/settings` | GET, POST | `settings` | show settings, or change them |
+| `/metrics` | GET | *(none — monitoring)* | Prometheus text exposition (tip lag, peers, mempool, disk); scraped by `deploy/prometheus.yml`, no CLI consumer — see `docs/O-4-MONITORING.md` |
+| `/api/metrics` | GET | *(none — monitoring)* | the `/api` mirror of the versioned metrics route; still requires the RPC bearer token |
 | `/explorer` | GET | *(none — GUI only)* | the single-page block explorer |
 | `/api/explorer/blocks` | GET | *(none — GUI only)* | block list for the explorer, newest first |
 | `/api/explorer/block` | GET | *(none — GUI only)* | one block and its transaction envelope summaries |
@@ -60,6 +63,7 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 | `/api/replace` | POST | `replace` | replace a pending transaction with a higher-fee one, or cancel it back to the wallet (W-8) |
 | `/api/mine` | POST | `mine` | mine the mempool into a block |
 | `/api/tx` | POST | `tx` | submit an already-built wire transaction |
+| `/api/faucet` | GET, POST | `faucet` | testnet-only faucet: show its policy and budget, or request one fixed payout (PLAN A-6; enabled by `faucet.json`) |
 
 ### Endpoints with no CLI equivalent, and why
 
@@ -189,12 +193,17 @@ client.
 ## Keys
 
 The node holds the only copy of the wallet. The CLI does not print secrets and does not sign
-locally (offline signing is PLAN W-10).
+locally (offline signing is PLAN W-10). Since W-4 it can ask a separate signing process for a
+signature (`sign`), and it can keep the passphrase in the Windows OS keystore
+(`--wallet-passphrase-keychain`); in both cases the CLI process itself never holds the spend key.
 
 | Command | What it does |
 |---|---|
 | `wallet` | prints the wallet **fingerprint**, the phrase-file path and the account count. The recovery phrase is never printed to stdout, because in the shipped systemd unit stdout is the journal — use `wallet --show` to be told that again explicitly. |
 | `wallet --restore "word1 ... word12"` | installs a recovery phrase; refuses to overwrite an existing wallet or a chain's wallet without `--force`, writes the file atomically and does not echo the phrase. |
+| `wallet --plan AMOUNT [--fee N] [--json]` | dry-runs **coin selection** (PLAN W-1) against the local chain and wallet: which notes a spend of `AMOUNT + fee` would use, their accounts and chain order, the change, the spendable balance and the input limit. Signs nothing and needs no node. It refuses, naming the limit and the balance, when the amount needs more than one transaction's inputs; `docs/COIN-SELECTION.md` has the policy and the consolidation workflow. |
+| `wallet --keychain-store [--wallet-passphrase-file P]` | PLAN W-4 tier 1: verify the passphrase opens `wallet.keystore` and then store a **DPAPI-protected** copy beside it (`wallet-passphrase.dpapi`, 0600, ~360 B). A passphrase that does not open the wallet is refused and nothing is written. Windows DPAPI only in this build; `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §2 has the threat model (it is a per-user protection, not hardware custody). |
+| `wallet --keychain-status` / `--keychain-remove` | report the OS-keystore backend and whether a passphrase copy is stored, or delete the copy. The wallet keystore is never touched by either. |
 | `address` | the node faucet's short and full addresses, from `/api/status`. |
 | `accounts --full` | each account's full `rtxm1...` meta-address; without `--full` it prints short forms. |
 
@@ -202,7 +211,11 @@ locally (offline signing is PLAN W-10).
 
 The node builds and signs spends; the CLI is the client. Signing a Candidate-B tagged ring
 signature takes ~1–2 minutes in Python and ~0.5 s with the Rust backend, so `send` says so
-before it starts.
+before it starts. Since PLAN W-1 a spend may combine notes: the wallet selects one exact note, else
+the smallest single covering note, else the two-note combination with the least change (oldest
+first, deterministic), and signs one proof per input. One transaction carries at most two inputs at
+this revision's proof budget; `wallet --plan` shows the selection and
+[`docs/COIN-SELECTION.md`](COIN-SELECTION.md) states the policy and the consolidation workflow.
 
 | Command | What it does |
 |---|---|
@@ -230,6 +243,60 @@ replacement rule (`--fee` must be strictly above the original's), the full-mempo
 rate, and paying the miner. A transaction is actually un-stuck by mining a block — or, in the
 stale-anchor case, by sending it again (`send`/`tx`); it cannot be replaced because it is no
 longer pending. [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md) is the full account.
+
+## Signing in a separate process (PLAN W-4)
+
+A SMILE ring signature needs the spend secret **in memory while the proof is generated**, so
+"signing outside the node process" means a process that holds the secret and another that does
+not. `signer` is the first and `sign` is the second. `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` has the
+protocol, the measured cost and the honest limits; the two points to know here are that the
+**service is trusted** (it holds the key and has no amount/recipient policy in this revision) and
+that it is **loopback-only** with a per-run 0600 token.
+
+| Command | What it does |
+|---|---|
+| `signer [--port N] [--descriptor PATH]` | unlocks the wallet **once** and serves signing requests. Prints `signer listening on 127.0.0.1:PORT (pid N)` and publishes `<data-dir>/signer.json` (endpoint + session token, 0600). Reloads the persisted chain per request, so it refuses to sign against a stale anchor. Ctrl+C stops it and removes the descriptor. With `--wallet-passphrase-keychain` its environment needs no passphrase (W-4 tier 1). |
+| `sign --to ADDRESS --amount N [--fee N] [--signer DESCRIPTOR] [--out PATH]` | asks the signing service for a signed spend (`/api/tx` receives the public payload). This process never unlocks the wallet. Prints `signed by the signing service ...; this process holds no spend key`, then `submitted <id>`. `--out` writes the wire transaction instead of submitting it (submit later with `tx --file`). |
+| `node --signer [DESCRIPTOR]` | the node's `/api/send`/`/rpc/v1/send` delegate the proof to the service. The node refuses to start if the service's wallet fingerprint differs from the node's. **The node still unlocks its wallet to scan and report** (a watch-only node mode needs a `node.py` change); use the separated `sign` deployment if the secret must not be in the node process. |
+
+```text
+$ python -m radix_testnet.cli --data-dir DATA --wallet-passphrase-keychain signer
+signer       listening on 127.0.0.1:50176 (pid 10380)
+wallet       fingerprint 4c55eb13 at height 104
+descriptor   DATA\signer.json (0600; it holds the session token)
+
+$ python -m radix_testnet.cli --data-dir DATA sign --to rtxm1... --amount 100 --fee 10
+signed by the signing service at 127.0.0.1:50176 (pid 10380, wallet 4c55eb13, 1858 ms); this process holds no spend key
+submitted 1f3c... to the mempool
+mine it with: mine
+```
+
+## Faucet
+
+The testnet faucet (`PLAN A-6`) is the one route the CLI always speaks on the **unversioned**
+surface: it is deliberately unauthenticated — a developer asking a public faucet for testnet coins
+cannot be handed the node's bearer token, because that token can spend the node's whole wallet.
+`--token-file` therefore has no effect on this command; see [`FAUCET.md`](FAUCET.md) for the
+policy, the budget and the honest limits (a caller with many IPs can spend the whole window
+budget).
+
+| Command | Endpoint | Notes |
+|---|---|---|
+| `faucet` | `/api/faucet` (GET) | prints whether the faucet is enabled, the network (testnet/devnet only), the fixed payout, the remaining window budget, the per-IP limit, and the source wallet's balance with the time it was measured. A node without `faucet.json` answers 404, and the CLI says so. |
+| `faucet --to ADDRESS` | `/api/faucet` (POST) | requests the fixed payout to a full `rtxm1...` meta-address (`accounts --full` prints those; the short id is refused). Prints the amount, fee, txid and whether the payout is already confirmed in a block. `--json` prints the raw receipt. |
+
+```text
+$ python -m radix_testnet.cli faucet --to rtxm1...
+paid 1000 atoms (fee 1) to rtxm1...
+txid        3f0c...
+confirmed   block 12 (1 confirmation(s))
+TESTNET ONLY - no value, and the amount is public on chain
+```
+
+The request is a real signed transaction from the faucet's funded source wallet and costs a real
+proof, so it can take seconds (Rust prover) to minutes (Python oracle). A refusal exits non-zero
+with the node's reason: `refused: the per-IP faucet limit ... retry after N s`, or
+`refused: the faucet's budget ... is spent`, or `refused: the faucet cannot pay right now: ...`.
 
 ## Queries
 
@@ -270,18 +337,27 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
 
 ## Not implemented here
 
-- **Offline signing / air-gapped workflows** — PLAN W-10. `send` asks the node to sign; this
-  CLI never handles the private key.
+- **Offline signing / air-gapped workflows** — PLAN W-10. `send` asks the node to sign; the
+  W-4 `signer` is a local loopback service that holds the key, not an air gap. This CLI never
+  handles the private key itself.
 - **Encrypted keystore** — done (PLAN W-3): the wallet phrase lives in `wallet.keystore`
-  (encrypted under a passphrase that is never stored) and the node refuses to start without
-  unlocking it.
+  (encrypted under a passphrase) and the node refuses to start without unlocking it. The
+  passphrase is never written by the node; since W-4 the operator may explicitly store a
+  DPAPI-protected copy with `wallet --keychain-store`, and that is a per-user protection rather
+  than hardware custody (§2 of [`docs/W-4-OS-KEYSTORE-AND-SIGNER.md`](W-4-OS-KEYSTORE-AND-SIGNER.md)).
+- **A hardware wallet** — W-4 delivered the OS-keystore and separate-signing-process tiers, not
+  hardware custody: a 1,024-member SMILE prover needs the secret in memory and produces a
+  23,040-byte proof, so a device bridge is a research project rather than an integration
+  (`docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.4).
 - **Pagination on the legacy `/api` surface** — `/rpc/v1` has the full `limit`/`cursor`
   contract (A-1); `/api` keeps its old bounded/truncated behaviour on purpose, so the GUI
   protocol does not change under the GUI.
 - **Network-wide replacement and a fee market** — W-8 replaces a pending transaction in *this
-  node's* mempool. A peer that still holds the original refuses the replacement as a double
-  spend until mempool synchronisation and a replacement announcement exist (PLAN N-5), and there
-  is no fee market at all (PLAN E-1): a higher fee does not buy priority. See
+  node's* mempool and relays the replacement like any transaction (N-5 has inventory relay and
+  mempool sync; see [`docs/GOSSIP.md`](GOSSIP.md)). A peer that still holds the original still
+  refuses the replacement as a double spend, because it cannot tell the two are the same spend:
+  that needs a signed replacement marker, which N-5 did not add. There is no fee market at all
+  (PLAN E-1): a higher fee does not buy priority. See
   [`docs/FEES-AND-REPLACEMENT.md`](FEES-AND-REPLACEMENT.md).
 - **The QR endpoints** — GUI/Android only, as explained above.
 
@@ -289,10 +365,17 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
 
 - `tests/test_testnet_cli.py` — the mapping is complete and every command parses, calls the
   right endpoint, renders, and works against a live node.
+- `tests/test_wallet_os_keystore.py` — W-4 tier 1: the DPAPI envelope and file, no-fallback
+  refusals, and the `wallet --keychain-*` / `--wallet-passphrase-keychain` wiring for `node`.
+- `tests/test_wallet_signer.py` — W-4 tier 2: descriptor/protocol/token/stale-tip refusals, the
+  fail-closed wallet seam, the `signer`/`sign`/`node --signer` wiring, and two slow tests that
+  sign a real proof in a subprocess and mine it on a node whose local provers are poisoned.
 - `tests/test_testnet_rbf.py` — W-8: the replacement rules and their adversarial cases, the
   node's `/api/replace` and `/rpc/v1/replace` routes, the A-2 rule on the replacement route,
-  cancellation, the fee policy, history labels/confirmations, the wallet builders, and the CLI
-  commands above.
+  cancellation, the fee policy, history labels/confirmations, the wallet builders (including
+  multi-input replacement/cancellation since W-1), and the CLI commands above.
+- `tests/test_testnet_multi_input.py` — W-1: coin selection, multi-input spends, the derived
+  input limit, and `wallet --plan`.
 - `tests/test_testnet_cli_token.py` — the CLI's A-1 mode: the versioned path, the header,
   pagination pass-through, the cleartext refusal, and that the token never enters a URL.
 - `tests/test_testnet_rpc_send_binding.py` — the `/api/send` loopback rule, including the

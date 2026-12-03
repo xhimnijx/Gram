@@ -46,7 +46,7 @@ fn main() {
     let mut attempts_total = 0usize;
     let mut proofs: Vec<ProofWire> = Vec::new();
     for round in 0..rounds {
-        let mut rng = Rng::new(1000 + round as u64);
+        let mut rng = Rng::from_seed_for_tests(1000 + round as u64);
         Attempts::reset();
         let start = Instant::now();
         let proof = prove(&keys, &statement, &secret, HONEST, message, &mut rng).expect("prove");

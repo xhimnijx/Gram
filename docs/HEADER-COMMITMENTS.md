@@ -96,7 +96,10 @@ The root is only meaningful if every implementation produces the same bytes. The
 
 ```
 offset  size  field
-0       8     version            u64, currently 1
+0       8     version            u64, currently 1 in this design sketch
+                                  (the code's field is 2 bytes at offset 0 and the block
+                                  protocol version is 2 since D13; see `CONSENSUS-SPEC.md`
+                                  note B and §15 note W)
 8       8     height             u64
 16      32    previous           block hash
 48      32    anchor             chain anchor at mining time

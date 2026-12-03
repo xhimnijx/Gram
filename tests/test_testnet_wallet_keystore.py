@@ -260,6 +260,11 @@ def test_the_unattended_path_is_loud_and_reported(tmp_path, capsys):
 def test_a_passphrase_file_is_accepted_and_warned(tmp_path, capsys):
     secret_file = tmp_path / "wallet-passphrase.txt"
     secret_file.write_text("passphrase-from-a-file\n", encoding="utf-8")
+    if os.name != "nt":
+        # PLAN O-3 F4: a group/other-readable passphrase file is REFUSED (pinned in
+        # test_testnet_o3_findings.py), so the accepted unattended path is the documented
+        # 0600 file. On Windows the mode is a fiction and the inherited ACL applies.
+        secret_file.chmod(0o600)
     data_dir = tmp_path / "data"
     node = Node(data_dir=data_dir, persist=True, wallet_passphrase_file=secret_file)
     printed = capsys.readouterr()
@@ -281,6 +286,10 @@ def test_a_passphrase_file_is_accepted_and_warned(tmp_path, capsys):
 def _wrong_passphrase_file(tmp_path):
     secret_file = tmp_path / "wrong-passphrase.txt"
     secret_file.write_text("not-the-passphrase\n", encoding="utf-8")
+    if os.name != "nt":
+        # 0600 so the refusal under test is the WRONG PASSPHRASE, not O3-F4's broad-mode
+        # refusal (a separate contract, pinned in test_testnet_o3_findings.py).
+        secret_file.chmod(0o600)
     return secret_file
 
 

@@ -40,8 +40,13 @@ def test_the_rust_backend_produces_a_proof_python_accepts(rig):
     start = prover.BACKEND
     assert prover.set_backend("rust") is prover.ProverBackend.RUST
     try:
+        # P0-1b: the proved matrix has a zero class row, so the seam needs one component per member.
+        # This test proves a raw statement, so every component is 0 -- the neutral statement.
+        from radix_core.candidate_b.lattice import value_binding as VB
+
+        class_bits = VB.neutral_components(ring_keys, parameters.smile)
         proof, tag = rust_backend.prove_tagged(
-            parameters, secret, public, ring_keys, message
+            parameters, secret, public, ring_keys, message, class_bits=class_bits
         )
     finally:
         prover.set_backend(start.value)
@@ -50,9 +55,9 @@ def test_the_rust_backend_produces_a_proof_python_accepts(rig):
     # number was pinned against a configuration that no longer exists, so this test was
     # asserting a size the scheme had stopped producing. Pinned to the current shape instead --
     # and the verification below is what actually matters at the seam.
-    assert proof.size_bytes == 22_528  # tagged, k' = 1
-    assert RS.verify_tagged(parameters, ring_keys, tag, message, proof)
-    assert not RS.verify_tagged(parameters, ring_keys, tag, b"other", proof)
+    assert proof.size_bytes == 23_296  # tagged, k' = 1, one class row
+    assert RS.verify_tagged(parameters, ring_keys, tag, message, proof, class_bits=class_bits)
+    assert not RS.verify_tagged(parameters, ring_keys, tag, b"other", proof, class_bits=class_bits)
 
 
 def test_a_tagged_spend_built_through_the_backend_verifies(rig):

@@ -20,13 +20,23 @@ cannot reliably zeroize secrets, and OS file permissions/backup policy remain th
 responsibility. A wrong password and a tampered ciphertext are cryptographically
 indistinguishable and raise the same error, so callers must never treat that error as "the file
 is empty, start fresh".
+
+PLAN W-4 appended a second, separate mechanism at the end of this module: the **OS keystore**
+(`protect_os_passphrase` / `unprotect_os_passphrase` and the file wrappers). It does not replace
+the envelope; it protects the *passphrase that opens* the envelope, on Windows through DPAPI. The
+two are used together -- `wallet.keystore` stays the W-3 file, and
+`wallet-passphrase.dpapi` is an optional per-user copy of the passphrase -- and neither weakens
+the other. See `docs/W-4-OS-KEYSTORE-AND-SIGNER.md`.
 """
 from __future__ import annotations
 
 import os
+import secrets
 import stat
+import sys
 from collections.abc import Callable
 from os import PathLike
+from pathlib import Path
 
 from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -371,30 +381,32 @@ def _write_envelope_file(path: str | PathLike[str], envelope: bytes) -> None:
         raise
 
 
-def _read_envelope_file(path: str | PathLike[str]) -> bytes:
-    """Read one bounded regular wallet file, rejecting symlinks and oversized files."""
+def _read_bounded_regular_file(path: str | PathLike[str], limit: int, description: str) -> bytes:
+    """Read one bounded regular file, rejecting symlinks and oversized files."""
     _refuse_symlink(path)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
         metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_WALLET_FILE_BYTES:
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > limit:
             raise WalletStoreError(
-                f"wallet file must be a regular file no larger than "
-                f"{MAX_WALLET_FILE_BYTES} bytes"
+                f"{description} must be a regular file no larger than {limit} bytes"
             )
         with os.fdopen(descriptor, "rb") as source:
             descriptor = -1
-            envelope = source.read(MAX_WALLET_FILE_BYTES + 1)
+            envelope = source.read(limit + 1)
     finally:
         if descriptor >= 0:
             os.close(descriptor)
-    if len(envelope) > MAX_WALLET_FILE_BYTES:
-        raise WalletStoreError(
-            f"wallet file exceeds the {MAX_WALLET_FILE_BYTES}-byte limit"
-        )
+    if len(envelope) > limit:
+        raise WalletStoreError(f"{description} exceeds the {limit}-byte limit")
     return envelope
+
+
+def _read_envelope_file(path: str | PathLike[str]) -> bytes:
+    """Read one bounded regular wallet file, rejecting symlinks and oversized files."""
+    return _read_bounded_regular_file(path, MAX_WALLET_FILE_BYTES, "wallet file")
 
 
 def save_wallet_file_v1(
@@ -455,3 +467,317 @@ def load_secret_file_v1(
 ) -> bytes:
     """Read a bounded regular file and open its authenticated secret envelope."""
     return open_secret_v1(_read_envelope_file(path), password)
+
+
+# ============================================================================ OS keystore (W-4)
+#
+# PLAN W-4 asks for signing outside the node process, and names an OS keystore as its first,
+# bounded tier. This section delivers the passphrase half of that tier: the wallet file stays
+# exactly the W-3 scrypt + AES-256-GCM envelope, and **the passphrase that unlocks it** is
+# protected by the operating system's per-user keystore instead of sitting in an environment
+# variable or a 0600 file.
+#
+# On Windows the OS keystore is DPAPI: `CryptProtectData` / `CryptUnprotectData` in current-user
+# scope, with an optional entropy value bound to a domain string and
+# `CRYPTPROTECT_UI_FORBIDDEN` so a service never hangs on an invisible prompt. No dependency is
+# needed -- `ctypes` is in the standard library -- and the binding is to the logged-in user's
+# DPAPI master key, so a copied file is useless under another account.
+#
+# What this is NOT, stated before the code: it does not protect against code running as the
+# same user. Such code can call `CryptUnprotectData` exactly as this module does. It also does
+# not make the wallet file itself OS-protected (the W-3 envelope is), and it is not a hardware
+# boundary. `docs/W-4-SIGNING-BOUNDARY.md` is the threat model.
+#
+# Other platforms: this build has no macOS Keychain / Linux Secret Service backend. Both need a
+# pinned dependency (`keyring`, or `secretstorage` + a session bus) and this tree deliberately
+# does not add one for a platform this task cannot test. `OsKeystoreUnavailable` says so; there
+# is no fallback to a plaintext file.
+
+#: Frame tag for a passphrase protected by the OS keystore.
+OS_KEYSTORE_FRAME_TAG = "radix/wallet-os-keystore/v1"
+
+#: Profile byte recorded in the envelope. 1 is Windows DPAPI. A future platform backend adds a
+#: profile rather than changing the meaning of this one.
+OS_KEYSTORE_PROFILE_DPAPI_V1 = 1
+SUPPORTED_OS_KEYSTORE_PROFILES = (OS_KEYSTORE_PROFILE_DPAPI_V1,)
+
+#: Extra entropy mixed into DPAPI. It is a constant domain separator, not a secret: DPAPI's
+#: user binding is the protection. Passing it makes a blob protected by another program (or a
+#: future domain) fail to open rather than silently decrypting.
+OS_KEYSTORE_ENTROPY = b"radix/wallet-os-keystore/entropy/v1"
+
+#: File bound for a protected passphrase. DPAPI adds a fixed header and a per-user master-key
+#: blob; a 4096-byte passphrase stays well inside this, and a reader can enforce the bound from
+#: the file's metadata before reading it.
+MAX_OS_KEYSTORE_FILE_BYTES = 16 * 1024
+
+#: `CryptProtectData` flags. UI_FORBIDDEN makes a non-interactive context (a service, the
+#: signer process) fail instead of waiting for a prompt nobody can see -- the same class of
+#: defect W-3 found on Windows, where `stdin.isatty()` lies for ``NUL``.
+_DPAPI_UI_FORBIDDEN = 0x1
+_DPAPI_DESCRIPTION = "gram wallet passphrase (PLAN W-4)"
+
+#: (ctypes, DataBlob, CryptProtectData, CryptUnprotectData, LocalFree), resolved once.
+_DPAPI_CALLS = None
+
+
+class OsKeystoreError(ValueError):
+    """The OS keystore refused to protect or return the wallet passphrase."""
+
+
+class OsKeystoreUnavailable(OsKeystoreError):
+    """This platform has no OS-keystore backend in this build."""
+
+
+def os_keystore_platform() -> str:
+    """The platform string, factored out so tests can exercise the unavailable path."""
+    return sys.platform
+
+
+def os_keystore_available() -> bool:
+    """Whether this build has an OS-keystore backend on the running platform."""
+    return os_keystore_platform() == "win32"
+
+
+def os_keystore_description() -> str:
+    """One sentence naming the backend, or what is missing and why."""
+    if os_keystore_available():
+        return "Windows DPAPI (current-user scope, CryptProtectData / CryptUnprotectData)"
+    return (
+        f"no OS-keystore backend on {os_keystore_platform()!r} in this build; macOS Keychain "
+        "and Linux Secret Service need a pinned keyring/secretstorage dependency, which this "
+        "tree does not carry for a platform this task cannot test"
+    )
+
+
+def _require_os_keystore() -> None:
+    if not os_keystore_available():
+        raise OsKeystoreUnavailable(
+            f"the OS keystore is unavailable: {os_keystore_description()}"
+        )
+
+
+def _dpapi_calls():
+    """Resolve the DPAPI entry points with exact prototypes (Windows only).
+
+    The declarations are built lazily: importing this module on a POSIX host must not touch
+    ``windll``, and the v1 backend has no POSIX implementation to fall back to.
+    """
+    global _DPAPI_CALLS
+    if _DPAPI_CALLS is not None:
+        return _DPAPI_CALLS
+    import ctypes
+    import ctypes.wintypes as wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    protect = crypt32.CryptProtectData
+    protect.argtypes = [
+        ctypes.POINTER(DataBlob),
+        wintypes.LPCWSTR,
+        ctypes.POINTER(DataBlob),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(DataBlob),
+    ]
+    protect.restype = wintypes.BOOL
+
+    unprotect = crypt32.CryptUnprotectData
+    unprotect.argtypes = [
+        ctypes.POINTER(DataBlob),
+        ctypes.POINTER(wintypes.LPWSTR),
+        ctypes.POINTER(DataBlob),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(DataBlob),
+    ]
+    unprotect.restype = wintypes.BOOL
+
+    free = kernel32.LocalFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = ctypes.c_void_p
+
+    _DPAPI_CALLS = (ctypes, DataBlob, protect, unprotect, free)
+    return _DPAPI_CALLS
+
+
+def _dpapi_operation(payload: bytes, *, protect: bool) -> bytes:
+    """One DPAPI call over `payload` with the domain entropy bound; never leaks its contents.
+
+    DPAPI returns the protected bytes in an HLOCAL buffer that the caller must free; both the
+    output buffer and the input copy are local to this function. The passphrase itself only ever
+    exists as the caller's bytes plus a `create_string_buffer` copy, which Python cannot reliably
+    zeroize -- the same honest limitation W-3 records for the W-3 envelope.
+    """
+    _require_os_keystore()
+    ctypes, DataBlob, protect_call, unprotect_call, free = _dpapi_calls()
+
+    def blob(data: bytes):
+        # DPAPI reads cbData bytes; allocate one extra for the trailing NUL create_string_buffer
+        # adds, so an empty input still has a valid pointer.
+        buffer = ctypes.create_string_buffer(data, len(data) + 1)
+        return DataBlob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer
+
+    input_blob, keep_input = blob(payload)
+    entropy_blob, keep_entropy = blob(OS_KEYSTORE_ENTROPY)
+    output = DataBlob()
+    if protect:
+        ok = protect_call(
+            ctypes.byref(input_blob),
+            _DPAPI_DESCRIPTION,
+            ctypes.byref(entropy_blob),
+            None,
+            None,
+            _DPAPI_UI_FORBIDDEN,
+            ctypes.byref(output),
+        )
+        operation = "protect"
+    else:
+        ok = unprotect_call(
+            ctypes.byref(input_blob),
+            None,
+            ctypes.byref(entropy_blob),
+            None,
+            None,
+            _DPAPI_UI_FORBIDDEN,
+            ctypes.byref(output),
+        )
+        operation = "unprotect"
+    if not ok:
+        code = ctypes.get_last_error()
+        try:
+            detail = ctypes.FormatError(code).strip()
+        except Exception:  # noqa: BLE001 - a diagnostic must never mask the refusal
+            detail = "no message"
+        raise OsKeystoreError(
+            f"the OS keystore could not {operation} the wallet passphrase "
+            f"(Windows error {code}: {detail})"
+        )
+    try:
+        return ctypes.string_at(output.pbData, output.cbData)
+    finally:
+        free(output.pbData)
+        del keep_input, keep_entropy
+
+
+def protect_os_passphrase(password: bytes) -> bytes:
+    """Protect `password` with the OS keystore and return a canonical envelope."""
+    _password_bytes(password)
+    protected = _dpapi_operation(password, protect=True)
+    if not protected:
+        raise OsKeystoreError("the OS keystore returned an empty protected passphrase")
+    if len(protected) > MAX_OS_KEYSTORE_FILE_BYTES:
+        raise OsKeystoreError(
+            f"the OS keystore returned {len(protected)} bytes for a passphrase, over the "
+            f"{MAX_OS_KEYSTORE_FILE_BYTES}-byte limit"
+        )
+    return frame(
+        OS_KEYSTORE_FRAME_TAG,
+        (bytes((OS_KEYSTORE_PROFILE_DPAPI_V1,)), protected),
+    )
+
+
+def unprotect_os_passphrase(envelope: bytes) -> bytes:
+    """Open an OS-keystore envelope and return the wallet passphrase.
+
+    A wrong user, a copied file from another profile, a truncated blob and a tampered blob all
+    fail here: DPAPI authenticates the blob under the current user's master key. The error never
+    claims which of those it was, because the API cannot distinguish them.
+    """
+    _require_os_keystore()
+    try:
+        profile_bytes, protected = decode_frame(
+            envelope,
+            OS_KEYSTORE_FRAME_TAG,
+            (1, (1, MAX_OS_KEYSTORE_FILE_BYTES)),
+        )
+    except ValueError as exc:
+        raise OsKeystoreError(
+            "the OS-keystore file is malformed or not a gram OS-keystore envelope"
+        ) from exc
+    if profile_bytes[0] not in SUPPORTED_OS_KEYSTORE_PROFILES:
+        raise OsKeystoreError(
+            "the OS-keystore file uses an unsupported protection profile; this build cannot "
+            "open it"
+        )
+    password = _dpapi_operation(protected, protect=False)
+    try:
+        _password_bytes(password)
+    except ValueError:
+        raise OsKeystoreError(
+            "the OS keystore returned a passphrase this build will not use (empty or over the "
+            "length limit)"
+        ) from None
+    return password
+
+
+def _replace_envelope_file(path: str | PathLike[str], envelope: bytes) -> None:
+    """Write `envelope` to `path` atomically, 0600, replacing any previous file.
+
+    Unlike the never-overwrite wallet-file writer this is a rotation: the operator is explicitly
+    storing a passphrase copy, and a crash between two writes must leave either the old readable
+    file or the new one, never a truncated file.
+    """
+    _refuse_symlink(path)
+    final = Path(os.fspath(path))
+    temporary = final.parent / f".{final.name}-tmp-{secrets.token_hex(8)}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(temporary, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            descriptor = -1
+            output.write(envelope)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, final)
+        _sync_parent(final)
+    except Exception:
+        if descriptor >= 0:
+            os.close(descriptor)
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def save_passphrase_os_keystore(path: str | PathLike[str], password: bytes) -> None:
+    """Protect `password` with the OS keystore and atomically write it to `path`."""
+    _replace_envelope_file(path, protect_os_passphrase(password))
+
+
+def load_passphrase_os_keystore(path: str | PathLike[str]) -> bytes:
+    """Read an OS-keystore file and return the passphrase, or raise `OsKeystoreError`."""
+    try:
+        envelope = _read_bounded_regular_file(
+            path, MAX_OS_KEYSTORE_FILE_BYTES, "OS-keystore file"
+        )
+    except FileNotFoundError:
+        raise OsKeystoreError(f"no OS-keystore passphrase at {path}") from None
+    except (OSError, WalletStoreError) as error:
+        raise OsKeystoreError(f"the OS-keystore file at {path} could not be read ({error})") from None
+    return unprotect_os_passphrase(envelope)
+
+
+def remove_passphrase_os_keystore(path: str | PathLike[str]) -> bool:
+    """Delete the protected passphrase copy. Returns False when no file was there."""
+    _refuse_symlink(path)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise OsKeystoreError(
+            f"the OS-keystore file at {path} could not be removed ({error})"
+        ) from None
+    _sync_parent(path)
+    return True

@@ -1,0 +1,1564 @@
+{
+  "block": {
+    "batch_request_bytes": 21518612,
+    "batch_request_mb": 21.52,
+    "proofs": 8,
+    "transactions": 8,
+    "wire_bytes": 984317
+  },
+  "block_of_8": [
+    {
+      "build_ms": {
+        "max": 78.4,
+        "mean": 77.2,
+        "min": 76.2,
+        "n": 4,
+        "p50": 77.1,
+        "p95": 78.4
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 22.975,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.0,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.02,
+            "stage": "units"
+          },
+          {
+            "ms": 3.993,
+            "stage": "head"
+          },
+          {
+            "ms": 8.206,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.042,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.004,
+            "stage": "values"
+          },
+          {
+            "ms": 0.834,
+            "stage": "f"
+          },
+          {
+            "ms": 3.992,
+            "stage": "descent"
+          },
+          {
+            "ms": 100.7,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.2,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.066,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.09,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.09,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.216,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.015,
+            "stage": "c"
+          },
+          {
+            "ms": 0.159,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 1,
+        "verify_ms": 960.774
+      },
+      "proofs_per_s_end_to_end": 7.342,
+      "raw_samples": [
+        1212.7215999935288,
+        1088.0491999996593,
+        1089.817599990056,
+        1089.3522999976994
+      ],
+      "rust_parse_ms": 22.975,
+      "rust_proofs_per_s": 8.327,
+      "rust_verify_ms": 960.774,
+      "speedup_vs_1_thread": 1.0,
+      "subprocess_ms": {
+        "max": 1127.3,
+        "mean": 1034.9,
+        "min": 1002.9,
+        "n": 4,
+        "p50": 1004.6,
+        "p95": 1127.3
+      },
+      "threads": 1,
+      "total_ms": {
+        "max": 1212.7,
+        "mean": 1120.0,
+        "min": 1088.0,
+        "n": 4,
+        "p50": 1089.6,
+        "p95": 1212.7
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 8.0,
+        "mean": 7.9,
+        "min": 7.8,
+        "n": 4,
+        "p50": 7.9,
+        "p95": 8.0
+      }
+    },
+    {
+      "build_ms": {
+        "max": 80.3,
+        "mean": 77.4,
+        "min": 75.2,
+        "n": 4,
+        "p50": 76.9,
+        "p95": 80.3
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 25.809,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.01,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.018,
+            "stage": "units"
+          },
+          {
+            "ms": 4.003,
+            "stage": "head"
+          },
+          {
+            "ms": 7.989,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.041,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.004,
+            "stage": "values"
+          },
+          {
+            "ms": 0.836,
+            "stage": "f"
+          },
+          {
+            "ms": 3.968,
+            "stage": "descent"
+          },
+          {
+            "ms": 100.722,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.199,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.056,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.093,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.09,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.2,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.014,
+            "stage": "c"
+          },
+          {
+            "ms": 0.16,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 2,
+        "verify_ms": 620.377
+      },
+      "proofs_per_s_end_to_end": 10.139,
+      "raw_samples": [
+        874.0797999926144,
+        782.2661999962293,
+        795.7070000120439,
+        743.0812999955378
+      ],
+      "rust_parse_ms": 25.809,
+      "rust_proofs_per_s": 12.895,
+      "rust_verify_ms": 620.377,
+      "speedup_vs_1_thread": 1.381,
+      "subprocess_ms": {
+        "max": 789.0,
+        "mean": 713.5,
+        "min": 655.1,
+        "n": 4,
+        "p50": 705.0,
+        "p95": 789.0
+      },
+      "threads": 2,
+      "total_ms": {
+        "max": 874.1,
+        "mean": 798.8,
+        "min": 743.1,
+        "n": 4,
+        "p50": 789.0,
+        "p95": 874.1
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 8.2,
+        "mean": 7.9,
+        "min": 7.6,
+        "n": 4,
+        "p50": 7.9,
+        "p95": 8.2
+      }
+    },
+    {
+      "build_ms": {
+        "max": 76.4,
+        "mean": 75.6,
+        "min": 74.5,
+        "n": 4,
+        "p50": 75.7,
+        "p95": 76.4
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 23.825,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.01,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.029,
+            "stage": "units"
+          },
+          {
+            "ms": 3.99,
+            "stage": "head"
+          },
+          {
+            "ms": 8.456,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.048,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.005,
+            "stage": "values"
+          },
+          {
+            "ms": 0.828,
+            "stage": "f"
+          },
+          {
+            "ms": 3.94,
+            "stage": "descent"
+          },
+          {
+            "ms": 103.74,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.211,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.059,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.089,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.091,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.199,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.015,
+            "stage": "c"
+          },
+          {
+            "ms": 0.159,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 3,
+        "verify_ms": 468.06
+      },
+      "proofs_per_s_end_to_end": 13.64,
+      "raw_samples": [
+        721.6193000058411,
+        600.6480999931227,
+        504.445200014743,
+        572.3826999892481
+      ],
+      "rust_parse_ms": 23.825,
+      "rust_proofs_per_s": 17.092,
+      "rust_verify_ms": 468.06,
+      "speedup_vs_1_thread": 1.858,
+      "subprocess_ms": {
+        "max": 637.2,
+        "mean": 516.2,
+        "min": 421.0,
+        "n": 4,
+        "p50": 503.3,
+        "p95": 637.2
+      },
+      "threads": 3,
+      "total_ms": {
+        "max": 721.6,
+        "mean": 599.8,
+        "min": 504.4,
+        "n": 4,
+        "p50": 586.5,
+        "p95": 721.6
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 8.0,
+        "mean": 8.0,
+        "min": 7.9,
+        "n": 4,
+        "p50": 8.0,
+        "p95": 8.0
+      }
+    },
+    {
+      "build_ms": {
+        "max": 89.4,
+        "mean": 80.6,
+        "min": 75.5,
+        "n": 4,
+        "p50": 78.8,
+        "p95": 89.4
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 23.819,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.011,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.021,
+            "stage": "units"
+          },
+          {
+            "ms": 4.15,
+            "stage": "head"
+          },
+          {
+            "ms": 8.257,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.043,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.004,
+            "stage": "values"
+          },
+          {
+            "ms": 0.835,
+            "stage": "f"
+          },
+          {
+            "ms": 3.957,
+            "stage": "descent"
+          },
+          {
+            "ms": 101.792,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.212,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.068,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.091,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.091,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.224,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.015,
+            "stage": "c"
+          },
+          {
+            "ms": 0.16,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 4,
+        "verify_ms": 364.784
+      },
+      "proofs_per_s_end_to_end": 16.038,
+      "raw_samples": [
+        619.951000000583,
+        489.0130999847315,
+        508.5129999933997,
+        488.0963000032352
+      ],
+      "rust_parse_ms": 23.819,
+      "rust_proofs_per_s": 21.931,
+      "rust_verify_ms": 364.784,
+      "speedup_vs_1_thread": 2.184,
+      "subprocess_ms": {
+        "max": 532.4,
+        "mean": 438.0,
+        "min": 403.1,
+        "n": 4,
+        "p50": 408.2,
+        "p95": 532.4
+      },
+      "threads": 4,
+      "total_ms": {
+        "max": 620.0,
+        "mean": 526.4,
+        "min": 488.1,
+        "n": 4,
+        "p50": 498.8,
+        "p95": 620.0
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 8.2,
+        "mean": 7.8,
+        "min": 7.4,
+        "n": 4,
+        "p50": 7.9,
+        "p95": 8.2
+      }
+    },
+    {
+      "build_ms": {
+        "max": 91.9,
+        "mean": 80.9,
+        "min": 75.1,
+        "n": 4,
+        "p50": 78.3,
+        "p95": 91.9
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 23.876,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.01,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.017,
+            "stage": "units"
+          },
+          {
+            "ms": 4.08,
+            "stage": "head"
+          },
+          {
+            "ms": 8.184,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.049,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.009,
+            "stage": "values"
+          },
+          {
+            "ms": 0.835,
+            "stage": "f"
+          },
+          {
+            "ms": 3.945,
+            "stage": "descent"
+          },
+          {
+            "ms": 102.002,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.205,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.069,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.09,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.09,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.204,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.014,
+            "stage": "c"
+          },
+          {
+            "ms": 0.166,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 6,
+        "verify_ms": 285.956
+      },
+      "proofs_per_s_end_to_end": 17.567,
+      "raw_samples": [
+        537.0752000162611,
+        415.6543000135571,
+        442.5613999919733,
+        468.27810000104364
+      ],
+      "rust_parse_ms": 23.876,
+      "rust_proofs_per_s": 27.976,
+      "rust_verify_ms": 285.956,
+      "speedup_vs_1_thread": 2.393,
+      "subprocess_ms": {
+        "max": 454.3,
+        "mean": 376.8,
+        "min": 330.5,
+        "n": 4,
+        "p50": 361.3,
+        "p95": 454.3
+      },
+      "threads": 6,
+      "total_ms": {
+        "max": 537.1,
+        "mean": 465.9,
+        "min": 415.7,
+        "n": 4,
+        "p50": 455.4,
+        "p95": 537.1
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 9.3,
+        "mean": 8.2,
+        "min": 7.7,
+        "n": 4,
+        "p50": 7.8,
+        "p95": 9.3
+      }
+    },
+    {
+      "build_ms": {
+        "max": 122.5,
+        "mean": 87.3,
+        "min": 74.1,
+        "n": 4,
+        "p50": 76.4,
+        "p95": 122.5
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 35.869,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.011,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.022,
+            "stage": "units"
+          },
+          {
+            "ms": 4.038,
+            "stage": "head"
+          },
+          {
+            "ms": 9.278,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.055,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.006,
+            "stage": "values"
+          },
+          {
+            "ms": 0.859,
+            "stage": "f"
+          },
+          {
+            "ms": 4.375,
+            "stage": "descent"
+          },
+          {
+            "ms": 101.89,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.212,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.058,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.089,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.092,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.209,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.016,
+            "stage": "c"
+          },
+          {
+            "ms": 0.16,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 8,
+        "verify_ms": 187.001
+      },
+      "proofs_per_s_end_to_end": 25.253,
+      "raw_samples": [
+        504.06969999312423,
+        316.8454999977257,
+        316.6769000090426,
+        314.40039999142755
+      ],
+      "rust_parse_ms": 35.869,
+      "rust_proofs_per_s": 42.781,
+      "rust_verify_ms": 187.001,
+      "speedup_vs_1_thread": 3.439,
+      "subprocess_ms": {
+        "max": 371.7,
+        "mean": 267.4,
+        "min": 231.8,
+        "n": 4,
+        "p50": 233.1,
+        "p95": 371.7
+      },
+      "threads": 8,
+      "total_ms": {
+        "max": 504.1,
+        "mean": 363.0,
+        "min": 314.4,
+        "n": 4,
+        "p50": 316.8,
+        "p95": 504.1
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 9.9,
+        "mean": 8.3,
+        "min": 7.6,
+        "n": 4,
+        "p50": 7.8,
+        "p95": 9.9
+      }
+    },
+    {
+      "build_ms": {
+        "max": 104.5,
+        "mean": 83.7,
+        "min": 75.9,
+        "n": 4,
+        "p50": 77.1,
+        "p95": 104.5
+      },
+      "internal_from_one_run": {
+        "cores": 12,
+        "depth": 2,
+        "invalid": 0,
+        "items": 8,
+        "parse_ms": 23.354,
+        "rows": 5,
+        "stages": [
+          {
+            "ms": 0.012,
+            "stage": "bounds"
+          },
+          {
+            "ms": 0.017,
+            "stage": "units"
+          },
+          {
+            "ms": 4.209,
+            "stage": "head"
+          },
+          {
+            "ms": 8.038,
+            "stage": "c-prime"
+          },
+          {
+            "ms": 0.062,
+            "stage": "z-prime"
+          },
+          {
+            "ms": 0.006,
+            "stage": "values"
+          },
+          {
+            "ms": 0.837,
+            "stage": "f"
+          },
+          {
+            "ms": 4.028,
+            "stage": "descent"
+          },
+          {
+            "ms": 100.862,
+            "stage": "gamma-m"
+          },
+          {
+            "ms": 0.213,
+            "stage": "final_x"
+          },
+          {
+            "ms": 0.065,
+            "stage": "total-10"
+          },
+          {
+            "ms": 0.089,
+            "stage": "total-11"
+          },
+          {
+            "ms": 0.0,
+            "stage": "total-12"
+          },
+          {
+            "ms": 0.09,
+            "stage": "inner"
+          },
+          {
+            "ms": 0.038,
+            "stage": "h"
+          },
+          {
+            "ms": 0.0,
+            "stage": "alphas"
+          },
+          {
+            "ms": 0.22,
+            "stage": "betas"
+          },
+          {
+            "ms": 0.016,
+            "stage": "c"
+          },
+          {
+            "ms": 0.174,
+            "stage": "omega"
+          },
+          {
+            "ms": 0.0,
+            "stage": "prefix"
+          }
+        ],
+        "threads": 8,
+        "verify_ms": 182.551
+      },
+      "proofs_per_s_end_to_end": 23.831,
+      "raw_samples": [
+        434.98590000672266,
+        321.86350000847597,
+        319.79080000019167,
+        349.51869999349583
+      ],
+      "rust_parse_ms": 23.354,
+      "rust_proofs_per_s": 43.823,
+      "rust_verify_ms": 182.551,
+      "speedup_vs_1_thread": 3.246,
+      "subprocess_ms": {
+        "max": 349.7,
+        "mean": 265.0,
+        "min": 235.1,
+        "n": 4,
+        "p50": 237.6,
+        "p95": 349.7
+      },
+      "threads": 12,
+      "total_ms": {
+        "max": 435.0,
+        "mean": 356.5,
+        "min": 319.8,
+        "n": 4,
+        "p50": 335.7,
+        "p95": 435.0
+      },
+      "verdicts_all_true": true,
+      "write_ms": {
+        "max": 7.9,
+        "mean": 7.8,
+        "min": 7.7,
+        "n": 4,
+        "p50": 7.8,
+        "p95": 7.9
+      }
+    }
+  ],
+  "block_of_8_serial_share": {
+    "as_fraction_of_best_total": 0.341,
+    "file_write_ms": 7.9,
+    "python_request_build_ms": 77.1,
+    "rust_parse_ms": 22.975
+  },
+  "block_preparation": {
+    "blocks": [
+      {
+        "block_byte_size": 984119,
+        "height": 1,
+        "prepare_mine_ms": 116.9,
+        "submit_ms": {
+          "max": 479.3,
+          "mean": 430.4,
+          "min": 410.0,
+          "n": 8,
+          "p50": 423.1,
+          "p95": 479.3
+        },
+        "transactions": 8,
+        "wire_bytes": 984317
+      }
+    ],
+    "proof_build_ms": {
+      "max": 1281.9,
+      "mean": 825.5,
+      "min": 654.8,
+      "n": 8,
+      "p50": 731.2,
+      "p95": 1281.9
+    }
+  },
+  "command": "python experiments/f3_parallel.py verify",
+  "derived_gains": {
+    "batching_gain_one_thread": 1.756,
+    "combined_gain": 6.038,
+    "parallel_gain_from_1_to_best": 3.439,
+    "speedup_vs_1_thread": [
+      {
+        "speedup": 1.0,
+        "threads": 1
+      },
+      {
+        "speedup": 1.381,
+        "threads": 2
+      },
+      {
+        "speedup": 1.858,
+        "threads": 3
+      },
+      {
+        "speedup": 2.184,
+        "threads": 4
+      },
+      {
+        "speedup": 2.393,
+        "threads": 6
+      },
+      {
+        "speedup": 3.439,
+        "threads": 8
+      },
+      {
+        "speedup": 3.246,
+        "threads": 12
+      }
+    ]
+  },
+  "differential": {
+    "cases": {
+      "mismatched_tag": {
+        "agrees_with_shipped_at_every_thread_count": true,
+        "batch_by_threads": {
+          "1": false,
+          "12": false,
+          "2": false,
+          "3": false,
+          "6": false
+        },
+        "expected": false,
+        "shipped_sequential": false
+      },
+      "substituted_decoy": {
+        "agrees_with_shipped_at_every_thread_count": true,
+        "batch_by_threads": {
+          "1": false,
+          "12": false,
+          "2": false,
+          "3": false,
+          "6": false
+        },
+        "expected": false,
+        "shipped_sequential": false
+      },
+      "tampered_proof": {
+        "agrees_with_shipped_at_every_thread_count": true,
+        "batch_by_threads": {
+          "1": false,
+          "12": false,
+          "2": false,
+          "3": false,
+          "6": false
+        },
+        "expected": false,
+        "shipped_sequential": false
+      },
+      "undecodable_proof_among_valid": {
+        "agrees": true,
+        "batch": [
+          true,
+          false,
+          true
+        ],
+        "expected": [
+          true,
+          false,
+          true
+        ]
+      },
+      "valid": {
+        "agrees_with_shipped_at_every_thread_count": true,
+        "batch_by_threads": {
+          "1": true,
+          "12": true,
+          "2": true,
+          "3": true,
+          "6": true
+        },
+        "expected": true,
+        "shipped_sequential": true
+      },
+      "wrong_anchor": {
+        "agrees_with_shipped_at_every_thread_count": true,
+        "batch_by_threads": {
+          "1": false,
+          "12": false,
+          "2": false,
+          "3": false,
+          "6": false
+        },
+        "expected": false,
+        "shipped_sequential": false
+      }
+    },
+    "summary": {
+      "block_thread_invariance": {
+        "all_true": true,
+        "identical_at_every_thread_count": true
+      },
+      "fast_encoders_match_reference": {
+        "note": "consensus bytes (transaction ids hash these); the test file asserts the same equality over every polynomial of a proof, not a sample",
+        "polynomial": true,
+        "proof": true
+      },
+      "mismatched_tag": {
+        "all_thread_counts_agree": true,
+        "batch": false,
+        "expected": false,
+        "shipped": false
+      },
+      "mixed_batch": {
+        "backward": [
+          true,
+          false,
+          true
+        ],
+        "forward": [
+          true,
+          false,
+          true
+        ],
+        "only_the_bad_entry_flipped": true,
+        "reversed_matches": true
+      },
+      "request_encoding_deterministic": {
+        "bytes": 21518612,
+        "identical": true
+      },
+      "substituted_decoy": {
+        "all_thread_counts_agree": true,
+        "batch": false,
+        "expected": false,
+        "shipped": false
+      },
+      "tampered_proof": {
+        "all_thread_counts_agree": true,
+        "batch": false,
+        "expected": false,
+        "shipped": false
+      },
+      "undecodable_proof_among_valid": {
+        "batch": [
+          true,
+          false,
+          true
+        ],
+        "expected": [
+          true,
+          false,
+          true
+        ],
+        "neighbours_survived": true
+      },
+      "valid": {
+        "all_thread_counts_agree": true,
+        "batch": true,
+        "expected": true,
+        "shipped": true
+      },
+      "wrong_anchor": {
+        "all_thread_counts_agree": true,
+        "batch": false,
+        "expected": false,
+        "shipped": false
+      }
+    }
+  },
+  "machine": {
+    "available_parallelism": 12,
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz, 16 MB L3)",
+    "cpu_utilisation_sample_percent": 3.4,
+    "modules": {
+      "proof_rust/src/bin/bench_batch.rs": "0ac8d18c0c790d1cf2ccd8379832641909e7920d46417799e8c66c8d3dfdfca6",
+      "proof_rust/src/bin/verify_batch_request.rs": "2dcf1c9c1611bdb1a2f4cc60f1ce29b1dcbd3f9f1ba362b7bc5e2ff8d2473f39",
+      "proof_rust/src/verifier.rs": "51bbda2246a7e39c9dc7f72e33eecd989430d79aa7aab548d53000f118cdb0e9",
+      "radix_core/candidate_b/lattice/batch_verify.py": "c4403ba41f9bb05cf65abafda938501ceb2635c3c18d8f750fef8dccd882b245",
+      "radix_core/candidate_b/lattice/ring.py": "3d34eed3bb621285ae23060c0e641415cc017cc3e1a69542f633b165b7c9cefa",
+      "radix_core/candidate_b/lattice/setmembership.py": "45ca381d6e91aad051045254a9daa15ebe95e1625ce877a763d07e3000909166",
+      "radix_testnet/chain.py": "29c5bd7b3eeea390752a57cb4df83fff9994e5acf51cef4ae7a64b9b439e3fb6",
+      "radix_testnet/node.py": "ab55468804346c912435d4bedc96f5142a22862f322a00e81383a9325c3011dc",
+      "radix_testnet/prover.py": "7e0f92d397af6b4eb294573664d3c3b3312843a25de543e047db10ce75bc7ab1",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5"
+    },
+    "os": "Windows-11-10.0.26300-SP0",
+    "physical_cores_reported_by_os": 12,
+    "process": "one Python process; a subprocess per batch",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "rust_backend": {
+      "available": true,
+      "batch_available": true,
+      "batch_stale": null,
+      "binaries": {
+        "bench_batch": {
+          "bytes": 921088,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:26"
+        },
+        "prove_request": {
+          "bytes": 839168,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:25"
+        },
+        "verify_batch_request": {
+          "bytes": 350208,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:26"
+        },
+        "verify_request": {
+          "bytes": 279552,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:25"
+        }
+      },
+      "stale": null
+    }
+  },
+  "parameters": {
+    "DECOYS": 1024,
+    "MAX_BLOCK_BYTES": 1000000,
+    "MAX_PROOF_BYTES": 65536,
+    "MAX_TRANSACTIONS": 256,
+    "MEMPOOL_MAX": 64,
+    "PROTOCOL_VERSION": 1,
+    "TARGET_INTERVAL_s": 120,
+    "batch_binary": "C:\\Radix\\proof_rust\\target\\release\\verify_batch_request.exe",
+    "batch_format": 1,
+    "depth": 2,
+    "masking_width": 30,
+    "matrix_rows": 4,
+    "proof_statement_rows": 5,
+    "ring_size": 1024,
+    "tag_rows": 1
+  },
+  "process_spawn_ms": {
+    "max": 9.8,
+    "mean": 7.6,
+    "min": 7.1,
+    "n": 10,
+    "p50": 7.4,
+    "p95": 9.8
+  },
+  "scaling_verdict": {
+    "at_12_threads_speedup": 7.239,
+    "at_6_threads_efficiency": 0.747,
+    "at_6_threads_speedup": 4.48,
+    "best_rust_proofs_per_s": 58.08,
+    "best_speedup": 7.24,
+    "sequential_proofs_per_s": 8.02
+  },
+  "section": "verify",
+  "shipped_sequential": {
+    "all_verdicts_true": true,
+    "block_of_8_verification_s": 1.913,
+    "per_proof_ms": {
+      "max": 250.3,
+      "mean": 240.0,
+      "min": 236.0,
+      "n": 16,
+      "p50": 239.1,
+      "p95": 244.2
+    },
+    "proofs": 16,
+    "tx_per_s_verification": 4.182
+  },
+  "shipped_stage_decomposition": {
+    "file_write_ms": {
+      "max": 3.4,
+      "mean": 3.4,
+      "min": 3.3,
+      "n": 3,
+      "p50": 3.4,
+      "p95": 3.4
+    },
+    "python_request_build_ms": {
+      "max": 87.7,
+      "mean": 86.7,
+      "min": 85.5,
+      "n": 3,
+      "p50": 86.9,
+      "p95": 87.7
+    },
+    "request_bytes": 2971897,
+    "request_mb": 2.97,
+    "subprocess_ms": {
+      "max": 146.2,
+      "mean": 145.4,
+      "min": 144.6,
+      "n": 3,
+      "p50": 145.4,
+      "p95": 146.2
+    },
+    "total_ms": {
+      "max": 236.5,
+      "mean": 235.5,
+      "min": 234.9,
+      "n": 3,
+      "p50": 235.0,
+      "p95": 236.5
+    }
+  },
+  "shipped_vs_batch_block_of_8": {
+    "batch_1_thread_ms": 1089.6,
+    "batch_best_thread_ms": 316.8,
+    "note": "the shipped number is 8 measured single-proof calls; the batch numbers are one process each and include Python request construction and file I/O",
+    "shipped_sequential_ms": 1912.8,
+    "speedup_sequential_to_best": 6.038
+  },
+  "sustained_24": {
+    "cpu_load_after_percent": 1.3,
+    "cpu_load_before_percent": 1.8,
+    "proofs": 24,
+    "request_build_ms": 229.4,
+    "request_bytes": 63874788,
+    "request_mb": 63.87,
+    "samples": [
+      {
+        "rust_efficiency": 1.0,
+        "rust_parse_ms": {
+          "max": 69.0,
+          "mean": 68.0,
+          "min": 67.1,
+          "n": 2,
+          "p50": 68.0,
+          "p95": 69.0
+        },
+        "rust_proofs_per_s": 8.024,
+        "rust_speedup": 1.0,
+        "rust_verify_ms": {
+          "max": 3180.1,
+          "mean": 2991.0,
+          "min": 2801.8,
+          "n": 2,
+          "p50": 2991.0,
+          "p95": 3180.1
+        },
+        "subprocess_ms": {
+          "max": 3403.7,
+          "mean": 3216.8,
+          "min": 3029.8,
+          "n": 2,
+          "p50": 3216.8,
+          "p95": 3403.7
+        },
+        "threads": 1
+      },
+      {
+        "rust_efficiency": 0.731,
+        "rust_parse_ms": {
+          "max": 70.2,
+          "mean": 69.7,
+          "min": 69.3,
+          "n": 2,
+          "p50": 69.7,
+          "p95": 70.2
+        },
+        "rust_proofs_per_s": 11.722,
+        "rust_speedup": 1.461,
+        "rust_verify_ms": {
+          "max": 2081.2,
+          "mean": 2047.5,
+          "min": 2013.8,
+          "n": 2,
+          "p50": 2047.5,
+          "p95": 2081.2
+        },
+        "subprocess_ms": {
+          "max": 2309.0,
+          "mean": 2276.1,
+          "min": 2243.2,
+          "n": 2,
+          "p50": 2276.1,
+          "p95": 2309.0
+        },
+        "threads": 2
+      },
+      {
+        "rust_efficiency": 0.826,
+        "rust_parse_ms": {
+          "max": 68.8,
+          "mean": 68.5,
+          "min": 68.2,
+          "n": 2,
+          "p50": 68.5,
+          "p95": 68.8
+        },
+        "rust_proofs_per_s": 19.892,
+        "rust_speedup": 2.479,
+        "rust_verify_ms": {
+          "max": 1226.2,
+          "mean": 1206.5,
+          "min": 1186.9,
+          "n": 2,
+          "p50": 1206.5,
+          "p95": 1226.2
+        },
+        "subprocess_ms": {
+          "max": 1452.9,
+          "mean": 1435.0,
+          "min": 1417.1,
+          "n": 2,
+          "p50": 1435.0,
+          "p95": 1452.9
+        },
+        "threads": 3
+      },
+      {
+        "rust_efficiency": 0.776,
+        "rust_parse_ms": {
+          "max": 67.8,
+          "mean": 67.5,
+          "min": 67.3,
+          "n": 2,
+          "p50": 67.5,
+          "p95": 67.8
+        },
+        "rust_proofs_per_s": 24.915,
+        "rust_speedup": 3.105,
+        "rust_verify_ms": {
+          "max": 984.4,
+          "mean": 963.3,
+          "min": 942.1,
+          "n": 2,
+          "p50": 963.3,
+          "p95": 984.4
+        },
+        "subprocess_ms": {
+          "max": 1214.8,
+          "mean": 1192.2,
+          "min": 1169.6,
+          "n": 2,
+          "p50": 1192.2,
+          "p95": 1214.8
+        },
+        "threads": 4
+      },
+      {
+        "rust_efficiency": 0.747,
+        "rust_parse_ms": {
+          "max": 96.0,
+          "mean": 84.5,
+          "min": 72.9,
+          "n": 2,
+          "p50": 84.5,
+          "p95": 96.0
+        },
+        "rust_proofs_per_s": 35.95,
+        "rust_speedup": 4.48,
+        "rust_verify_ms": {
+          "max": 672.1,
+          "mean": 667.6,
+          "min": 663.1,
+          "n": 2,
+          "p50": 667.6,
+          "p95": 672.1
+        },
+        "subprocess_ms": {
+          "max": 931.2,
+          "mean": 912.6,
+          "min": 893.9,
+          "n": 2,
+          "p50": 912.6,
+          "p95": 931.2
+        },
+        "threads": 6
+      },
+      {
+        "rust_efficiency": 0.734,
+        "rust_parse_ms": {
+          "max": 69.2,
+          "mean": 69.0,
+          "min": 68.9,
+          "n": 2,
+          "p50": 69.0,
+          "p95": 69.2
+        },
+        "rust_proofs_per_s": 47.108,
+        "rust_speedup": 5.87,
+        "rust_verify_ms": {
+          "max": 514.1,
+          "mean": 509.5,
+          "min": 504.8,
+          "n": 2,
+          "p50": 509.5,
+          "p95": 514.1
+        },
+        "subprocess_ms": {
+          "max": 743.9,
+          "mean": 738.2,
+          "min": 732.5,
+          "n": 2,
+          "p50": 738.2,
+          "p95": 743.9
+        },
+        "threads": 8
+      },
+      {
+        "rust_efficiency": 0.603,
+        "rust_parse_ms": {
+          "max": 69.0,
+          "mean": 69.0,
+          "min": 68.9,
+          "n": 2,
+          "p50": 69.0,
+          "p95": 69.0
+        },
+        "rust_proofs_per_s": 58.08,
+        "rust_speedup": 7.239,
+        "rust_verify_ms": {
+          "max": 413.5,
+          "mean": 413.2,
+          "min": 413.0,
+          "n": 2,
+          "p50": 413.2,
+          "p95": 413.5
+        },
+        "subprocess_ms": {
+          "max": 648.0,
+          "mean": 645.2,
+          "min": 642.4,
+          "n": 2,
+          "p50": 645.2,
+          "p95": 648.0
+        },
+        "threads": 12
+      }
+    ]
+  }
+}

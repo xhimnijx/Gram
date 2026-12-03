@@ -2,7 +2,7 @@
 
 ## Is this production software?
 
-**No.** Radix is a research prototype. It holds no value, has no network, and makes no
+**No.** Gram is a research prototype. It holds no value, has no network, and makes no
 security claim. If you find a vulnerability, that is still worth reporting — the
 cryptography is intended to be correct, and a defect in it is a defect in research.
 
@@ -11,7 +11,7 @@ cryptography is intended to be correct, and a defect in it is a defect in resear
 Please **do not open a public issue** for a security problem. Instead:
 
 1. Open a private security advisory:
-   <https://github.com/xhimnijx/Radix/security/advisories/new>
+   <https://github.com/xhimnijx/Gram/security/advisories/new>
 2. Or email the maintainer listed in `CITATION.cff`.
 
 Include what you did, what happened, and what you expected. A failing test case or a

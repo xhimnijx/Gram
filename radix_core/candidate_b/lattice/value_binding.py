@@ -201,3 +201,90 @@ def value_classes(notes) -> dict:
             raise ValueBindingError("a note value must be an integer")
         classes.setdefault(key, set()).add(value)
     return classes
+
+
+# ---------------------------------------------------------------------------------------------
+# P0-1b: the value-class filter. This is the construction consensus uses.
+#
+# The shift above is RETIRED. It was broken: an adversary plants P = A s + g V in the ring pool
+# and the verifier's own derivation hands them A s back (docs/VALUE-BINDING-REVIEW.md). It is
+# kept below only as the historical record, and nothing in the consensus path calls it.
+#
+# P0-1b needs no shift and adds no new assumption. The proved matrix gains one identically zero
+# row, and each ring member carries a component on that row: zero if the anchor ledger records a
+# note of the declared value under it, one otherwise. The zero row makes `0 = c* * b_iota` for the
+# extracted challenge difference c*, and because b_iota is a CONSTANT 0 or 1, b_iota = 1 forces
+# c* = 0 -- which the extractor excludes. So the filter is exact GIVEN SMILE's extraction theorem,
+# which the scheme already assumes: no new assumption, but not assumption-free. Components must be
+# constants; `ring_signature._members` refuses anything else.
+# ---------------------------------------------------------------------------------------------
+
+
+def _params(parameters: SmileParameters | None) -> SmileParameters:
+    from .params import SMILE
+
+    return SMILE if parameters is None else parameters
+
+
+def _zero(p: SmileParameters) -> Poly:
+    return (0,) * p.ring_degree
+
+
+def _one(p: SmileParameters) -> Poly:
+    return (1,) + (0,) * (p.ring_degree - 1)
+
+
+def class_component(key: tuple[Poly, ...], value: int, note_values, parameters: SmileParameters | None = None) -> Poly:
+    """The member's single class component: ``0`` when the ledger holds ``value`` at ``key``, else ``1``.
+
+    ``0`` is in the image of a zero row; ``1`` is not, and no witness can make it so.
+    """
+    p = _params(parameters)
+    if type(value) is not int:
+        raise ValueBindingError("a declared input value must be an integer")
+    return _zero(p) if holds(key, value, note_values) else _one(p)
+
+
+def class_components(
+    ring_keys, value: int, note_values, parameters: SmileParameters | None = None
+) -> tuple[tuple[Poly, ...], ...]:
+    """One class component per ring member, in ring order (a 1-tuple: one class row)."""
+    if note_values is None:
+        raise ValueBindingError(
+            "a value class lookup is required: derive the statement from the ledger, never "
+            "from a caller-supplied claim"
+        )
+    if type(value) is not int:
+        raise ValueBindingError("a declared input value must be an integer")
+    return tuple((class_component(key, value, note_values, parameters),) for key in ring_keys)
+
+
+def neutral_components(ring_keys, parameters: SmileParameters | None = None):
+    """All-zero class components: the statement as if every member held the declared value.
+
+    For tests and offline builds only. The chain never uses this -- it derives the components from
+    its anchor state -- so a proof made over the neutral statement is rejected on-chain unless the
+    spender's key really does hold the declared value (in which case the two statements agree on the
+    member that matters).
+    """
+    p = _params(parameters)
+    return tuple((_zero(p),) for _ in ring_keys)
+
+
+def neutral_rings(rings, parameters: SmileParameters | None = None):
+    """``neutral_components`` per input, in input order."""
+    return tuple(neutral_components(ring_keys, parameters) for ring_keys in rings)
+
+
+def class_rings(rings, input_values, note_values, parameters: SmileParameters | None = None):
+    """``class_components`` per input, in input order."""
+    rings = tuple(rings)
+    input_values = tuple(input_values)
+    if len(rings) != len(input_values):
+        raise ValueBindingError(
+            f"{len(rings)} rings and {len(input_values)} input values: one value per input"
+        )
+    return tuple(
+        class_components(ring_keys, value, note_values, parameters)
+        for ring_keys, value in zip(rings, input_values)
+    )

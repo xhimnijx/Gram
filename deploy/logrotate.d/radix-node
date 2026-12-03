@@ -1,0 +1,35 @@
+# PLAN O-4: rotate the node's JSONL event log.
+#
+# `node.log` grows without bound by design: the node appends one JSON line per event and
+# never truncates it, because the log is evidence and an event that "disappeared" is worse
+# than a big file. It is also the one file in the data directory that is COSMETIC -- losing
+# it costs history, not the chain or the wallet -- so it is the safe thing to rotate under
+# disk pressure (`docs/RUNBOOKS.md` 15.4).
+#
+# Install: copy to /etc/logrotate.d/radix-node (mode 0644). logrotate runs it daily via its
+# own timer; nothing in the node has to change.
+#
+# Why `create` and a plain rename are safe with this logger: `radix_testnet/log.py` opens
+# `node.log` with `open(path, "a")` on EVERY event and closes it immediately. A rotation that
+# renames the file therefore needs no SIGHUP and no restart -- the next event creates the new
+# `node.log` through the same open path. `copytruncate` is NOT used because a line could be
+# truncated mid-write by a concurrent append; the rename is atomic for the appender.
+#
+# Ownership: the file is written by the node's user. If the unit is not running as root (the
+# shipped unit does), change `su` and `create` below to that user, or logrotate will create a
+# file the node cannot append to.
+/var/lib/radix/node.log {
+    daily
+    rotate 7
+    missingok
+    notifempty
+    compress
+    delaycompress
+    # The unit sets UMask=0077, so the node's own files are 0600; keep that mode here
+    # rather than widening the log to group-readable after the first rotation.
+    create 0600 radix radix
+    # If the node user is not `radix`, replace the `create` line. `su` is only needed when
+    # logrotate must switch users to read the file; with the shipped unit the data directory
+    # is 0700 radix:radix and logrotate runs as root, so this is commented out.
+    # su radix radix
+}

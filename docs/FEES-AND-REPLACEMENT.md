@@ -105,12 +105,14 @@ A failed replacement changes nothing: the old payload stays queued and its tag s
 ### 3.3 What replacement does *not* do
 
 * **It does not buy priority.** There is no priority to buy (section 1).
-* **It is node-local.** A peer that still has the *original* pending refuses the replacement as
-  a double spend: it has no way to know the two are the same spend being superseded, because
-  the old id is not in the signed payload. A peer that has not seen the original accepts the
-  replacement normally. Network-wide replacement needs mempool synchronisation and a signed
-  replacement marker, which is PLAN N-5; until then, replace on every node that matters, or
-  treat RBF as "replace it in this node's queue".
+* **It does not resolve a conflicting pending claim across the network.** Since PLAN N-5 a
+  replacement is relayed like any other transaction (inventory announcement, and a joining node
+  can sync the mempool; see [GOSSIP.md](GOSSIP.md)), but a peer that still has the *original*
+  pending refuses the replacement as a double spend: it has no way to know the two are the same
+  spend being superseded, because the old id is not in the signed payload. A peer that has not
+  seen the original accepts the replacement normally. Network-wide replacement still needs a
+  signed replacement marker (not N-5), so replace on every node that matters, or treat RBF as
+  "replace it in this node's queue".
 * **It does not un-stick a dropped transaction.** A payload dropped for a stale anchor is no
   longer in the mempool, so there is no pending transaction to replace (section 2). Build it
   again with `send`/`tx`; the tag is free.
@@ -125,10 +127,10 @@ key (`T = A'·s`) and a replacement must spend the same tags, which leaves exact
 cancellation:
 
 > **Cancellation is a replacement that pays the note back to the sender.**
-> Same note, same tag, strictly higher fee, one output: the whole note minus the higher fee,
-> paid to the sender's own meta-address (a fresh one-time key, so the returned funds stay
-> spendable). If that replacement is mined, the original can never be mined (its tag is spent),
-> and the value returns to the sender less the fee.
+> Same note(s), same tags, strictly higher fee, one output: the whole input value (the sum of all
+> inputs for a multi-input spend) minus the higher fee, paid to the sender's own meta-address (a
+> fresh one-time key, so the returned funds stay spendable). If that replacement is mined, the
+> original can never be mined (its tags are spent), and the value returns to the sender less the fee.
 
 `replace --cancel --id TXID --fee N` builds it from the node's wallet. What it cannot promise:
 
@@ -137,9 +139,11 @@ cancellation:
 * **You pay the higher fee either way** (if the cancellation is mined) — the fee is the price of
   trying.
 * **It is node-local**, for the reason in section 3.3.
-* If the original was built from a note this wallet cannot spend (a different wallet, or a
-  multi-input transaction — PLAN W-1 is open), this build cannot build the cancellation and
-  says so; an externally built replacement can be submitted with `replace --tx`.
+* **If the original was built from a note this wallet cannot spend** (a different wallet), this
+  build cannot build the cancellation and says so; an externally built replacement can be
+  submitted with `replace --tx`. A **multi-input** transaction this wallet built *can* be
+  cancelled since W-1: the cancellation pays the sum of all its inputs back (less the higher
+  fee), and `build_replacement` rebuilds every input from the original's tags.
 
 ---
 
@@ -259,12 +263,16 @@ python -m radix_testnet.cli label 1f3c0b2a4d5e6f70 "rent"
   estimation in the market sense. That is PLAN E-1 and needs competing miners first. Reporting
   a "recommended rate" that did not exist would have been worse than not estimating; this
   document and the `fees` object say what is true.
-* **No network-wide RBF.** Replacement is node-local until mempool synchronisation and a
-  signed/announced replacement exist (PLAN N-5). A peer holding the original will refuse the
-  replacement as a double spend.
-* **No multi-input replacement.** This build's wallet signs one input per spend (`W-1` open), so
-  it can rebuild a replacement only for a single-input transaction. An external wallet can
-  build a multi-input replacement and submit it with `replace --tx`; `Chain.replace` handles it.
+* **No network-wide RBF.** A replacement is relayed like any other transaction since PLAN N-5
+  (inventory announcement plus mempool sync; see [GOSSIP.md](GOSSIP.md)), but a peer holding
+  the original will still refuse the replacement as a double spend, because the old id is not
+  in the signed payload. Resolving that needs a signed/announced replacement marker, which N-5
+  did not add.
+* **Multi-input replacement is supported since PLAN W-1** (and was not when W-8 landed). The
+  wallet finds every note whose tag the original publishes, refuses if it does not own all of
+  them, rebuilds the same tag list and the same declared `input_values`, and raises the fee out of
+  the change. `Chain.replace` had always accepted a multi-input replacement; only the builder was
+  missing. An external wallet can still submit one with `replace --tx`.
 * **No "cancel" guarantee.** Nothing can guarantee a cancellation wins the race against a miner
   producing a block; the honest interface says so before it signs.
 * **No air-gapped/offline replacement workflow of the operator's own.** External replacement is
@@ -284,7 +292,8 @@ python -m radix_testnet.cli label 1f3c0b2a4d5e6f70 "rent"
   cannot both be accepted; a replacement can itself be replaced; only one payload and one
   pending tag survive; the node routes (`/api/replace`, `/api/replace` over a wildcard bind,
   `/rpc/v1/replace` with and without a token); the CLI commands; fee policy; history
-  `confirmations`/`labels`/`replaceable`; the wallet's replacement/cancellation builder.
+  `confirmations`/`labels`/`replaceable`; the wallet's replacement/cancellation builder,
+  including the multi-input replacement/cancellation added by W-1.
 * `tests/test_consensus_audit2_mempool.py` — the pre-existing mempool invariants (pending tags
   derived from the mempool, stale anchors dropped, admission still refuses a double spend).
 * `tests/test_testnet_mempool.py` — admission floor and full-pool eviction.

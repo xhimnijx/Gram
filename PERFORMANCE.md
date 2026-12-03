@@ -48,42 +48,65 @@ The Rust port now runs the real prover and the real verifier, so these are
 measurements, not projections. Depth 2 (ring 1024), `q = 4,294,966,337`, release
 build, eight proofs:
 
-| | measured |
-|---|---|
-| proof size | **21,760 bytes** (was 32,512 before compressing both responses) |
-| **prove** | **496 ms** |
-| **verify** | **110 ms** |
-| attempts per proof | 9.75 |
+| | before the slot-domain set matrix | **current** |
+|---|---|---|
+| proof size | 21,760 bytes | **21,760 bytes** (unchanged) |
+| **prove** | 496 ms | **227.8 ms** |
+| **verify** | 110 ms | **60.4 ms** (in process), **75.6 ms** through the binary |
+| attempts per proof | 9.75 | ~4 median (cap 64) |
 
 The attempt count is not a defect. There are two rejection points: `z'` early,
 before the expensive part, and `z` at the very end. Each accepts with probability at
 least `1/(2M^2) = 1/3`, so about nine attempts in total is the expected cost, of
-which roughly three reach the set matrix. That is why the mean is 496 ms rather than
-150 ms.
+which roughly three reach the set matrix.
 
-### Against the B2 bar
+### The 2.86x that produced those numbers
 
-| phase | measured (desktop) | phone, at 3-5x | bar | verdict |
+The set matrix was **54.8% of a proof** and its cost was redundant arithmetic: it built each entry as
+`slots(neg(mul_crt(c', pk)))`, but `mul_crt` already computes `slots(c')` and `slots(pk)` and then glues the result
+back to coefficient form -- which the outer `slots()` immediately undid. It also recomputed `slots(c')` for every one
+of the `rows x 1024` entries.
+
+The quartic CRT is a ring isomorphism, so `slots(-c' * pk) = (-slots(c')) (*) slots(pk)`. Porting the
+Python reference's slot-domain construction to Rust (the Python side already had it) measured, on a real captured
+2-in/2-out spend:
+
+| quantity | before | after | ratio |
+|---|---:|---:|---|
+| set-matrix stage | 199.2 ms | 69.7 ms | **2.86x** |
+| prover median | 338.7 ms | 227.8 ms | **1.49x** |
+| verify, in-process | 117.6 ms | 60.4 ms | **1.95x** |
+| set-matrix share of a proof | 57.5% | **31.7%** | -- |
+
+The `mul_crt` hot control measured **0.999x** across the same runs, so that is the change and not machine drift. The
+output is **byte-identical**: the old implementation is kept as a differential oracle in
+`proof_rust/tests/set_matrix_identity.rs` and compared entry-for-entry over seven adversarial inputs, a whole-proof
+digest recorded from the pre-optimisation build still matches, and a real 22,528-byte proof's SHA-256 is unchanged.
+
+**Why not the 5.5x the operation count predicted:** the new path still pays one key-slot transform per entry, so the
+stage cannot fall below about 3x without caching statement key slots.
+
+### Against the launch bar
+
+| phase | measured (desktop) | phone, at 2-3x | bar | verdict |
 |---|---|---|---|---|
-| prove | 496 ms | 1.5-2.5 s | <= 60 s | **passes comfortably** |
-| verify | 110 ms | 330-550 ms | <= 100 ms | **fails on a phone** |
+| prove | **227.8 ms** | 0.5-0.7 s | <= 60 s | **passes with a large margin** |
+| verify | **60.4 ms** | **132-198 ms** | <= 200 ms (D11 original) | **now inside it, by projection** |
+| verify | 60.4 ms | 132-198 ms | <= 400 ms (D11 interim) | **passes** |
 
-Verify is the phase without margin, and this is now a measurement rather than a
-warning: 110 ms on the machine that produced it. Any phone multiplier makes it
-worse. The earlier projection of 130 ms was pessimistic; 110 ms is still over the
-line.
+**D11's written trigger has fired.** D11 said that if verification landed inside the <= 200 ms row, the interim
+400 ms allowance should be revisited. At a 2-3x phone multiplier it projects to 132-198 ms, which is inside both
+rows. That re-pricing is recorded in `docs/DECISIONS.md` D7/D11; the formal decision is the owner's to sign,
+because a projection is not a phone measurement.
 
-Repeated runs land between **106 and 110 ms**; the tighter figure came from the later
-measurement run recorded in `STATUS.md`. The bar is 100 ms, so the verdict does not depend
-on which of the two you take: both miss it.
+The remaining levers, none measured:
 
-The options, none measured:
-
-1. **Batch verification.** A node verifying many transactions amortises the set
-   matrix, which dominates. This is the standard answer and is probably sufficient.
-2. **A faster multiplication.** 20.1 us is not close to optimal; Montgomery form or
-   fewer passes over the slot table would move everything proportionally.
-3. **Smaller ring.** A security parameter, so not free.
+1. **Batch verification.** A node verifying many transactions amortises the set matrix, which is still 31.7% of a
+   proof. This is the standard answer and is probably sufficient.
+2. **Cache the statement key slots.** The remaining dominant term is one `slots(key)` transform per entry.
+3. **A faster multiplication.** ~13 us hot is not close to optimal; Montgomery form would move everything
+   proportionally.
+4. **Smaller ring.** A security parameter, so not free.
 
 ### What this replaces
 

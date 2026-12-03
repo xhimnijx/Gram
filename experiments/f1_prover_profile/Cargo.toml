@@ -1,0 +1,18 @@
+[package]
+name = "f1-prover-profile"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# This crate is a measurement instrument, not part of the protocol. It compiles the
+# shipped `proof_rust` sources into itself through `#[path]` (see make_profile_sources.py)
+# so that the stage timers run against the SAME arithmetic and the SAME prover logic.
+
+[[bin]]
+name = "f1_profile"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

@@ -1,0 +1,117 @@
+{
+ "generated_at": "2026-12-02T20:10:20Z",
+ "platform": "win32",
+ "python": "3.12.10",
+ "chain_blocks": 300,
+ "checkpoint_height": 200,
+ "mining_seconds": 91.7,
+ "measured": {
+  "runs": {
+   "full_sync": {
+    "label": "full headers-first sync",
+    "adopted": true,
+    "path": "headers",
+    "from_checkpoint": false,
+    "elapsed_s": 3.102,
+    "requests": 8,
+    "headers": 300,
+    "body_rounds": 5,
+    "suffix_blocks": null,
+    "frames": 16,
+    "frame_bytes_total": 2693217,
+    "frame_bytes_peak": 1156876,
+    "result": {
+     "adopted": true,
+     "height": 300,
+     "remote_work": 72813576661463367365357386328162759845486062054285908953175949312,
+     "path": "headers",
+     "from_checkpoint": false
+    },
+    "identical_state": true
+   },
+   "checkpoint_sync": {
+    "label": "checkpoint sync (signed, suffix replayed)",
+    "adopted": true,
+    "path": "headers",
+    "from_checkpoint": true,
+    "elapsed_s": 2.051,
+    "requests": 9,
+    "headers": 300,
+    "body_rounds": 5,
+    "suffix_blocks": 100,
+    "frames": 18,
+    "frame_bytes_total": 3554467,
+    "frame_bytes_peak": 1156876,
+    "result": {
+     "adopted": true,
+     "height": 300,
+     "remote_work": 72813576661463367365357386328162759845486062054285908953175949312,
+     "from_checkpoint": true,
+     "path": "headers"
+    },
+    "suffix_blocks_expected": 100,
+    "identical_state": true
+   },
+   "incremental_sync": {
+    "label": "incremental sync (one block behind)",
+    "adopted": true,
+    "path": "headers",
+    "from_checkpoint": false,
+    "elapsed_s": 3.404,
+    "requests": 3,
+    "headers": 1,
+    "body_rounds": 1,
+    "suffix_blocks": null,
+    "frames": 6,
+    "frame_bytes_total": 9579,
+    "frame_bytes_peak": 4603,
+    "result": {
+     "adopted": true,
+     "height": 300,
+     "remote_work": 72813576661463367365357386328162759845486062054285908953175949312,
+     "path": "headers",
+     "from_checkpoint": false
+    },
+    "identical_state": true
+   }
+  },
+  "header_wire_bytes_mean": 4517.8,
+  "body_wire_bytes_mean": 4449.8,
+  "peak_frame_bytes": 1156876,
+  "max_message_bytes": 67108864,
+  "protocol_version": 5
+ },
+ "bounds": {
+  "sync_header_max": 256,
+  "getdata_max_blocks": 64,
+  "getdata_max_bytes": 4194304,
+  "getchain_max_blocks": 256,
+  "getchain_max_bytes": 524288,
+  "checkpoint_max_bytes": 8388608,
+  "header_batch_bytes_measured": 1156552.5,
+  "body_batch_bytes_bound": 4194304,
+  "old_getchain_ceiling": {
+   "max_message_bytes": 67108864,
+   "wire_bytes_per_tx_block": 55860,
+   "max_syncable_blocks_before": 1201,
+   "max_syncable_days_before": 1.67,
+   "max_syncable_blocks_now": null,
+   "why_now_unbounded": "no message carries the chain: a headers reply is bounded by SYNC_HEADER_MAX headers, a body reply by GETDATA_MAX_BYTES, and getchain refuses by name over 256 blocks / 524288 bytes"
+  }
+ },
+ "projection_1m_blocks": {
+  "blocks": 1000000,
+  "estimated": true,
+  "header_wire_bytes_per_block_measured": 4517.8,
+  "body_wire_bytes_per_tx_block_documented": 55860,
+  "header_batches": 3907,
+  "body_batches_lower_bound": 15625,
+  "requests_lower_bound": 19534,
+  "header_bytes": 4517783333,
+  "body_bytes": 55860000000,
+  "total_bytes": 60377783333,
+  "transfer_hours_at_10mbit": 13.4,
+  "transfer_hours_at_per_peer_serving_budget": 16.0,
+  "replay": "NOT included and NOT achievable in this implementation: Chain.append recomputes the O(n log n) state root, so replaying a million blocks is superlinear (HARDWARE.md measures 73 CPU-days for one year, 262,800 blocks). N-10 removes the TRANSPORT cap; the replay and memory limits are S-1/S-5, and the whole-file store is a third."
+ }
+}

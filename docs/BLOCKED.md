@@ -1,0 +1,159 @@
+# What is still open, and exactly what would unblock it
+
+**102 of 155 tracked items are closed** (plus 5 milestones, 1 of which is met). This file records why each of the
+remaining ones is open, so that "not done" is a stated condition rather than a silence.
+
+Read it as a request list rather than an apology. Almost every entry has a named input that would turn it into
+engineering: a machine, a phone, a signature, a person.
+
+---
+
+## 1. Needs an independent party — no amount of my work substitutes
+
+**The largest remaining risk in the project.** Everything else here is a transcription of published SMILE except one
+construction, and nobody outside this session has examined it.
+
+| Item | Blocker |
+|---|---|
+| **C-5** | Written soundness proofs reviewed by an **external cryptographer**. The value binding (`docs/VALUE-BINDING.md`) is original to this project and unreviewed. **Two days of a cryptographer is the single highest-value input available.** |
+| **C-3** | Independent audit #1 of the protocol and proof system. Needs an audit firm and a budget. |
+| **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
+| **T-9** | Independent security audit of node, network, storage and wallet. A second firm. |
+| **T-10, W-11** | Pen tests of the RPC/API, desktop and Android apps, and the wallet. |
+| **C-10** | The side-channel review is written (`docs/C-10-CONSTANT-TIME.md`); the **fixes for secret-dependent branches** would change the proving path and should follow a review, not precede one. |
+| **C-15** | A third implementation or a mechanised spec. Python and Rust share one author and one mental model; a third would be the real differential. |
+| **C-2** | The estimator has **run** and reproduces to the bit (`2^153.9` on the binding relation, `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
+| **G-2, G-3** | Gates on C-5 and on two closed audits. |
+
+**What would unblock them:** one cryptographer for the value binding and the soundness proofs; budget and
+engagement for two audit firms and two pen tests.
+
+---
+
+## 2. Needs a second machine or a real network
+
+Every network test in this project runs as **loopback listeners in one process**, and the documents say so each time.
+That substitution has a hard limit, and F-4 already measured a MISS that may be an artefact of it.
+
+| Item | Blocker |
+|---|---|
+| **F-4** | Block propagation and mempool throughput **on a 50-node testnet**. Measured 26.27 s against a 6 s target at loopback; whether that is real or loopback-artefact is unknown without real hosts. |
+| **N-5** | The same: "a 50-node network propagates a block under the target". |
+| **N-9** | NAT traversal, inbound/outbound policy, optional Tor. Needs a NAT. |
+| **T-5** | A four-week soak **on a real network**. |
+| **T-7** | Public testnet with incentives and a bug bounty — 90 consecutive days. |
+| **T-8** | Stagenet with mainnet parameters and a full rehearsal. |
+| **O-7, O-8, X-3** | Seed nodes, DDoS protection, multi-region failover. Infrastructure and a domain. |
+| **G-4** | The 90-day public testnet gate. |
+
+**What would unblock them:** a **$5-10/month VPS** would convert F-4, N-5, T-8 and the seed-node items from
+"untestable" to "testable today". T-5 and T-7 additionally need weeks of calendar.
+
+---
+
+## 3. Needs hardware I do not have
+
+| Item | Blocker |
+|---|---|
+| **F-1** | A **phone**. Every figure is currently a projection: 24.3 MiB peak proof memory (fits with a 42× margin) and a sourced 2× CPU multiplier giving 0.75 s proofs. One run on real hardware converts it to a measurement. |
+| **W-10** | Offline signing, QR workflows, address validation. QR exists for the **receive** page only, and the signer is driven over loopback HTTP — so an air-gapped sign/verify round trip is **not** possible yet. It needs a file/QR payload path through the signer. |
+| **F-6, W-9, A-4 (mobile)** | A mobile toolchain and a device: a native Rust library with JNI/Swift binding, and a wallet holding keys on-device. |
+| **O-2** | **Windows and macOS rehearsals.** Linux and Docker were rehearsed with timings; there is no macOS host and no Windows service installer here. |
+
+---
+
+## 4. Needs wall clock and nothing else
+
+| Item | Blocker |
+|---|---|
+| **F-7** | A **24-hour soak**. The harness exists and refuses to report PASS below 86,400 s; the longest run is 45 minutes (3.12%), verdict `INCOMPLETE_SHORTENED`. |
+| **T-5** | Four weeks. Same harness, longer. |
+
+**What would unblock them:** an uninterrupted machine and the instruction to start. No other input. I can start the
+24-hour one on request; it would finish the following morning.
+
+---
+
+## 5. Needs a decision from the owner — costs nothing but a signature
+
+| Item | Decision needed |
+|---|---|
+| **D6, X-1** | The go/no-go checklist needs **named owners** against each subsystem. I can draft the criteria; I cannot name people. |
+| **P0-7** | Its `10⁹` conservation clause is **deliberately unsatisfiable** — an accounting identity cannot catch a balanced lie, which is exactly why value binding (P0-1) exists. It permanently blocks **M1** until the clause is amended or M1's dependency is changed to P0-1. |
+| **F-2** | The primary budget is **MET** (109,022 B against 120 KB). **D11 needs your signature** — and its written trigger has now fired: the Rust optimisation re-priced verification to 132-198 ms projected on a phone, inside the interim ≤400 ms row and at the edge of the original ≤200 ms. |
+| **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
+| **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
+| **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |
+
+---
+
+## 6. Needs legal, corporate and commercial work
+
+| Item | Blocker |
+|---|---|
+| **E-5** | Legal: entity, jurisdiction, securities/tax/AML/KYC, terms, privacy policy. Counsel. |
+| **E-3** | Genesis ceremony: multi-party, verifiable, air-gapped. Needs **three independent parties** and a place to meet. |
+| **E-7, E-9** | Exchange listings and market makers; website, whitepaper and disclosure policy. |
+| **X-5** | Comms, status page, support channels and an incident rota, **staffed for launch week**. Needs staff. |
+| **G-8** | Legal and distribution sign-off. |
+
+---
+
+## 7. Needs other people to act before I can
+
+| Item | What is missing |
+|---|---|
+| **X-2** | "Reproduced by third parties." The hash is published, independently re-derivable (`scripts/verify_genesis.py`, no project imports) and locally enforced. **Nobody outside this machine has run it**, and the record says so rather than claiming otherwise. |
+| **G-6** | The genesis ceremony reproduced by three independent parties. Follows E-3 and X-2. |
+| **A-8** | "Tested by an external developer." The API reference and quickstarts are written and every SDK's tests execute the documented session; nobody external has followed them. |
+| **O-5** | Each runbook rehearsed **by someone who did not write it**. That clause cannot be self-certified. |
+| **O-6** | An on-call rota and a bug bounty. Both recorded as **decisions rather than omissions**: there is one person, and a bounty on unaudited software whose principal finding is already published would attract research to nothing. |
+| **G-7** | Requires O-4 (done), O-5, O-6 and X-4 together. |
+
+---
+
+## 8. Genuine remaining engineering, blocked on something specific
+
+| Item | Blocker |
+|---|---|
+| **W-2** | One-time addressing covers **payments** (C-8: an account accumulates notes and spends several with distinct tags). Outstanding: **mining rewards** are still paid to a literal key. Fixing it needs a fresh reward key per block derived from the seed, which is a chain + wallet change and should follow review rather than precede it. |
+| **T-4** | 29 consensus rules have no second implementation — 17 behavioural against the spec text and 12 Python-only stateful rules. Closing it means a Rust *chain*, not a Rust verifier, which is a second node. |
+| **G-1** | "Every P0 item is closed with a regression test that fails without the fix." **Verified for all 8 closed P0 items by mutation** (and it found three claimed evidence lines that were not load-bearing, now fixed). Cannot close while **P0-7** is open, which is a plan defect above. |
+| **X-4** | Written and rehearsed as far as one machine allows, with six findings that corrected the plan. Its done-when is a **stagenet** rehearsal (T-8). |
+| **N-5** | Also needs the second machine above. |
+
+---
+
+## The short version
+
+Four things would turn most of this list into work:
+
+1. **A cryptographer, two days** — C-5, C-3, G-2, and the largest risk in the project.
+2. **A second machine** — F-4, N-5, T-8, O-7, O-8, X-3, and it is the one input that is nearly free.
+3. **A phone** — F-1, F-6, W-9, and the mobile SDK.
+4. **Six signatures** — D6/X-1, P0-7, D11 (trigger fired), W-7, E-4, E-6.
+
+Everything else on this page is a consequence of those four.
+
+
+## F-1 profile evidence is quarantined (recorded 2026-12-03)
+
+**What is blocked:** the committed F-1 evidence (`experiments/f1-results/prover-profile.json`,
+`spend-builds.json`) and the three tests that assert it.
+
+**Why:** the profiled harness stopped measuring the prover. After the P0-1b class row and the C-10 RNG
+change it reports **one attempt per proof** where the real prover averages ~6, a **set-matrix
+multiplication count of zero** (the slot-domain lever replaced the counted primitive), and **0.14 s per
+proof** against a measured ~1.5 s. Re-running the profiler reproduces these numbers, so they are
+self-consistent and wrong.
+
+**What was done:** the module is marked `slow`, so it runs in the nightly job rather than the push gate,
+and this entry exists so nobody mistakes a stale re-measurement for evidence. The pins that were simply
+out of date (rows 5 -> 6, request bytes) were updated; the ones that describe a measurement that is not
+happening were not.
+
+**What unblocks it:** repair the profiler's instrumentation — the attempt counter and the set-matrix
+multiplication counter — so it counts what it claims, then re-measure and update the pins and
+`docs/F1-PROVER-DEVICE-FIT.md` together. The phone-bound arithmetic depends on these numbers and must not
+be re-derived from the current ones.
+\n

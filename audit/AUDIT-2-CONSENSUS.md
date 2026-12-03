@@ -38,7 +38,7 @@ revisions were re-checked where they differed):
 
 Method: read `chain.py`, `node.py`, `checkpoint.py`, `params.py`, `units.py`, `merkle.py`,
 `store.py`, `docs/CONSENSUS-SPEC.md` top to bottom; compare the spec against the code and the code
-against the spec; then attack. Reproductions were run as inline `python -` programs (no scratch
+against the spec; then attack. Reproductions were run as inline `python -` progrms (no scratch
 files were written into the repository). Where a proof would cost 40–90 s with the Python backend
 (or the Rust tagged seam is currently broken — see AUDIT-3 M-3), the proof **verifier is stubbed**
 and the report says so; the rules under test in those findings (tag bookkeeping, anchor freshness,

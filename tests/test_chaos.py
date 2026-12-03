@@ -50,6 +50,7 @@ check, so the marker is gone and the test asserts the refusal.
 
 from __future__ import annotations
 
+import socket
 import copy
 import dataclasses
 import errno
@@ -138,18 +139,41 @@ def template_faucet():
 # ------------------------------------------------------------------------------- helpers
 
 
-def in_memory_node(data_dir, faucet, miner_key=None):
+
+def _unreachable_address() -> str:
+    """A loopback address with nothing listening.
+
+    Bind to port 0, read the port the OS assigned, close the socket. Nothing is listening there afterwards, so a
+    connection is refused rather than served -- which is what "no request can be delivered" means for a
+    request/response protocol. This is deliberately not `Server.stop()`: closing a listening socket does not
+    reliably stop an accept that is already blocked, and the two platforms disagree about it.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return f"127.0.0.1:{probe.getsockname()[1]}"
+    finally:
+        probe.close()
+
+def in_memory_node(data_dir, faucet, miner_key=None, chain=None):
     """A non-persistent node on the protocol's burned genesis, its own wallet copy.
 
     ``persist=False`` means no keystore, no state file and no writes at all: the node is a
     chain plus a p2p identity. Two such nodes share block zero, which is what a real
     network does; two nodes created with independent random wallets would not.
+
+    ``chain`` starts the node on a chain it did not build in this process -- the *restart*
+    path of a test that wrote a ledger with :func:`store.save_chain` and loads it back with
+    :func:`store.load_chain`. The same ``Node`` construction is used, so the restored
+    ledger gets the same startup validation a persisted node's does (a tip whose committed
+    state root does not match the ledger refuses to start).
     """
     node = Node(
         data_dir=pathlib.Path(data_dir),
         persist=False,
         peers=[],
         faucet=copy.deepcopy(faucet),
+        chain=chain,
     )
     if miner_key is not None:
         node.chain.miner_key = miner_key
@@ -267,7 +291,7 @@ def test_a_partition_converges_on_the_heavier_branch_and_discards_the_loser(tmp_
         first.peers = [second_address]
         second.peers = [first_address]
         shared = mine_empty(first.chain, MINER_A)
-        assert first.broadcast_block(shared) == {second_address: "ok"}
+        assert first.broadcast_block(shared, wait=True) == {second_address: "ok"}
         assert second.chain.height == 1
         assert second.chain.tip.block_hash() == shared.block_hash()
 
@@ -277,8 +301,18 @@ def test_a_partition_converges_on_the_heavier_branch_and_discards_the_loser(tmp_
         first_only = [mine_empty(first.chain, MINER_A) for _ in range(2)]
         second_only = [mine_empty(second.chain, MINER_B) for _ in range(3)]
         assert (first.chain.height, second.chain.height) == (3, 4)
-        assert "unreachable" in first.broadcast_block(first_only[0])[second_address]
-        assert "unreachable" in second.broadcast_block(second_only[0])[first_address]
+        # PLAN N-8: the shipped call is non-blocking; ask for the blocking form to read the
+        # per-peer outcome at a point in time.
+        # "Partition" here means no request can be delivered (see this test's docstring). Assert it
+        # against an address nothing listens on, rather than relying on a stopped listener refusing
+        # connections -- closing a listening socket does not reliably stop a blocked accept, and
+        # Linux and Windows disagree about it.
+        dead_for_first = _unreachable_address()
+        first.peers = [dead_for_first]
+        assert "unreachable" in first.broadcast_block(first_only[0], wait=True)[dead_for_first]
+        dead_for_second = _unreachable_address()
+        second.peers = [dead_for_second]
+        assert "unreachable" in second.broadcast_block(second_only[0], wait=True)[dead_for_second]
         assert second.chain.cumulative_work() > first.chain.cumulative_work(), (
             "the fixture did not build a strictly heavier branch on the second node"
         )
@@ -482,10 +516,10 @@ def test_a_deep_reorg_rebuilds_the_ledger_and_never_repeats_a_transaction(
     assert adopted_chain.spent_tags == winning.spent_tags
 
     # The abandoned branch's private transaction is gone, tag included...
-    abandoned_tag = C.Chain._tag_bytes(abandoned_only_tx["tags"][0])
+    abandoned_tag = C.payload_tags(abandoned_only_tx)[0]
     assert abandoned_tag not in adopted_chain.spent_tags
     # ...and the winner's transaction is spent, once.
-    winning_tag = C.Chain._tag_bytes(winning_only_tx["tags"][0])
+    winning_tag = C.payload_tags(winning_only_tx)[0]
     assert winning_tag in adopted_chain.spent_tags
     # ...and the abandoned branch's reward notes are gone: the ledger was not merged.
     assert sum(1 for note in adopted_chain.outputs.values() if note.key == LOSER_MINER) == 0
@@ -525,6 +559,15 @@ def test_a_deep_reorg_rebuilds_the_ledger_and_never_repeats_a_transaction(
 # =====================================================================================
 # 3. Crash mid-write
 # =====================================================================================
+#
+# PLAN S-1 moved the state to a SQLite database in WAL mode, so the crash contract changed from
+# "a torn JSON file" to "an interrupted transaction". These tests exercise the real thing rather
+# than an exception raised in place of it: a **child process is killed with TerminateProcess**
+# while it is inside the store's write transaction (the child parks on a marker *inside* the
+# transaction so the kill lands there deterministically), and a second child is killed during the
+# JSON -> database migration. The parent then opens the directory and asserts it recovered to a
+# consistent previous state. There is no `except` that unwinds, no `KeyboardInterrupt`, no
+# simulated power loss: the OS tears the process down and SQLite's own WAL recovery runs on reopen.
 
 
 def persisted_node(data_dir, miner_key=MINER_A):
@@ -535,83 +578,222 @@ def persisted_node(data_dir, miner_key=MINER_A):
     return node
 
 
-def test_a_crash_mid_write_recovers_the_previous_ledger(tmp_path):
-    """Interrupt ``store.save_chain`` between the temporary file and the atomic replace.
+def _child_script(tmp_path, name, source):
+    path = pathlib.Path(tmp_path) / name
+    path.write_text(source, encoding="utf-8")
+    return path
 
-    ``atomic_write`` writes a temporary file, fsyncs it and replaces the state file. A
-    process death inside that window is what this simulates: a partial temporary file is
-    left behind and the real ``chain.json`` was never replaced. The claims are:
 
-    1. the ledger on disk is byte-identical to what it was before the failed save;
-    2. the operator's tool (``scripts/chain_tool.py check``) says the directory is
-       consistent and reports the previous height;
-    3. a restart loads the previous ledger, not a truncated one.
+def _run_until_marker_and_kill(script, argument, marker):
+    """Start a child, wait for `marker` on stdout, kill it, return every line read before the kill.
 
-    *Partial coverage note:* a kill -9 *inside* the Python callback cannot be produced
-    deterministically from a test process, so the interruption point is simulated by a
-    stand-in ``atomic_write`` that writes a partial temporary file and raises before
-    ``os.replace``. The consequence of a genuinely torn file -- truncated JSON -- is covered
-    separately in ``test_a_truncated_ledger_is_refused_by_the_tool_and_the_node``.
+    The kill is ``TerminateProcess`` on Windows / SIGKILL on POSIX -- the process cannot run a
+    cleanup handler, cannot flush a Python buffer, cannot close a transaction politely. That is the
+    point: whatever is on disk is what the storage engine made durable.
+    """
+    process = subprocess.Popen(
+        [sys.executable, str(script), str(argument), str(ROOT)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    lines: list[str] = []
+    try:
+        while True:
+            line = process.stdout.readline()
+            if not line:
+                break
+            lines.append(line.rstrip("\r\n"))
+            if line.strip() == marker:
+                break
+        assert lines and lines[-1] == marker, (
+            f"the child never reached {marker!r}; stdout={lines!r} "
+            f"stderr={(process.stderr.read() if process.poll() is not None else '(still running)')!r}"
+        )
+        process.kill()
+        process.wait(timeout=60)
+    finally:
+        if process.poll() is None:  # pragma: no cover - the marker/timeout path already killed it
+            process.kill()
+            process.wait(timeout=60)
+    return lines
+
+
+_CRASH_WRITER = """
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, sys.argv[2])
+
+from radix_testnet import store
+from radix_testnet.node import Node
+
+data_dir = pathlib.Path(sys.argv[1])
+node = Node(data_dir=data_dir, persist=True, peers=[])
+node.chain.miner_key = tuple(tuple([5] * 128) for _ in range(4))
+node.chain.mine(timestamp=node.chain.tip.timestamp + 120, allow_empty=True)
+print(
+    "STATE",
+    node.chain.height,
+    node.chain.tip.block_hash().hex(),
+    node.chain.state_root().hex(),
+    flush=True,
+)
+
+# Fault-injection layer: park INSIDE the open write transaction, after the delta has been written
+# and before COMMIT, so the parent's kill lands mid-commit rather than merely mid-save.
+original_write_meta = store._write_meta
+
+
+def park_before_commit(connection, chain, **kwargs):
+    print("MID-WRITE", flush=True)
+    time.sleep(120)
+    return original_write_meta(connection, chain, **kwargs)
+
+
+store._write_meta = park_before_commit
+node._persist()
+print("COMMITTED", flush=True)
+"""
+
+_CRASH_MIGRATOR = """
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, sys.argv[2])
+
+from radix_testnet import params as P
+from radix_testnet import store
+
+# Park with the replacement database fully written and fsynced but NOT yet renamed over the
+# legacy JSON file: the narrowest window in which the migration could lose the original.
+original_fsync = store._fsync_file
+
+
+def park_before_install(path):
+    print("MID-MIGRATION", flush=True)
+    time.sleep(120)
+    return original_fsync(path)
+
+
+store._fsync_file = park_before_install
+chain = store.load_chain(
+    pathlib.Path(sys.argv[1]), P.parameters(), lambda *arguments, **keywords: True
+)
+print("LOADED", chain.height, chain.tip.block_hash().hex(), flush=True)
+"""
+
+
+def test_a_process_killed_inside_the_write_recovers_a_consistent_tip(tmp_path):
+    """Kill the writing process mid-transaction; the next open must show the previous tip or the
+    new one, and never a mixture.
+
+    The child mines one block, prints the state it is about to persist, and parks inside the
+    ``BEGIN IMMEDIATE ... COMMIT`` window. The parent kills it there. On reopen SQLite either
+    replays the WAL tail (if the commit record made it) or discards it (if it did not); either
+    outcome is a complete state, and the test accepts both while refusing anything in between.
     """
     node = persisted_node(tmp_path / "data")
-    state_file = node.data_dir / store.STATE_FILE
-    before = state_file.read_bytes()
+    data_dir = node.data_dir
     saved_height = node.chain.height
     saved_tip = node.chain.tip.block_hash()
     saved_root = node.chain.state_root()
 
-    def crash_mid_write(path, data):
-        """A power loss after the temp write and before ``os.replace``."""
-        leftover = path.parent / ".tmp-crash-partial"
-        leftover.write_text(data[: len(data) // 2], encoding="utf-8")
-        raise OSError("simulated power loss between fsync and os.replace")
+    script = _child_script(tmp_path, "crash-writer.py", _CRASH_WRITER)
+    lines = _run_until_marker_and_kill(script, data_dir, "MID-WRITE")
+    state_line = next(line for line in lines if line.startswith("STATE "))
+    _tag, expected_height, expected_tip, expected_root = state_line.split()
+    expected_height = int(expected_height)
+    assert expected_height == saved_height + 1
 
-    # Mine a block in memory and then fail to persist it, exactly as a crash during an
-    # accepted peer block would (handle_p2p appends, then calls _persist).
-    mine_empty(node.chain, MINER_A)
-    with pytest.MonkeyPatch.context() as crash:
-        crash.setattr(store, "atomic_write", crash_mid_write)
-        with pytest.raises(OSError, match="simulated power loss"):
-            node._persist()
+    # The directory is loadable and is one of the two complete states, never a half-applied one.
+    loaded = store.load_chain(data_dir, P.parameters(), _ACCEPT_EVERYTHING)
+    assert loaded is not None
+    assert loaded.height in (saved_height, expected_height)
+    if loaded.height == expected_height:
+        assert loaded.tip.block_hash().hex() == expected_tip
+        assert loaded.state_root().hex() == expected_root
+    else:
+        assert loaded.tip.block_hash() == saved_tip
+        assert loaded.state_root() == saved_root
+    # Whichever tip survived, the ledger it carries is the one that tip committed to.
+    assert loaded.state_root() == loaded.tip.state_root
 
-    assert state_file.read_bytes() == before, (
-        "an interrupted save modified the ledger on disk; a partial write reached chain.json"
-    )
-    # A real power loss cannot run atomic_write's cleanup, so the debris remains. Nothing may
-    # mistake it for state: the node and the operator tool both ignore it.
-    assert (node.data_dir / ".tmp-crash-partial").exists()
-
-    code, output = run_chain_tool("check", node.data_dir)
+    code, output = run_chain_tool("check", data_dir)
     assert code == 0, output
     assert "PASS" in output
-    assert f"height    {saved_height}" in output
+    assert f"height    {loaded.height}" in output
+    assert loaded.tip.block_hash().hex() in output
 
-    restarted = Node(data_dir=node.data_dir, persist=True, peers=[])
-    assert restarted.chain.height == saved_height, "the restart loaded a truncated ledger"
-    assert restarted.chain.tip.block_hash() == saved_tip
-    assert restarted.chain.state_root() == saved_root
-    assert restarted.chain.tip.state_root == saved_root
+    # A restart of the node agrees with the store's own answer.
+    restarted = Node(data_dir=data_dir, persist=True, peers=[])
+    assert restarted.chain.height == loaded.height
+    assert restarted.chain.tip.block_hash() == loaded.tip.block_hash()
+    assert restarted.chain.state_root() == loaded.state_root()
 
 
-def test_a_truncated_ledger_is_refused_by_the_tool_and_the_node(tmp_path):
-    """A genuinely half-written ``chain.json`` must be refused loudly, never loaded.
+def test_a_process_killed_during_the_migration_leaves_the_old_file_intact(tmp_path):
+    """Kill the JSON -> database migration before the rename; the directory must still load.
 
-    This is the other branch of the recovery contract: when the file itself is torn (a
-    filesystem that does not give the atomic-replace guarantee, or a hand-truncated file),
-    neither the node nor the operator tool may present it as a consistent ledger. The file
-    must also be left exactly as found, so the operator can restore a backup from it.
+    The migration builds the database at a temporary name, fsyncs it, keeps the JSON as
+    ``chain.json.v8.bak`` and only then renames the database over ``chain.json``. The child is
+    killed in the window where the new database is complete but not yet installed. The original
+    JSON must be untouched (it is the migration's undo), the backup must exist, and the next
+    start must migrate again and reproduce the same ledger.
+    """
+    data_dir = tmp_path / "legacy"
+    data_dir.mkdir()
+    chain = fresh_chain()
+    chain.miner_key = MINER_A
+    mine_empty(chain, MINER_A)
+    store.save_chain_document(chain, data_dir)  # the legacy whole-document writer
+    original_json = (data_dir / store.STATE_FILE).read_bytes()
+    assert store.state_file_format(data_dir / store.STATE_FILE) == "legacy-json"
+    expected_tip = chain.tip.block_hash()
+    expected_root = chain.state_root()
+
+    script = _child_script(tmp_path, "crash-migrator.py", _CRASH_MIGRATOR)
+    _run_until_marker_and_kill(script, data_dir, "MID-MIGRATION")
+
+    # The kill landed before the rename: the legacy JSON is still the state file, byte for byte.
+    assert store.state_file_format(data_dir / store.STATE_FILE) == "legacy-json"
+    assert (data_dir / store.STATE_FILE).read_bytes() == original_json
+    assert (data_dir / store.MIGRATION_BACKUP_FILE).read_bytes() == original_json
+
+    # The next start migrates again, from the untouched original, and lands on the same ledger.
+    loaded = store.load_chain(data_dir, P.parameters(), _ACCEPT_EVERYTHING)
+    assert loaded is not None
+    assert loaded.height == chain.height
+    assert loaded.tip.block_hash() == expected_tip
+    assert loaded.state_root() == expected_root
+    info = store.state_info(data_dir)
+    assert info["format"] == "state-database-wal"
+    assert info["schema_version"] == store.STATE_VERSION
+    assert (data_dir / store.MIGRATION_BACKUP_FILE).read_bytes() == original_json
+    code, output = run_chain_tool("check", data_dir)
+    assert code == 0, output
+
+
+def test_a_truncated_database_is_refused_by_the_tool_and_the_node(tmp_path):
+    """A genuinely half-written state file must be refused loudly, never loaded.
+
+    This is the other branch of the recovery contract: when the file itself is torn (a filesystem
+    that does not give SQLite's atomic page writes, or a hand-truncated file), neither the node nor
+    the operator tool may present it as a consistent ledger. The file must also be left exactly as
+    found, so the operator can restore a backup from it.
     """
     node = persisted_node(tmp_path / "data")
     state_file = node.data_dir / store.STATE_FILE
     payload = state_file.read_bytes()
     state_file.write_bytes(payload[: len(payload) // 2])
     truncated = state_file.read_bytes()
-    assert truncated != payload
 
     code, output = run_chain_tool("check", node.data_dir)
     assert code == 1, output
-    assert "not valid JSON" in output
-    assert "Restore from a backup" in output
+    assert "FAIL" in output
+    assert "corrupt" in output.lower() or "not a database" in output.lower()
 
     with pytest.raises(StateError) as caught:
         Node(data_dir=node.data_dir, persist=True, peers=[])
@@ -623,41 +805,59 @@ def test_a_truncated_ledger_is_refused_by_the_tool_and_the_node(tmp_path):
     )
 
 
-def test_a_valid_json_truncated_ledger_is_not_loaded_silently(tmp_path):
-    """The other shape a truncated ledger can take: valid JSON, missing history.
+def test_a_truncated_legacy_json_file_is_refused_by_the_tool_and_the_node(tmp_path):
+    """The pre-S-1 form of the same contract: a torn JSON file must not be silently upgraded."""
+    data_dir = tmp_path / "legacy"
+    data_dir.mkdir()
+    chain = fresh_chain()
+    store.save_chain_document(chain, data_dir)
+    state_file = data_dir / store.STATE_FILE
+    payload = state_file.read_bytes()
+    state_file.write_bytes(payload[: len(payload) // 2])
 
-    A byte-truncated file is refused (the test above). This is the subtler case: the file
-    parses, but a block is gone while the ledger state it committed to is still there, so
-    the tip's state root no longer describes the ledger. ``chain_tool check`` is explicitly
-    built to catch it ("the tip's committed state root does not match the ledger it
-    produces"), and it does. The node's startup path NOW calls the same check -- this test was the
-strict xfail that recorded the gap and is now the regression test for the fix -- it trusts
-    its own file -- so it currently loads the inconsistent ledger silently and rewrites it
-    on startup. This test is marked strict-xfail because T-6's contract is that a truncated
-    ledger is either recovered or refused; it is a defect report in test form, not coverage.
+    code, output = run_chain_tool("check", data_dir)
+    assert code == 1, output
+    assert "not valid JSON" in output
+    assert "Restore from a backup" in output
 
-    Determinism: the truncation is a deterministic JSON edit (drop the last block, keep the
-    rest), and startup either raises or does not -- there is nothing to race.
+    with pytest.raises(StateError) as caught:
+        Node(data_dir=data_dir, persist=True, peers=[])
+    assert "could not be read" in str(caught.value)
+
+
+def test_a_tampered_ledger_is_not_loaded_silently(tmp_path):
+    """A syntactically valid database whose blocks and ledger disagree must be refused.
+
+    The file opens, every row parses, and the tip's committed state root no longer describes the
+    ledger the store hands back -- the exact shape of a partial restore, a copy from another data
+    directory, or a row edited by hand. ``chain_tool check`` catches it by design, and node startup
+    applies the same check, so it cannot be loaded silently and then rewritten by ``_persist``,
+    which would make the corruption permanent.
     """
+    import sqlite3
+
     node = persisted_node(tmp_path / "data")
     mine_empty(node.chain, MINER_A)
     node._persist()
     assert node.chain.height == 2
-    state_file = node.data_dir / store.STATE_FILE
+    saved_tip = node.chain.tip.block_hash()
 
-    payload = json.loads(state_file.read_text(encoding="utf-8"))
-    assert len(payload["blocks"]) == 3
-    payload["blocks"] = payload["blocks"][:-1]          # the history is shorter...
-    state_file.write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
-    assert json.loads(state_file.read_text(encoding="utf-8"))  # ...but still valid JSON
+    state_file = node.data_dir / store.STATE_FILE
+    with sqlite3.connect(state_file) as connection:
+        connection.execute(
+            "DELETE FROM blocks WHERE height = (SELECT MAX(height) FROM blocks)"
+        )
+        connection.commit()
 
     code, output = run_chain_tool("check", node.data_dir)
     assert code == 1, output
-    assert "tip's committed state root does not match the ledger it produces" in output
+    # The store's own metadata/row consistency check catches this before the state-root comparison
+    # even runs: the recorded tip is no longer the hash of the last block the database carries.
+    assert "records tip" in output or "state root does not match" in output
 
-    # The contract T-6 states: the node must refuse rather than present this as its chain.
     with pytest.raises(StateError):
         Node(data_dir=node.data_dir, persist=True, peers=[])
+    assert saved_tip  # the fixture had a committed tip to lose
 
 
 # =====================================================================================
@@ -665,83 +865,71 @@ strict xfail that recorded the gap and is now the regression test for the fix --
 # =====================================================================================
 
 
-class _NoSpaceOS:
-    """``os`` with ``fsync`` failing the way a full filesystem fails.
+def test_a_full_disk_leaves_the_ledger_consistent_and_the_delta_retried(tmp_path, monkeypatch):
+    """Make SQLite answer ``SQLITE_FULL`` and assert the committed state did not move.
 
-    ``atomic_write`` writes the temporary file, flushes it and calls ``os.fsync`` before the
-    replace. A disk that fills up mid-write fails there; the store's cleanup path then runs
-    in-process, so no torn state file and no temporary debris may remain.
-    """
-
-    def __init__(self, error: OSError) -> None:
-        self.error = error
-
-    def __getattr__(self, name):
-        return getattr(os, name)
-
-    def fsync(self, descriptor):
-        raise self.error
-
-
-def test_a_full_disk_leaves_the_ledger_byte_identical_and_reads_working(tmp_path):
-    """Make the persist path raise ``ENOSPC`` and assert nothing on disk moved.
-
-    ``experiments/disk_growth.py`` measured this behaviour once; this is the regression
-    test. The disk-full event is injected at the one place a real full disk fails the atomic
-    write (``fsync`` after the temporary file is complete), so the store's own error path is
-    what runs.
-
-    The in-memory chain keeps the unsaved block and keeps answering reads. That is the
-    honest durability position: an unpersisted block survives a failed write in memory and
-    is lost by a crash, while the durable ledger is the last successfully replaced file.
+    The failure is injected where a real full filesystem produces it: ``PRAGMA max_page_count`` is
+    pinned to the database's current page count, so the next transaction that needs to grow the
+    file returns ``SQLITE_FULL`` from the VFS layer -- a real storage-engine failure, not an
+    exception raised in place of one. The store must translate it to ``OSError(ENOSPC)`` (the errno
+    an operator's tooling already understands), leave the last committed tip intact, keep the
+    unpersisted delta owed, and succeed on the retry when space is available.
     """
     node = persisted_node(tmp_path / "data")
-    state_file = node.data_dir / store.STATE_FILE
-    before = state_file.read_bytes()
+    data_dir = node.data_dir
     saved_height = node.chain.height
+    saved_tip = node.chain.tip.block_hash()
     saved_root = node.chain.state_root()
-    on_disk_before = store.load_chain(node.data_dir, P.parameters(), _ACCEPT_EVERYTHING)
-    assert on_disk_before is not None
 
-    # A newer ledger in memory that cannot be written.
-    mine_empty(node.chain, MINER_A)
+    # A newer ledger in memory that cannot be written. Enough blocks that the write must allocate
+    # new pages rather than fit in existing free space.
+    for _ in range(30):
+        mine_empty(node.chain, MINER_A, timestamp=node.chain.tip.timestamp + TARGET_INTERVAL)
     in_memory_height = node.chain.height
-    assert in_memory_height == saved_height + 1
+    assert in_memory_height > saved_height
+    assert bool(node.chain._ledger_journal), "the fixture must have a delta to persist"
 
-    full_disk = _NoSpaceOS(OSError(errno.ENOSPC, "No space left on device"))
-    with pytest.MonkeyPatch.context() as full:
-        full.setattr(store, "os", full_disk)
-        with pytest.raises(OSError) as caught:
-            node._persist()
-    assert caught.value.errno == errno.ENOSPC
+    real_open = store._open_database
 
-    # 1. The ledger on disk is byte-identical, and no temporary file was left behind (the
-    #    full disk struck inside a process that could still run its cleanup path).
-    assert state_file.read_bytes() == before, "a failed write changed the persisted ledger"
-    assert not list(node.data_dir.glob(".tmp-*")), "a failed atomic write leaked a temp file"
+    def no_growth(path):
+        connection = real_open(path)
+        page_count = int(connection.execute("PRAGMA page_count").fetchone()[0])
+        connection.execute(f"PRAGMA max_page_count={page_count}")
+        return connection
 
-    # 2. The node still serves reads from memory while writes are failing.
+    monkeypatch.setattr(store, "_open_database", no_growth)
+    with pytest.raises(OSError) as caught:
+        node._persist()
+    assert caught.value.errno == errno.ENOSPC, caught.value
+
+    # 1. The ledger on disk is the previous committed one, consistent and complete.
+    on_disk = store.load_chain(data_dir, P.parameters(), _ACCEPT_EVERYTHING)
+    assert on_disk.height == saved_height
+    assert on_disk.tip.block_hash() == saved_tip
+    assert on_disk.state_root() == saved_root
+    code, output = run_chain_tool("check", data_dir)
+    assert code == 0, output
+    assert f"height    {saved_height}" in output
+
+    # 2. The delta is still owed, so nothing the node accepted was silently dropped on disk.
+    assert bool(node.chain._ledger_journal)
+
+    # 3. The node still serves reads from memory while writes are failing.
     status = node.status()
     assert status["height"] == in_memory_height
-    assert len(node.blocks()) == in_memory_height + 1
     served = node.handle_p2p({"type": "getchain"})
     assert served["type"] == "chain"
     assert len(served["blocks"]) == in_memory_height + 1
 
-    # 3. The durable ledger is the previous one, still consistent and still what the
-    #    operator tool reports as PASS.
-    on_disk = store.load_chain(node.data_dir, P.parameters(), _ACCEPT_EVERYTHING)
-    assert on_disk.height == saved_height
-    assert on_disk.state_root() == saved_root
-    code, output = run_chain_tool("check", node.data_dir)
-    assert code == 0, output
-    assert f"height    {saved_height}" in output
-
-    # 4. When space comes back, the same node can persist normally.
+    # 4. When space comes back, the same node persists the retained delta in one transaction.
+    monkeypatch.undo()
     node._persist()
-    after = store.load_chain(node.data_dir, P.parameters(), _ACCEPT_EVERYTHING)
+    after = store.load_chain(data_dir, P.parameters(), _ACCEPT_EVERYTHING)
     assert after.height == in_memory_height
+    assert after.tip.block_hash() == node.chain.tip.block_hash()
     assert after.state_root() == node.chain.state_root()
+    assert not node.chain._ledger_journal
+    assert not list(data_dir.glob(".tmp-*")), "a failed save leaked a temporary file"
 
 
 # =====================================================================================
@@ -901,20 +1089,46 @@ def test_a_peer_block_with_a_forged_coinbase_is_refused(byzantine_target):
     assert chain_fingerprint(node) == before, "a refused block changed the node's chain"
 
 
-def test_a_replayed_block_is_refused(byzantine_target):
-    """A block this node already has, re-sent: refused as a height mismatch, not applied."""
+def test_a_replayed_block_is_acknowledged_but_never_reapplied(byzantine_target):
+    """A block this node already has, re-sent: idempotent acknowledgement, never a second apply.
+
+    N-5 made duplicate block delivery ordinary -- two peers can announce the same block -- so
+    the answer to a block whose hash is already in the dedup window is ``ok`` with
+    ``known: true`` rather than a refusal. The safety property the old assertion encoded is
+    kept and asserted directly: the block never reaches `Chain.append` again, the chain
+    fingerprint is unchanged, and a replay of a block that is *not* in the window is still
+    refused as a non-successor instead of being applied.
+    """
     node, address = byzantine_target
+    # A real node records every accepted block; this fixture mines straight into the chain, so
+    # record the tip the way `handle_p2p`/`broadcast_block` would have.
+    node._remember_block(node.chain.tip)
     before = chain_fingerprint(node)
+    appended = []
+    original_append = node.chain.append
 
-    with pytest.raises(p2p.PeerError, match="does not follow our tip"):
-        push_block(address, node.chain.tip)
+    def counting_append(block, *args, **kwargs):
+        result = original_append(block, *args, **kwargs)
+        appended.append(block.block_hash().hex())
+        return result
 
-    with pytest.raises(p2p.PeerError, match="does not follow our tip"):
-        push_block(address, node.chain.blocks[1])
+    node.chain.append = counting_append
+    try:
+        reply = push_block(address, node.chain.tip)
+        assert reply.get("type") == "ok", reply
+        assert reply.get("known") is True, reply
 
+        # An older block that has fallen out of the dedup window is still refused by the
+        # successor rule rather than silently applied.
+        with pytest.raises(p2p.PeerError, match="does not follow our tip"):
+            push_block(address, node.chain.blocks[1])
+    finally:
+        node.chain.append = original_append
+
+    assert appended == [], "a replayed block reached the chain"
     assert chain_fingerprint(node) == before, "a replayed block changed the node's chain"
 
-    # The listener survived both refusals and still reports the unchanged chain.
+    # The listener survived both replies and still reports the unchanged chain.
     hello = p2p.Peer.parse(address).call({"type": "hello"})
     assert hello["height"] == before["height"]
     assert hello["tip"] == before["tip"]

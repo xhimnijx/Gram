@@ -19,13 +19,13 @@ inflate `supply.minted` and appear in the conservation identity while being unus
 
 ## Why it is still reported
 
-The figure is real, auditable and grows forever, so it is exposed and watchable. `/api/status` carries a
+The figure is real and auditable, and it grows until the emission schedule completes at block 1,000,104, so it is exposed and watchable. `/api/status` carries a
 `burned` object:
 
 ```json
 "burned": {
   "atoms": 123400,
-  "units": 1234.0,
+  "units": "1234.00",
   "spendable": false,
   "policy": "burned",
   "what": "10% of every block's emission is booked to a treasury entry that NO RULE CAN SPEND ...",

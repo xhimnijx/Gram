@@ -1,11 +1,18 @@
 # Transport encryption (PLAN N-3)
 
-**Status: implemented in protocol 4, tested, not independently audited.** This note records the
+**Status: implemented, tested, not independently audited.** This note records the
 claim precisely, the wire format, the nonce and associated-data rules, what the version bump
 invalidates, what a passive observer still learns, and the limits. The code is
 `radix_testnet/p2p.py`; the property tests are
 `tests/test_testnet_transport_encryption.py` with parser/fuzz coverage in
 `tests/test_io_fuzz.py`.
+
+> **Current protocol version: 5.** PLAN N-10 bumped the version number (and every domain
+> separator) when it replaced the whole-chain catch-up with headers-first sync; the transport
+> design described below was introduced as protocol 4 and is unchanged apart from that number
+> and the labels. `p2p.PROTOCOL_VERSION` is **5** today. What the v5 bump invalidates
+> (v1-v4 peers refused by number) is stated in `docs/N-10-SYNC.md`; the frames, handshake
+> shape and limits here are current.
 
 ## The gap this closes
 
@@ -22,7 +29,7 @@ plaintext JSON):
 b'\x00\x00\x00;{"type":"p2p.getchain","note":"the-quick-brown-fox-marke'
 ```
 
-Protocol 4 seals the same message into this (length prefix, cleartext sequence number, then
+Protocol 5 seals the same message into this (length prefix, cleartext sequence number, then
 AES-256-GCM ciphertext and tag; the ciphertext bytes differ per session because the keys do):
 
 ```
@@ -32,7 +39,7 @@ b'\x00\x00\x00S\x00\x00\x00\x00\x00\x00\x00\x01\xa0e:\xa6\xb0\n\xa23\xeb7\xc8(\x
 83 bytes of payload = 8-byte sequence + 59-byte plaintext + 16-byte tag. `the-quick-brown-fox`
 and `p2p.getchain` do not appear anywhere in the frame.
 
-## What protocol 4 does
+## What the v5 transport does
 
 Handshake frames stay cleartext JSON: they carry only public keys, nonces and signatures, and
 they are what creates the session. Everything after the handshake is a session frame:
@@ -78,7 +85,7 @@ the receiver never accepts a sequence it has already consumed.
 ### Associated data: sequence + session
 
 ```
-AAD = "radix/p2p/frame/v4\x00" || transcript || sequence_number (8-byte BE)
+AAD = "radix/p2p/frame/v5\x00" || transcript || sequence_number (8-byte BE)
 ```
 
 `transcript` is the SHA-256 that both Ed25519 handshake signatures cover, so the ciphertext is
@@ -95,7 +102,7 @@ The replay rules that follow:
   by the receiver -- both are "authentication failed", which is the useful answer.
 - **Truncation / tampering:** the tag fails; a frame shorter than the 24-byte overhead is
   refused from its length alone.
-- **Old protocol-3 frames:** cleartext JSON always starts with `{`, which a real v4 frame's
+- **Old protocol-3 frames:** cleartext JSON always starts with `{`, which a real v5 frame's
   first sequence byte can never be (that would be a sequence number near 2^63). They are
   refused with an explicit "cleartext JSON frame / v3 refused" reason instead of being fed to
   the AEAD verifier and reported as a generic tag failure.
@@ -115,18 +122,21 @@ exists is encrypted under that session like any other frame (`Session.send_refus
 still raised as an error, never handed to business code as if it were a peer's authentic
 answer.
 
-## The version bump: protocol 3 -> 4
+## The version bumps: 3 -> 4 (N-3, encryption), then 4 -> 5 (N-10, sync redesign)
 
-`p2p.PROTOCOL_VERSION` is 4 and every domain separator (transcript tag, client/server auth
-labels, HKDF info strings, frame AAD tag) is bumped to v4, so no v3 signature, transcript or
-key can be reinterpreted as v4.
+Protocol 4 added this encryption to the protocol-3 transport. **PLAN N-10 then bumped
+4 -> 5** for the headers-first sync redesign, with the same rule; the current version is
+**5** and every domain separator (transcript tag, client/server auth labels, HKDF info
+strings, frame AAD tag) is labelled `v5`. A v4 frame's keys and AAD came from the `v4`
+separators, so no v4 frame, transcript or signature can be reinterpreted as v5.
 
-The handshake refuses any other protocol version **by number, before parsing a session frame or
-signing anything**:
+The handshake refuses any other protocol version **by number, before parsing a session frame
+or signing anything**. This is the client-side reason for a v3 peer; it names the version
+received and the version this node speaks:
 
-> the peer speaks p2p protocol 3; this node speaks protocol 4. There is no downgrade path:
-> v1 and v2 (the classical X25519-only handshake) and v3 (authenticated but unencrypted
-> frames) are refused; upgrade both nodes.
+> the peer speaks p2p protocol 3; this node speaks protocol 5. There is no downgrade path:
+> v1 and v2 (the classical X25519-only handshake), v3 (authenticated but unencrypted
+> frames) and v4 (the N-3/N-5 era) are refused; upgrade both nodes.
 
 What is invalidated:
 
@@ -134,6 +144,8 @@ What is invalidated:
   handshake) were already refused and still are.
 - **v3** (authenticated, unencrypted frames with an HMAC) is refused by number; a v3 session
   cannot be continued across the upgrade and both nodes must be upgraded together.
+- **v4** (the encrypted N-3/N-5 transport) is refused by number; its domain separators are
+  `v4`, so a v5 receiver cannot re-derive its keys or AAD.
 - **Tooling that read v3 session frames directly** (JSON after the handshake) no longer sees
   JSON. `encode_frame` / `read_frame` must not be used for post-handshake traffic.
 - **What survives:** the length-prefix framing, `HANDSHAKE_MAX`, `MAX_MESSAGE`, the handshake's
@@ -172,11 +184,12 @@ resistance.
 - **Not note-level or end-to-end encryption.** This protects the transport between two
   directly-connected nodes. It does not change what is stored on chain, and it does not hide
   traffic from a node you are connected to -- it hides it from observers on the wire.
-- **Other documents lag.** `docs/RUNBOOKS.md`, `docs/DEPLOY-DRIFT.md` and `docs/PAPER.md`
-  were written against protocol 3 (or the earlier shared-secret transport) and still contain
-  statements such as "the transport is not encrypted". They were rehearsal snapshots, left
-  unedited rather than silently reworded; re-run the operational rehearsal before trusting
-  their quoted output. `docs/CONSENSUS.md` section 7 was updated.
+- **Other documents.** The wire contract is `docs/WIRE-PROTOCOL.md`; its §18.3 records the
+  documentation drift as it stood at the v5 bump. This note, `docs/GOSSIP.md`,
+  `docs/RUNBOOKS.md`, `docs/DEPLOY-DRIFT.md` and `docs/PAPER.md` have been re-versioned to
+  v5 (2026-12-03). The code comments that still describe the v4 era are in
+  `radix_testnet/` (e.g. `p2p.encode_frame`'s "protocol-4 session frame is not JSON"), which
+  is outside this note's scope; they are behaviour-correct and comment-only.
 
 ## Evidence
 
@@ -189,7 +202,7 @@ resistance.
 | a captured frame is refused in a different session, on the same node and a second node | `test_a_frame_captured_from_one_session_is_refused_in_another` |
 | a captured frame is refused when reflected into the other direction | `test_a_frame_captured_from_one_direction_is_refused_in_the_other` |
 | a captured frame replayed within the same session is refused | `test_a_frame_captured_within_a_session_is_refused_when_replayed` |
-| a protocol-3 cleartext frame cannot be injected into a v4 session | `test_a_cleartext_v3_frame_cannot_be_injected_into_a_v4_session` |
+| a protocol-3 cleartext frame cannot be injected into a v5 session | `test_a_cleartext_v3_frame_cannot_be_injected_into_a_v5_session` |
 | honest exchange still works in both directions | `test_an_honest_exchange_works_in_both_directions` |
 | two real nodes still sync end to end over the encrypted transport | `test_two_nodes_still_sync_over_the_encrypted_transport` |
 | protocol 3 is refused by name at both ends | `test_protocol_3_is_refused_by_name_at_both_ends` |

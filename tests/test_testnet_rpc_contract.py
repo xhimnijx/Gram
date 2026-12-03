@@ -182,7 +182,7 @@ def test_the_deprecated_alias_keeps_the_a2_spend_rule(wildcard_node):
     """`/rpc/v0/send` is `/api/send`: the loopback rule still applies through the alias."""
     server, _node = wildcard_node
     status, body, _headers = rpc_support.call(
-        server, "/rpc/v0/send", method="POST", body={"to": "rtx1x", "amount": 1, "fee": 1}
+        server, "/rpc/v0/send", method="POST", body={"to": "gram1x", "amount": 1, "fee": 1}
     )
     assert status == 403, body
     assert "loopback" in body["error"]

@@ -3,10 +3,12 @@
 THE CLAIM UNDER TEST. Protocol 3 authenticated every post-handshake frame with an HMAC but
 sent the whole JSON body in cleartext, so a passive observer could read every block,
 transaction and mempool message a node relayed -- including which message kind it was.
-Protocol 4 seals the frame body with AES-256-GCM under a per-direction session key, derives
-the nonce from the sequence counter, and binds the sequence number and the session transcript
-into the AEAD associated data. This file asserts the *properties* the done-when names, not the
-mechanism:
+Protocol 4 introduced the sealed frame: the body is encrypted with AES-256-GCM under a
+per-direction session key, the nonce is derived from the sequence counter, and the sequence
+number and the session transcript are bound into the AEAD associated data. PLAN N-10 later
+bumped the protocol number to 5 (headers-first sync); the frame format and AEAD rules are
+unchanged, only the version number and domain labels moved. This file asserts the
+*properties* the done-when names, not the mechanism:
 
 1. a passive observer cannot read a frame: a distinctive marker inside the message and the
    message ``type`` do not appear in the exact bytes a session writes, and those bytes are not
@@ -232,10 +234,10 @@ def test_a_frame_captured_within_a_session_is_refused_when_replayed(tmp_path):
         server.stop()
 
 
-def test_a_cleartext_v3_frame_cannot_be_injected_into_a_v4_session(tmp_path):
-    """An attacker cannot get plaintext business JSON accepted by a v4 session.
+def test_a_cleartext_v3_frame_cannot_be_injected_into_a_v5_session(tmp_path):
+    """An attacker cannot get plaintext business JSON accepted by a current (v5) session.
 
-    Before N-3 the post-handshake format *was* cleartext JSON plus a MAC; a v4 receiver must
+    Before N-3 the post-handshake format *was* cleartext JSON plus a MAC; a v5 receiver must
     refuse those bytes rather than try to interpret them as ciphertext.
     """
     listening_node = node(tmp_path)
@@ -314,7 +316,9 @@ def test_two_nodes_still_sync_over_the_encrypted_transport(tmp_path):
     try:
         first.peers = [f"127.0.0.1:{second_server.port}"]
         block = mine_empty(first)
-        results = first.broadcast_block(block)
+        # PLAN N-8: relaying is asynchronous by default; this test asks for the blocking form
+        # because it asserts delivery at a point in time.
+        results = first.broadcast_block(block, wait=True)
         assert list(results.values()) == ["ok"], results
         assert second.chain.height == 1
         assert second.chain.tip.block_hash() == block.block_hash()
@@ -333,13 +337,14 @@ def test_two_nodes_still_sync_over_the_encrypted_transport(tmp_path):
 
 
 def test_protocol_3_is_refused_by_name_at_both_ends(tmp_path):
-    """The N-3 wire change is loud: a v3 peer is refused with the version in the reason.
+    """The wire change is loud: an older peer is refused with the version in the reason.
 
     Both ends decide the mismatch in the handshake, before any session frame is parsed, so a
     mixed deployment gets an explicit "upgrade both nodes" instead of a JSON parse error on
-    ciphertext.
+    ciphertext. PLAN N-10 bumped the current protocol to 5 (headers-first sync), so v3 and v4
+    are both refused now; this test pins the current number and the v3 refusal text.
     """
-    assert p2p.PROTOCOL_VERSION == 4, "a protocol bump must edit this test too"
+    assert p2p.PROTOCOL_VERSION == 5, "a protocol bump must edit this test too"
 
     listening_node = node(tmp_path)
     server, address = serve(listening_node)
@@ -360,7 +365,7 @@ def test_protocol_3_is_refused_by_name_at_both_ends(tmp_path):
         assert "protocol 3" in refusal["reason"], refusal
         assert "v3" in refusal["reason"], refusal
 
-        # The same node still completes an honest v4 handshake: the refusal is the version,
+        # The same node still completes an honest v5 handshake: the refusal is the version,
         # not a broken listener.
         assert p2p.Peer.parse(address).call({"type": "hello"})["type"] == "hello"
     finally:

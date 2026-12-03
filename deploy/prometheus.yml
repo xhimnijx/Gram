@@ -1,0 +1,58 @@
+# PLAN O-4: a real Prometheus scrape configuration for one Radix testnet node.
+#
+# It fits the node's existing authenticated surface instead of adding a second server:
+# the exporter is the node itself, `/metrics` is an alias of the versioned route
+# `/rpc/v1/metrics`, and the request carries the SAME bearer token every other `/rpc/v1`
+# data route requires. An unauthenticated monitoring endpoint would leak peer identities
+# and mempool activity, so the node does not serve one (`tests/test_o4_monitoring.py`
+# proves all three paths answer 401 without the token and 503 when the node has no token
+# configured).
+#
+# Deployment:
+#   1. put the node's token file where Prometheus can read it (the same 0600 file the
+#      node's `rpc.json` names; often /var/lib/radix/rpc-token, never world-readable);
+#   2. copy this file to /etc/prometheus/prometheus.yml and deploy/alerts.yml to
+#      /etc/prometheus/alerts.yml;
+#   3. `promtool check config /etc/prometheus/prometheus.yml` (promtool validates the
+#      rules too), then reload Prometheus.
+#
+# The node answers three equivalent paths: `/metrics` (below), `/rpc/v1/metrics` (the
+# versioned route listed in the RPC descriptor) and `/api/metrics` (its /api mirror).
+# They are answered by one handler and one auth path.
+global:
+  # The endpoint is cheap enough to scrape every 15 s: a warm render measured under 1 ms
+  # and a few tens of KiB allocated (docs/O-4-MONITORING.md section 4). The two sampled
+  # families (disk, mempool bytes) are cached inside the node, so a shorter interval does
+  # not multiply their cost.
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: radix-node
+    # /rpc/v1/metrics is the contract route; /metrics is its conventional alias. Use
+    # whichever your deployment's URL policy prefers -- the body is identical.
+    metrics_path: /metrics
+    scheme: http
+    authorization:
+      type: Bearer
+      # A FILE, not `credentials:` -- this file must not contain the token inline in a
+      # config committed to a repository. Prometheus re-reads it per scrape, so token
+      # rotation is a file edit on both sides (the node re-reads its own token per
+      # request; see docs/RPC.md section 3).
+      credentials_file: /var/lib/radix/rpc-token
+    static_configs:
+      - targets: ["127.0.0.1:8642"]
+        labels:
+          network: testnet
+
+    # If the node terminates TLS itself (`rpc.json`'s `tls` section; docs/RPC.md section 5),
+    # change `scheme: https` above and add:
+    #
+    #   tls_config:
+    #     ca_file: /etc/radix/node-ca.pem      # or insecure_skip_verify: true ONLY in a lab
+    #
+    # If the node is reached through a TLS proxy, scrape the proxy with the same token in
+    # `authorization`.

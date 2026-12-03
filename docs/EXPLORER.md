@@ -132,9 +132,11 @@ A search never resolves a pending transaction (see the mempool row above).
 Even where the chain publishes a byte, serving it through an indexable API is a separate act with
 separate consequences. The reasons, grouped:
 
-1. **It would be a permanent dataset, not a temporary view.** Chain files are rotated, nodes are
-   pruned (S-5 is planned), but a public explorer API becomes a durable, queryable copy. A leak
-   that the chain has today is one the explorer would preserve indefinitely.
+1. **It would be a permanent dataset, not a temporary view.** Chain files are rotated, and nodes can
+   now run in pruned mode (`docs/S-5-PRUNING.md`: block bodies below a horizon are dropped, so a
+   pruned node's explorer cannot even show the transactions of old blocks), but a public explorer
+   API becomes a durable, queryable copy. A leak that the chain has today is one the explorer would
+   preserve indefinitely.
 2. **It would be a join surface.** Amounts + recipients + ring membership + output keys, served
    together and indexed by address, is exactly the "database of everything" that defeats the
    privacy model. The `NEVER_SERVED` list is the boundary, and the address endpoint has no

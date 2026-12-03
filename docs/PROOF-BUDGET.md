@@ -34,16 +34,20 @@ Two things are true and should be recorded separately:
    parameter.** The verifier spends 83% of its time building the set matrix `P` in a form
    it immediately converts back to the form it already had (coefficient form → slot form,
    where the slot form was the actual output). Fixing that internal representation is
-   measured at **3.63x** in the Python reference and predicted **5.5x** in Rust by
-   operation count. That would take the shipped tagged verification from **130.9 ms to
-   about 50-60 ms per input on this desktop** (≈100-180 ms on a phone), with no proof-format
-   change. A ring of 32 instead of 1,024 on top of that would take it to **~19 ms process
-   (13 ms in-process)** — inside every budget in this document — at a privacy cost (§3.2).
+   measured at **3.63x** in the Python reference; the Rust port **landed on 2026-12-03 and
+   measures 2.88x** on that stage (§3.1 update), not the 5.5x the operation count
+   predicted. That takes the shipped tagged verification from **130.9 ms to ~65.9 ms
+   process per input on this desktop** (re-priced; in-process **55.0 ms**, measured
+   **60.4 ms** on a captured spend), i.e. **132-198 ms on a phone at the documented 2-3x
+   penalty**, with no proof-format change. A ring of 32 instead of 1,024 on top of that
+   would take it to **~19 ms process (13 ms in-process)** — inside every budget in this
+   document — at a privacy cost (§3.2).
 2. **Size cannot be brought into any Monero-class budget by encoding, parameter or
    message-count changes.** The paper's own idealised figure for a full 2-in/2-out
    confidential transaction at ring `2^15` is 24-30 KB (`CANDIDATE-B-PARAMETERS.md` §2), and
    the measured objects here are 23,040 B per *input* and **112,166 B for a 2-in/2-out
-   transaction envelope**. Even the best case is ~3x over the derived 8.3 KB budget and
+   transaction envelope** (pre-S-4; the compact version 5 envelope is 109,022 B, see the update
+   under §4.2). Even the best case is ~3x over the derived 8.3 KB budget and
    ~10x over Monero. Meeting it requires a different proof system, not smaller numbers.
 
 **Verdict:** verification is an engineering problem with a priced path; size is a
@@ -257,11 +261,12 @@ Three observations that matter for the budget:
    is the pre-compression size (`PERFORMANCE.md`, `docs/PAPER.md` §5.2); 24,832 B is the
    old `k' = 4` tagged shape; 21,760 B is the untagged proof; 23,040 B is the tagged proof
    the chain actually verifies. The step from untagged to tagged is one extra commitment
-   (+512 B), one wider response component (+256 B) and the 512-byte tag. `ring_signature.size_bytes`
-   still returns the stale 32,512 and `RS.tagged_size_bytes` does not exist, so tests using
-   those helpers cannot pass (already recorded as audit finding F6). Nothing implemented is
-   32 KB today, and nothing implemented is a complete confidential transaction either
-   (§2.7).
+   (+512 B), one wider response component (+256 B) and the 512-byte tag. The size helpers
+   now agree with the encoder, so these are values the library returns rather than numbers
+   quoted by hand: `ring_signature.size_bytes(2)` = 21,760 B and
+   `ring_signature.tagged_size_bytes(2, k', rows=4)` = 23,040 B at `k' = 1` / 26,880 B at
+   `k' = 4` (audit F6, fixed; see §5.3). Nothing implemented is 32 KB today, and nothing
+   implemented is a complete confidential transaction either (§2.7).
 
 ### 2.3 The transaction on the wire
 
@@ -345,6 +350,8 @@ The untagged shape closes the same way: 4,742 × 19.5 µs = 92.5 ms + 5.7 ms rin
    **72% of each entry's measured cost** (82% by Rust operation count). Building `P` in the
    slot domain directly is mathematically identical — the CRT decomposition is a ring
    isomorphism — and is measured at **3.63x faster per entry in the Python reference** (§3.1).
+   *This is fixed in Rust as of 2026-12-03: measured 2.86-2.88x, not 5.5x — see the
+   §3.1 update; the line references above describe the pre-port code.*
 
 **The deployed path is slower still.** The node calls the verifier through
 `radix_testnet/rust_backend.py`, which serialises the 2.6 MB request, spawns a process,
@@ -373,6 +380,15 @@ Measured: **134 ms** in-process for the untagged proof (`bench_proof`, mean of 8
 attempts), **452 ms** end-to-end for the tagged proof through the request/proof files
 (release prover + bridge). Against the B2 bar of ≤60 s on a phone this passes with two
 orders of magnitude to spare. Proving is not the problem; do not spend the budget here.
+
+> **Updated by F-1 (2026-12-03).** `docs/F1-PROVER-DEVICE-FIT.md` re-measured the prover
+> on a **captured real spend request** and reports a distribution rather than a point:
+> **median 0.376 s, p95 1.067 s, max 1.586 s** over 64 fresh proofs (attempts: median 4,
+> p95 16, cap 64), with this section's 452 ms inside it at a heavier attempt count. That
+> document also profiles a proof — the set matrix is **54.8%** of the time and **62.2%** of
+> ring multiplications, the shipped path has **no NTT**, and one proof peaks at
+> **24.3 MiB** RSS — and replaces the unsourced 3–5x phone factor with a sourced **2x
+> central / 1.5–5x sensitivity** (§1.2's 2–3x assumption is inside it).
 
 ### 2.7 What is not measured, and why it matters
 
@@ -426,23 +442,65 @@ accumulates per entry) and the redundant slot transform.
 **Measured saving.** On the same operation: current `mul + neg + slots` = **X**,
 slot-domain `slots(key) + 32 quartic products` = **X/3.63** in the Python reference
 (`experiments/proof_budget_measure.py`, benchmark in §6). By Rust operation count the
-ratio is ~5.5x (glue is 4,096 of ~5,632 u128 multiply-accumulates per entry).
+ratio is ~5.5x (glue is 4,096 of ~5,632 u128 multiply-accumulates per entry); that
+prediction is **superseded by measurement: 2.88x** (see the 2026-12-03 update below —
+the remaining cost is the key slot transform, not the quartic products).
 
 **Priced effect on the shipped tagged verification** (set matrix is 99.6 ms of 120.0 ms):
 
 | Ratio | Set matrix | In-process verify | Process verify | Phone (2-3x) |
 |---|---:|---:|---:|---:|
-| measured 3.63x | 27.4 ms | 48.1 ms | 59.0 ms | 118-177 ms |
-| op-count 5.5x | 18.1 ms | 38.8 ms | 49.7 ms | 99-149 ms |
+| measured 3.63x (Python) | 27.4 ms | 48.1 ms | 59.0 ms | 118-177 ms |
+| op-count 5.5x (superseded) | 18.1 ms | 38.8 ms | 49.7 ms | 99-149 ms |
+| **measured 2.88x (Rust, 2026-12-03)** | **34.6 ms** | **55.0 ms** | **65.9 ms** | **132-198 ms** |
+
+> **Update 2026-12-03: the Rust port has landed and been measured.** `set_matrix` in
+> `proof_rust/src/proof.rs` now builds `P` directly in the slot domain — one transform
+> per key component, 32 quartic products, no glue and no second transform — and
+> `tests/set_matrix_identity.rs` pins it to the old implementation, to the Python
+> reference digests, and to a whole proof from a fixed seed.
+>
+> Measured on the same captured real 2-in/2-out spend request with the F-1 harness
+> (`experiments/set_matrix_slot_measure.py`; results in
+> `experiments/f1-results/set-matrix-slot-before.json` and
+> `...-after.json`). Interleaved old/new runs of the instrumented prover, same request,
+> same seed, alternating to cancel machine drift:
+>
+> | quantity (real spend request) | before | after | ratio |
+> |---|---:|---:|---:|
+> | set-matrix stage, per profiled run | 199.8 ms | 69.4 ms | **2.88x** |
+> | set matrix, per build (F-1 micro) | 91.2 ms | 32.1 ms | **2.85x** |
+> | `mul_crt` hot-cache control | 12.78 us | 12.79 us | 0.999x |
+> | prover median | 338.3 ms | 219.8 ms | **1.54x** |
+> | verify, in-process | 117.9 ms | 58.4 ms | **2.02x** |
+> | verify, via `verify_request.exe` | 133.6 ms | 75.4 ms | **1.77x** |
+>
+> Across the three independent estimators — the stage timer, the per-build micro and the
+> dedicated alternating `bench_set_matrix` binary — the stage ratio is **2.85-2.88x**.
+> The proof is **byte-identical** (SHA-256 `777251d4...` before and after) and the
+> Python reference verifier accepts the new proof, so this is a pure optimisation: no
+> parameter, transcript or format changed.
+>
+> **The honest ratio is 2.86-2.88x, not 5.5x.** The removed work — the second slot transform,
+> the glue and the per-entry transform of `c'` — was **11.5 of the old 17.8 us per
+> entry**, but the new path still pays one key-slot transform per entry (**~4.8 us of
+> the remaining ~6.3 us**), so the stage cannot fall further than ~3x without also
+> removing that transform. Python measured 3.63x because its glue and re-slotting were
+> relatively more expensive. Re-pricing the shipped tagged verification with the measured
+> ratio gives the last table row above (**130.9 -> ~65.9 ms process per input desktop**);
+> at the documented 2-3x phone penalty that is **132-198 ms**, i.e. the ≤ 200 ms row is
+> reached at the central 2x and missed by ~1% at 3x. No phone was measured.
 
 **Security cost: none.** The arithmetic is identical modulo the CRT isomorphism; the
 proof format does not change; no parameter moves; no transcript absorbs change. The ring
 digest, `w`, `f` and the final equation still do exactly what they did.
 **What breaks:** nothing cryptographically. It is a Rust (and Python reference) change and
 a re-measurement; the existing cross-language fixtures are the regression test.
-**Verdict:** this is the first thing to do. It moves the shipped verification from 130.9 ms
-to **~50-60 ms desktop per input** with no trade at all, and it removes the same stage from
-proving, where it is rebuilt on every rejection attempt.
+**Verdict:** this was the first thing to do, and on 2026-12-03 it was **done in Rust and
+re-measured**. It moves the shipped verification from 130.9 ms to **~65.9 ms desktop per
+input** (re-priced; 60.4 ms in-process measured on a captured spend) with no trade at all,
+and it removes the same stage from proving, where it is rebuilt on every rejection
+attempt.
 
 ### 3.2 Lever 2 (top, with a real cost): ring 1,024 → 32 (`depth m = 1`)
 
@@ -488,7 +546,7 @@ inversion is the central fact of this analysis.
 
 | Lever | Size effect | Verify effect | Security/privacy cost | What breaks | Status |
 |---|---:|---:|---|---|---|
-| **Slot-domain set matrix** (§3.1) | 0 | **-55% to -62%** (130.9 → 50-60 ms) | none | nothing cryptographic | measured in Python; needs Rust change |
+| **Slot-domain set matrix** (§3.1) | 0 | **-65%** (130.9 → ~65.9 ms process, measured 2026-12-03: 2.88x stage) | none | nothing cryptographic | **done in Rust**; Python reference already had it |
 | **Ring 1,024 → 32** (§3.2) | -6.7% | **-83%** (130.9 → ~22 ms) | anonymity 10 → 5 bits | `m=1` instantiation missing; D2 claim changes | estimated from op model |
 | Faster `mul` (Karatsuba, Montgomery, 64-bit Barrett) | 0 | 1.2-1.5x on the mult | none if q unchanged | — | estimated; the mult is no longer the dominant path once lever 1 lands |
 | Split modulus with NTT | 0 | 3.2x on the mult (measured: Python NTT 1.00 ms vs quartic CRT 3.23 ms) | **q changes** → C-2's 2^158/2^167 no longer applies; estimator re-run required | parameter manifest, all vectors | measured ratio on the old prototype modulus; not a drop-in |
@@ -534,8 +592,9 @@ phone/Monero-class size budget.**
 ### 4.1 The trade, stated plainly
 
 1. **Verification is fixable, and the first fix is free.** 83% of it is one stage that is
-   computed in the wrong representation. Slot-domain set-matrix construction saves 3.6-5.5x
-   with no security change (§3.1). Ring-size reduction (privacy cost) saves ~5.9x on its
+   computed in the wrong representation. Slot-domain set-matrix construction saves 3.63x
+   (Python) and **2.88x measured in Rust** (the lever landed 2026-12-03; §3.1), with no
+   security change. Ring-size reduction (privacy cost) saves ~5.9x on its
    own, or ~3x on top of the first fix (§3.2). Proving passes its bar with a ~43-67x margin.
    **Verification is not the reason to change the architecture.**
 2. **Size is not fixable.** The dominant bytes are the fixed commitment and response
@@ -559,7 +618,8 @@ as a **settlement-layer budget derived from this implementation's real objects**
 > **Proposed written budget (meetable with the free lever, and with the cheap wire
 > change scheduled).** A full 2-in/2-out confidential spend is **≤ 120 KB on the wire
 > today and ≤ 60 KB after binary encoding**, and verifies in **≤ 200 ms per input on a
-> phone** (lever 1 alone: 100-180 ms; lever 1 + ring 32: 38-57 ms). At
+> phone** (lever 1 alone, re-priced from the measured 2.88x: **130-198 ms**; lever 1 +
+> ring 32: 38-57 ms). At
 > `MAX_BLOCK_BYTES = 1 MB` and `TARGET_INTERVAL = 120 s` the chain carries
 > **0.07-0.15 tx/s sustained (6,000-13,000 tx/day)**, and the budget accepts that as the
 > design point rather than as a failure.
@@ -572,14 +632,34 @@ Justified by the measurements:
 | 2-in/2-out wire bytes | 112.2 KB | 112.2 KB | 54.4 KB | 51.3 KB |
 | Spends per 1 MB block (2-in) | 8 | 8 | 18 | 19 |
 | Throughput at 120 s blocks | 0.07 tx/s | 0.07 tx/s | **0.15 tx/s** | 0.16 tx/s |
-| Verify per input, desktop | 130.9 ms | 50-60 ms | 50-60 ms | **≈19 ms** |
-| Verify per input, phone (2-3x) | 262-393 ms | 100-180 ms | 100-180 ms | **38-57 ms** |
-| Phone CPU used by verification | 3.5-5.2% | 1.3-2.4% | 3.0-5.4% | **1.2-1.8%** |
+| Verify per input, desktop | 130.9 ms | **65.9 ms** (re-priced from measured 2.88x) | 65.9 ms | **≈19 ms** |
+| Verify per input, phone (2-3x) | 262-393 ms | **132-198 ms** | 132-198 ms | **38-57 ms** |
+| Phone CPU used by verification | 3.5-5.2% | 1.8-2.6% | 3.0-5.4% | **1.2-1.8%** |
 
 That budget is honest (it states the throughput the design can actually carry), it is
 meetable (all cells above are measured or derive directly from measured constants), and
 it is clearly *not* Monero-class — which is the sentence that must appear next to the
 product claim.
+
+> **Update 2026-12-02 (PLAN F-2, after S-4).** The table above was measured before S-4 replaced
+> positional ring references with full 32-byte key hashes, which added 131,072 bytes of hex to a
+> 2-in/2-out envelope: the shipped version 4 envelope measured **245,787 B**, i.e. 2.05x the ≤ 120 KB
+> row. The compact envelope (version 5, `docs/WIRE-V5.md`) now measures **109,022 B** — inside the
+> 120 KB row — and its binary floor at 12-byte references is **77,049 B**, so the **≤ 60 KB binary
+> column is withdrawn**: it would need ≤ 4-byte references, whose birthday probability over the
+> target pool is ~1. The renegotiated values, with the reference-truncation arithmetic, are in
+> `docs/DECISIONS.md` D11. The verification column is unchanged by F-2 and was still
+> waiting for the slot-domain lever at that time; see the 2026-12-03 update below and in
+> §3.1.
+>
+> **Update 2026-12-03.** The slot-domain lever is **implemented in the Rust verifier and
+> re-measured**: the set-matrix stage is **2.88x** faster, the shipped verification is
+> **130.9 -> ~65.9 ms process per input desktop** by re-pricing, and the in-process
+> verifier measured **117.9 -> 58.4 ms** on a captured real spend (§3.1). The phone row
+> is 132-198 ms at the documented 2-3x penalty, i.e. inside D7's ≤ 200 ms at the central
+> 2x and ~1% outside it at 3x. It is still a **projection**: no phone was measured, so
+> whether the renegotiated row returns to ≤ 200 ms is the owner's call under D11's written
+> trigger, not something this document declares.
 
 The alternative — keeping "Monero-class" as the goal — requires changing the
 construction (§4.3), not the budget. Monero's 1.9-2.5 KB and ~11-70 ms are not reachable
@@ -600,8 +680,9 @@ numbers transfer. That is a decision for the owner, not a tuning exercise.
 
 **Ladder, cheapest first:**
 
-1. **Now, free:** slot-domain set matrix (lever 1). Verify 130.9 → ~50-60 ms/input
-   desktop; no security change; ~1 day of Rust + re-measure.
+1. **Done 2026-12-03, free:** slot-domain set matrix (lever 1). Measured **2.88x** on the
+   stage in Rust; verify **65.9 ms/input desktop** re-priced (**60.4 ms in-process**
+   measured on a captured spend); no security change; identical proof bytes. See §3.1.
 2. **If more verify headroom is needed:** ring 32 (lever 2). Verify → ~22 ms; costs 5 bits
    of anonymity and an `m = 1` protocol change; D2 must be renegotiated.
 3. **Size, cheap:** binary wire format. -52% envelope; format break; required before any
@@ -655,14 +736,26 @@ The shipped "prove via Rust" deployment path (`rust_backend.prove`,
 figures in `PERFORMANCE.md` come from the in-process `bench_proof` binary and are
 reproducible; the bridge is not.
 
-### 5.3 Known staleness in the size helpers (confirms audit F6)
+### 5.3 The size helpers now agree with the encoder (audit F6, fixed)
 
-`ring_signature.size_bytes(2)` returns 32,512 (the pre-compression formula), the encoded
-untagged proof is 21,760, and `RS.tagged_size_bytes` does not exist but is referenced by
-`tests/test_candidate_b_tagged_ring.py:82`. The tagged test also uses `TAG_ROWS = 4`,
-while the shipped testnet uses `TAG_ROWS = 1` (`radix_testnet/params.py`). Three different
-"tagged proof sizes" (24,832 / 22,528 / 23,040) are therefore in circulation. This
-document uses the shipped configuration throughout.
+`ring_signature.size_bytes(2)` used to return **32,512** -- the pre-compression element-count
+formula, which priced both packed responses at four bytes per coefficient -- while the encoder
+wrote 21,760. `RS.tagged_size_bytes` was missing entirely although
+`tests/test_candidate_b_tagged_ring.py` called it. Both helpers are now measured from
+`Proof.encode` by building a proof of the requested shape, so they cannot drift from the wire
+format again: `size_bytes(2)` = 21,760 B, `tagged_size_bytes(2, 1, rows=4)` = 23,040 B and
+`tagged_size_bytes(2, 4, rows=4)` = 26,880 B. The slow tests pin all three, and
+`tests/test_candidate_b_ring_signature.py` also asserts `size_bytes == spend.encoded_proof_bytes`,
+the value the chain's input limit is derived from.
+
+Nothing downstream was ever wrong: `chain.max_inputs` derives its per-proof bytes from
+`spend.encoded_proof_bytes`, i.e. from the real encoder, so the 2-input limit and the
+65,536-byte budget were correct throughout. The only caller of `size_bytes` was the slow test.
+
+The tagged test still runs at `TAG_ROWS = 4` while the shipped testnet uses `TAG_ROWS = 1`
+(`radix_testnet/params.py`). That is a test-rig choice -- four rows exercise a wider proof shape
+-- so both tagged sizes (26,880 and 23,040 B) appear below and in the tests. This document uses
+the shipped configuration for budgeting.
 
 ---
 
@@ -692,8 +785,10 @@ document uses the shipped configuration throughout.
   `radix_testnet/params.py` (`TAG_ROWS = 1`), `radix_testnet/codec.py` (`MAX_PROOF_BYTES`).
 - Proof layout: `radix_core/candidate_b/lattice/setmembership.py` `Proof.encode` and
   `size_bytes`; `proof_rust/src/codec.rs`; fixtures in `proof_rust/tests/fixtures/`.
-- Verifier cost path: `proof_rust/src/proof.rs:140-155` (`set_matrix`),
-  `lib.rs:314-323` (`mul_crt`), `recursion.rs` (`reduce_matrix`), `verifier.rs`.
+- Verifier cost path: `proof_rust/src/proof.rs:135-178` (`set_matrix`, slot-domain since
+  2026-12-03; `tests/set_matrix_identity.rs` keeps the pre-port form as the differential
+  oracle), `lib.rs:294-323` (`quartic_multiply`, `mul_crt`), `recursion.rs`
+  (`reduce_matrix`), `verifier.rs`.
 - Wire format: `radix_testnet/chain.py:spend_to_wire`; measured envelope sizes in §2.3.
 - Prior measurements: `PERFORMANCE.md`, `docs/COMPRESSION.md`, `docs/PAPER.md` §5-6,
   `REVIEW-REQUEST.md`, `SECURITY-NOTES.md` (range-layer size budget).
@@ -723,10 +818,24 @@ python experiments/cross_language_carry.py
 & .\proof_rust\target\release\bench_batch.exe
 ```
 
-`proof_rust` was not rebuilt: no Cargo toolchain is present in this environment, so the
-release binaries in `target/release` are the artefacts measured. That is why the
-slot-domain lever (§3.1) is measured in the Python reference only; re-measuring it in
-Rust requires a build.
+`proof_rust` was not rebuilt for the original measurement: no Cargo toolchain was present
+in that environment, so the release binaries in `target/release` were the artefacts
+measured, and the slot-domain lever (§3.1) was measured in the Python reference only.
+
+> **Update 2026-12-03: the Rust build and re-measurement exist.** Cargo is available
+> (`%USERPROFILE%\.cargo\bin`), the lever is implemented in `proof_rust/src/proof.rs`,
+> and `experiments/set_matrix_slot_measure.py` reproduces the before/after on a captured
+> real spend request (secrets written to `%TEMP%`, only digests recorded):
+>
+> ```powershell
+> cargo build --release --manifest-path proof_rust/Cargo.toml
+> cargo build --release --manifest-path experiments/f1_prover_profile/Cargo.toml
+> python experiments/set_matrix_slot_measure.py --tag after --compare experiments/f1-results/set-matrix-slot-before.json
+> ```
+>
+> A direct, alternating A/B of the two constructions on the shipped shape is
+> `cargo run --release --bin bench_set_matrix` (rows 5: ~91.5 -> ~32.0 ms, **2.86-2.88x**
+> over repeated runs, with the digests asserted equal before timing).
 
 **Limitation of this work, stated once more:** the phone factor is a benchmark-derived
 inference, not a phone measurement; no target device has been declared. Every phone number

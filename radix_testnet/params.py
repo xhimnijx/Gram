@@ -24,13 +24,25 @@ DEPTH = 2
 #: recommendation of 4 was on collision grounds; C2's estimate shows 1 already clears
 #: them.
 TAG_ROWS = 1
+#: Zero rows appended to the proved matrix (P0-1b, the value-class filter).
+#:
+#: One row is all it takes: the row is identically zero, so a member stamped with a non-zero
+#: component on it is outside the image of the proved matrix and cannot be opened by any
+#: witness. This is what binds a spend's declared value to the note it actually spends --
+#: exactly, with no hardness assumption. See `docs/VALUE-BINDING.md` and D14.
+CLASS_ROWS = 1
 GENESIS_NOTES = 4
 GENESIS_VALUE = 1000
 
 
-def parameters(seed: bytes = PARAMETER_SEED, depth: int = DEPTH, tag_rows: int = TAG_ROWS) -> RS.Parameters:
+def parameters(
+    seed: bytes = PARAMETER_SEED,
+    depth: int = DEPTH,
+    tag_rows: int = TAG_ROWS,
+    class_rows: int = CLASS_ROWS,
+) -> RS.Parameters:
     """The ring parameters every testnet process uses."""
-    return RS.setup(random.Random(int.from_bytes(seed, "big")), depth, None, tag_rows)
+    return RS.setup(random.Random(int.from_bytes(seed, "big")), depth, None, tag_rows, class_rows)
 
 
 def faucet_seed(seed: bytes = FAUCET_SEED) -> bytes:

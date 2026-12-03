@@ -1,0 +1,167 @@
+{
+  "batch_verification_ms": {
+    "1": {
+      "max": 1148.1,
+      "mean": 1136.6,
+      "min": 1125.2,
+      "n": 2,
+      "p50": 1136.6,
+      "p95": 1148.1
+    },
+    "8": {
+      "max": 368.3,
+      "mean": 356.3,
+      "min": 344.3,
+      "n": 2,
+      "p50": 356.3,
+      "p95": 368.3
+    }
+  },
+  "block": {
+    "batch_request_mb": 21.52,
+    "proofs": 8,
+    "transactions": 8
+  },
+  "chain_append": {
+    "proof_verification_share_ms": 2204.5,
+    "real_verifier": {
+      "max": 3772.3,
+      "mean": 3611.4,
+      "min": 3450.6,
+      "n": 2,
+      "p50": 3611.4,
+      "p95": 3772.3
+    },
+    "verifier_stubbed": {
+      "max": 1407.7,
+      "mean": 1406.9,
+      "min": 1406.1,
+      "n": 2,
+      "p50": 1406.9,
+      "p95": 1407.7
+    },
+    "verify_transactions_false": {
+      "max": 36.4,
+      "mean": 36.3,
+      "min": 36.2,
+      "n": 2,
+      "p50": 36.3,
+      "p95": 36.4
+    }
+  },
+  "command": "python experiments/f3_parallel.py block",
+  "decode_and_value_bind_ms": {
+    "max": 1435.1,
+    "mean": 1400.9,
+    "min": 1366.7,
+    "n": 2,
+    "p50": 1400.9,
+    "p95": 1435.1
+  },
+  "machine": {
+    "available_parallelism": 12,
+    "cpu": "AMD Ryzen 5 5500GT (6 cores / 12 threads, 3.6 GHz, 16 MB L3)",
+    "cpu_utilisation_sample_percent": 0.5,
+    "modules": {
+      "proof_rust/src/bin/bench_batch.rs": "0ac8d18c0c790d1cf2ccd8379832641909e7920d46417799e8c66c8d3dfdfca6",
+      "proof_rust/src/bin/verify_batch_request.rs": "2dcf1c9c1611bdb1a2f4cc60f1ce29b1dcbd3f9f1ba362b7bc5e2ff8d2473f39",
+      "proof_rust/src/verifier.rs": "51bbda2246a7e39c9dc7f72e33eecd989430d79aa7aab548d53000f118cdb0e9",
+      "radix_core/candidate_b/lattice/batch_verify.py": "c4403ba41f9bb05cf65abafda938501ceb2635c3c18d8f750fef8dccd882b245",
+      "radix_core/candidate_b/lattice/ring.py": "3d34eed3bb621285ae23060c0e641415cc017cc3e1a69542f633b165b7c9cefa",
+      "radix_core/candidate_b/lattice/setmembership.py": "45ca381d6e91aad051045254a9daa15ebe95e1625ce877a763d07e3000909166",
+      "radix_testnet/chain.py": "29c5bd7b3eeea390752a57cb4df83fff9994e5acf51cef4ae7a64b9b439e3fb6",
+      "radix_testnet/node.py": "ab55468804346c912435d4bedc96f5142a22862f322a00e81383a9325c3011dc",
+      "radix_testnet/prover.py": "7e0f92d397af6b4eb294573664d3c3b3312843a25de543e047db10ce75bc7ab1",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/tagged.py": "0068d8ac317fb0ece20d55aece4f5f5553dd3565afc001c76da1733fbd2259f5"
+    },
+    "os": "Windows-11-10.0.26300-SP0",
+    "physical_cores_reported_by_os": 12,
+    "process": "one Python process; a subprocess per batch",
+    "python": "3.12.10",
+    "ram_gib": 15.9,
+    "rust_backend": {
+      "available": true,
+      "batch_available": true,
+      "batch_stale": null,
+      "binaries": {
+        "bench_batch": {
+          "bytes": 921088,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:26"
+        },
+        "prove_request": {
+          "bytes": 839168,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:25"
+        },
+        "verify_batch_request": {
+          "bytes": 350208,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:26"
+        },
+        "verify_request": {
+          "bytes": 279552,
+          "exists": true,
+          "mtime": "2026-12-02T18:40:25"
+        }
+      },
+      "stale": null
+    }
+  },
+  "one_transaction_block": {
+    "append_real_ms": {
+      "max": 432.1,
+      "mean": 428.4,
+      "min": 424.7,
+      "n": 2,
+      "p50": 428.4,
+      "p95": 432.1
+    },
+    "append_stubbed_ms": {
+      "max": 182.9,
+      "mean": 179.8,
+      "min": 176.6,
+      "n": 2,
+      "p50": 179.8,
+      "p95": 182.9
+    },
+    "batch_verification_ms": 153.8,
+    "note": "a one-input proof is a batch of one: the numbers say so, and the gain is the request encoding and process start, not concurrency",
+    "projected_with_batch_ms": 333.5
+  },
+  "parameters": {
+    "DECOYS": 1024,
+    "MAX_BLOCK_BYTES": 1000000,
+    "MAX_PROOF_BYTES": 65536,
+    "MAX_TRANSACTIONS": 256,
+    "MEMPOOL_MAX": 64,
+    "PROTOCOL_VERSION": 1,
+    "TARGET_INTERVAL_s": 120,
+    "batch_binary": "C:\\Radix\\proof_rust\\target\\release\\verify_batch_request.exe",
+    "batch_format": 1,
+    "depth": 2,
+    "masking_width": 30,
+    "matrix_rows": 4,
+    "proof_statement_rows": 5,
+    "ring_size": 1024,
+    "tag_rows": 1
+  },
+  "projection": {
+    "measured_append_real_ms": {
+      "max": 3772.3,
+      "mean": 3611.4,
+      "min": 3450.6,
+      "n": 2,
+      "p50": 3611.4,
+      "p95": 3772.3
+    },
+    "measured_append_with_batch_verification_ms": 1763.2,
+    "note": "projection = measured append with the verifier stubbed + measured batch call on the same eight value-bound spends. Everything the batch request needs beyond that (decode and value binding) is glue the stubbed append already pays, and the remaining glue is unchanged by F-3, so this is the F-3 contribution alone.",
+    "speedup": 2.048,
+    "verification_stage_ms_after": 356.3,
+    "verification_stage_ms_before": 2204.5,
+    "verification_stage_speedup": 6.187
+  },
+  "section": "block"
+}

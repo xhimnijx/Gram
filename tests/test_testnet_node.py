@@ -118,7 +118,7 @@ def test_accounts_are_listed_with_balances_and_spent_state(served):
     # C-8: the address the node publishes is the one-time-addressing meta-address. Asserting the
     # prefix here is the check that the private address reaches the RPC (and therefore the GUI)
     # without `node.py` having to know about the change.
-    assert all(entry["address"].startswith("rtxm1") for entry in accounts)
+    assert all(entry["address"].startswith("gramm1") for entry in accounts)
 
 
 def test_the_rpc_publishes_a_meta_address_the_wallet_can_parse_back(served):
@@ -139,7 +139,7 @@ def test_history_is_empty_on_a_fresh_chain(served):
 
 def test_qr_returns_an_svg(served):
     base, _node, _tmp = served
-    status, body = _get(base, "/api/qr?text=rtx1example")
+    status, body = _get(base, "/api/qr?text=gram1example")
     assert status == 200
     assert body.lstrip().startswith(b"<svg") or b"<svg" in body[:200]
     assert b"</svg>" in body
@@ -184,14 +184,14 @@ def test_mining_an_empty_mempool_is_400(served):
 
 def test_address_book_round_trips_and_persists(served):
     base, _node, tmp_path = served
-    status, body = _post(base, "/api/addressbook", {"name": "Alice", "address": "rtx1alice"})
+    status, body = _post(base, "/api/addressbook", {"name": "Alice", "address": "gram1alice"})
     assert status == 200
     assert body["addressbook"][0]["name"] == "Alice"
-    assert _json(base, "/api/addressbook")["addressbook"][0]["address"] == "rtx1alice"
+    assert _json(base, "/api/addressbook")["addressbook"][0]["address"] == "gram1alice"
     assert (tmp_path / "addressbook.json").exists()
 
     # saving the same address again replaces rather than duplicates
-    _post(base, "/api/addressbook", {"name": "Alice B", "address": "rtx1alice"})
+    _post(base, "/api/addressbook", {"name": "Alice B", "address": "gram1alice"})
     book = _json(base, "/api/addressbook")["addressbook"]
     assert len(book) == 1 and book[0]["name"] == "Alice B"
 

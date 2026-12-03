@@ -1,8 +1,15 @@
 """The miner: pop the mempool into a block, find a nonce, repeat.
 
-No difficulty adjustment, no competition, no reward. The proof of work exists so
-that a block has to be *found* rather than merely assembled, which keeps the
-harness honest about what a block is.
+`Chain.mine` is where the consensus work happens: it reconciles the queue against
+the current tip, orders the transactions deterministically, takes the LWMA target
+from `next_target`, sets the coinbase to the miner key, and searches for a nonce
+below that target. The block reward and the treasury accrual are accounted for by
+the chain's apply path, not here.
+
+This module is only the scheduling loop around that call. It holds no difficulty
+rule, reward rule or fork rule, and it does not bypass one. An empty block is not
+manufactured: `mine_once` raises `ChainError` when the mempool is empty (the chain
+also refuses an empty block unless `allow_empty` is passed explicitly).
 """
 
 from __future__ import annotations

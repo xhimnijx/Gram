@@ -1,0 +1,159 @@
+{
+  "description": "Seed corpus for tests/test_adversarial_parsing.py (PLAN.md T-3): the reference wire decoder radix_core.wire.parse_statement_v1. Every entry is raw bytes handed to the decoder exactly as a peer would supply them; 'expect: accept' means the decoder returns a statement that re-serializes to the identical bytes, 'expect: reject' means it raises ValueError naming 'reason'. Nothing here is produced by wall-clock time or unseeded randomness: the two valid seeds are built from fixed field values, and the derived entries are byte edits or documented fixtures of those seeds, asserted equal in the test so the committed bytes cannot drift.",
+  "seed": "0x5241444958",
+  "note": "Derived entries are derivations of valid_statement.bin, checked byte-for-byte in test_wire_decoder_corpus_derivations_cannot_drift; the synthetic entries are built from the documented field values by the same helpers. A parser regression is caught by replaying these bytes: e.g. if duplicate nullifiers stopped being refused, duplicate_nullifier.bin would fail.",
+  "entries": [
+    {
+      "file": "valid_statement.bin",
+      "bytes": 3691,
+      "expect": "accept",
+      "note": "the canonical statement from the module's own builder: 2 inputs, 2 outputs (156/668-byte ciphertexts), maximum u64 anchor and fee; the mutator's seed and the accept control"
+    },
+    {
+      "file": "maximum_statement.bin",
+      "bytes": 32385,
+      "expect": "accept",
+      "note": "the largest statement the format permits: 16 inputs and 16 outputs at the maximum 668-byte ciphertext, exactly MAX_STATEMENT_BYTES (32385) bytes. Refusing it would make the declared count and ciphertext ranges unencodable"
+    },
+    {
+      "file": "empty.bin",
+      "bytes": 0,
+      "expect": "reject",
+      "reason": "bad frame magic",
+      "note": "zero bytes: a decoder must refuse a length it cannot satisfy"
+    },
+    {
+      "file": "one_byte.bin",
+      "bytes": 1,
+      "expect": "reject",
+      "reason": "bad frame magic",
+      "note": "one byte, below the frame header"
+    },
+    {
+      "file": "magic_only.bin",
+      "bytes": 5,
+      "expect": "reject",
+      "reason": "bad frame magic",
+      "note": "the MAGIC prefix alone, no version/tag/fields"
+    },
+    {
+      "file": "bad_magic.bin",
+      "bytes": 3691,
+      "expect": "reject",
+      "reason": "bad frame magic",
+      "note": "MAGIC mutated in its first byte: a different magic must not be accepted"
+    },
+    {
+      "file": "bad_frame_version.bin",
+      "bytes": 3691,
+      "expect": "reject",
+      "reason": "unsupported frame version",
+      "note": "frame version 2: only FRAME_VERSION is defined"
+    },
+    {
+      "file": "truncated_header.bin",
+      "bytes": 12,
+      "expect": "reject",
+      "reason": "bad frame magic",
+      "note": "cut inside the fixed frame header, before any field"
+    },
+    {
+      "file": "truncated_chain_id.bin",
+      "bytes": 45,
+      "expect": "reject",
+      "reason": "truncated frame field",
+      "note": "cut ten bytes into the 32-byte chain id field"
+    },
+    {
+      "file": "truncated_last_byte.bin",
+      "bytes": 3690,
+      "expect": "reject",
+      "reason": "truncated frame field",
+      "note": "one byte short at the very end: the last field's declared length cannot be satisfied"
+    },
+    {
+      "file": "trailing_byte.bin",
+      "bytes": 3692,
+      "expect": "reject",
+      "reason": "trailing frame bytes",
+      "note": "one trailing byte after the last field: a canonical frame has no slack"
+    },
+    {
+      "file": "absurd_field_length.bin",
+      "bytes": 3691,
+      "expect": "reject",
+      "reason": "frame field length outside",
+      "note": "the first field's u32 length prefix claims 2^32-1: refused from the length, no allocation"
+    },
+    {
+      "file": "nullifier_count_max.bin",
+      "bytes": 3691,
+      "expect": "reject",
+      "reason": "vector count outside",
+      "note": "the nullifier vector count claims 65,535 against a 16-item maximum"
+    },
+    {
+      "file": "version_2.bin",
+      "bytes": 3179,
+      "expect": "reject",
+      "reason": "unsupported transaction version",
+      "note": "well-formed frame whose transaction version is 2: only TX_VERSION_V1 is defined"
+    },
+    {
+      "file": "duplicate_nullifier.bin",
+      "bytes": 3179,
+      "expect": "reject",
+      "reason": "duplicate nullifier",
+      "note": "two inputs with the same nullifier: a double-spend shape the decoder refuses"
+    },
+    {
+      "file": "duplicate_commitment.bin",
+      "bytes": 3179,
+      "expect": "reject",
+      "reason": "duplicate output commitment",
+      "note": "two outputs with the same commitment: one note cannot be paid twice"
+    },
+    {
+      "file": "bad_leaf.bin",
+      "bytes": 1678,
+      "expect": "reject",
+      "reason": "leaf does not match public output fields",
+      "note": "a well-formed output frame whose leaf does not hash its public fields"
+    },
+    {
+      "file": "wrong_output_tag.bin",
+      "bytes": 1679,
+      "expect": "reject",
+      "reason": "unexpected frame tag",
+      "note": "an output record whose embedded frame is an address, not radix/output/v1"
+    },
+    {
+      "file": "zero_nullifiers.bin",
+      "bytes": 1678,
+      "expect": "reject",
+      "reason": "vector count outside",
+      "note": "a nullifier vector of legal field length whose count is 0 (the schema requires 1..16)"
+    },
+    {
+      "file": "zero_outputs.bin",
+      "bytes": 1678,
+      "expect": "reject",
+      "reason": "vector count outside",
+      "note": "an output vector of legal field length whose count is 0 (the schema requires 1..16)"
+    },
+    {
+      "file": "ciphertext_below_min.bin",
+      "bytes": 1677,
+      "expect": "reject",
+      "reason": "frame field length outside",
+      "note": "ciphertext of 155 bytes, one below the accepted 156..668 range; the nested frame's field-length schema refuses it before the leaf check"
+    },
+    {
+      "file": "ciphertext_above_max.bin",
+      "bytes": 2191,
+      "expect": "reject",
+      "reason": "vector item exceeds length limit",
+      "note": "ciphertext of 669 bytes, one above the accepted range: the whole nested output frame is already larger than MAX_OUTPUT_FRAME_BYTES, so the vector length check refuses it"
+    }
+  ]
+}
