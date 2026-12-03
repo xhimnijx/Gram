@@ -90,6 +90,10 @@ jobs:
           workspaces: archive/candidate-a/proof_harness
       - name: Toolchain (from rust-toolchain.toml)
         run: rustup show
+      # `rust-toolchain.toml` pins only the channel, so a component is installed by the job that
+      # actually needs it rather than by every `cargo` invocation in the repository.
+      - name: rustfmt (this job is the only one that formats)
+        run: rustup component add rustfmt
       - name: Format
         run: cargo fmt --all -- --check
       - name: Check

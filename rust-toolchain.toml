@@ -1,3 +1,11 @@
+#: The pinned Rust channel. Deliberately WITHOUT a `components` list.
+#:
+#: A components list here is installed by rustup for ANY `cargo` invocation in this tree -- including the Python test
+#: job, which has no Rust setup step and therefore relies on auto-install. On a runner image whose toolchain shims are
+#: already present, that auto-install can fail with a component CONFLICT (observed: `bin/cargo-clippy`), which breaks
+#: a Python test for a reason that has nothing to do with the code under test.
+#:
+#: Nothing in CI runs clippy, and `rustfmt` is used by exactly one job, which installs it itself. Keep this file to
+#: the channel unless a component becomes genuinely universal.
 [toolchain]
 channel = "1.99.1"
-components = ["rustfmt", "clippy"]

@@ -1,0 +1,34 @@
+fix(ci): the pinned toolchain was installing clippy into jobs that never use it, and the install conflicts
+
+The failure:
+
+    error: failed to install component: 'clippy-preview-x86_64-unknown-linux-gnu',
+    detected conflict: 'bin/cargo-clippy'
+
+**Root cause.** `rust-toolchain.toml` pinned `1.99.1` with `components = ["rustfmt", "clippy"]`. The Python test job has
+no Rust setup step, so the first `cargo test` in `tests/test_sdk_rust.py` makes rustup **auto-install** the pinned
+toolchain *including those components* — and on the runner image that install collides with pre-existing
+`bin/cargo-clippy` shims. rustup then rolls the whole thing back and `cargo test` exits 1.
+
+So a Python test failed for a reason that has nothing to do with Python, the SDK, or the crate under test: it failed
+because a toolchain declaration in the repository root asked every `cargo` invocation in the tree to install two lint
+tools.
+
+**The fix, and why it is narrower rather than a workaround:**
+
+- **Nothing in CI runs clippy at all** — checked `scripts/`, every workflow and the repo. It was in the pin with no
+  user.
+- **`rustfmt` has exactly one user**: `cargo fmt --all -- --check` in the `rust-archive` job.
+- So the toolchain file now pins **only the channel**, which makes auto-install rustc + cargo + std and cannot
+  conflict; and the one job that needs `rustfmt` **installs it itself, next to the command that needs it**.
+
+That is where a component requirement belongs: in the job that has one, not in a root file that silently affects
+every `cargo` invocation in the repository, including ones in Python test jobs.
+
+**Verified locally:** with the minimal pin, `cargo test` in `sdk/rust` passes and `cargo test` in `proof_rust` passes
+**72 tests, exit code 0** — both crates build fine without the components that were being force-installed.
+
+**Not fixed by this commit, and worth knowing:** the Python job now builds a Rust crate as part of the push gate. It
+does so because `tests/test_sdk_rust.py` runs `cargo test` for the SDK. That is legitimate but it makes the Python job
+depend on a working Rust toolchain, which is what made this failure possible; if it recurs, the honest next step is a
+dedicated job for the Rust SDK rather than a step in the Python matrix.
