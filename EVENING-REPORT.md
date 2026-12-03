@@ -116,3 +116,33 @@ python scripts/genesis.py check            # five superseded hashes re-derive
 
 Every number in the documents names the command that produced it. That rule exists because this project has
 now produced **eight** claims that were right when written and wrong when read, three of them today.
+
+---
+
+## Later the same evening
+
+Three more batches landed after the report above was written, all merged to `main`:
+
+**The proving request stopped being a file (C-10 M2, M3).** The two findings had the same root cause -- the spend
+secret existed on disk -- and therefore the same fix: the request travels on the child's stdin. The child's argv is
+now `[binary, proof]`. Three separate tests were pinning that seam and all three failed correctly; they now pin the
+stronger property, that the work directory is **empty** while the child runs.
+
+**A documentation gate instead of a documentation habit.** `scripts/check_docs_truth.py` derives the figures
+documents quote from the code -- proof and wire sizes, protocol and envelope versions, estimator output, the genesis
+hash -- and refuses a current document that states a superseded one. A document that declares itself a dated record
+in its first lines is exempt. Its own regression test inserts each class of stale claim and requires the checker to
+catch it, because a checker that has never failed is indistinguishable from one that cannot fail. CI runs it in a
+~1-minute `docs` workflow for documentation-only changes, so a markdown edit no longer starts the 11-minute matrix.
+
+**Three desktop applications.** `gram-wallet`, `gram-node` and `gram-miner`, as separate programs for Windows, macOS
+and Linux, each with its own data directory and none starting, finding or talking to another. They are Tk windows
+(stdlib) over this repository's engine, packaged with PyInstaller, and the build **refuses to finish if a packaged
+binary cannot start**. CI builds and selftests all three on all three platforms and uploads a zip, a dmg and a deb.
+The wallet window is read-only and says so; the miner mines its own chain and says so. Both are honest limitations
+rather than missing buttons.
+
+Four defects only a real packaged build could find were fixed on the way: the entry stub swallowed `--selftest` and
+hung behind a window nobody could click; a `--windowed` build has no stdout, so the first selftest waited 180 seconds
+for output that cannot exist; the engine runner deadlocked on an stdin pipe nothing fed; and `binary_path()` assumed
+a checkout, so the engine bundled inside the application was not found.

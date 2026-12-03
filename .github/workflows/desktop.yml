@@ -93,18 +93,86 @@ jobs:
         run: |
           python scripts/build_desktop.py --all
 
-      - name: Name the artifacts
+      - name: Stage the binaries
+        shell: bash
+        run: |
+          mkdir -p staging
+          for app in wallet node miner; do
+            if [ -f "dist/gram-$app.exe" ]; then
+              cp "dist/gram-$app.exe" "staging/gram-$app.exe"
+            else
+              cp "dist/gram-$app" "staging/gram-$app"
+            fi
+          done
+          cat > staging/README.txt <<'EOF'
+          Gram desktop applications -- wallet, node and miner
+
+          These are separate programs. Each keeps its own data directory; none starts,
+          discovers or talks to another. See docs/DESKTOP.md in the repository.
+
+          UNSIGNED PROTOTYPE BUILD. No code signing, no notarisation, no auto-update.
+            * Windows: SmartScreen will warn; choose "More info" then "Run anyway".
+            * macOS: right-click Open the first time, or System Settings > Privacy &
+              Security > Open Anyway.
+          The token this network moves is a testnet token. It has no value.
+
+          The wallet window is read-only in this build: creating a wallet and sending
+          stay on the command line (`gram wallet`).
+          EOF
+          ls -l staging
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path staging/* -DestinationPath gram-desktop-Windows.zip -Force
+          Get-Item gram-desktop-Windows.zip | ForEach-Object { "zip: {0:N1} MiB" -f ($_.Length/1MB) }
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # hdiutil ships with macOS; a dmg is what a Mac user expects to double-click.
+          hdiutil create -volname "Gram" -srcfolder staging -ov -format UDZO gram-desktop-macOS.dmg
+          # A portable tarball too, for anyone who would rather not mount an image.
+          tar -czf gram-desktop-macOS.tar.gz -C staging .
+          ls -lh gram-desktop-macOS.dmg gram-desktop-macOS.tar.gz
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          tar -czf gram-desktop-Linux.tar.gz -C staging .
+          # A real installable package: /usr/local/bin, one directory per application is created at first run.
+          arch="$(dpkg --print-architecture)"
+          root="pkg/gram-desktop_${arch}"
+          mkdir -p "$root/DEBIAN" "$root/usr/local/bin" "$root/usr/share/doc/gram-desktop"
+          install -m 0755 staging/* "$root/usr/local/bin/"
+          cp staging/README.txt "$root/usr/share/doc/gram-desktop/README.txt"
+          cat > "$root/DEBIAN/control" <<EOF
+          Package: gram-desktop
+          Version: 0.1.0
+          Section: net
+          Priority: optional
+          Architecture: ${arch}
+          Maintainer: Gram project <noreply@gram.maximgil.com>
+          Description: Gram wallet, node and miner desktop applications (prototype)
+           Three separate programs, each with its own data directory. The token this
+           network moves is a testnet token: it has no value. These binaries are not
+           signed by any certificate authority.
+          EOF
+          dpkg-deb --build --root-owner-group "$root" gram-desktop-Linux.deb
+          ls -lh gram-desktop-Linux.tar.gz gram-desktop-Linux.deb
+
+      - name: List the artifacts
         shell: bash
         run: |
           mkdir -p artifacts
-          for app in wallet node miner; do
-            if [ -f "dist/gram-$app.exe" ]; then
-              cp "dist/gram-$app.exe" "artifacts/gram-$app-${{ runner.os }}.exe"
-            else
-              cp "dist/gram-$app" "artifacts/gram-$app-${{ runner.os }}"
-            fi
+          shopt -s nullglob
+          for file in gram-desktop-*; do
+            [ -f "$file" ] && cp "$file" artifacts/ && echo "  $file"
           done
-          ls -l artifacts
+          ls -lh artifacts
 
       - uses: actions/upload-artifact@v4
         with:

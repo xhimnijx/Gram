@@ -36,6 +36,24 @@ That builds the Rust prover and verifier, then produces `dist/gram-wallet`, `dis
 (`.exe` on Windows), runs each one's `--selftest`, and refuses to finish if a binary cannot start. CI does the same on
 all three platforms: `.github/workflows/desktop.yml`, artifacts named `gram-desktop-<OS>`.
 
+## What CI produces
+
+Each platform gets the form its users expect, built with tools already on the runner -- no packaging vendor and no
+paid account:
+
+| platform | artifact | what it is |
+|---|---|---|
+| Windows | `gram-desktop-Windows.zip` | the three `.exe` files and a README |
+| macOS | `gram-desktop-macOS.dmg` (and `.tar.gz`) | a disk image to double-click, and a portable tarball |
+| Linux | `gram-desktop-Linux.deb` (and `.tar.gz`) | an installable package putting the three programs in `/usr/local/bin`, and a portable tarball |
+
+Every artifact carries a `README.txt` that says, in as many words, that the build is unsigned, that there is no
+auto-update, and that the token is a testnet token with no value. An unsigned prototype is honest; an unsigned
+prototype that looks official is not.
+
+Installing the deb puts `gram-wallet`, `gram-node` and `gram-miner` on the PATH; each creates its own data directory
+the first time it runs. Uninstalling removes the programs and leaves the data (and says so).
+
 The binaries are **not attached to a release on purpose**. This project's release gate is closed until the
 cryptography has been audited (`docs/BLOCKED.md`, `docs/FORK-POLICY.md`); shipping a signed-looking installer for an
 unaudited consensus system would be the most misleading thing this repository could do. The artifacts are for testing
