@@ -124,7 +124,7 @@ I start them.
 
 ## Honest limits of tonight
 
-- **CI is GREEN on PR #11** (run `47040134801`, 12m06s) after five rounds. Every failure it took to get there was a real test-design or documentation defect, not a product regression, and each is fixed with the reason written down: Every failure was a real test-design or documentation
+- **CI is fully GREEN.** The latest push run (`47045633693`, 13m40s) and the latest PR run (`47045640124`, 14m07s) both succeeded, as did CodeQL. That is the first fully green state of the session, and it took six rounds. Every failure it took to get there was a real test-design or documentation defect, not a product regression, and each is fixed with the reason written down: Every failure was a real test-design or documentation
   defect, not a product regression, and each is fixed with the reason written down:
   - a **relay queue test that raced its own three workers** — it set capacity 1 and expected four jobs to be
     accepted, which only holds if a worker drains between submissions;
