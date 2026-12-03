@@ -193,16 +193,15 @@ git push origin v0.2.0
    the Python test suite**; the tests are required by §4.1's rule (green CI on that commit), not by
    the release job. A release is therefore only as tested as the commit's CI.
 2. `build` on `windows-latest`, `macos-latest`, `ubuntu-latest`, `wheel`, `android`: see §5.
-3. Each `build` matrix job (Windows/macOS/Linux) **smoke-tests its artefact** before upload: it starts the binary, fetches
-   `/api/status`, and asserts the node serves **and that the faucet is funded**. **That smoke test is currently broken at HEAD** and is
-   recorded here rather than described as passing: it asserts `status["faucet"]["balance"] > 0`,
-   but since L-8's burn the shipped genesis allocation is hash-to-key and unspendable, so a fresh
-   node reports a faucet balance of **0** (measured on this tree: `faucet 0`, `genesis 4000`,
-   `minted 0`). The binary does serve; the assertion is stale. Fixing it is a workflow change outside
-   this document's write scope and is tracked in §10.
-4. `publish` hashes every asset into one `SHA256SUMS`, verifies it, and creates the release.
-5. `sign` signs when the operator has configured GPG or Sigstore; otherwise it attaches nothing and
-   writes an explicit notice (§6, §10).
+3. Each `build` matrix job (Windows/macOS/Linux) **smoke-tests its artefact** before upload: it starts the binary,
+   fetches `/api/status`, and asserts the node works **and that it is on the right chain**. The identity check is
+   that at height 0 the `tip` equals the genesis hash published in [`GENESIS-HASH.md`](GENESIS-HASH.md) -- which
+   catches a binary built from a different protocol version, the failure that made the withdrawn November artefacts
+   useless after the D13 hard fork. It also checks the height, the wallet fingerprint, the peer identity, the prover
+   backend and the ring parameters.
+   *(This replaced an assertion that the faucet balance was positive. Since the L-8 burn the genesis is hash-to-key
+   and unspendable, so a fresh node reports **0**; that assertion could never pass and every release build failed on
+   it until it was fixed on 2026-12-03.)*
 
 ### 4.3 Gates that are NOT part of a release today
 
@@ -248,7 +247,7 @@ gaps — is [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md).
 
 **Automated, during the release:**
 
-1. the per-platform smoke test (§4.2 — currently failing on the stale faucet assertion, §10);
+1. the per-platform smoke test (§4.2 — now checks chain identity against the published genesis);
 2. `publish` writes one `SHA256SUMS` over every asset and verifies it with `sha256sum -c`;
 3. `sign`, when configured, signs `SHA256SUMS` **and each asset**, and **verifies a signature before
    uploading it**; GPG and Sigstore keyless are the two implemented options (§7 of
@@ -360,7 +359,7 @@ Recorded here so the policy is not read as describing machinery that does not ex
 |---|---|---|
 | The release-version gate is not in the workflow | `scripts/check_release_version.py` exists, is tested, and is a checklist step; `release.yml` would need one `run:` line | a workflow edit (outside this change's write scope) |
 | Tag ≠ version is not enforced in CI | `release.yml` triggers on any `v*`; a mismatched tag builds artefacts named after the declared (old) version | the same workflow step, with `--tag "${{ github.ref_name }}"` |
-| The build smoke test asserts a positive faucet balance | **fails at HEAD** because the genesis is burned (measured: `faucet 0`); the node does serve | fix the assertion to check height/tip/serving instead of a balance |
+| The build smoke test checked a positive faucet balance | **fixed 2026-12-03** — it now checks chain identity against the published genesis, which is stronger | none |
 | The slow suite is not a release gate | schedule-only cron | a dispatch input on `release.yml` that waits for the slow suite, or a documented manual run with the tag recorded |
 | The two-runner reproducibility comparison is not awaited by the release | runs on tags in parallel; a human must confirm before announcing | make `publish` depend on `compare`, or a documented release-candidate tag first |
 | Signing is optional and can be absent | with no operator key the release is unsigned, with an explicit notice | configure `RELEASE_GPG_PRIVATE_KEY`/`RELEASE_GPG_KEY_ID` or `COSIGN_KEYLESS`; platform signing needs certificates |

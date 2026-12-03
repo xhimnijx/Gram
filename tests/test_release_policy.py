@@ -209,18 +209,36 @@ def test_the_android_artefact_claim_matches_its_workflow_comment():
 # ---------------------------------------------- the honest-gap section must stay honest
 
 
-def test_the_stale_smoke_test_is_still_reported_as_broken_by_the_policy():
+def test_the_smoke_test_checks_chain_identity_and_the_policy_says_so():
+    """FLIPPED 2026-12-03: the stale faucet assertion was fixed, so this asserts the fixed state.
+
+    The tripwire used to assert that `release.yml` still contained
+    `assert status["faucet"]["balance"] > 0` and that the policy reported it as "currently broken at
+    HEAD". That assertion became unsatisfiable after the genesis burn (a fresh node's faucet balance is
+    0), so every release build failed there. The smoke test now compares the artefact's genesis hash --
+    which at height 0 is the tip -- against the PUBLISHED hash in `docs/GENESIS-HASH.md`, which is a
+    network-identity check and catches a binary built from a different protocol version.
+
+    This test now pins the fixed contract, and pins that the policy describes it as working rather
+    than as broken. If either regresses, this fails and says which.
+    """
     release = RELEASE.read_text(encoding="utf-8")
     text = policy_text()
-    stale = 'assert status["faucet"]["balance"] > 0'
-    assert stale in release, (
-        "release.yml no longer contains the stale faucet assertion; if it was fixed, the policy's "
-        "'currently broken at HEAD' paragraph must be corrected in the same change"
+
+    # The stale assertion is gone, and the identity check is in place.
+    assert 'assert status["faucet"]["balance"] > 0' not in release, (
+        "the unsatisfiable faucet assertion is back in release.yml"
     )
-    assert "currently broken at HEAD" in text
-    assert "faucet balance of **0**" in text
-    # The burn is why the assertion cannot pass today; keep the two facts tied together.
-    assert "burn" in text.lower()
+    assert "docs/GENESIS-HASH.md" in release, (
+        "the smoke test no longer reads the published genesis hash"
+    )
+    assert "tip" in release, "the smoke test no longer checks the tip as the chain identity"
+
+    # The policy must not still describe it as broken.
+    assert "currently broken at HEAD" not in text, (
+        "docs/RELEASING.md still says the smoke test is broken at HEAD; it was fixed"
+    )
+    assert "genesis" in text.lower(), "the policy does not describe what the smoke test now checks"
 
 
 def test_the_version_check_is_documented_as_not_yet_wired_into_the_workflow():
