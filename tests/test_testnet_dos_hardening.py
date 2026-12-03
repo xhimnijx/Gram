@@ -710,18 +710,55 @@ def test_a_full_relay_queue_drops_relay_work_without_blocking_acceptance(tmp_pat
     node = make_node(tmp_path, "sender")
     node.chain.verify = ACCEPT_EVERYTHING
     release = threading.Event()
-    stalled = threading.Thread(target=lambda: release.wait(10), daemon=True)
-    stalled.start()
-    # Hold every relay worker (and then the queue, capacity 1) so the next broadcast must be
-    # dropped rather than blocking or growing the queue.
+    started_count = 0
+    started_lock = threading.Lock()
+    worker_started = threading.Event()
+
+    def blocked_job():
+        nonlocal started_count
+        with started_lock:
+            started_count += 1
+            if started_count >= workers:
+                worker_started.set()
+        release.wait(30)
+
+    workers = getattr(node.block_relay_queue, "workers", 1)
     node.block_relay_queue.capacity = 1
-    held = [
-        node._queue_relay(
-            node.block_relay_queue, f"127.0.0.1:{index}", lambda: release.wait(10), kind="block"
+
+    held = []
+    # Occupy every worker, waiting for each job to be RUNNING before submitting the next. A job that
+    # is only queued may be taken by a free worker, which is exactly the race that made this test
+    # platform-dependent; waiting for the start event removes the ambiguity.
+    for index in range(1, workers + 1):
+        # Wait for the previous job to be RUNNING before submitting, so the queue slot is free
+        # again and this submission cannot be refused for the wrong reason.
+        deadline = time.monotonic() + 10.0
+        while started_count < index - 1 and time.monotonic() < deadline:
+            time.sleep(0.005)
+        job = node._queue_relay(
+            node.block_relay_queue, f"127.0.0.1:{index}", blocked_job, kind="block"
         )
-        for index in range(1, 5)
-    ]
-    assert all(job is not None for job in held), "the queue refused a job before it was full"
+        assert job is not None, (
+            f"the queue refused worker-holding job {index} "
+            f"(started {started_count} of {workers}, capacity {node.block_relay_queue.capacity})"
+        )
+        held.append(job)
+    assert worker_started.wait(10.0), (
+        f"only {started_count} of {workers} workers started"
+    )
+
+    # Every worker is now busy, so the single queue slot fills and STAYS full.
+    refused = 0
+    for index in range(workers + 1, workers + 12):
+        job = node._queue_relay(
+            node.block_relay_queue, f"127.0.0.1:{index}", blocked_job, kind="block"
+        )
+        if job is None:
+            refused += 1
+            break
+        held.append(job)
+    assert refused == 1, "the queue never refused, so it is not bounded"
+
     block = node.chain.mine(
         timestamp=node.chain.tip.timestamp + C.TARGET_INTERVAL, allow_empty=True
     )

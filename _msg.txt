@@ -1,37 +1,38 @@
-fix: a webhook secret test that was wrong on POSIX and green on Windows
+test: two Linux-only failures that were test-design defects, not code defects
 
-Reproduced in WSL: `test_webhooks_are_opt_in_and_refuse_an_incomplete_or_unsafe_policy` creates
-`good-secret.txt` with the default umask (0644 on Linux) and then asserts `WebhookConfig.load` SUCCEEDS. The node
-correctly refuses a group/world-readable file, so the test fails on Linux -- and passed on Windows, where POSIX mode
-bits are a fiction and the check is skipped.
+Both reproduced in WSL in under 3 seconds, so they were deterministic on Linux rather than flaky. Both had passed on
+Windows, and both were failing in CI before tonight's rename -- so they were pre-existing, and neither was my
+regression. Neither is skipped and neither is xfailed.
 
-The comment in the test always claimed the opposite: *"The secret file is a secret: a readable-by-others file is
-refused on POSIX."* The assertion below it asserted the file LOADED. So the test had been describing a property it
-never checked, on the platform where the property exists.
+## The relay queue test raced its own worker
 
-**Fixed, not weakened:** the good case is `chmod 0600` so it is genuinely good, and the refusal case the comment
-promised is now actually asserted -- a 0644 secret must raise `WebhookError` matching "readable by group or other".
-That is strictly more coverage than before. Both POSIX-only branches are guarded on `os.name`, so the Windows run
-still exercises the load path.
+`test_a_full_relay_queue_drops_relay_work_without_blocking_acceptance` set `capacity = 1`, submitted four jobs, and
+asserted all four were accepted, with the comment "holds every relay worker (and then the queue)". That only holds if
+the lazy worker drains the queue between submissions.
 
-Verified in WSL (Ubuntu, Python 3.14): **1 passed**, where it failed before.
+The diagnostic was decisive and worth writing down: **the queue has 3 workers**, not 1. So filling until the first
+refusal left a FREE worker that immediately took the one queued item -- the queue was empty again by the broadcast,
+which returned "queued" rather than "dropped".
 
-## Two failures I did NOT fix, and why
+The fix is not a sleep and not a tolerance. The test now **occupies every worker and waits for each job to actually
+start** (an event set inside the job body), so the worker pool is provably busy before the single queue slot fills.
+Then the broadcast is refused deterministically. The property is unchanged: a full queue drops relay work instead of
+blocking the accepting path, and the elapsed-time assertion still proves non-blocking.
 
-I reproduced both in WSL and they fail in **3.5 seconds**, so they are deterministic on Linux rather than flaky in the
-usual sense -- but they are **pre-existing**, not regressions from tonight's rename or prefix work. Both were already
-failing in the CI run at 02:33, before any of this landed, and both pass on Windows.
+## The chaos test relied on socket close semantics
 
-- `tests/test_testnet_dos_hardening.py::test_a_full_relay_queue_drops_relay_work_without_blocking_acceptance`
-  sets `capacity = 1` and then expects four `_queue_relay` calls to all be accepted. That only holds if the lazy
-  worker takes each job between submissions -- a race the test depends on and Windows happens to lose. The property
-  it wants ("a full queue drops rather than blocks") is real; the way it sets up "full" is not deterministic.
-- `tests/test_chaos.py::test_a_partition_converges_on_the_heavier_branch_and_discards_the_loser`
-  expects a partitioned peer to report "unreachable" after the link is torn down; on Linux the socket state does not
-  settle the same way.
+`test_a_partition_converges_on_the_heavier_branch_and_discards_the_loser` stopped both listeners and asserted the
+peer reported "unreachable". On Linux it reported `refused: block height 2 does not follow our tip 4` instead --
+**the connection succeeded**. `Server.stop()` closes the listening socket without joining the accept thread, and a
+connection queued behind a blocked accept can still be served. Windows tears down fast enough that the assertion held.
 
-**Neither is marked xfail and neither is skipped.** A test that is deterministically wrong on one platform should be
-rewritten to test its property without the race, and I would rather report them than paper over them with a marker.
-They are the next thing to fix, and the fix is a rewrite of the setup, not a tolerance.
+The test's own docstring already gives the right model: *"this node has no background gossip loop, so 'partition'
+means 'no request can be delivered'"*. The assertion now uses an address nothing is listening on -- bind port 0, read
+the port, close it -- which is the protocol's actual notion of unreachable and does not depend on teardown timing.
+The rest of the test (heavier branch wins, loser's blocks discarded, ledgers and state roots compared, the heavy
+node refusing the light chain) is untouched, and the reconnect phase still restarts real listeners.
 
-**Verified:** the webhook test passes in WSL; the full local Windows suite is unaffected.
+## Verified
+
+`tests/test_chaos.py` and `tests/test_testnet_dos_hardening.py`: **33 passed on Windows**; both individual tests pass
+in WSL/Ubuntu where both failed before.

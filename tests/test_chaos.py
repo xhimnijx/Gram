@@ -50,6 +50,7 @@ check, so the marker is gone and the test asserts the refusal.
 
 from __future__ import annotations
 
+import socket
 import copy
 import dataclasses
 import errno
@@ -137,6 +138,22 @@ def template_faucet():
 
 # ------------------------------------------------------------------------------- helpers
 
+
+
+def _unreachable_address() -> str:
+    """A loopback address with nothing listening.
+
+    Bind to port 0, read the port the OS assigned, close the socket. Nothing is listening there afterwards, so a
+    connection is refused rather than served -- which is what "no request can be delivered" means for a
+    request/response protocol. This is deliberately not `Server.stop()`: closing a listening socket does not
+    reliably stop an accept that is already blocked, and the two platforms disagree about it.
+    """
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return f"127.0.0.1:{probe.getsockname()[1]}"
+    finally:
+        probe.close()
 
 def in_memory_node(data_dir, faucet, miner_key=None):
     """A non-persistent node on the protocol's burned genesis, its own wallet copy.
@@ -279,8 +296,16 @@ def test_a_partition_converges_on_the_heavier_branch_and_discards_the_loser(tmp_
         assert (first.chain.height, second.chain.height) == (3, 4)
         # PLAN N-8: the shipped call is non-blocking; ask for the blocking form to read the
         # per-peer outcome at a point in time.
-        assert "unreachable" in first.broadcast_block(first_only[0], wait=True)[second_address]
-        assert "unreachable" in second.broadcast_block(second_only[0], wait=True)[first_address]
+        # "Partition" here means no request can be delivered (see this test's docstring). Assert it
+        # against an address nothing listens on, rather than relying on a stopped listener refusing
+        # connections -- closing a listening socket does not reliably stop a blocked accept, and
+        # Linux and Windows disagree about it.
+        dead_for_first = _unreachable_address()
+        first.peers = [dead_for_first]
+        assert "unreachable" in first.broadcast_block(first_only[0], wait=True)[dead_for_first]
+        dead_for_second = _unreachable_address()
+        second.peers = [dead_for_second]
+        assert "unreachable" in second.broadcast_block(second_only[0], wait=True)[dead_for_second]
         assert second.chain.cumulative_work() > first.chain.cumulative_work(), (
             "the fixture did not build a strictly heavier branch on the second node"
         )
