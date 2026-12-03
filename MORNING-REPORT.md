@@ -102,7 +102,7 @@ disagreed about what an address is and nothing caught it. All four now agree, an
 5. **W-7** — treasury multisig. "2-of-3 with the third key offline" is enough for me to build from.
 6. **Section G owners** — I can draft criteria; I cannot name people.
 
-## What I need from you — [WHAT-I-NEED.md](WHAT-I-NEED.md)
+## What I need from you — [WHAT-I-NEED.md](docs/WHAT-I-NEED.md)
 
 **Tier 1, in order:** a **cryptographer for two days** (the value binding is a construction invented for this project
 and **nobody has reviewed it** — it is where the whole anti-inflation property lives), a **second machine** (every
