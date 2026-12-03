@@ -410,3 +410,19 @@ above; the values below are the totals that answer "how long does recovery take"
 The completion criterion for this item is not in this table. It is: a **stagenet** run with
 independent operators, monitoring and value — which requires T-8, E-3, O-4, X-5 and X-7 to exist
 first. Until then this is the plan rehearsed as far as one machine can rehearse it, and it says so.
+
+## Re-measured 2026-12-03 (after P0-1b)
+
+The drill was re-run against the new genesis (`1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`), so every total moved.
+These are the numbers the rehearsal recorded, not projections:
+
+| scenario | measured total |
+|---|---|
+| `wrong-genesis-fresh` | `detect_to_verified_restart_seconds` **3.97 s** |
+| `wrong-genesis-persisted` | `detect_to_verified_restart_including_evidence_seconds` **4.78 s**, `detect_to_verified_restart_seconds` **4.28 s** |
+| `rollback-restore` | `detect_to_verified_restart_seconds` **5.21 s** |
+| `early-ledger-damage` | `detect_to_verified_restart_seconds` **3.49 s** |
+
+The step-level seconds quoted above are from the same run. A change to the drill's scenarios must update
+this table, the step table and the JSON together — a document that quotes a total its evidence does not
+contain is worse than one that quotes none.

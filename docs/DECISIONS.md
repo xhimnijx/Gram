@@ -662,6 +662,42 @@ whole time because every test asked the right question about the wrong case. The
 lesson is not "write more tests"; it is that **an original security argument needs an adversarial reader, and tests
 written by the author of the argument will encode the author's assumptions.**
 
-D13's time-warp went the same way: the code matched the spec, and the spec was wrong. This one is worse, because the
+D13's time-warp went the same way: the code matched the spec, and the spec was wrong.
+
+### D14 resolution (2026-12-03, same day)
+
+**Fixed by P0-1b, the class row.** The proved matrix is now `M = [A; A'; 0]`: one identically zero row,
+and each ring member carries a component on it -- `0` when the anchor ledger records a note of the
+declared value under that member, `1` otherwise. The extractor gives `M·s* = c*·E_ι` (relaxed), so the
+zero row yields `0 = c*·b_ι`; because `b_ι` is a **constant**, `b_ι = 1` forces `c* = 0`, which the
+extractor excludes. The filter is exact **given SMILE's extraction theorem the scheme already assumes**,
+and adds no new assumption. The forged spend cannot be built, no proof exists over a statement that
+stamps the spender out, and a genuine proof made over the attacker's own lying statement is refused by
+both real verifiers. Cost: 22,528 -> 23,296 B per proof; hard fork to protocol version 3 and envelope 6
+with a new genesis.
+
+**The claim is not that this is now safe.** Three adversarial reviews ran the same day and are recorded
+in `docs/REVIEWS-2026-12-03.md`. They found:
+
+* a **critical** defect in an adjacent component -- the Rust prover's mask seed travelled on the child's
+  command line, and a captured seed recovers the spend secret; it was reproduced end to end and is fixed
+  (the seed is gone from the boundary, and the masks are now bound to the transcript, which also closes
+  a long-standing gap against the Python signer);
+* the **Rust/Python differential suite had been dead** for the whole change -- every test errored in a
+  fixture that still implemented the retired shift, and CI did not see it because the file is `slow`.
+  It runs again;
+* the **estimator was pricing a superseded matrix** because the scripts omitted `class_rows`; the re-run
+  gives `2^153.9` classical for B0, not `2^154.8`, and the delta-model per-width correction points the
+  wrong way;
+* the **effective anonymity set is not 1,024** and never was: it is `n_V`, bounded by `S/V`, and public.
+  Recorded in `docs/ANONYMITY.md` and D2's correction.
+
+**The process point, twice over.** This decision originally said the fix would be C-1's coin-binding
+layer, a research programme. That was wrong -- a reviewer showed the C-1 theorem forbids relations on
+*committed messages*, not a statement-level condition, and a single zero row does it. Two days, two
+"this needs a research programme" conclusions that a reviewer overturned in an afternoon: the lesson is
+to state the obstacle precisely enough that it can be attacked, not to state it memorably.
+
+ This one is worse, because the
 argument matched the code and the CASE was wrong.
 

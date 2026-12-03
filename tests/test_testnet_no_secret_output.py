@@ -122,7 +122,11 @@ def test_the_desktop_launcher_prints_a_fingerprint_and_a_path_but_not_the_phrase
 
     monkeypatch.setattr(app_module, "make_server", fake_make_server)
     monkeypatch.setattr(app_module, "time", _FakeTime)
-    monkeypatch.setattr(app_module.webbrowser, "open", lambda url: None)
+    # The launcher no longer calls `webbrowser` directly: it goes through
+    # `desktop.open_local_wallet`, which prefers a standalone app window with its own profile and
+    # falls back to the browser. Patch the seam that exists, not the one that used to.
+    from radix_testnet import desktop
+    monkeypatch.setattr(desktop, "open_local_wallet", lambda *a, **k: "none")
     monkeypatch.setattr("radix_testnet.p2p.Server", _FakePeerServer)
 
     code = app_module.main(

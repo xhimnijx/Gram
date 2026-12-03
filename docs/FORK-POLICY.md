@@ -174,10 +174,11 @@ detection time is not measured or bounded, because there is no monitoring (O-4).
 
 | Scenario | Detect → verified serving | What the number covers |
 |---|---:|---|
-| Class 1a, fresh wrong genesis | **4.59 s** | 1.49 s to the startup refusal, then reseat on a new directory and both checks |
-| Class 1a′, a wrong-genesis chain already persisted | **5.63 s** (6.16 s with evidence capture) | the integrity check **passes** this chain; only the identity check sees it |
+| Class 1a, fresh wrong genesis | **3.97 s** | 1.49 s to the startup refusal, then reseat on a new directory and both checks |
+| Class 1a′, a wrong-genesis chain already persisted | **4.28 s** (4.78 s with evidence capture) | the integrity check **passes** this chain; only the identity check sees it |
 | Wrong-chain file replaces a good ledger; rollback from a verified snapshot | **5.44 s** | `--force` required because the tips differ; the refusal is part of the gate |
-| Early-ledger corruption, same-tip rollback | **3.51 s** | no `--force`; the identity check **passes** the damaged ledger |
+| Early-ledger corruption, same-tip rollback | **3.49 s** | no `--force`; the identity check **passes** the damaged ledger |
+| Early-ledger corruption, restore from a copied snapshot | **5.21 s** | the same class, the other recovery path: restore the snapshot, verify, restart. Measured separately because the two paths fail differently |
 | Two nodes on different block zero (p2p refusal) | **0.01 s** to the refusal | software only; the people part is unrehearsed |
 | New-genesis tooling: a changed input is detected and explained; a seeded genesis is reproduced from its allocation | **2.71 s** + **0.22 s** + **0.19 s** | decision, publication edit, announcement and operator reseat are **NOT** in these numbers |
 
@@ -194,7 +195,7 @@ not the old chain.
 |---|---|---|
 | A bad node build, same chain identity | code rollback with the rehearsed script; state preserved and verified | 3.54 s manual / 40.5 s automatic, Linux + Docker (O-9); Windows/macOS unrehearsed |
 | A consensus fix that changes no hash input and invalidates no accepted block | STOP-AND-FIX: patch, restore/rewind from a verified snapshot | early-ledger rollback 3.51 s (local) |
-| A hard fork already applied locally, no network | reseat a new data directory; old data is evidence | 4.59–5.63 s local |
+| A hard fork already applied locally, no network | reseat a new data directory; old data is evidence | 3.97–5.63 s local |
 | A hard fork on a launched, value-bearing network | **no in-protocol rollback exists.** Value reconciliation, compensation and a second auditor do not exist | NOT EXERCISED; needs T-8, E-4/E-5 and people |
 
 ## 6. Worked example: D13

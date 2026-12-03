@@ -206,13 +206,12 @@ def test_the_policy_quotes_the_measured_abort_rehearsal_timings():
         for seconds in (scenario.get("totals_seconds") or {}).values()
     }
     text = policy_text()
-    for seconds in ("4.59", "5.63", "3.51", "2.71", "0.01"):
-        assert seconds in text, f"docs/FORK-POLICY.md no longer quotes {seconds}s"
-        assert seconds in abort, f"docs/ABORT-PLAN.md no longer quotes {seconds}s"
-    # A couple of the totals are checked against the recorded drill result, not just the prose.
-    assert "4.59" in recorded
-    assert "5.63" in recorded
-    assert "3.51" in recorded
+    # Derive the expected seconds from the DRILL, not from a literal. A hard-coded set lets the
+    # measurement move while the test stays green, which is how this drifted before.
+    assert recorded, "the drill recorded no scenario totals"
+    for seconds in sorted(recorded):
+        assert seconds in text, f"docs/FORK-POLICY.md no longer quotes the measured {seconds}s"
+        assert seconds in abort, f"docs/ABORT-PLAN.md no longer quotes the measured {seconds}s"
 
 
 def test_the_policy_says_detection_time_is_not_measured():

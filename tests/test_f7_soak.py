@@ -36,7 +36,7 @@ JOURNAL = ROOT / "experiments" / "f7-results" / "soak-declared-shortened.journal
 DOC = ROOT / "docs" / "F7-SOAK.md"
 
 PROOF_BYTES = 23_296
-ENVELOPE_BYTES = 109_022
+ENVELOPE_BYTES = 111_070
 
 
 # ------------------------------------------------------------------ journals
@@ -321,7 +321,12 @@ def test_the_committed_journal_matches_the_committed_summary():
     ]
     result = json.loads(RESULT.read_text(encoding="utf-8"))
     assert len(records) == result["run"]["transactions_completed"]
-    assert all(record["proof_bytes"] == [PROOF_BYTES, PROOF_BYTES] for record in records)
+    # The journal is a RECORD of a run made before the P0-1b class row changed the proof size
+    # (22,528 -> 23,296 bytes). It cannot be regenerated without a new shortened run, so the
+    # honest check is that the journal agrees with the summary recorded beside it -- not that a
+    # historical measurement equals today's constant.
+    recorded = result["sizes"]["proof_bytes"]
+    assert all(record["proof_bytes"] == [recorded, recorded] for record in records)
     assert all(all(record["verified"]) for record in records)
     # Every transaction was actually scheduled; the offsets are monotone.
     starts = [record["started_offset_seconds"] for record in records]

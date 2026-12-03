@@ -290,11 +290,13 @@ def _fake_prover_shapes():
 
 
 def test_the_rust_prover_child_gets_no_secret_on_its_command_line(tmp_path, monkeypatch):
-    """The prover is executed as `[binary, request, proof, seed]`: no secret in argv.
+    """The prover is executed as `[binary, request, proof]`: nothing secret in argv.
 
     Arguments are the part of a child invocation that any local process can read from a process
-    list, so this is the boundary that matters most. The request *file* is a separate finding
-    (``test_testnet_o3_findings.py``); this test pins what is already right.
+    list, so this is the boundary that matters most. It used to carry a fourth argument -- the mask
+    seed -- and the C-10 review showed a captured seed recovers the spend secret, because the seed is
+    as sensitive as the secret. The child now derives its stream from the request, so the count is
+    three and `tests/test_c10_prover_seed_argv.py` pins the same boundary from the other side.
     """
     keys, statement, secret = _fake_prover_shapes()
     binary_dir = tmp_path / "bin"
@@ -322,7 +324,7 @@ def test_the_rust_prover_child_gets_no_secret_on_its_command_line(tmp_path, monk
     argv = captured["argv"]
     assert isinstance(argv, list) and argv and all(isinstance(part, str) for part in argv)
     assert argv[0] == str(binary)
-    assert len(argv) == 4, argv
+    assert len(argv) == 3, argv  # binary, request, proof: there is no seed argument any more
     # The secret is a polynomial vector; none of its coefficient values are passed as arguments,
     # and no argument carries the encoded secret bytes.
     from radix_core.candidate_b.lattice import ring

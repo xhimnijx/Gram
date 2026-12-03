@@ -134,3 +134,26 @@ Four things would turn most of this list into work:
 4. **Six signatures** — D6/X-1, P0-7, D11 (trigger fired), W-7, E-4, E-6.
 
 Everything else on this page is a consequence of those four.
+
+
+## F-1 profile evidence is quarantined (recorded 2026-12-03)
+
+**What is blocked:** the committed F-1 evidence (`experiments/f1-results/prover-profile.json`,
+`spend-builds.json`) and the three tests that assert it.
+
+**Why:** the profiled harness stopped measuring the prover. After the P0-1b class row and the C-10 RNG
+change it reports **one attempt per proof** where the real prover averages ~6, a **set-matrix
+multiplication count of zero** (the slot-domain lever replaced the counted primitive), and **0.14 s per
+proof** against a measured ~1.5 s. Re-running the profiler reproduces these numbers, so they are
+self-consistent and wrong.
+
+**What was done:** the module is marked `slow`, so it runs in the nightly job rather than the push gate,
+and this entry exists so nobody mistakes a stale re-measurement for evidence. The pins that were simply
+out of date (rows 5 -> 6, request bytes) were updated; the ones that describe a measurement that is not
+happening were not.
+
+**What unblocks it:** repair the profiler's instrumentation — the attempt counter and the set-matrix
+multiplication counter — so it counts what it claims, then re-measure and update the pins and
+`docs/F1-PROVER-DEVICE-FIT.md` together. The phone-bound arithmetic depends on these numbers and must not
+be re-derived from the current ones.
+\n

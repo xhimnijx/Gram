@@ -1360,8 +1360,10 @@ def scenario_regenesis_tooling(drill: Drill, base: pathlib.Path) -> None:
     hypothetical = run_tool(
         drill,
         "regenesis.version-change-detected",
-        "a hypothetical next protocol version (3) vs the published record: refuse and explain",
-        [GENESIS_TOOL, "check", "--protocol-version", "3"],
+        # The shipped version is 3 after P0-1b, so the hypothetical "next" one is 4. The drill must
+        # always be one ahead of the tree, or it rehearses a change that has already happened.
+        "a hypothetical next protocol version (4) vs the published record: refuse and explain",
+        [GENESIS_TOOL, "check", "--protocol-version", "4"],
         env=base_env(),
         expect_code=1,
     )
@@ -1374,7 +1376,7 @@ def scenario_regenesis_tooling(drill: Drill, base: pathlib.Path) -> None:
     drill.note(
         "a consensus change that moves block zero is caught by `genesis.py check` BEFORE any "
         "operator is told anything: it names the changed input (here a hypothetical protocol "
-        "version 3 -> 2), so the new-genesis branch does not depend on somebody noticing"
+        "version 4 -> 3), so the new-genesis branch does not depend on somebody noticing"
     )
 
     # A launch genesis uses a secret seed. The network must still be reproducible from the

@@ -171,7 +171,7 @@ fn ns_to_ms(value: u64) -> f64 {
 
 /// Microbenchmarks on the same statement, with real operands from it.
 fn micro_benchmarks(keys: &Keys, statement: &Statement, challenge_prime: &[i64; D]) -> String {
-    let mut rng = Rng::new(9_000_001);
+    let mut rng = Rng::from_seed_for_tests(9_000_001);
     let left = statement.matrix[0][0];
     let right = statement.keys[123][0];
 
@@ -285,7 +285,7 @@ fn main() {
     // Warm up: initialises the CRT root tables, the Gaussian tables and the file cache.
     // Every measured run below is warm, which is the steady-state device cost.
     {
-        let mut rng = Rng::new(base_seed);
+        let mut rng = Rng::from_seed_for_tests(base_seed);
         let proof = prove_profiled(
             &request.keys,
             &request.statement,
@@ -308,7 +308,7 @@ fn main() {
     for run in 0..runs {
         crate::profile::reset();
         Attempts::reset();
-        let mut rng = Rng::new(base_seed.wrapping_add(run as u64 + 1));
+        let mut rng = Rng::from_seed_for_tests(base_seed.wrapping_add(run as u64 + 1));
         let start = Instant::now();
         let proof = prove_profiled(
             &request.keys,
