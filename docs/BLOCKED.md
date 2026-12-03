@@ -124,6 +124,27 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 ---
 
+
+### C-10 findings still open (recorded 2026-12-03)
+
+The critical one -- the prover's mask seed on the child's command line, which recovers the spend secret -- is
+**fixed**, along with the recovery phrase on argv, the retained passphrase, the secret-bearing default `repr`s
+and the environment-chosen prover binary. What is left is smaller, specific, and each has a named fix:
+
+| finding | what it is | the fix | why it is not done yet |
+|---|---|---|---|
+| **M2** | On Windows the prover's request file holds the spend secret in the clear, protected only by whatever DACL `%TEMP%` inherited; `TEMP`/`TMP` can redirect it | pipe the request on the child's **stdin**; then there is no file at all | it changes the Rust binary's interface and both sides must move together; needs a paired change and its own test pass |
+| **M3** | A hard kill during proving leaves `radix-prove-*/request.bin` with the secret; the sweep is lazy and age-gated | same stdin fix; or sweep at startup instead of on first prove | same change as M2 |
+| **M4** | Keystore scrypt is `N = 2^15` (32 MiB), about 4x below current guidance; the KDF review covers the mnemonic PBKDF2 but not the keystore | a new KDF profile (`N = 2^17` or Argon2id) with a migration path -- the profile byte and AAD already support one | it changes the on-disk format and needs a migration, which is a release-level decision, not a patch |
+| **M7** | No zeroisation and no core-dump/swap protection outside the packaged systemd unit (`LimitCORE=0`) | zeroise the request/secret/masks in the Rust child; `VirtualLock`/`mlock` where available; document and verify `LimitCORE=0` for non-systemd launches | Python cannot zeroise its own heap, so this is partly a documentation task and partly a Rust child change |
+| **L-series** | `docs/C-10-CONSTANT-TIME.md` still says the Rust prover seeds an LCG and is "not safe to sign with"; `W-4` and `AUDIT-REMEDIATION` repeat it; the module docstring says the same | correct those documents | cheap, but the **dangerous** kind of stale: it directs attention away from the defect that was actually there (C1) |
+
+**Two measurement corrections from the same review**, recorded because the documents overstate the leak: the
+rejection-sampling timing channel is **quantitatively negligible** for keys the protocol generates (`delta p1 <
+1e-14` between account keys; ~8x10^6 signatures to distinguish any interesting bit), and the expected attempts
+per proof are **~6.0**, not the ~3 the C-10 note says (two independent Rej1 gates per attempt; measured 6.01 over
+480 real proofs).
+
 ## The short version
 
 Four things would turn most of this list into work:
