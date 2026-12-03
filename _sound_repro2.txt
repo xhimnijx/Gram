@@ -1,2 +1,0 @@
-chain.MAX_ATOM = 2147483168 (2^30 = 1073741824); MAX_ATOM > 2^30: True
-import failed: cannot import name 'stack' from 'radix_testnet' (C:\Radix\radix_testnet\__init__.py)
