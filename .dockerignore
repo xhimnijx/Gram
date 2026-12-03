@@ -1,0 +1,72 @@
+# Docker build context for the radix-node image (PLAN O-2).
+#
+# The repository is ~1.6 GB in a developer checkout, almost all of it Rust target/ (998 MB),
+# SDK node_modules (532 MB), build outputs and research material. The image copies only
+# radix_testnet/, radix_core/, two scripts and two deploy files; everything else is
+# excluded so a `docker build .` sends ~10 MB instead of the whole checkout.
+#
+# Every exclusion here is a directory or artefact the Dockerfile never COPYs. If a COPY is
+# added for a new path, add the path back here too -- the build fails loudly with "not
+# found", which is the right failure mode.
+
+# Version control and CI
+.git
+.gitignore
+.gitattributes
+.github
+
+# Rust, SDK and Android: built natively on their own platforms, never inside this image
+proof_rust
+sdk
+android
+archive
+
+# Build outputs and caches
+build
+dist
+*.egg-info
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.venv
+venv
+
+# Repository material the runtime image does not use
+audit
+docs
+examples
+experiments
+sbom
+studies
+tests
+vault
+wiki
+wire
+_github-setup
+.dsh-pdf-reader
+*.apk
+*.exe
+*.dll
+nonce-history.sqlite*
+
+# Whole-repo documentation and plans (not shipped in the image)
+*.pdf
+PLAN.md
+REVIEW-FINDINGS.md
+REVIEW-REQUEST.md
+ARCHITECTURE-DECISION.md
+AUDIT-PACKET-LATTICE.md
+CANDIDATE-B.md
+CANDIDATE-B-PARAMETERS.md
+MAINNET-SWITCHOVER.md
+PERFORMANCE.md
+PLAIN-ENGLISH.md
+PRIVACY-MODEL.md
+ROADMAP.md
+SECURITY-NOTES.md
+SECURITY.md
+STATUS.md
+TESTNET-SCOPE.md
+TESTNET.md
+WHAT-I-NEED.md
+DEPLOY.md

@@ -1,0 +1,10 @@
+# systemd-sysusers definition for the Radix testnet node's service user (PLAN O-2).
+#
+# Installed to /usr/lib/sysusers.d/radix-node.conf by deploy/install-node.sh, then
+# applied with `systemd-sysusers radix-node.conf`. Declarative on purpose: the account
+# is part of the unit's configuration instead of an `useradd` line that a reinstall
+# re-runs with different flags. If the user already exists it is left alone, so an
+# upgrade never changes its UID or home.
+#
+# Type Name  ID  GECOS                      Home         Shell
+u      radix -   "Radix testnet node"      /opt/radix   /usr/sbin/nologin

@@ -1,0 +1,70 @@
+# PLAN O-4: ship the node's JSONL log to Loki with Promtail.
+#
+# The node already writes structured logs: one JSON object per line to `node.log` (and to
+# stderr, which is the systemd journal for the shipped unit). `radix_testnet/log.py` is the
+# contract, and `docs/O-4-MONITORING.md` section 6 documents it. This file is the piece
+# that does not exist yet: a REAL tailer configuration, so the log is aggregated rather
+# than sitting on one disk.
+#
+# Deployment:
+#   1. install Promtail and put this file at /etc/promtail/config.yml;
+#   2. make sure the promtail user can read /var/lib/radix/node.log (the node writes it as
+#      its own user; `usermod -aG radix promtail` or an ACL is the operator's choice);
+#   3. `promtail -config.file=/etc/promtail/config.yml` (or its systemd unit).
+#
+# The unit ships the node on systemd, where stderr is already in the journal. This config
+# is the node.log path on purpose: it does not depend on systemd, it keeps the file's
+# fields exactly as the node wrote them, and it survives a journald restart policy.
+# Shipping the journal instead is a two-line change (`journal` scrape config, no positions
+# file) and is the right choice for a deployment that already centralises journals.
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /var/lib/promtail/positions.yaml
+
+clients:
+  - url: http://127.0.0.1:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: radix-node-log
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: radix-node
+          log: node
+          __path__: /var/lib/radix/node.log
+    pipeline_stages:
+      # Every line is already one JSON object (node.log is written by `Log.event`). Parse
+      # it so the level and the event name are SEARCHABLE FIELDS rather than text a query
+      # has to regex out of the message.
+      - json:
+          expressions:
+            ts: ts
+            event: event
+            level: level
+      # Labels are low-cardinality values that the node's own code chooses: `level` has
+      # exactly four values and `event` names are string literals in the source (never
+      # peer-supplied), so neither can be driven to unbounded cardinality by an attacker.
+      # The event-specific fields stay in the log line, where Loki can filter them
+      # (`| json | height > 100`); they are deliberately not labels.
+      - labels:
+          level:
+          event:
+      # `ts` is written by `time.strftime(..., time.gmtime())`, so it is UTC with no
+      # offset suffix. `format` is Promtail's Go reference-time layout and `location: UTC`
+      # makes the missing offset explicit instead of letting the tailer guess local time.
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05"
+          location: UTC
+      # Do not drop a line because one expected field is missing: an event's fields differ
+      # per call site and a new event must not disappear from the aggregator.
+      - output:
+          source: line
+
+# A Grafana dashboard for the log side is a Loki query rather than a JSON file: the useful
+# ones are `sum by (level) (count_over_time({job="radix-node"} | json [5m]))` for the error
+# rate and `{job="radix-node"} | json | level="error"` for the tail. docs/O-4-MONITORING.md
+# section 6 lists the queries with the alert-relevant event names.

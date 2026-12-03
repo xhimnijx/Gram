@@ -1,65 +1,129 @@
+# Hardened systemd unit for the Radix testnet node (PLAN O-2).
+#
+# Install with `sudo ./deploy/install-node.sh`; upgrade with
+# `sudo ./deploy/upgrade-node.sh`. The reasons for every directive below -- and the
+# measured rehearsal that proves they do not break the node -- are in
+# docs/PACKAGING.md, section "The hardening block, directive by directive".
+#
+# This node is a research prototype: no value, no security claim. It has no
+# authentication on its RPC surface, so the unit deliberately binds it to
+# loopback and the data directory is the only thing it can write.
+#
+# Files it uses, created by the installer:
+#   /opt/radix/.venv                         the application and its pinned dependencies
+#   /var/lib/radix                           the chain, wallet keystore and node key
+#   /etc/radix/radix-wallet.passphrase       the wallet passphrase (0600 radix:radix)
+#   /etc/radix/radix-node.env                OPTIONAL environment (peer allowlist/seeds)
+
 [Unit]
-Description=Radix testnet node (no value, no security claim)
-Documentation=https://github.com/xhimnijx/Radix/blob/main/DEPLOY.md
-After=network-online.target
+Description=Radix testnet node (research prototype; no value, no security claim)
+Documentation=file:///opt/radix/docs/PACKAGING.md
+# The node works offline (loopback bind, no peers); Wants= is non-blocking so a box with
+# no network still boots. A deployment that configures peers needs the network first.
 Wants=network-online.target
-
-[Service]
-Type=simple
-User=radix
-Group=radix
-WorkingDirectory=/opt/radix
-
-# Peer identity and authorisation (N-2). The transport authenticates every peer by an Ed25519
-# node key, so a peer cannot be impersonated or replayed -- but with an EMPTY allowlist any
-# authenticated peer is also AUTHORISED. That is open enrollment, the testnet default, and it is
-# named in the startup log and in /api/status rather than left to be discovered.
-#
-# To make this box a closed network, put every other node's public key here (comma or space
-# separated hex, from /api/status -> p2p.identity on each node) and restart. A malformed value
-# refuses to start rather than silently running open.
-#Environment=RADIX_P2P_ALLOWED_KEYS=
-
-# The wallet is an ENCRYPTED keystore since W-3, so a service has no terminal to ask on.
-# This flag is the deliberate operator action: create the file once, owned by radix, mode
-# 0600, containing only the passphrase. WITHOUT it the unit does not start -- the node
-# refuses rather than creating an unencrypted wallet.
-#
-#     sudo -u radix sh -c 'umask 077; printf %s "PASSPHRASE" > /var/lib/radix/wallet.passphrase'
-#
-# It is a file, not an Environment= line, because environment variables are readable in
-# /proc/<pid>/environ and end up in `systemctl show`. Keep it out of backups you share.
-#
-# --data-dir is a top-level option, so it must come before the subcommand.
-ExecStart=/opt/radix/.venv/bin/python -m radix_testnet.cli \
-    --data-dir /var/lib/radix \
-    --backend python \
-    node --host 127.0.0.1 --port 8642 \
-    --wallet-passphrase-file /var/lib/radix/wallet.passphrase
-
-# The node is a research prototype; restart it if it falls over, but do not
-# hammer it.
-Restart=on-failure
-RestartSec=5
+After=network-online.target
+# Restart limiting lives in [Unit] since systemd 229; in [Service] these keys are ignored.
 StartLimitBurst=5
 StartLimitIntervalSec=120
 
-# Hardening. The node needs to write only its own data directory.
+[Service]
+Type=simple
+# Dedicated, unprivileged system user; created from deploy/radix-node.sysusers by the
+# installer. It owns no files outside this install and has no login shell.
+User=radix
+Group=radix
+WorkingDirectory=/opt/radix
+# `-` makes the file optional: a default install has no environment file and must still
+# start. The file NEVER holds the wallet passphrase (see --wallet-passphrase-file below):
+# environment variables are readable in /proc/<pid>/environ and in `systemctl show`.
+EnvironmentFile=-/etc/radix/radix-node.env
+
+# --data-dir is a top-level CLI option, so it must come before the subcommand.
+# --backend python is explicit: the Rust binaries are an opt-in build (DEPLOY.md,
+# "If you want the fast prover") and this unit must not silently change backend.
+ExecStart=/opt/radix/.venv/bin/python -m radix_testnet.cli \
+    --data-dir /var/lib/radix \
+    --backend python \
+    node \
+    --host 127.0.0.1 \
+    --port 8642 \
+    --p2p-port 8643 \
+    --wallet-passphrase-file /etc/radix/radix-wallet.passphrase
+
+# Restart on crash, but not in a loop: 5 starts per 2 minutes and back off 5 s.
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# ---------------------------------------------------------------------------- #
+# Hardening. Every line is argued in docs/PACKAGING.md; the short form is here.
+# ---------------------------------------------------------------------------- #
+# A compromised node process gains nothing by privilege escalation: setuid//setgid
+# binaries cannot elevate it, no new privileges can be acquired, and it holds no
+# capabilities (it binds 8642/8643, both unprivileged).
 NoNewPrivileges=true
-PrivateTmp=true
-PrivateDevices=true
-ProtectSystem=strict
-ProtectHome=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-RestrictNamespaces=true
-LockPersonality=true
-MemoryDenyWriteExecute=false
+CapabilityBoundingSet=
+AmbientCapabilities=
+# Files the node creates are private to the service user (chain DB, wallet keystore,
+# node key). The group/other bits of a fresh file would leak the wallet.
+UMask=0077
+# state directory: created by systemd, owned by User=, mode 0700, writable even under
+# ProtectSystem=strict. This is where STATE_FILE, wallet.keystore and node.key live.
 StateDirectory=radix
 StateDirectoryMode=0700
 ReadWritePaths=/var/lib/radix
+# A private /tmp and /var/tmp: any temp file the Python runtime or SQLite creates is not
+# visible to other users, and tempfile-based attacks against the node are pointless.
+PrivateTmp=true
+# A private /dev with only the safe device nodes (null, zero, full, random, urandom,
+# tty). The node needs random/urandom for keys and nothing else; it never touches a disk
+# device, so losing /dev/sd* is exactly the point.
+PrivateDevices=true
+# The whole filesystem is read-only except /var/lib/radix: /opt/radix and /etc/radix are
+# only ever read at runtime, so a bug that tries to rewrite its own code fails rather
+# than succeeding quietly.
+ProtectSystem=strict
+# /home, /root and /run/user are inaccessible: the service user has no home data to leak.
+ProtectHome=true
+# Kernel surface the node has no business changing. Each is a separate mount namespace
+# view; the node keeps running with them because it opens no such interfaces.
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+# The node sees only its own processes in /proc (it needs /proc/self for the Python
+# runtime); other users' process arguments and file descriptors are not its business.
+ProtectProc=invisible
+ProcSubset=pid
+# TCP for HTTP/p2p, plus AF_UNIX: libc's resolver and NSS (and journald socket probing)
+# use it. No AF_PACKET/AF_NETLINK: the node never needs raw sockets or netlink.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+# No personality changes (i386 emulation, READ_IMPLIES_EXEC). Python and the Rust
+# binaries never set a personality; this closes the classic W^X bypass.
+LockPersonality=true
+# Refuse any mapping that is both writable and executable. The interpreter, OpenSSL and
+# SQLite only map executable file-backed pages (which are not writable); measured: the
+# node starts, mines and restarts with this on (docs/PACKAGING.md).
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+# Allowlist from systemd's @system-service set: fork/exec, file I/O, sockets, futex,
+# epoll, getrandom, clock_*, process/thread syscalls. Everything else (mount, ptrace,
+# kexec, bpf, io_uring, keyctl, ...) is refused, and an attempt kills the process.
+# clone3 is listed explicitly: Python 3.12+ creates threads with clone3, and the
+# @system-service set shipped by older systemd/libseccomp does not always include it.
+SystemCallFilter=@system-service clone3
+# The node's own limits (64 inbound peers, HTTP threads, SQLite handles) are far below
+# this; the point is a finite, generous ceiling instead of "whatever the login default
+# was". 65536 is systemd's usual default but is stated here so an operator can see it.
+LimitNOFILE=65536
+# No core dumps: a core of this process can contain the decrypted wallet and the node
+# private key. A crash is diagnosable from the journal; a dumped secret is not.
+LimitCORE=0
 
 StandardOutput=journal
 StandardError=journal
