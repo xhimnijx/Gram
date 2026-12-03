@@ -147,4 +147,4 @@ Take your time. The code is at `radix_core/candidate_b/lattice/value_binding.py`
 except your thinking; the theory agent is working separately and we will compare answers.
 
 If you want something run, ask — a candidate can be tested against the adversary in §2 in a few minutes, and the
-reproduction in `tests/test_known_broken_value_binding.py` is the pattern to attack a new construction with.
+reproduction in `tests/test_value_binding_is_fixed.py (the inverted pin; the vulnerability it used to assert is reproduced in docs/VALUE-BINDING-REVIEW.md and refused in tests/test_testnet_inflation_regression.py)` is the pattern to attack a new construction with.

@@ -17,13 +17,21 @@ and a large enough quantum computer would break that — not in a decade of gues
 Gram is the same idea built on **lattice cryptography** instead, which has no known fast quantum attack. When you
 spend, your transaction proves *"I own one of 1,024 keys"* without revealing **which** one in the signature itself.
 
-> [!CAUTION]
-> **The anti-inflation part is currently broken.** The mechanism that was meant to bind a spend to the value of the
-> note it spends does not work: an attacker can plant a key they control and declare any value. The privacy properties
-> are unaffected; the money is not. This is documented, reproduced by a test, and *not* hidden — see
-> [`docs/VALUE-BINDING-REVIEW.md`](docs/VALUE-BINDING-REVIEW.md). Your recipient's address
-is a fresh one every time, so two payments to the same person cannot be linked. A repeat spend is detectable without
-learning who you are.
+> [!IMPORTANT]
+> **The anti-inflation fix is in, and it has not been reviewed by a cryptographer.**
+>
+> Yesterday this page said the value binding was broken: an attacker could plant a key and declare any value,
+> with a genuine proof the real verifier and chain accepted. It was reproduced — 999,999,999 atoms minted from a
+> 1-atom note. It is **fixed**: the proved matrix now has an identically-zero row, every ring member carries a
+> value class on it, and a key the ledger does not record at the declared value has no witness at all. The
+> forgery no longer builds or verifies, and the honest path still works end to end.
+>
+> What is *not* yet true, stated as plainly: a cryptographer has not reviewed the fix, and the **effective
+> anonymity set is much smaller than 1,024** ([why](docs/ANONYMITY.md)). The break itself is kept as the record
+> of what happened ([the review](docs/VALUE-BINDING-REVIEW.md), [the corrected status](STATUS.md)).
+
+Your recipient's address is a fresh one every time, so two payments to the same person cannot be linked. A repeat
+spend is detectable from its tag without revealing who spent it.
 
 The hard part is not the privacy. The hard part is making that proof small and fast enough to run on a laptop.
 
@@ -32,11 +40,11 @@ The hard part is not the privacy. The hard part is making that proof small and f
 | | |
 |---|---|
 | **Private spends** | Partly — ring size is 1,024 and recipients are unlinkable, but **the effective anonymity set is the number of ring members whose note holds the declared value**, which is public. For an amount only one key holds, that is 1. See [Anonymity](docs/ANONYMITY.md) |
-| **Cannot be forged** | **NO — this is broken.** A spend can declare any value against a key the attacker plants in the ring pool, with a genuine proof the real verifier and chain accept. See [`docs/VALUE-BINDING-REVIEW.md`](docs/VALUE-BINDING-REVIEW.md) and [`tests/test_known_broken_value_binding.py`](tests/test_known_broken_value_binding.py) |
+| **Cannot be forged** | **Yes, given the scheme's own extraction theorem** — the proved matrix has a zero row and every ring member carries a value class on it, so a key the ledger does not record at the declared value has no witness. The forgery that this row documented yesterday no longer builds or verifies. **The construction has not been reviewed by a cryptographer.** See [`docs/VALUE-BINDING.md`](docs/VALUE-BINDING.md) and [`docs/REVIEWS-2026-12-03.md`](docs/REVIEWS-2026-12-03.md) |
 | **Quantum-safe** | Yes — module-SIS/module-LWE lattices; no elliptic curves anywhere in the proof |
 | **Speed** | **228 ms to prove, 60 ms to verify** (Rust, measured); ~2 s total for a 2-input spend |
 | **Runs on** | Windows, macOS, Linux desktop app with a wallet UI, or a command line |
-| **Tested** | 2,300+ automated tests, plus two independent implementations that cross-check each other |
+| **Tested** | 2,350+ automated tests, plus two independent implementations that cross-check each other |
 
 Two implementations exist — one in Python (readable, slow, the reference) and one in Rust (fast). **Each verifies the
 other's proofs.** That cross-check has caught real bugs that neither implementation's own tests found.

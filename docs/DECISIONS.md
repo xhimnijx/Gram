@@ -596,7 +596,7 @@ differential reference and the `lwma_dynamics.py` pre-fix arm updated, the store
 decision recorded. The two guards must not be separated "for simplicity": the measurement above is
 that either one alone reopens an attack.
 
-## D14 — The value binding (P0-1) is broken; the anti-inflation claim is withdrawn
+## D14 — The value binding (P0-1) was broken; fixed the same day by P0-1b; the claim was withdrawn until it was
 
 **Recorded 2026-12-03, on an independent review reproduced by the author.**
 
