@@ -41,6 +41,20 @@ distribution at 9–10 attempts), and the Python reference is **30.0 s** for a p
 a fixed 128.5 s — rejection sampling makes both implementations' costs random variables,
 and the Python reference's set matrix has since been moved to the slot domain (§3.2).
 
+> **Update 2026-12-03: the set-matrix lever is now in the Rust prover and verifier, and
+> the profile below is the pre-lever baseline.** The stage that is 54.8% of §2 was
+> `slots(neg(mul_crt(c', pk)))` — a glue and a second slot transform per entry — and is
+> now built directly in the slot domain (`proof_rust/src/proof.rs`). Measured on the same
+> captured real spend request, alternating old/new runs of the instrumented prover:
+> set-matrix stage **199.8 -> 69.4 ms per profiled run (2.88x)**, prover median
+> **338.3 -> 219.8 ms (1.54x)**, verification **117.9 -> 58.4 ms in-process (2.02x)**,
+> with **byte-identical proofs** and the Python reference verifier accepting the new
+> proof. The stage shares and the 108 ms figure below are kept as the measurement that
+> motivated the change; `docs/PROOF-BUDGET.md` §3.1 has the before/after and the honest
+> note that the prediction was 5.5x and the measurement is 2.88x. The F-1 conclusions —
+> bounded prover, 24 MiB floor, no phone measured — are unchanged; the prover is just
+> faster.
+
 ---
 
 ## 1. What was measured, and on what
@@ -132,11 +146,14 @@ the prover pays for it on every attempt that survives the early rejection.
   and the 7.1 µs difference is exactly the extra `slots` (5.8 µs) plus the negate. The
   Python reference *already* builds `P` in the slot domain
   (`radix_core/.../setmembership.py:486`, the measured 3.63x lever of
-  `docs/PROOF-BUDGET.md` §3.1); the Rust path has not had it. This is the priced next
+  `docs/PROOF-BUDGET.md` §3.1); the Rust path had not had it. This was the priced next
   optimisation: at the measured 3.63x, `P` falls from ~107 ms to ~30 ms per heavy
   attempt and a median proof from ~0.35 s to ~0.2 s, with no proof-format or security
-  change. It is **not** in this work's write scope (`proof_rust/` is held by other
-  agents), so it is recorded, not delivered.
+  change. It was recorded rather than delivered here.
+  **Delivered 2026-12-03:** the port is in `proof_rust/src/proof.rs` and measures
+  **2.88x** on the stage (set matrix 91.2 -> 32.1 ms per build, prover median
+  338.3 -> 219.8 ms on the captured spend), with identical proof bytes; see the update
+  at the top of this document and `docs/PROOF-BUDGET.md` §3.1.
 * **Gaussian sampling: 0.3%.** 40 ns per sample; the masks are ~4,096 coefficients per
   attempt, i.e. ~0.16 ms. Not worth touching.
 * **Hashing: 14.6%, and it is the ring digest.** SHAKE256 runs over 2.62 MB of ring per
@@ -165,7 +182,7 @@ runs; values are from the committed run):
 | SHAKE256 | **248 MB/s** |
 | Gaussian sample | **40 ns** |
 | one ring digest over the real 1,024-key ring | **8.0 ms** |
-| one `set_matrix` on the real statement | **108 ms** |
+| one `set_matrix` on the real statement | **108 ms** (pre-port; **32.6 ms** after, 2.88x — top-of-document update) |
 | one `dot` of the prover's width (30 components) | **0.38 ms** |
 
 The cold/hot ratio is the direct measurement behind the "compute-bound" verdict: the
@@ -349,7 +366,8 @@ measured memory insensitivity (1.02x) and a stated sustained allowance, a mid-ra
 phone-class device would prove a spend in **~0.6–6 s observed, ≤ 49 s even at the
 absolute 64-heavy-attempt cap and 5x sensitivity** (≤ 20 s at the central 2x), in
 ≤ ~30 MiB. That is inside the B2 budget, and the dominant optimisation target is named
-and priced (slot-domain set matrix, 3.63x on the stage, no security change).
+and **delivered** (slot-domain set matrix: 2.88x on the stage in Rust, 3.63x in the
+Python reference, identical proof bytes, no security change; `docs/PROOF-BUDGET.md` §3.1).
 
 **Cannot claim:** that F-1 is done. Its done-when is a *phone-class device produces a
 spend*, and four things are missing:

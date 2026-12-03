@@ -1,0 +1,225 @@
+{
+  "tag": "before",
+  "generated_at_utc": "2026-12-03T00:54:31.921304+00:00",
+  "request": {
+    "inputs": 2,
+    "request_bytes": [
+      2975088,
+      2975088
+    ],
+    "request_sha256": [
+      "c1523f502dc8abc80c1db76017f97081993eaaebee83d0630f61080561648056",
+      "5bc48413989bbadac0d895c42ae1f8864d4679c3de0af11ae764354fa81ce957"
+    ],
+    "request_shape": [
+      {
+        "depth": 2,
+        "rows": 5,
+        "ring": 1024
+      },
+      {
+        "depth": 2,
+        "rows": 5,
+        "ring": 1024
+      }
+    ]
+  },
+  "proof": {
+    "seed": 271828182,
+    "repeats": 3,
+    "sha256": "777251d46279ba714cdf2bd9a9c389435242c5c7b3505b2f809e94dd2895f92d",
+    "bytes": 22528,
+    "prove_seconds": [
+      0.1435,
+      0.1448,
+      0.1431
+    ],
+    "prove_median_seconds": 0.1435,
+    "identical_across_repeats": true
+  },
+  "verification": {
+    "rust_verifier_returncode": 0,
+    "rust_verifier_seconds": 0.1336,
+    "python_verifier": true,
+    "python_verifier_error": null
+  },
+  "profile": {
+    "median_total_ms": 338.688,
+    "median_verify_ms": 117.575,
+    "proof_bytes": 22528,
+    "all_verified": true,
+    "shape": {
+      "depth": 2,
+      "rows": 5,
+      "cols": 13,
+      "kappa": 10,
+      "width": 30,
+      "index": 680,
+      "message_len": 6472,
+      "range_count": 0,
+      "carry_count": 0,
+      "request_bytes": 2975088
+    },
+    "micro": {
+      "mul_crt_hot_us": 12.651,
+      "mul_crt_cold_32mib_us": 12.724,
+      "slots_us": 4.797,
+      "glue_us": 2.079,
+      "shake_mb_per_s": 463.3,
+      "gaussian_ns_per_sample": 25.3,
+      "set_matrix_ms": 91.175,
+      "ring_digest_ms": 7.828,
+      "dot_width30_ms": 0.381
+    },
+    "stages": {
+      "setup_public_check": {
+        "ns_per_run": 4451320.0,
+        "share_percent": 1.28,
+        "enters": 27
+      },
+      "sampling": {
+        "ns_per_run": 931180.0,
+        "share_percent": 0.27,
+        "enters": 27
+      },
+      "w_dots": {
+        "ns_per_run": 25139320.0,
+        "share_percent": 7.26,
+        "enters": 27
+      },
+      "commitment_dots": {
+        "ns_per_run": 37270640.0,
+        "share_percent": 10.76,
+        "enters": 27
+      },
+      "ring_digest_head_cprime": {
+        "ns_per_run": 42987500.0,
+        "share_percent": 12.41,
+        "enters": 27
+      },
+      "zprime_product": {
+        "ns_per_run": 944540.0,
+        "share_percent": 0.27,
+        "enters": 27
+      },
+      "set_matrix": {
+        "ns_per_run": 199224380.0,
+        "share_percent": 57.51,
+        "enters": 11
+      },
+      "x1": {
+        "ns_per_run": 1839040.0,
+        "share_percent": 0.53,
+        "enters": 11
+      },
+      "descent": {
+        "ns_per_run": 21429360.0,
+        "share_percent": 6.19,
+        "enters": 11
+      },
+      "final_x_h_alphas": {
+        "ns_per_run": 1239120.0,
+        "share_percent": 0.36,
+        "enters": 11
+      },
+      "a_values_dots": {
+        "ns_per_run": 8462280.0,
+        "share_percent": 2.44,
+        "enters": 11
+      },
+      "psi_omega": {
+        "ns_per_run": 604760.0,
+        "share_percent": 0.17,
+        "enters": 11
+      },
+      "final_challenge_response": {
+        "ns_per_run": 1905220.0,
+        "share_percent": 0.55,
+        "enters": 11
+      }
+    },
+    "aggregate": {
+      "runs": 5,
+      "total_ns": 1732143300,
+      "total_attempts": 27,
+      "stage_share_percent": [
+        1.28,
+        0.27,
+        7.26,
+        10.76,
+        12.41,
+        0.27,
+        57.51,
+        0.53,
+        6.19,
+        0.36,
+        2.44,
+        0.17,
+        0.55
+      ],
+      "stage_ns_per_run": [
+        4451320.0,
+        931180.0,
+        25139320.0,
+        37270640.0,
+        42987500.0,
+        944540.0,
+        199224380.0,
+        1839040.0,
+        21429360.0,
+        1239120.0,
+        8462280.0,
+        604760.0,
+        1905220.0
+      ],
+      "stage_enters": [
+        27,
+        27,
+        27,
+        27,
+        27,
+        27,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11
+      ],
+      "stage_muls": [
+        1755,
+        0,
+        9855,
+        14580,
+        0,
+        351,
+        56320,
+        715,
+        396,
+        44,
+        3300,
+        231,
+        660
+      ],
+      "mul_share_percent": [
+        1.99,
+        0.0,
+        11.17,
+        16.53,
+        0.0,
+        0.4,
+        63.85,
+        0.81,
+        0.45,
+        0.05,
+        3.74,
+        0.26,
+        0.75
+      ],
+      "alloc_peak_live_bytes": 10846304,
+      "alloc_calls_median": 48709,
+      "alloc_bytes_median": 109264206
+    }
+  }
+}

@@ -210,6 +210,14 @@ penalty), returning to D7's **≤ 200 ms** when the slot-domain lever is impleme
 and re-measured. This note does not claim the 200 ms target is met; it claims the numeric budget is
 re-stated to what the shipped code does, with a written trigger for tightening it.
 
+> **Update 2026-12-03: the lever has landed.** `proof_rust/src/proof.rs` now builds the set
+> matrix in the slot domain; on a captured real spend it measures **2.88x** on that stage and
+> **~1.9x** on verification (in-process 117.9 -> 58.4 ms; 75.4 ms through `verify_request.exe`).
+> Re-pricing D7's 130.9 ms figure gives **~65.9 ms desktop per input**, i.e. **132-198 ms** at
+> the documented 2-3x phone penalty. The D11 trigger has therefore fired; whether the row is
+> formally returned to ≤ 200 ms is the owner's call (`docs/DECISIONS.md` D11 update), and no
+> phone has been measured (`docs/PROOF-BUDGET.md` §3.1).
+
 ---
 
 ## 6. Reproducing

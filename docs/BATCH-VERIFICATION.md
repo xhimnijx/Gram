@@ -11,7 +11,7 @@ The question F-3's done-when asks is *"throughput scales with cores"*. It does:
 
 | question | answer | evidence |
 |---|---|---|
-| Is true algebraic batching available in SMILE as implemented? | **No.** The descent — `set_matrix` and the Fig. 8 recursion over a 1,024-member ring — is **84.9%** of a verification and depends on that proof's own `c'` and gammas. The only step a random-linear-combination batch check could amortise is the final equation: **0.13%** of the work. Two proofs of a block share nothing but the statement. | `proof_rust` stage timings, §2; `bench_batch` |
+| Is true algebraic batching available in SMILE as implemented? | **No.** The descent — `set_matrix` and the Fig. 8 recursion over a 1,024-member ring — is **84.9%** of a verification (pre-port; the set-matrix part is now ~2.9x faster, see §2's dated note) and depends on that proof's own `c'` and gammas. The only step a random-linear-combination batch check could amortise is the final equation: **0.13%** of the work. Two proofs of a block share nothing but the statement. | `proof_rust` stage timings, §2; `bench_batch` |
 | What was built instead? | **Setup batching plus parallel proofs**: the keys and matrix are serialised once per block instead of once per proof, one verifier process per block instead of eight, and the independent proofs are verified across cores. | §3 |
 | Does verification throughput scale with cores? | **Yes, sub-linearly.** On this 6C/12T machine, sustained verification goes **8.02 → 58.08 proofs/s** from 1 to 12 threads (**7.24×**); at the 6 physical cores it is **4.48×** (75% efficiency). It stops at ~7× because the per-verification working set (~7 MB) exceeds the per-core share of the 16 MB L3, not because of any dependency in the verifier. | §4 |
 | Block of eight proofs, verification stage | shipped sequential **1,912.8 ms** → batched/parallel **316.8 ms** = **6.04×** (batching alone 1.76× at one thread, parallelism a further 3.44×). 34% of the result is serial Python encode + file I/O + Rust parse. | §4, §5 |
@@ -72,6 +72,14 @@ the table reports the stage that ran, not the mark.
 rather than asserting them: **descent 84.9%, final equation 0.13%**. The one step a random-linear-
 combination batch check could amortise across proofs is therefore **0.13%** of the work; even
 amortising it perfectly cannot pay for the challenge that would be drawn to do it.
+
+> **Update 2026-12-03: the table above is pre-port, and its set-matrix share has fallen.**
+> `set_matrix` was moved to the slot domain (`docs/PROOF-BUDGET.md` §3.1): the stage is
+> **2.88x** faster on a captured real spend, so the set-matrix part of the descent is no
+> longer 100.7 ms-equivalent. The descent share falls from **84.9%** to roughly **70%**
+> and one verification from 118.7 ms to ~60 ms in-process (measured 58.4 ms), but the
+> conclusion of this section does not move: the recursion still depends on each proof's
+> own `c'` and gammas, and the final equation is still ~0.1% of the work.
 
 Why the descent cannot be shared, from the code: `set_matrix` is `P = [-c' · pk_j]` — the set matrix
 is built **from that proof's own `c'`** — and the recursion then consumes that proof's own gammas.

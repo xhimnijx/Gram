@@ -222,6 +222,12 @@ construction.
 **Follow-on work:** the free verification fix (slot-domain set matrix, measured 3.63x, zero security
 cost) and a binary wire format (−52%) are both scheduled. Neither changes the proof or its guarantees.
 
+> **Update 2026-12-03: the verification fix has landed in Rust.** `proof_rust/src/proof.rs`
+> builds `P` in the slot domain; on a captured real spend it measures **2.88x** on the stage,
+> **1.54x** on the prover and **2.02x** on in-process verification, with **identical proof
+> bytes** (`docs/PROOF-BUDGET.md` §3.1, `experiments/f1-results/set-matrix-slot-*.json`).
+> The binary wire format is unaffected and still outstanding.
+
 > **Amended by D11 (PLAN F-2, 2026-12-02).** S-4's full-hash ring references pushed the version 4
 > envelope to 245,787 B, so the ≤ 120 KB row was exceeded and the ≤ 60 KB binary row was not
 > reachable. A compact envelope (version 5) now measures 109,022 B; the binary column is renegotiated.
@@ -349,7 +355,7 @@ folded into the first.
 |---|---|---|---|
 | wire size per 2-in/2-out spend | **≤ 120,000 B** (D7's own row, unchanged) | 109,022 B | MET (9.1% headroom) |
 | binary envelope, same fields | **≤ 80,000 B** (replaces D7's 60 KB column) | 77,049 B | MET (3.7% headroom) |
-| verification, phone-class | **≤ 400 ms per input until the slot-domain lever is in Rust, then ≤ 200 ms** | 118.7 ms desktop ⇒ 237-356 ms phone | MET at the interim number; the 200 ms target is NOT met until that lever lands |
+| verification, phone-class | **≤ 400 ms per input until the slot-domain lever is in Rust, then ≤ 200 ms** | 118.7 ms desktop ⇒ 237-356 ms phone | MET at the interim number; the lever landed 2026-12-03 (2.88x stage, 75.4 ms process desktop measured, 132-198 ms phone projected) — returning the row to ≤ 200 ms is the D11 trigger, owner's call |
 | throughput | 0.07-0.15 tx/s | 0.075 tx/s | MET |
 
 **Why 60 KB is withdrawn rather than chased.** The binary envelope at 12-byte references is
@@ -380,6 +386,16 @@ verifier yet**. The proposal is therefore phased, not permanent:
   D7's original **≤ 200 ms per input** (the lever lands at ~100-180 ms phone by the documented
   estimate). This is the trigger, in writing, so the interim number cannot quietly become permanent.
 
+> **Update 2026-12-03: the trigger condition is satisfied, the owner's confirmation is not.**
+> The lever is implemented and re-measured: the set-matrix stage is **2.88x** faster, the
+> shipped verification measures **75.4 ms per input through `verify_request.exe`** (in-process
+> **58.4 ms**, down from 117.9), and re-pricing D7's own 130.9 ms figure gives **~65.9 ms
+> desktop** (`docs/PROOF-BUDGET.md` §3.1). At the documented **2-3x** phone penalty that is
+> **132-198 ms per input**, i.e. inside the ≤ 200 ms row at the central 2x and ~1% outside at
+> 3x. No phone was measured, so this note records the trigger and the numbers rather than
+> declaring the row met; returning the row to ≤ 200 ms is the owner's decision under this D11
+> trigger.
+
 F-2's size work does not change this number in either direction; it is included here because D7's
 done-when covers the whole budget, and renegotiating only the rows that happened to pass would be
 the kind of budget-keeping D7 exists to prevent.
@@ -387,6 +403,8 @@ the kind of budget-keeping D7 exists to prevent.
 **What is not accepted as a consequence:** no claim that the chain is "Monero-class" in size; no
 claim that the 60 KB column is met, or will be met by an encoding change; and no claim that the
 verification target is met until the slot-domain lever is in the Rust verifier and re-measured.
+*(The lever is now in and re-measured — see the 2026-12-03 update above — so that last condition
+now rests on the owner's confirmation and, for a genuine "met", a phone measurement.)*
 
 **What this obliges.** PLAN F-2 can be closed as *size budget met (120 KB column) and binary/phone
 columns formally renegotiated*, but the verification renegotiation needs the owner's signature in

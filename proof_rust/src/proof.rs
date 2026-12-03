@@ -137,21 +137,50 @@ fn glue_crt_of(vector: Vec<Quartic>) -> Poly {
 /// This is the largest single computation in the verifier: `rows * 32` by `l^m`
 /// quartic entries. The order matters -- component-major, then slot -- because the
 /// paper indexes `t` by `(component, slot)` pairs and the descent relies on it.
+///
+/// **Built in the slot domain.** The quartic CRT is a ring isomorphism, so
+/// `slots(-c' pk_j) = (-slots(c')) (.) slots(pk_j)` coefficient for coefficient,
+/// where `(.)` is the slotwise quartic product. Computing it that way costs one slot
+/// transform per key component and the 32 quartic products. The previous form was
+/// `slots(neg(mul_crt(c', pk)))`: `mul_crt` itself runs slots -> quartic products ->
+/// glue, and the outer `slots` then undoes that glue, so it paid two transforms of
+/// `c'` (recomputed for every entry), the glue, a coefficient-domain negation and a
+/// second transform per key. The integers are identical -- this is not a protocol,
+/// parameter, transcript or format change; see `tests/set_matrix_identity.rs` for the
+/// byte-identity evidence and `docs/PROOF-BUDGET.md` section 3.1 for the pricing.
 pub fn set_matrix(c_prime: &Poly, statement: &crate::statement::Statement) -> Vec<Vec<Quartic>> {
     let rows = statement.matrix.len();
     let columns = statement.keys.len();
     let mut out = vec![vec![[0u64; 4]; columns]; rows * SLOTS];
-    for (column, key) in statement.keys.iter().enumerate() {
-        for component in 0..rows {
-            let product = crate::mul_crt(c_prime, &key[component]);
-            let negated = crate::sub(&crate::zero(), &product);
-            let residues = slots(&negated);
+    // `slots(-x)` is the coefficientwise negation of `slots(x)`, so the challenge is
+    // negated once in the slot domain, not once per key component in coefficient form.
+    let challenge = negated_slots(c_prime);
+    let table = crate::roots();
+    // Component-major, then column: for one component the rows it writes are adjacent in
+    // `out`, so each of those row vectors is filled left to right rather than strided.
+    for component in 0..rows {
+        for (column, key) in statement.keys.iter().enumerate() {
+            let residues = crate::slots(&key[component]);
             for slot in 0..SLOTS {
-                out[component * SLOTS + slot][column] = residues[slot];
+                out[component * SLOTS + slot][column] =
+                    crate::quartic_multiply(&challenge[slot], &residues[slot], table[slot]);
             }
         }
     }
     out
+}
+
+/// `-slots(poly)`, coefficientwise: the slot image of the ring element `-poly`.
+fn negated_slots(poly: &Poly) -> [Quartic; SLOTS] {
+    let mut residues = crate::slots(poly);
+    for residue in residues.iter_mut() {
+        for value in residue.iter_mut() {
+            if *value != 0 {
+                *value = crate::Q - *value;
+            }
+        }
+    }
+    residues
 }
 
 #[cfg(test)]
