@@ -47,7 +47,7 @@ difference is that reviewer 1 ran the attack. **The tag is withdrawn**:
 - `tests/test_candidate_b_tag.py::test_a_forged_tag_does_not_verify` asserts the
   property we want and is marked `xfail(strict=True)`, so a future fix fails the
   suite until the marker is removed;
-- `spend.TagSet` and the tagged path remain in the tree but are not a security
+- *(historical)* `spend.TagSet` was removed: it was dead AND unusable -- `Spend.tags` always returns None, so `accept` always raised. The tagged path itself IS the shipped construction (`tagged.TaggedSpend`), so the original sentence was wrong twice.
   claim of any kind.
 
 It is the same free-response failure as the crude construction it replaced, one

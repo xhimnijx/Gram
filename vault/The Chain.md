@@ -92,7 +92,7 @@ silently starting fresh: silent reset would look like the data had never existed
   work, LWMA-90 difficulty with a slow start, fork choice on total work, relay, sync,
   authenticated transport and two-hop discovery. What is still true is that there is no
   economic layer and no audit;
-- no difficulty adjustment;
+- LWMA difficulty applies;
 - no fee market;
 - no pruning (because pruning is impossible without revealing spends).
 

@@ -42,9 +42,10 @@ therefore invalidates every previous attestation.
    QROM, consensus, and recipient privacy** — see `archive/candidate-a/AUDIT-PACKET.md`.
 2. A complete transaction relation that proves on the reference hardware class
    (see `archive/candidate-a/PLAN.md` M3). Today it does not.
-3. A production FRI parameter set (the gate requires `log_blowup ≥ 3`,
-   `num_queries ≥ 100`, `query PoW ≥ 16`). Today the provers use a 2-query test
-   config and are refused by the gate.
+3. An established proof profile. **There is no STARK/FRI prover in this project** -- the proof
+   system is a SMILE lattice ring signature -- so no FRI parameter set exists to produce. The gate
+   refuses the prototype profile by name, and that refusal is the control until an independent review
+   establishes the anonymity and soundness claims.
 4. A selected, reviewed recipient-discovery construction. Today it is
    `unresolved-requires-review`, which the gate refuses.
 5. A generated genesis block whose hash is recorded, plus a published genesis
@@ -83,7 +84,7 @@ the genesis construction script and its output hash before mining starts.
 
 ### Step 3 — resolve recipient discovery
 
-Set `recipient_discovery` to one of the values in `REVIEWED_DISCOVERY`
+Set `recipient_discovery` to a value the gate accepts (see `launch.MAINNET_DISCOVERY_VALUES`; `REVIEWED_DISCOVERY` was removed with the FRI fiction it belonged to)
 (`pq-stealth-address-v1`, `pq-stealth-address-reviewed`, or a reviewed
 `ml-kem-768-static` value). The gate accepts only those; a free-form string is
 refused, so the P0 privacy blocker cannot be waved through by editing wording.

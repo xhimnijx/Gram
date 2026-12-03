@@ -115,9 +115,10 @@ explicit `ValueError`.
   vector impact, deferred to a versioned relation change.
 - Error-taxonomy conflation between "not mine" and "mine but malformed" (§3.I13);
   partially mitigated by S-1's containment but not fully redesigned.
-- The Rust FRI configuration is a 2-query test profile (§2.H11). The launch gate
-  refuses to open on it, which is the control that matters until a production
-  profile is measured.
+- **There is no STARK/FRI prover in this project.** The proof system is a SMILE lattice ring
+  signature (module-SIS over R_q, 1,024-member rings), and the launch gate refuses to open on an
+  unestablished proof profile. Earlier revisions of this note described a FRI configuration that was
+  never part of the running system; that description was false and is corrected here.
 
 
 ## What `2^158` means, and what it does not (2026-11-09)

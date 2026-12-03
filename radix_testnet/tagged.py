@@ -4,7 +4,7 @@ A ring signature deliberately hides *which* key it opens, so a plain UTXO set
 cannot tell a first spend from a second one -- that is the anonymity working as
 designed. The linkable tag is what restores double-spend detection, and the
 same-witness extension from `ring_signature.sign_tagged` is the sound version of
-it, so that is what the testnet uses. `k' = 4` per `REVIEW-FINDINGS.md`.
+it, so that is what the testnet uses. `k' = 1 (the shipped TAG_ROWS; C2 priced k'=1, see params.py)` per `REVIEW-FINDINGS.md`.
 
 `radix_core.candidate_b.lattice.spend.build_spend` predates the extension and calls
 the untagged signer, so this module supplies the tagged equivalent rather than
