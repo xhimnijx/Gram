@@ -27,6 +27,7 @@ from . import __version__
 from . import chain as C
 from . import explorer
 from . import faucet as F
+from . import metrics as MON
 from . import mnemonic as M
 from . import params as P
 from . import prover, store
@@ -206,6 +207,37 @@ RPC_ENDPOINTS = {
         "methods": ("GET", "POST"),
         "cli": "settings",
         "purpose": "saved settings: show, or change",
+    },
+    # PLAN O-4: monitoring. Both paths are answered through the versioned RPC's auth path
+    # (see `do_GET`): an unauthenticated monitoring endpoint would leak peer and mempool
+    # activity, so these are NOT ordinary unauthenticated `/api` routes. `/metrics` is the
+    # conventional Prometheus scrape path; `/api/metrics` is its `/api` mirror, kept because
+    # every versioned route names the `/api` route it mirrors.
+    "/metrics": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": (
+            "Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure "
+            "and node health (O-4)"
+        ),
+        "why": (
+            "Prometheus scrapes it; a terminal has no consumer for the exposition format, and "
+            "the operator-facing interface is the alert rules and dashboard in deploy/ "
+            "(docs/O-4-MONITORING.md)"
+        ),
+    },
+    "/api/metrics": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": (
+            "the /api mirror of the versioned metrics route; it still requires the RPC bearer "
+            "token (monitoring data is not anonymous on the loopback surface)"
+        ),
+        "why": (
+            "it exists so the versioned `/rpc/v1/metrics` has the `/api` route it mirrors, and "
+            "so a scraper configured for the `/api` prefix has a path; Prometheus should use "
+            "`/rpc/v1/metrics` or `/metrics` (docs/O-4-MONITORING.md)"
+        ),
     },
     # PLAN A-3: the block explorer. Read-only and GUI-only. These routes are the metadata-only
     # data source for the page served at `/explorer`; `docs/EXPLORER.md` is the policy they
@@ -1467,6 +1499,13 @@ class Node:
             persisted=self.persist,
             seeds=self.seed_config.describe(),
         )
+        # PLAN O-4: the monitoring inputs. `peer_heights` is the bounded table of heights
+        # peers advertised in `hello` (the node did not keep them before O-4, so tip lag had
+        # no input); `metrics_sampler` caches the two quantities that are not free to read --
+        # the data-directory walk and the mempool's canonical byte size -- with the staleness
+        # bounds documented in `radix_testnet/metrics.py`.
+        self.peer_heights = MON.PeerHeightTable()
+        self.metrics_sampler = MON.MetricsSampler()
         if self.persist:
             store.save_config(self.data_dir, self.config)
         self._persist()
@@ -2363,6 +2402,12 @@ class Node:
 
 
         if kind == "hello":
+            # PLAN O-4: remember the sender's advertised height for the tip-lag gauge. The
+            # table is bounded and the claim is only ever a monitoring signal -- sync decides
+            # on delivered work (N-10), never on an advertised height. A direct caller that
+            # supplies no authenticated identity is not a peer and is not recorded.
+            if peer is not None:
+                self.peer_heights.note("id:" + peer_label, message.get("height"))
             # PLAN N-6: a peer may announce its own listening address here. It is stored as
             # an inbound/hello CANDIDATE, never as an outbound slot: the string is chosen by
             # the peer, and our eclipse defence says only a successful outbound dial may
@@ -2818,6 +2863,11 @@ class Node:
                         "that peer is on a different chain: its genesis does not match ours"
                     )
                 self._learn_from_hello(reply)
+                # PLAN O-4: this hello is bound to an authenticated peer (the handshake
+                # completed and the genesis matched above), so its advertised height is a
+                # usable tip-lag input. Keyed by address: the client side has no second
+                # place that maps an address to an identity without another message.
+                self.peer_heights.note("addr:" + normalised, reply.get("height"))
                 try:
                     addresses = session.request({"type": "getpeers"})
                     self._learn_from_reply(addresses, from_peer=normalised)
@@ -3217,6 +3267,16 @@ class Node:
                 raise p2p.PeerError(
                     "that peer is on a different chain: its genesis does not match ours"
                 )
+            # PLAN O-4: the peer passed the genesis check, so its advertised height is
+            # recorded for the tip-lag gauge even if the sync below decides its chain is
+            # not better. (A peer on the wrong genesis is deliberately NOT recorded: it is
+            # not a peer of this network.)
+            try:
+                self.peer_heights.note(
+                    "addr:" + p2p.parse_peer_address(peer_text), hello.get("height")
+                )
+            except p2p.PeerError:  # pragma: no cover - `_peer` already parsed it
+                pass
             # The peer's ADVERTISED work is only a hint used to skip an obviously short chain.
             # The decision below uses the work of the chain it actually delivers -- this value
             # used to BE the decision, so a peer that claimed 10^100 work made a 120-block node
@@ -5785,6 +5845,23 @@ class Handler(BaseHTTPRequestHandler):
             if rpc_serve(self, "GET"):
                 return
             path = self.path.split("?")[0]
+        # PLAN O-4: `/metrics` is the conventional Prometheus scrape path. It is an ALIAS,
+        # not a second server and not a second auth path: the request is rewritten onto the
+        # versioned route and answered by `rpc_serve`, so the bearer token, the per-IP and
+        # per-token rate limits and the fail-closed 503 are exactly the ones every other
+        # `/rpc/v1` data route has. The query string is preserved (empty for a scrape): a
+        # credential in a URL must still be refused by the versioned query check, and a
+        # dropped query would silently change the refusal. The comment at the top of
+        # `do_GET` explains why the versioned surface is dispatched before the DNS-rebinding
+        # Host check; that reasoning applies here for the same reason (the token is the
+        # access control).
+        if path == "/metrics":
+            _bare, _separator, alias_query = self.path.partition("?")
+            self.path = f"{RPC_ROOT}{RPC_CURRENT}/metrics" + (
+                f"?{alias_query}" if alias_query else ""
+            )
+            rpc_serve(self, "GET")
+            return
         if not self._host_allowed():
             self._error(
                 403,
@@ -5826,6 +5903,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"addressbook": self.node.addressbook})
             elif path == "/api/settings":
                 self._json(200, {"settings": self.node.settings})
+            # PLAN O-4: the `/api` mirror of the versioned metrics route. The rest of this
+            # surface is unauthenticated-but-loopback; monitoring data is not, because the
+            # question O-4 answers is "can an operator watch the node", not "can anything on
+            # the loopback interface read peer and mempool activity". The path is rewritten
+            # to the versioned route so there is exactly ONE auth implementation and ONE set
+            # of limits, and a tokenless node fails closed with the same `503
+            # auth_not_configured` every other data route answers.
+            elif path == "/api/metrics":
+                _bare, _separator, alias_query = self.path.partition("?")
+                self.path = f"{RPC_ROOT}{RPC_CURRENT}/metrics" + (
+                    f"?{alias_query}" if alias_query else ""
+                )
+                rpc_serve(self, "GET")
             # PLAN A-6: the testnet faucet's policy/budget. Answering 404 when none is
             # configured is deliberate: the route exists only on a node that opted in.
             elif path == "/api/faucet":
@@ -6422,6 +6512,15 @@ RPC_V1_ROUTES = {
         "purpose": (
             "replace a pending transaction with a higher-fee one that spends the same tags, or "
             "cancel it by paying it back to this node's wallet (W-8)"
+        ),
+    },
+    "/metrics": {
+        "methods": ("GET",),
+        "auth": True,
+        "paginated": False,
+        "purpose": (
+            "Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure "
+            "and node health (O-4)"
         ),
     },
 }
@@ -7488,6 +7587,11 @@ def rpc_serve_v1_get(handler, suffix: str, limit: int, cursor: str | None, heade
             rpc_send_json(handler, 200, rpc_descriptor(handler), headers)
         elif suffix == "/status":
             rpc_send_json(handler, 200, rpc_status_payload(handler), headers)
+        elif suffix == "/metrics":
+            # PLAN O-4: Prometheus text, not JSON. `rpc_send` still adds the v1 headers
+            # (`X-Radix-RPC-Version`, `X-Request-Id`) and `Cache-Control: no-store`, so a
+            # scrape is indistinguishable from every other v1 request in the audit log.
+            rpc_send(handler, 200, MON.render_metrics(node), MON.METRICS_CONTENT_TYPE, headers)
         elif suffix == "/blocks":
             rpc_send_json(handler, 200, rpc_page_blocks(node, limit, cursor), headers)
         elif suffix == "/mempool":
@@ -7590,6 +7694,13 @@ def rpc_serve_v1(handler, method: str, suffix: str, query: str) -> None:
         "X-Radix-RPC-Version": str(RPC_VERSION),
         "X-Request-Id": secrets.token_hex(8),
     }
+    # A request that arrived through the deprecated `/rpc/v0` alias carries that alias's
+    # Deprecation/Link headers; most v0 paths are answered by the legacy handler (which
+    # merges them), but `/api/metrics` is forwarded into this function, so merge here too.
+    # The alias's `X-Radix-RPC-Version: 0` wins, which is what "this came in on v0" means.
+    extra_headers = getattr(handler, "_extra_headers", None)
+    if extra_headers:
+        headers.update(extra_headers)
     request_id = headers["X-Request-Id"]
     route_label = f"{RPC_ROOT}{RPC_CURRENT}{suffix}"
     config = rpc_settings(handler)
@@ -7864,6 +7975,10 @@ def rpc_announce(node, server) -> None:
         auth="bearer" if config.auth_configured else "none",
         tls=config.tls_enabled,
         token_file=str(config.token_file) if config.token_file is not None else None,
+        # PLAN O-4: the monitoring endpoint is discoverable from the startup log as well as
+        # from the descriptor. It is on the authenticated surface, so it needs the same token.
+        metrics=f"{RPC_ROOT}{RPC_CURRENT}/metrics",
+        metrics_auth="bearer" if config.auth_configured else "none",
     )
     if not config.auth_configured:
         node.log.event(

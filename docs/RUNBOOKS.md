@@ -254,9 +254,18 @@ Observed `/api/status` fields that matter for the rest of this document:
 
 ### 1b. systemd on Ubuntu (`/opt/radix`, `/var/lib/radix`) — UNTESTED
 
-Not executable here: this machine has no systemd, no root, and is not Ubuntu. Commands are
-from [`../DEPLOY.md`](../DEPLOY.md) and [`../deploy/install-node.sh`](../deploy/install-node.sh);
-none were run.
+> **O-2 update (2026-12-03): this section is now historical.** The systemd install was
+> rehearsed end to end on Ubuntu 26.04 under WSL2 (systemd 259): `deploy/install-node.sh`
+> installs, starts, survives a reboot, and is upgraded/rolled back with measured times. The
+> shipped unit now passes the wallet passphrase from
+> `/etc/radix/radix-wallet.passphrase` (outside the data directory) and the installer creates
+> that file itself, so the "unit has no terminal / not updated for W-3" warning below no longer
+> describes `deploy/`. Use **[`PACKAGING.md`](PACKAGING.md)** as the current procedure;
+> `DEPLOY.md` still carries the pre-O-2 text.
+
+Not executable when this section was written: this machine had no systemd, no root, and was not
+Ubuntu. Commands below are from [`../DEPLOY.md`](../DEPLOY.md) and
+[`../deploy/install-node.sh`](../deploy/install-node.sh) as they were then; none were run.
 
 ```bash
 # UNTESTED
@@ -531,9 +540,18 @@ the same checks at protocol 5 are covered by the test above, not re-executed by 
 
 ### 4b. Ubuntu upgrade from `DEPLOY.md` — UNTESTED (the upgrade runbook as a whole is PARTLY TESTED: §4a and §4c were rehearsed)
 
-Not executable here (no systemd/root/Ubuntu, no second release, and `git` was deliberately not
-run). The commands are the ones the repository prescribes; rehearse them before relying on
-them:
+> **O-2 update (2026-12-03): use `deploy/upgrade-node.sh`, not `git pull && install-node.sh`.**
+> That script backs up the chain with a verified `chain_tool.py` snapshot plus a full data
+> directory tar, installs the new code, restarts, verifies the same wallet/node key/height with
+> `scripts/upgrade_checks.py`, and rolls back automatically on failure. It was rehearsed on
+> Ubuntu 26.04/WSL2 against a real data directory: 5.19 s for a successful upgrade, 40.5 s for a
+> deliberately broken release ending in a verified automatic rollback. See
+> **[`PACKAGING.md`](PACKAGING.md)** "Upgrade". The text below is the pre-O-2 procedure and its
+> expected results were never observed on a real systemd host.
+
+Not executable when this section was written (no systemd/root/Ubuntu, no second release, and
+`git` was deliberately not run). The commands are the ones the repository prescribed at the
+time; rehearse them before relying on them:
 
 ```bash
 # UNTESTED — 4.1 update code
@@ -570,7 +588,9 @@ on this machine:
 
 ### 4c. Verification after an upgrade (works on any platform)
 
-Use these **after** the node is back, whatever the platform:
+Use these **after** the node is back, whatever the platform (since O-2 these checks are encoded
+in `scripts/upgrade_checks.py`, which `deploy/upgrade-node.sh` runs automatically; the list here
+is what it compares):
 
 1. `wallet.fresh` must be `false` and the fingerprint must equal the value recorded at
    backup. A `true` here means the upgrade created a new wallet instead of opening

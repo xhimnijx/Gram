@@ -3,6 +3,23 @@
 A harness that only prints to the console is undebuggable once it is packaged and
 double-clicked, because there is nothing to look at afterwards. Every event carries
 a timestamp, a name and whatever fields matter, and lands in both places.
+
+**The record shape is a contract** (PLAN O-4 documents it for log shipping): every line is
+one JSON object with at least
+
+* ``ts``    -- UTC, second resolution, ``YYYY-MM-DDTHH:MM:SS`` (no timezone suffix; the
+  value is always UTC, ``time.gmtime``);
+* ``event`` -- a dotted name, the stable field to filter or alert on (``rpc.rate_limited``,
+  ``chain.ready``, ``tx.accepted`` ...);
+* ``level`` -- ``debug`` / ``info`` / ``warn`` / ``error``. Since O-4 this is WRITTEN, not
+  only used as a filter: a log shipper cannot derive severity from the event name alone,
+  and an operator who asks "show me every error from last night" needs the field present;
+
+plus whatever event-specific fields the call site passes. The list of event names is
+open (each call site names its own); fields are added over time, so a shipper must not
+assume a closed schema. No event carries the wallet passphrase, the bearer token, or a
+private key -- ``tests/test_testnet_rpc_auth.py`` and ``test_testnet_no_secret_output.py``
+enforce that for the credential cases.
 """
 
 from __future__ import annotations
@@ -27,7 +44,14 @@ class Log:
 
     def event(self, name: str, level: str = "info", **fields) -> dict:
         severity = LEVELS.get(level, 20)
-        record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), "event": name}
+        record = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()),
+            "event": name,
+            # O-4: the level is part of the record, not just the filter. An aggregator that
+            # only sees `event` cannot answer "errors in the last hour" without a mapping of
+            # every event name a future call site invents.
+            "level": level if level in LEVELS else "info",
+        }
         record.update({key: value for key, value in fields.items()})
         if severity >= self.threshold:
             line = json.dumps(record, default=str, sort_keys=True)
