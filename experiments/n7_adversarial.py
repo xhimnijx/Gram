@@ -367,8 +367,21 @@ def measure_inbound_aggregate_attack(
         time.sleep(0.2)
         try:
             result["recovered_after_attack"] = _honest_hello(child.port)["type"] == "hello"
+            # The honest hello makes its OWN inbound reservation and releases it after replying; poll
+            # for quiescence instead of reading the counter in the same millisecond. Bounded, and the
+            # settle time is recorded so a genuine leak is visible rather than hidden by the wait.
+            settle_deadline = time.monotonic() + 5.0
             after = child.stats().get("inbound_bytes") or {}
+            while (
+                after.get("used_bytes")
+                and time.monotonic() < settle_deadline
+            ):
+                time.sleep(0.02)
+                after = child.stats().get("inbound_bytes") or {}
             result["charged_bytes_after_close"] = after.get("used_bytes")
+            result["charged_settle_seconds"] = round(
+                max(0.0, 5.0 - (settle_deadline - time.monotonic())), 3
+            )
         except (p2p.PeerError, OSError) as error:
             result["recovered_after_attack"] = False
             result["recovery_error"] = str(error)[:160]
