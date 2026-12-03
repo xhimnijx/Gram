@@ -85,7 +85,9 @@ jobs:
 
       - name: Test the desktop layer
         run: |
-          python -m pytest -q tests/test_desktop_apps.py -n 0
+          # `addopts` in pyproject asks for xdist workers; the Linux job installs pytest without pytest-xdist,
+          # and these sixteen cases are fast enough not to need them.
+          python -m pytest -q -o addopts="" tests/test_desktop_apps.py
 
       - name: Build and selftest the three applications
         run: |
