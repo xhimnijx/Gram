@@ -166,6 +166,57 @@ jobs:
           dpkg-deb --build --root-owner-group "$root" gram-desktop-Linux.deb
           ls -lh gram-desktop-Linux.tar.gz gram-desktop-Linux.deb
 
+      - name: Verify the Windows artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive -Path gram-desktop-Windows.zip -DestinationPath expanded -Force
+          $report = Join-Path $env:TEMP "zip-selftest.txt"
+          if (Test-Path $report) { Remove-Item $report -Force }
+          # A windowed exe is a GUI-subsystem process: `&` does not wait for it, so $LASTEXITCODE is stale and the
+          # report file does not exist yet. Start-Process -Wait gives the real exit code.
+          $process = Start-Process -FilePath ".\expanded\gram-wallet.exe" `
+            -ArgumentList @("--selftest", "--selftest-report", $report) -Wait -PassThru
+          if (-not (Test-Path $report)) { throw "the packaged wallet wrote no selftest report (exit $($process.ExitCode))" }
+          Get-Content $report | Select-Object -Last 4
+          if ($process.ExitCode -ne 0) { throw "the wallet from the zip failed its selftest (exit $($process.ExitCode))" }
+          if (-not (Select-String -Path $report -Pattern "selftest passed" -Quiet)) { throw "no selftest result in the report" }
+          Get-ChildItem expanded | ForEach-Object { "  {0} ({1:N1} MiB)" -f $_.Name, ($_.Length/1MB) }
+
+      - name: Verify the macOS artifact
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mount="$(mktemp -d)"
+          hdiutil attach gram-desktop-macOS.dmg -nobrowse -readonly -mountpoint "$mount" >/dev/null
+          report="$RUNNER_TEMP/dmg-selftest.txt"
+          "$mount/gram-wallet" --selftest --selftest-report "$report" || {
+            cat "$report" 2>/dev/null
+            hdiutil detach "$mount" >/dev/null || true
+            echo "the wallet inside the dmg failed its selftest" >&2
+            exit 1
+          }
+          grep -q "selftest passed" "$report" || { cat "$report"; hdiutil detach "$mount" >/dev/null || true; exit 1; }
+          tail -3 "$report"
+          ls -l "$mount"
+          hdiutil detach "$mount" >/dev/null
+
+      - name: Verify the Linux artifact
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # Install it the way a user would, run it from PATH, then remove it again.
+          sudo dpkg -i gram-desktop-Linux.deb
+          report="$RUNNER_TEMP/deb-selftest.txt"
+          gram-wallet --selftest --selftest-report "$report"
+          grep -q "selftest passed" "$report" || { cat "$report"; exit 1; }
+          tail -3 "$report"
+          dpkg -L gram-desktop | sort
+          # The three programs are on PATH and the README went to the doc directory, not the bin directory.
+          for app in wallet node miner; do command -v "gram-$app" >/dev/null || { echo "gram-$app is not installed"; exit 1; }; done
+          test -f /usr/share/doc/gram-desktop/README.txt || { echo "the README is missing from the package"; exit 1; }
+          sudo dpkg --remove gram-desktop
+
       - name: List the artifacts
         shell: bash
         run: |
