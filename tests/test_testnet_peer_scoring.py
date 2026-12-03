@@ -183,6 +183,9 @@ def test_a_ban_closes_another_open_session_of_the_same_identity(tmp_path):
 def test_one_malformed_frame_is_scored_but_does_not_ban(tmp_path):
     """A single glitch is evidence of a broken peer, not a hostile one: 20 points, not a ban.
 
+    Scores below are compared with a tolerance, because the score decays 0.1/s and the assertion runs
+    after real network round trips -- an exact equality here is a flake, not a property.
+
     The score also decays: after 200 s of good behaviour the 20 points are gone, so a peer
     that sends one bad message a day is never banned. This is the requirement's
     "broken peer, not hostile peer" case, and it is the reason the rule is threshold + decay
@@ -196,7 +199,12 @@ def test_one_malformed_frame_is_scored_but_does_not_ban(tmp_path):
         with connection:
             reply = session.request({"type": "nonsense"})
         assert reply["type"] == "error"
-        assert node.peer_scoring.score(peer.public) == p2p.PEER_SCORE_WEIGHTS["message"]
+        # The score decays 0.1/s, so compare to the weight within the decay that real elapsed time can
+        # cause rather than to an exact float. The claim is that the frame WAS scored.
+        charged = node.peer_scoring.score(peer.public)
+        assert p2p.PEER_SCORE_WEIGHTS["message"] - 5.0 <= charged <= p2p.PEER_SCORE_WEIGHTS["message"], (
+            charged
+        )
         assert node.ban_store.is_banned(peer.public) is None
         # ... and the same identity can still connect and be served.
         assert p2p.Peer.parse(address, key=peer, timeout=10.0).call(
@@ -476,7 +484,10 @@ def test_only_a_peers_own_budget_exhaustion_is_scored(tmp_path):
     refusal, per_peer = node._charge_verification(own.hex(), 1.0)
     assert refusal is not None and per_peer is True
     node._note_budget_refusal(own.hex(), "own budget")
-    assert node.peer_scoring.score(own) == p2p.PEER_SCORE_WEIGHTS["budget"]
+    charged = node.peer_scoring.score(own)
+    assert p2p.PEER_SCORE_WEIGHTS["budget"] - 5.0 <= charged <= p2p.PEER_SCORE_WEIGHTS["budget"], (
+        charged
+    )
 
     # 2. The NODE-WIDE bucket: not attributable, so it must not score.
     while node.peer_verify_budget.take():
