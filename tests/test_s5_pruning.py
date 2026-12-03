@@ -834,3 +834,27 @@ def test_a_node_can_run_pruned_and_restart_pruned(tmp_path):
     assert live_profile["mode"] == store.PRUNED
     assert live_profile["bodies_pruned"] == 3
     assert live_profile["state_file_bytes"] == (tmp_path / store.STATE_FILE).stat().st_size
+
+def test_the_storage_profile_is_visible_in_status(tmp_path):
+    """S-5's done-when: both modes report their storage profile, and the profile says what it means.
+
+    The point of exposing it is that an operator must not read "pruned" as "less ledger". A pruned
+    node validates identically to an archival one -- only historical body availability differs -- and
+    that sentence has to be in the running system, not only in a document.
+    """
+    import os
+
+    os.environ.setdefault("RADIX_TESTNET_UNATTENDED", "1")
+    os.environ.setdefault("RADIX_WALLET_PASSPHRASE", "s5-status-test")
+    from radix_testnet import node as N
+
+    node = N.Node(data_dir=tmp_path / "status", persist=False)
+    profile = node.status()["storage"]
+
+    assert profile["mode"] in ("archival", "pruned")
+    assert "identical" in profile["validation"]
+    assert profile["blocks"] == profile["height"] + 1
+    assert profile["bodies_retained"] <= profile["blocks"]
+    # The decision (D12) is visible at runtime too, not just in the doc.
+    assert "policy" in profile
+

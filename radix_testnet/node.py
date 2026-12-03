@@ -5102,6 +5102,10 @@ class Node:
             "anchor": self.chain.anchor.hex(),
             "blocks": len(self.chain.blocks),
             "mempool": len(self.chain.mempool),
+
+            # PLAN S-5: the storage decision, visible at runtime rather than only in a document. A
+            # pruned node validates identically to an archival one; only historical body availability differs.
+            "storage": self.chain.storage_profile(),
             "outputs": len(self.chain.outputs),
             # PLAN S-8: the disk/degraded state, machine-readable and always present. `full` is
             # the stable field to branch on; `errno` is 28 (ENOSPC) while degraded; `mining` says
