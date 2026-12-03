@@ -47,6 +47,26 @@ Two scope claims were also wrong and are corrected here:
 * "a different hash library" is weak independence: Python's `hashlib.sha256` and Node's `crypto` are both OpenSSL.
   The useful independence is the second *transcription* of the byte layout and domain separation, not the primitive.
 
+## The wire codec, as of the same date
+
+`tools/spec/hash_vectors.mjs` covered the hashing layer; the wire codec was the part with **no** independent
+implementation, because Rust has no transaction codec. `tools/spec/wire_vectors.mjs` now re-derives, in JavaScript from
+`docs/WIRE-PROTOCOL.md`:
+
+* the consensus header bytes and block hash from a wire header dict, and the six documented malformed forms;
+* the inventory encoding/decoding rules and their limits, with every documented rejection;
+* the handshake transcript (SHA-256 over the tagged, `u16be` length-prefixed parts), the hybrid session keys
+  (HKDF-SHA256 with the c2s/s2c labels), the X25519 shared secret of the vector key pair, and both Ed25519 signatures;
+* the AEAD nonce and AAD for every vectorised sequence, the opening of every committed session frame (AES-256-GCM),
+  and every documented rejection (tampered tag, wrong key, wrong transcript, out-of-order/replayed sequence, cleartext
+  frame, short frame);
+* the cleartext handshake frames (u32be length + canonical JSON).
+
+It agrees with `docs/vectors/wire-v5.json` on **48/48 checks** (`tests/test_c15_wire_vectors.py`). Two gaps are stated
+rather than implied: **ML-KEM-768 decapsulation** is not re-derived (Node has no ML-KEM API; the hybrid secret is taken
+from the vector and only the HKDF that consumes it is checked), and the `messages` section of the vector file is prose
+field documentation, not byte encodings, so it is not machine-checked here.
+
 ## What it does not cover, and why that is stated rather than implied
 
 * **the wire codec** — the remaining half of C-15. The JS never sees envelope bytes, so it cannot catch a shared
