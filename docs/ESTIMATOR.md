@@ -13,6 +13,8 @@ parameters (not from remembered numbers) and prices them:
 
 Estimator commit 67e4e7d. Raw output committed at `docs/vectors/estimator-sis.json`.
 
+**Re-run 2026-12-03 and reproduced to the bit:** `ADPS16_classical 2^158.0` and `MATZZOV_quantum 2^182.2` for A, `ADPS16_classical 2^154.8` and `MATZOV_quantum 2^180.3` for B0, with the committed JSON unchanged by the run. The environment described at the bottom of this file still exists (`/opt/mamba` env `est`, estimator at `/opt/lattice-estimator` at `67e4e7d`), so the numbers are reproducible on this machine rather than merely recorded from one.
+
 **Two things follow, one good and one not.**
 
 The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two independent methods
@@ -44,13 +46,15 @@ The environment is micromamba at `/opt/mamba`, env `est`, with `sage` and `fpyll
 
 The outstanding item, and what actually blocks it.
 
-**Summary: it is not blocked on cryptographers. It is blocked on SageMath, which does
-not run natively on Windows.** Any Linux or macOS machine with Sage installed can do it
-in about five minutes with the commands below.
+**HISTORICAL SUMMARY (superseded 2026-12-01):** the run was never blocked on cryptographers; it was blocked on SageMath, which does not run natively on Windows. It was solved with a conda-forge Sage environment under WSL micromamba, which is still present on this machine, and the run is reproducible.
 
 ---
 
-## What was attempted, and what happened
+## HISTORY (2026-11-10): what was attempted before it worked
+
+> **This section is historical.** It records why the run was blocked for a period. The blocker was resolved on 2026-12-01 and the result is at the top of this file. It is kept because 'we tried these five things and they failed' is the useful record for the next person who hits a Sage-on-Windows problem.
+
+What was attempted, and what happened:
 
 Run on the Windows 11 machine, Python 3.14.3, empty WSL.
 
