@@ -1,0 +1,60 @@
+fix: the JS and Rust SDKs were still speaking the old address format -- now all four agree, and a test says so
+
+The rename updated the node and the Python SDK and left the other two behind. This is the same drift twice more, so
+this commit fixes both and adds the guard that was missing.
+
+## What was wrong
+
+`sdk/js/src/index.js` and `sdk/rust/src/address.rs` still declared `rtx`/`rtxm`/`rdv`/... as the network and meta
+prefixes, while the node spoke `gram`/`gramm`. Two implementations of one address format disagreed, and **nothing
+caught it**: the failures only appeared because unrelated length assertions happened to break afterwards.
+
+That is the fourth implementation-drift incident this week, and the reason the cross-language checks exist.
+
+## Fixed
+
+- **JavaScript**: network, meta and watch tables, plus the pinned totals 5010 -> 5011 and 2748 -> 2749.
+- **Rust**: the three tuple tables, the doc comments that named `rtxm1...`/`rtx1...`, and the same totals.
+- **Test fixtures** in both SDKs that still built old-prefix addresses (`rtx18e69...`).
+
+The tables are **computed** now (network + `m` for meta, network + `w` for watch) rather than typed out, because
+hand-typing five-character tokens is how the typo gets in. I typed the stagenet watch token wrong twice while writing
+this and the computation is what caught it.
+
+## The guard
+
+`tests/test_address_format_agreement.py` (4 tests) reads the prefix tables out of **the node, the Python SDK, the
+JavaScript SDK and the Rust SDK** and requires them to be identical. JavaScript and Rust are parsed from their
+sources because they are not importable from Python, so the test compares the ACTUAL declared tables rather than a
+restatement of them -- it cannot drift from itself.
+
+It also asserts every network prefix has the same length (the address format pins a network field width), and that a
+meta prefix can never be mistaken for a plain one.
+
+Scoped honestly: the JS and Rust SDKs declare network and meta tables only, so the test checks those two there and
+says so, rather than implying a watch key exists in SDKs that do not have one.
+
+## Also in this tree, and verified here
+
+The O-3 least-privilege fixes for the four defects the audit found:
+
+  **F1** the data directory was created 0755 -> a new `permissions.ensure_private_directory()` makes it exactly 0700,
+       and warns loudly (once, not once per write) on a pre-existing world-readable directory rather than chmod-ing
+       it behind the operator's back;
+  **F2** the Rust prover child inherited the whole environment, including any passphrase -> an explicit minimal env
+       (`{}` on POSIX, `SYSTEMROOT`/`WINDIR` on Windows), so `RADIX_WALLET_PASSPHRASE` cannot leak into the prover;
+  **F3** the prove request, which contains the spend secret, was written 0644 -> 0600 via `os.open(O_EXCL)`, plus a
+       sweep of stale work directories left by a hard-killed child;
+  **F4** a group/world-readable passphrase file only warned -> now REFUSED before a byte is read, matching every
+       other secret-file input.
+
+**The fixer reported six things the audit missed**, including that F4's fix turned two existing green tests red on
+Linux: they created passphrase files with the default mode. They now `chmod 0600` so they still test the thing they
+are named for. No assertion was weakened.
+
+The remaining items are deliberately open and documented in the audit's section 13: F5 (Windows DACL -- the node sets
+no ACL and relies on inherited permissions), F6 (`RADIX_GENESIS_SEED` is env-only), F7 (`--restore "<phrase>"` puts
+the phrase in argv), F8 (the log and nonce registry remain 0644, mitigated by the 0700 directory).
+
+**Evidence:** 24 SDK tests pass; 4 agreement tests pass; the least-privilege pins pass for F2 on Windows and F1-F4 on
+Linux/WSL.

@@ -76,7 +76,7 @@ fn accounts_publish_a_verifiable_meta_address() {
     let verified = verify_address(&accounts[0].address).expect("the published address verifies");
     assert_eq!(verified.kind, radix_sdk::AddressKind::Meta);
     assert_eq!(verified.payload_bytes, 3744);
-    assert_eq!(accounts[0].address.len(), 5010);
+    assert_eq!(accounts[0].address.len(), 5011);
     // The `short` field is a display id, not an address, and must be refused.
     assert!(verify_address(&accounts[0].short).is_err());
     // A single-character mutation must fail the 72-bit checksum.

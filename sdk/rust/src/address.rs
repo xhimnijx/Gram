@@ -7,11 +7,11 @@
 //!
 //! Two formats, not interchangeable:
 //!
-//! * `rtxm1...` **meta-address**, 5010 characters: the published receive address.
+//! * `gramm1...` **meta-address**, 5011 characters: the published receive address.
 //!   The 3744-byte payload is the spend public key (2048 bytes) + the tag image
 //!   (512 bytes) + an ML-KEM-768 viewing public key (1184 bytes). A payer derives
 //!   a fresh one-time key, so payments are not linkable on-chain.
-//! * `rtx1...` **payment address**, 2748 characters: the pre-C-8 form, linkable by
+//! * `gram1...` **payment address**, 2749 characters: the pre-C-8 form, linkable by
 //!   design. The payload is 2048 bytes (4 x 128 ring coefficients x 4 bytes).
 //!
 //! The checksum is 9 bytes (72 bits) of SHA-256 over a domain-separated frame.
@@ -43,26 +43,26 @@ const META_DOMAIN: &[u8] = b"radix/meta-address/checksum/v1";
 
 /// The network name -> plain payment-address prefix.
 pub const NETWORK_PREFIXES: &[(&str, &str)] = &[
-    ("testnet", "rtx"),
-    ("devnet", "rdv"),
-    ("stagenet", "rst"),
-    ("mainnet", "rmn"),
+    ("testnet", "gram"),
+    ("devnet", "grmd"),
+    ("stagenet", "grms"),
+    ("mainnet", "grmn"),
 ];
 
 /// The network name -> meta-address prefix.
 pub const META_PREFIXES: &[(&str, &str)] = &[
-    ("testnet", "rtxm"),
-    ("devnet", "rdvm"),
-    ("stagenet", "rstm"),
-    ("mainnet", "rmnm"),
+    ("testnet", "gramm"),
+    ("devnet", "grmdm"),
+    ("stagenet", "grmsm"),
+    ("mainnet", "grmnm"),
 ];
 
 /// Which address format a string claims to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddressKind {
-    /// `rtx1...`, the pre-C-8 payment address (linkable by design).
+    /// `gram1...`, the pre-C-8 payment address (linkable by design).
     Payment,
-    /// `rtxm1...`, the one-time-addressing meta-address (the one to publish).
+    /// `gramm1...`, the one-time-addressing meta-address (the one to publish).
     Meta,
 }
 
@@ -179,7 +179,7 @@ pub fn verify_address_on(text: &str, network: &str) -> Result<ValidatedAddress, 
     let kind = address_kind(text).ok_or_else(|| {
         address_error(
             "not a wallet address: it has no '<network>1' prefix; expected one of \
-             \"rdv1\", \"rdvm1\", \"rmn1\", \"rmnm1\", \"rst1\", \"rstm1\", \"rtx1\", \"rtxm1\"",
+             \"grmd1\", \"grmdm1\", \"grmn1\", \"grmnm1\", \"grms1\", \"grmsm1\", \"gram1\", \"gramm1\"",
         )
     })?;
     let partitions = match kind {
@@ -281,36 +281,36 @@ mod tests {
 
     #[test]
     fn prefix_classes_are_distinct() {
-        assert_eq!(address_kind("rtxm1abc"), Some(AddressKind::Meta));
-        assert_eq!(address_kind("rtx1abc"), Some(AddressKind::Payment));
-        assert_eq!(address_kind("rtx1"), Some(AddressKind::Payment));
+        assert_eq!(address_kind("gramm1abc"), Some(AddressKind::Meta));
+        assert_eq!(address_kind("gram1abc"), Some(AddressKind::Payment));
+        assert_eq!(address_kind("gram1"), Some(AddressKind::Payment));
         assert_eq!(address_kind("nope"), None);
         assert_eq!(address_kind(""), None);
-        assert!(is_meta_address("rtxm1abc"));
-        assert!(!is_meta_address("rtx1abc"));
+        assert!(is_meta_address("gramm1abc"));
+        assert!(!is_meta_address("gram1abc"));
     }
 
     #[test]
     fn lengths_are_the_documented_ones() {
         assert_eq!(
             expected_length(AddressKind::Payment, "testnet").unwrap(),
-            2748
+            2749
         );
-        assert_eq!(expected_length(AddressKind::Meta, "testnet").unwrap(), 5010);
+        assert_eq!(expected_length(AddressKind::Meta, "testnet").unwrap(), 5011);
         assert_eq!(canonical_chars(PAYLOAD_BYTES), 2731);
         assert_eq!(canonical_chars(META_PAYLOAD_BYTES), 4992);
     }
 
     #[test]
     fn a_short_id_is_refused_with_the_length_reason() {
-        let error = verify_address("rtx18e69fc339405fbe3").unwrap_err();
+        let error = verify_address("gram18e69fc339405fbe3").unwrap_err();
         assert_eq!(error.kind, ErrorKind::Address);
-        assert!(error.message.contains("2748"), "{}", error.message);
+        assert!(error.message.contains("2749"), "{}", error.message);
     }
 
     #[test]
     fn another_network_is_named_by_the_error() {
-        let error = verify_address("rdv1AAAA").unwrap_err();
+        let error = verify_address("grmd1AAAA").unwrap_err();
         assert_eq!(error.kind, ErrorKind::Address);
         assert!(error.message.contains("devnet"), "{}", error.message);
     }

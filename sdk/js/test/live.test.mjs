@@ -62,7 +62,7 @@ test('JS SDK against a real node', { skip: SKIP }, async (t) => {
     const verified = verifyAddress(accounts[0].address);
     assert.equal(verified.kind, 'meta');
     assert.equal(verified.payloadBytes, 3744);
-    assert.equal(accounts[0].address.length, 5010);
+    assert.equal(accounts[0].address.length, 5011);
     assert.throws(() => verifyAddress(accounts[0].short), AddressFormatError);
     const tampered = accounts[0].address.slice(0, -2) + 'AA';
     assert.throws(() => verifyAddress(tampered), AddressFormatError);

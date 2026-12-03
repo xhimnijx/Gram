@@ -18,8 +18,8 @@ import {
   verifyAddress,
 } from '../src/index.js';
 
-const NETWORK_PREFIXES = { testnet: 'rtx', devnet: 'rdv', stagenet: 'rst', mainnet: 'rmn' };
-const META_PREFIXES = { testnet: 'rtxm', devnet: 'rdvm', stagenet: 'rstm', mainnet: 'rmnm' };
+const NETWORK_PREFIXES = { testnet: 'gram', devnet: 'grmd', stagenet: 'grms', mainnet: 'grmn' };
+const META_PREFIXES = { testnet: 'gramm', devnet: 'grmdm', stagenet: 'grmsm', mainnet: 'grmnm' };
 const PAYLOAD_BYTES = 2048;
 const META_PAYLOAD_BYTES = 2048 + 512 + 1184;
 const CHECKSUM_BYTES = 9;
@@ -60,16 +60,16 @@ test('a synthetic meta-address verifies with the documented length', () => {
   const verified = verifyAddress(address);
   assert.equal(verified.kind, 'meta');
   assert.equal(verified.payloadBytes, META_PAYLOAD_BYTES);
-  assert.equal(address.length, 5010);
-  assert.equal(expectedAddressLength('meta'), 5010);
+  assert.equal(address.length, 5011);
+  assert.equal(expectedAddressLength('meta'), 5011);
 });
 
 test('a synthetic payment address verifies with the documented length', () => {
   const address = buildAddress('payment');
   const verified = verifyAddress(address);
   assert.equal(verified.kind, 'payment');
-  assert.equal(address.length, 2748);
-  assert.equal(expectedAddressLength('payment'), 2748);
+  assert.equal(address.length, 2749);
+  assert.equal(expectedAddressLength('payment'), 2749);
 });
 
 test('a single-character mutation fails the 72-bit checksum', () => {
@@ -80,8 +80,8 @@ test('a single-character mutation fails the 72-bit checksum', () => {
 
 test('a short transaction id is not an address, and the error says why', () => {
   assert.throws(
-    () => verifyAddress('rtx18e69fc339405fbe3'),
-    (error) => error instanceof AddressFormatError && /2748/.test(error.message),
+    () => verifyAddress('gram18e69fc339405fbe3'),
+    (error) => error instanceof AddressFormatError && /2749/.test(error.message),
   );
 });
 

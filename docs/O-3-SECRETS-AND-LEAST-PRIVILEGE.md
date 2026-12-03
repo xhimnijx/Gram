@@ -1,8 +1,9 @@
 # O-3: secrets, data-directory permissions and least privilege
 
-**Status:** audited; **no product code was changed** (this item's write scope was `docs/`,
-`tests/`, `experiments/`, `scripts/`; the node was being edited concurrently by another task).
-Four defects are pinned as expected-red tests and listed precisely in §8. **Date:** 2026-12-03.
+**Status:** audited; the audit itself changed no product code. **F1-F4 are fixed** (post-audit,
+2026-12-03): §1-§12 record the audit as performed -- their FAILS lines are the historical
+finding -- and **§13 documents each fix, where it lives and the evidence it is green**. F5-F8
+remain as documented findings. **Date:** 2026-12-03.
 **Instrumentation:** `experiments/o3-audit/` (probes and the WSL runners),
 `scripts/o3-linux-audit.sh` (the Linux run), and the tests in §11.
 
@@ -34,11 +35,13 @@ What could not be verified here is stated in §9 rather than smoothed over.
 | Windows secret files are protected by an ACL the node applies | **cannot be claimed** -- the node applies none; inherited ACL only | **F5**, §8 |
 | The OS-keystore path never falls back to env/file/prompt | **holds** | §6.3, `test_asking_for_the_os_keystore_with_nothing_stored_does_not_fall_back` |
 
-**One-line verdict:** on both platforms a default install publishes no secret and binds no
-privileged port; on POSIX the *directory* and the *prover's temporary request file* are not
-owner-only, the prover child inherits secret environment variables, and a broad-mode passphrase
-file is only warned about. None of those four is a published secret on the default path; all
-four are hardening defects and are pinned.
+**One-line verdict (as audited):** on both platforms a default install publishes no secret and
+binds no privileged port; on POSIX the *directory* and the *prover's temporary request file*
+were not owner-only, the prover child inherited secret environment variables, and a broad-mode
+passphrase file was only warned about. None of those four was a published secret on the default
+path; all four are hardening defects that were pinned. **All four are now fixed; §13 has the fix
+record and the evidence.** The rows and verdicts in §1-§12 are the audit-time state and are kept
+as such.
 
 What "default install" means here: a persisted node on a fresh data directory, created with no
 `config.json`, no `rpc.json`, no `faucet.json`, no `webhooks.json`, no environment variable and
@@ -414,9 +417,10 @@ in §7.2 is a claim about the node command, not about the desktop launcher's int
 
 ## 8. Findings
 
-Four tests in `tests/test_testnet_o3_findings.py` are **expected to FAIL until fixed**; they are
-the evidence, not a broken suite. `scripts/o3-linux-audit.sh` runs them in a separate, clearly
-labelled step.
+Four tests in `tests/test_testnet_o3_findings.py` were **expected to FAIL until fixed**; they
+were the evidence, not a broken suite. They are fixed and green on both platforms (§13).
+`scripts/o3-linux-audit.sh` runs them in a separate, clearly labelled step; its "EXPECTED RED"
+message stays as the audit-time instruction and the script now prints the fix note when they pass.
 
 | id | severity | finding | where | suggested fix | pinned by |
 |---|---|---|---|---|---|
@@ -507,9 +511,12 @@ python -m pytest -q tests/test_testnet_o3_findings.py
 wsl -d Ubuntu -- bash scripts/o3-linux-audit.sh
 ```
 
-Expected: the green-module run passes (platform-skipped checks aside); the findings run is red
-with exactly the four pinned defects on Linux (F1-F4) and exactly F2 on Windows (F1/F3/F4 are
-POSIX-mode claims).
+Expected after the fixes: the green-module run passes (platform-skipped checks aside), and the
+findings run is **green as well** -- F1/F3/F4 proven on Linux and F2 on both platforms (F1/F3/F4
+are POSIX-mode claims, so on Windows they are skipped, not passed). Before the fixes this
+paragraph read "the findings run is red with exactly the four pinned defects on Linux (F1-F4) and
+exactly F2 on Windows"; that was the expected-red state the fix existed to remove, not a broken
+suite. The post-audit record is §13.
 
 ---
 
@@ -542,7 +549,7 @@ POSIX-mode claims).
 | two passphrase sources refused on every platform | `test_asking_for_two_passphrase_sources_is_refused_on_every_platform` |
 | an unaccompanied `RADIX_WALLET_PASSPHRASE` is refused (two-key rule) | `test_a_stray_passphrase_environment_variable_is_refused_without_the_unattended_opt_in` |
 | every secret source the document lists exists | `test_every_secret_source_the_document_lists_is_actually_reachable` |
-| F1-F5 | `tests/test_testnet_o3_findings.py` (four expected red, one Windows characterisation) |
+| F1-F5 | `tests/test_testnet_o3_findings.py` (four fixed regression pins, one Windows characterisation) and `tests/test_testnet_o3_fixes.py` (the helper, child-environment and stale-sweep mechanics; §13) |
 
 ## 12. References
 
@@ -556,3 +563,79 @@ POSIX-mode claims).
   install's 0700/0600 model and systemd hardening.
 * `docs/API-REFERENCE.md`, `PLAN` A-2 -- loopback is the access control for the legacy `/api`
   signing routes.
+
+## 13. Post-audit fix record (F1-F4)
+
+All four pinned defects are fixed and the pins in `tests/test_testnet_o3_findings.py` are green.
+§1-§12 above are deliberately kept as the audit wrote them; this section is the post-fix state.
+Two supporting changes were needed that the audit did not record, and they are stated here rather
+than folded silently into the fix: the helper cannot live in `store.py` (see F1), and the
+broad-mode refusal makes two existing green tests use 0600 files (see F4 and "what the audit
+missed" below). The mechanics of each fix also have unit-level guards in
+`tests/test_testnet_o3_fixes.py`.
+
+| finding | fix | where | pinned by / evidence |
+|---|---|---|---|
+| **F1** data directory 0755 | one helper, `ensure_private_directory()`: creates missing parents normally, creates the leaf, then `chmod(0o700)` so the result is exact (the `mkdir` mode argument is masked by the umask); an **existing** directory with group/other bits draws a loud once-per-process warning and is left alone (changing a directory the operator supplied is the operator's decision, and refusing would strand pre-fix installs). Called from `Node.__init__` for a persisted node *before* the first writer and from every former `mkdir` site: `store.py` (`atomic_write`, `_copy_file_atomically`, `_create_database_file`, `backup_state`, `restore_snapshot`), `wallet.py` (`keystore_nonce_registry`, `write_wallet_keystore`, `save_wallet_passphrase_in_os_keystore`, `_write_owner_only_file`), `log.py` (`Log.__init__`), `p2p.py` (`NodeKey.save`, `_atomic_write_text`). | new leaf module `radix_testnet/permissions.py` | `test_o3_f1_the_default_data_directory_is_not_owner_only` (Linux); the Linux probe now prints `./ dir mode 700`; `test_o3_f1_the_directory_helper_creates_0700_and_leaves_existing_directories_alone` (Linux) |
+| **F2** prover child inherits the environment | both `subprocess.run` calls pass an explicit minimal `env`: `{}` on POSIX (the child is an absolute path and the Rust sources read only `std::env::args`), `SYSTEMROOT` + `WINDIR` on Windows (the loader needs them; neither is a secret). No inherited variable, so no `RADIX_WALLET_PASSPHRASE`/`RADIX_RPC_TOKEN`/`RADIX_GENESIS_SEED`, and the environment cannot select a different binary for the child either. | `rust_backend.py` (`_child_environment`, the `subprocess.run` in `prove` and `verify`) | `test_o3_f2_the_rust_prover_child_inherits_the_wallet_environment` (both platforms); `test_o3_f2_the_prover_child_environment_is_minimal_on_every_platform`; the probe with a passphrase in the parent environment shows `env passed to child {}` on Linux and `{'SYSTEMROOT': ..., 'WINDIR': ...}` on Windows; **a real proof still verifies on both** (`tests/test_testnet_rust_backend.py`: 7 passed on Windows and 7 passed on Linux/WSL with the rebuilt binary) |
+| **F3** proving request 0644 | the request carrying the spend secret is created by an explicit `os.open(..., O_WRONLY\|O_CREAT\|O_EXCL, 0o600)` (+ fsync and, on POSIX, a `chmod` so the umask cannot change it), and the file is unlinked if the write fails; the enclosing temp directory is still removed on success and on every exception. `verify` writes its request and proof files 0600 for the same reason (they carry no secret). The hard-kill leftover the audit named is addressed by the audit's own suggested bounded remedy: `sweep_stale_workdirs()` removes `radix-prove-*`/`radix-verify-*` directories only when they are older than `STALE_WORKDIR_SECONDS` (1 h, > the 600 s child timeout), so it cannot race live work; it runs lazily once before the first proof/verify, **not** at node start, so the default-start "spawns no process / writes only in its data directory" measurements are unchanged. | `rust_backend.py` (`_write_owner_only_file`, `sweep_stale_workdirs`, both `prove`/`verify` temp-dir blocks) | `test_o3_f3_the_prover_request_file_that_carries_the_spend_secret_is_world_readable` (Linux; asserts the file really contains the secret bytes and is exactly 0600); the probe prints `request.bin mode 600`; `test_o3_f3_stale_prover_work_directories_are_swept_and_live_ones_are_kept` |
+| **F4** broad-mode passphrase file only warned | **refused** with `StateError` before a byte is read, matching the RPC-token/faucet/webhook/signer wording: names the path and the mode, says what it holds, and says ``Run `chmod 600 <path>` and start the node again``. The refusal is built from path/mode metadata only and never contains the passphrase; the accepted 0600 path still prints the unchanged less-safe unattended warning. | `node.py` (`_read_wallet_passphrase_file`) | `test_o3_f4_a_group_readable_wallet_passphrase_file_only_draws_a_warning` (Linux, now expects the refusal); `test_o3_f4_a_broad_passphrase_file_is_refused_before_it_is_read` (Linux; monkeypatches `read_bytes` and fails if the broad file is read) |
+
+### Verification matrix (post-fix)
+
+| run | Windows (this machine, Python 3.12) | Linux (WSL Ubuntu, Python 3.14) |
+|---|---|---|
+| `tests/test_testnet_o3_findings.py` | 2 passed (F2, F5), 3 skipped (POSIX-only pins) | **4 passed (F1-F4)**, 1 skipped (Windows F5) |
+| `tests/test_testnet_o3_fixes.py` | 2 passed, 2 skipped | 4 passed |
+| `tests/test_testnet_secrets_default_install.py` + `tests/test_testnet_secret_inventory.py` + `tests/test_testnet_least_privilege.py` | 31 passed, 6 skipped combined with the two modules above | 34 passed, 2 skipped, 1 deselected only because another task's `radix-node.service` holds 127.0.0.1:8642/8643 in that WSL distro (the default-port test passed on Windows) |
+| `tests/test_testnet_rust_backend.py` | 7 passed (real tagged proofs, Python verifier) | 7 passed after `cargo build --release` in the copy |
+| wallet/keystore/signer suites | `test_testnet_wallet_keystore.py`, `test_wallet_keystore.py`, `test_wallet_os_keystore.py` 41 passed; `test_wallet_signer.py` 22 passed; `test_wallet.py` + seed/recovery/scan/real-flow 77 passed | keystore trio 25 passed / 16 skipped; signer 22 passed |
+| broader regression (`chain_tool`, `s1_database`, `store_migrations`, `node`, `p2p`, discovery, peer identity/DOS/scoring, two nodes) | 155 passed | not re-run (source is platform-neutral; the O-3 suites cover the changed call sites) |
+
+The Linux probe (`experiments/o3-audit/probe_default_install.py`) now prints `./ dir mode 700`
+for a default install and still prints the same file set as the audit's inventory; the prover
+probe (`probe_prover_subprocess.py`) prints `request.bin mode 600` and no inherited environment.
+**Windows caveat, unchanged:** F1/F3 are POSIX-mode claims and are not verified on Windows
+(POSIX modes there are the F5 fiction, 0o666/0o777); F2 is verified on Windows by the passing
+real-proof tests and the child-environment test. CI's Linux run is what proves F1 and F3, exactly
+as §9.1 said.
+
+### What the audit missed (found while fixing)
+
+1. **F4's fix has test fallout the audit's write scope could not see.** Two green tests in
+   `tests/test_testnet_wallet_keystore.py` created passphrase files with the default mode and
+   expected the node to accept them: `test_a_passphrase_file_is_accepted_and_warned` (the accepted
+   file) and `_wrong_passphrase_file` (used by the wrong-passphrase and CLI refusals). Turning the
+   warning into a refusal turns those red **on Linux only** (the mode check is POSIX). They now
+   chmod 0600 where POSIX modes exist, so the wrong-passphrase test still tests the wrong
+   passphrase and not F4's mode refusal. The audit did not record this; a fix that turned CI red
+   on its first Linux run would have looked like a regression in the fix.
+2. **The helper cannot live in `store.py` as suggested.** `log.py` is imported by everything and
+   must stay leaf-like, and `p2p.py` deliberately has no dependency on the ledger module ("must
+   not gain a dependency on the ledger module; the pattern is three lines"). A new stdlib-only
+   leaf module, `radix_testnet/permissions.py`, is the only place all four writers can import from
+   without a cycle; the audit's helper contract is unchanged.
+3. **Warn-once is required for the existing-directory check.** `store.atomic_write` (and the other
+   writers) run per file write, so a per-call warning would print thousands of identical lines on
+   an upgraded 0755 install and drown the log. The warning is deduplicated per absolute path per
+   process; the mode itself is not silently changed (see F1 row for the choice).
+4. **Refusing before reading is stronger than "refuse instead of warn".** The old code read the
+   passphrase file and then warned; the fix checks the stat first, so a world-readable secret file
+   is never pulled into this process's memory. Pinned by `test_o3_f4_a_broad_passphrase_file_is_refused_before_it_is_read`.
+5. **`verify` had the same `write_bytes` pattern for its proof file** (no secret in it, so not a
+   finding), and the temp-file cleanup claim needed the exception path to be explicit: both are
+   now 0600 and the request writer unlinks on failure (the `TemporaryDirectory` still does the
+   directory-level cleanup).
+
+### Still open (deliberately not in this fix)
+
+* **F5** (Windows DACL), **F6** (`RADIX_GENESIS_SEED` environment-only), **F7**
+  (`wallet --restore "<phrase>"` on argv): unchanged, documented findings.
+* **F8** is mitigated, not removed: with the data directory now 0700 the 0644 `node.log` and
+  `wallet-nonces.sqlite3` are no longer reachable by group/other, but their modes are still 0644
+  as the audit recorded. If the directory stays broad (an existing pre-fix install: warned, not
+  refused), the audit's note stands: create the log 0600 and rely on the nonce registry holding
+  only fingerprints.
+* A **pre-fix data directory that already exists 0755** is warned about, not repaired. That is the
+  documented "refuse or warn loudly" option and it keeps existing installs starting; an operator
+  who wants it fixed follows the printed `chmod 700 <path>`.

@@ -380,8 +380,10 @@ ENV_INVENTORY = {
     "RADIX_PROVE_BIN": {
         "secret": False,
         "alternative": "the packed binary path",
-        "exposure": "an executable path; not a secret, but it selects the code that runs and "
-        "therefore inherits the child's environment (see the findings document)",
+        "exposure": "an executable path; not a secret. It selects the code that runs, but since "
+        "PLAN O-3 F2 the prover child receives an explicit minimal environment (nothing is "
+        "inherited), so an executable selected from the environment cannot also read the node's "
+        "credentials",
     },
     "RADIX_VERIFY_BIN": {
         "secret": False,

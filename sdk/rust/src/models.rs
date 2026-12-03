@@ -104,7 +104,7 @@ pub struct Account {
     pub name: String,
     /// 16-character display id; not a payment address.
     pub short: String,
-    /// The published receive address (a meta-address, 5010 characters).
+    /// The published receive address (a meta-address, 5011 characters).
     pub address: String,
     /// Spendable balance in atoms.
     pub balance: u64,

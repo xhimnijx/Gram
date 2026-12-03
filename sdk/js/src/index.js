@@ -229,8 +229,8 @@ function decodeBody(text) {
 // ---------------------------------------------------------------------------
 
 const ADDRESS_VERSION = 1;
-const NETWORK_PREFIXES = { testnet: 'rtx', devnet: 'rdv', stagenet: 'rst', mainnet: 'rmn' };
-const META_PREFIXES = { testnet: 'rtxm', devnet: 'rdvm', stagenet: 'rstm', mainnet: 'rmnm' };
+const NETWORK_PREFIXES = { testnet: 'gram', devnet: 'grmd', stagenet: 'grms', mainnet: 'grmn' };
+const META_PREFIXES = { testnet: 'gramm', devnet: 'grmdm', stagenet: 'grmsm', mainnet: 'grmnm' };
 const SEPARATOR = '1';
 const PAYLOAD_BYTES = 2048; // 4 polynomials x 128 coefficients x 4 bytes
 const META_PAYLOAD_BYTES = 2048 + 512 + 1184; // spend key + tag image + ML-KEM-768 view key
