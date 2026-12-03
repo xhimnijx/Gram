@@ -29,6 +29,31 @@ from support import fund_node
 
 
 @pytest.fixture
+def frozen_budget_clock(monkeypatch):
+    """Hold `time.monotonic` still for the node's token buckets.
+
+    The budget is time-based by design (8 units / 20 s), so a test that submits more messages than the burst and
+    expects the extras to be refused must not race the refill. On a slow CI runner the loop takes long enough for a
+    token to come back and the assertion fails on a machine that is merely slower, which is a property of the test
+    rather than of the node.
+    """
+    import radix_testnet.node as node_module
+
+    # Capture the real clock so the constant is not BELOW any bucket's `_updated` (which would make
+    # elapsed negative and admit nothing); returning this constant means no time passes during the
+    # test, so the burst cannot refill.
+    frozen = {"now": time.monotonic()}
+
+    def monotonic() -> float:
+        return frozen["now"]
+
+    # The buckets read `time.monotonic()` through the module's `time` reference.
+    monkeypatch.setattr(node_module.time, "monotonic", monotonic, raising=False)
+    return frozen
+
+
+
+@pytest.fixture
 def node(tmp_path, monkeypatch):
     """A node whose signature codec is stubbed, so a wire spend can be built in milliseconds."""
     monkeypatch.setattr(C, "SIGNATURE_ENCODER", lambda signature: b"")
@@ -73,7 +98,7 @@ def counting_verifier(calls, verdict=False):
     return verify
 
 
-def test_a_peer_cannot_make_the_node_verify_unbounded_crafted_spends(node):
+def test_a_peer_cannot_make_the_node_verify_unbounded_crafted_spends(node, frozen_budget_clock):
     """The audit's six crafted messages verify at most `PEER_VERIFY_BURST` times, not six.
 
     PLAN N-8 made the budget a work-unit budget (one transaction = 1 unit, a block = one unit
@@ -100,7 +125,7 @@ def test_a_peer_cannot_make_the_node_verify_unbounded_crafted_spends(node):
     assert node.chain.mempool == {}, "a crafted spend must not be admitted"
 
 
-def test_a_throttled_relay_is_cheap_and_retries_later(node):
+def test_a_throttled_relay_is_cheap_and_retries_later(node, frozen_budget_clock):
     """Throttling must not be a permanent ban: the key is not marked seen on a refusal."""
     from radix_testnet.node import _PeerBudgets, _TokenBucket
 

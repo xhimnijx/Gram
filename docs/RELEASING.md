@@ -19,7 +19,7 @@ The public name is Gram; the distribution, packages, environment variables and a
 A release is **a prototype snapshot**: "this commit built, its declared gates passed, and these
 byte-identical artefacts were produced from it". It is not a launched network and not a support
 commitment. That is the option the project's own release notes decision chose
-([`../_github-setup/06-releases.md`](../_github-setup/06-releases.md)), and the release body in
+(the private `_github-setup/06-releases.md` (operator notes, **not shipped in this repository**)), and the release body in
 [`release.yml`](../.github/workflows/release.yml) opens with the same three sentences: research
 prototype, not a cryptocurrency, no value, no security claim.
 
@@ -137,7 +137,7 @@ are cron workflows (§4), not release triggers.
 
 **Branches.** `main` is the only long-lived branch. There are no release branches and no backports;
 a fix lands on `main` and is released in the next version. `main` is intended to be protected by
-pull request and the CI checks listed in [`../_github-setup/02-branch-protection.md`](../_github-setup/02-branch-protection.md);
+pull request and the CI checks listed in the private `_github-setup/02-branch-protection.md` (operator notes, **not shipped in this repository**);
 that document is a setup instruction, not evidence that the setting is enabled, and **there is one
 person**, so "required review" is deliberately zero there. The repository cannot verify GitHub
 branch-protection state from inside the tree; this document does not claim it is on.
@@ -159,10 +159,10 @@ git push origin v0.2.0
   version — the publish job re-upload with `--clobber` exists for retrying a failed job, and using it
   to replace a good release's bytes is forbidden.
 * **One historical release predates this document.** The first release used `v0.1.0-alpha`
-  ([`../_github-setup/06-releases.md`](../_github-setup/06-releases.md)); it is left as published.
+  (the private `_github-setup/06-releases.md` (operator notes, **not shipped in this repository**)); it is left as published.
   The convention above applies from the next release.
 * Release notes are **handwritten** from the template in
-  [`../_github-setup/06-releases.md`](../_github-setup/06-releases.md) and the `notes.md` block in
+  the private `_github-setup/06-releases.md` (operator notes, **not shipped in this repository**) and the `notes.md` block in
   `release.yml`; there is no CHANGELOG file and no release-note generator. The notes must carry the
   honesty line, the version axes that moved (§2.2), the hashes the publish job computed, and the
   signature status.
@@ -293,7 +293,7 @@ release is fit for a network (there is no network — §1).
    (X-5 is open); an announcement made from a document that only the author reads is not an
    announcement, and this policy does not pretend otherwise.
 8. **Immutability** (publishing the release so assets cannot be replaced) is recommended in
-   [`../_github-setup/06-releases.md`](../_github-setup/06-releases.md) *after* the hash pipeline is
+   the private `_github-setup/06-releases.md` (operator notes, **not shipped in this repository**) *after* the hash pipeline is
    routine; it is a GitHub setting, not something this tree can enable, and it is not on today.
 
 ## 8. Support window, and what "supported" means at this stage
