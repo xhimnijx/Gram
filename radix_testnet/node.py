@@ -1281,7 +1281,6 @@ class Node:
         # later save has made them durable. Initialised before anything can call `_persist`.
         self._storage_lock = threading.Lock()
         self._storage_degraded: dict | None = None
-        self._storage_failures = 0
         self._storage_recoveries = 0
         self._persisted_height: int | None = None
         self._unannounced_blocks: list = []
@@ -1517,7 +1516,9 @@ class Node:
         # state file yet, so `None` is the honest value until the startup `_persist()` below
         # writes one; a loaded chain already has one. `_note_save_succeeded` keeps it current.
         self._persisted_height = (
-            self.chain.height if (self.data_dir / store.STATE_FILE).exists() else None
+            self.chain.height
+            if self.persist and (self.data_dir / store.STATE_FILE).exists()
+            else None
         )
 
         # PLAN X-2 (LOCAL genesis identity). `sync_from` refuses a PEER whose genesis differs; this is
@@ -2193,15 +2194,14 @@ class Node:
     def _verify_block_work(self, job) -> dict:
         """Verify, append, persist and only then relay one peer block (PLAN N-8, S-8).
 
-        PLAN S-8: a block is only acknowledged as accepted once it is persisted. While the node
-        is degraded -- or if this block's save fails with ENOSPC -- the block is still applied in
-        memory (the peer must not be told to discard a block that will exist on this node) but
-        the answer is a clear "not durable, retry later" and the block is NOT relayed. It is
-        announced by the first later save that succeeds. Refusing the append outright is not an
-        option here because a peer block is already public: keeping it in memory and persisting
-        it on recovery is strictly better than dropping it, and it cannot create a fork (this
-        node never builds a block on an unpersisted peer block -- mining is refused while
-        degraded).
+        PLAN S-8 changes two things here. A block that arrives while the node is already degraded
+        is **refused before it is appended** (the retry inside the guard means a fixed disk recovers
+        through ordinary peer traffic). If instead THIS block's save fails with ENOSPC, the block
+        has already been appended -- the append happens before the save -- so it is kept in memory
+        with its delta owed, the answer is a clear "not durable, retry later", and it is NOT
+        relayed. It is announced by the first later save that succeeds. Neither case can create a
+        fork: this node never builds a block on an unpersisted peer block, because mining is
+        refused while degraded.
         """
         from . import chain as C
 
@@ -4790,7 +4790,6 @@ class Node:
         now = time.time()
         entered = False
         with self._storage_lock:
-            self._storage_failures += 1
             if self._storage_degraded is None:
                 self._storage_degraded = {
                     "errno": int(error.errno or errno.ENOSPC),
@@ -4919,9 +4918,10 @@ class Node:
     def _persist(self) -> None:
         """Write the chain, entering/leaving the S-8 degraded mode on a full disk.
 
-        The store has already proven (`docs/S-8-CAPACITY.md`) that an ENOSPC save leaves the
-        last committed state byte-for-byte intact and raises `OSError(ENOSPC)`. This method is
-        the node's one save seam, and it does three things with that error:
+        The store has already proven (`docs/S-8-CAPACITY.md`) that an ENOSPC save leaves the last
+        committed state intact and raises `OSError(ENOSPC)` (the document-era measurement showed
+        byte-for-byte; the database rolls the transaction back). This method is the node's one
+        save seam, and it does three things with that error:
 
         * **records it** -- `_mark_storage_degraded` sets the degraded flag and logs
           `storage.disk_full` once at error level, so a node that cannot write is a *state* the

@@ -339,8 +339,9 @@ which moves the limit from 97 days to five or six months, and then it crosses ag
 the fix.**
 
 The same rewrite is why a restart of a year-sized node takes 11.9 minutes (§5), and why a full
-disk is survivable at the store layer but has no degraded mode at the node layer (S-8 measured
-the clean `ENOSPC` failure; the node still does not catch it).
+disk is survivable at the store layer — and, since PLAN S-8's degraded mode, at the node layer
+as well: the node reports it in `/api/status` (`disk.full`), refuses writes, keeps serving reads,
+and clears the flag on the first later save that succeeds (see `docs/S-8-CAPACITY.md`).
 
 ---
 

@@ -240,6 +240,7 @@ Codes:
 | 500 | `internal` | a bug; the traceback is in `node.log`, not in the reply |
 | 503 | `auth_not_configured` | the node serves the descriptor but no authenticated route until a token is configured |
 | 503 | `auth_unavailable` | a token *was* configured but cannot be read or is unusable right now (fail closed) |
+| 503 | `storage_degraded` | the node's state database cannot be written (disk full, `ENOSPC`): writes — mining, sending, replacing — are refused, reads are served, and the first later successful save clears the mode (`docs/S-8-CAPACITY.md`) |
 
 Every refusal carries `X-Radix-RPC-Version`, and every request carries `X-Request-Id`.
 

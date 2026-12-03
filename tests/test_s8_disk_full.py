@@ -215,6 +215,10 @@ def test_enospc_enters_degraded_mode_reports_it_and_keeps_serving_reads(
     assert len(served_chain["blocks"]) == owed_height + 1
     served_headers = node.handle_p2p({"type": "getheaders", "start": 0, "count": 10})
     assert served_headers["type"] == "headers"
+    # A block-body pull is the proof-carrying read (a relayed/synced block): it must also work.
+    served_body = node.handle_p2p({"type": "getdata", "blocks": [owed_height]})
+    assert served_body["type"] == "data"
+    assert served_body["blocks"][0]["height"] == owed_height
     assert node.handle_p2p({"type": "hello"})["type"] == "hello"
 
     # (e) A later save that succeeds clears the flag: no restart needed.

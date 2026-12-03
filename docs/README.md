@@ -80,6 +80,7 @@ binding, which is original and unreviewed.
 | [`N-10-SYNC.md`](N-10-SYNC.md) | Headers-first sync |
 | [`N-11-MEMORY.md`](N-11-MEMORY.md) | The memory bound, proved by RSS in a child process |
 | [`LATENCY.md`](LATENCY.md) | Propagation measurements |
+| [`G-5-NETWORK-SCALE.md`](G-5-NETWORK-SCALE.md) | Fork, partition, reorg and restart on a real 100-node network, and what it cost |
 | [`S-7-SIGNED-CHECKPOINTS.md`](S-7-SIGNED-CHECKPOINTS.md) | Signed checkpoints |
 
 ## 6. Storage and scale

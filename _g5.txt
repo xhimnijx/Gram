@@ -1,0 +1,60 @@
+test: G-5 -- fork, partition, reorg and restart pass on a REAL 100-node network
+
+The item's two dependencies were already closed (P0-4's cumulative-work fork choice, and T-6's chaos suite), but T-6 is
+**2-node**. This is the first time the behaviour has been exercised at the size the item names.
+
+## The network is real
+
+**100 `Node` objects with 100 real `p2p.Server` listeners** on `127.0.0.1:0`, built with T-6's own
+`in_memory_node`/`start_listener`/`mine_empty` helpers rather than a second construction path. Topology: four
+fully-linked hubs, each with 24 leaves -- 102 edges, hub degree 27, leaf degree 1.
+
+**A full mesh is deliberately rejected with a measurement, not an opinion:** `BLOCK_RELAY_QUEUE_MAX = 32`, and a
+measured 50-peer fan-out delivered 35 of 50 and dropped 15 with `dropped: relay queue full`. A mesh would test a
+known drop path rather than propagation.
+
+## The four properties, each asserted across ALL 100 nodes
+
+Every one ends in `assert_all_agree()`, which compares every node against node 0 on height, tip hash, cumulative
+work, `state_root` (and the tip's own commitment to the computed root), `outputs`, `spent_tags`, `total_supply()`,
+the full block-hash list and the transaction-id list.
+
+- **Fork**: 3-block branch A vs 4-block branch B from a shared tip; 49 nodes adopt A, 49 adopt B, losers reorg to B,
+  and the winner nodes correctly **re-adopt** (an equal-work pull must answer `adopted: false`). No A block survives
+  anywhere, the A miner has 0 coinbase notes, B has exactly 4.
+- **Partition**: two 50-node halves with **no shared edge**, each half checks EVERY configured peer address against
+  the other half to prove the split is total, mines 2 vs 3 blocks over real sockets, then heals. The lighter side's
+  blocks are discarded (present on no node), light miner 0 notes, heavy miner exactly 3, every ledger field identical
+  on all 100.
+- **Reorg under load**: all nodes adopt A by real relay, then reorg to the heavier B **while the losing miner keeps
+  mining and broadcasting**. All three A blocks are absent everywhere, including the mid-reorg one.
+- **Restart**: ten nodes persist their LOSING ledger through the real SQLite store, stop their listeners and are
+  dropped from peer lists; five restart **mid-reorg** (load the losing ledger, get a fresh p2p identity, sync onto the
+  winner, leave no losing block behind) and five after convergence. All resync and all 100 ledgers match.
+
+## Measured, because 100 nodes has to fit
+
+Module **23.99-24.75 s serial**, **15.6-17.1 s wall under `-n auto`** across five consecutive runs, ~424-450 MiB per
+network. Not marked slow, so it runs in the push gate; `-m "not slow"` selects it and `-m "slow"` deselects it,
+verified. Cost basis recorded: 100 nodes 5.8-7.4 s, 100 listeners 0.04 s, one broadcast edge 5.0-7.2 ms.
+
+Determinism: frozen `chain.time`, explicit timestamps from `GENESIS_TIME`, deterministic miner keys and nonce search,
+bounded condition waits instead of sleeps, and `reset()` per test so order and worker do not matter -- five
+consecutive `-n auto` runs and two serial runs, no retries.
+
+## What it traded away, stated
+
+No encrypted-keystore startup across 100 nodes (1.2 s each; the restart test uses the real store ledger path and
+keystore restart is T-6's); no transaction-bearing blocks, because a real proof is 40-90 s, so `spent_tags` is empty
+but asserted identical everywhere; gossip is best-effort with real `sync_from` catch-up, which is the protocol's own
+recovery mechanism; and the four-hub topology instead of a mesh, for the measured relay reason above.
+
+## The result worth recording
+
+**No defects were found in the node's consensus, fork-choice or ledger code.** All four properties held across 100
+nodes on the first honest attempt. That is the first evidence at this scale that the behaviour proven pairwise in T-6
+generalises -- and it is the kind of claim that is only worth anything because the test compares every ledger field on
+every node rather than checking the tip.
+
+`docs/G-5-NETWORK-SCALE.md` carries the construction, budgets and trade-offs. Verified: G-5's 4 tests pass in 22.4 s;
+44 passed across the network-scale, chaos, sync and relay modules.

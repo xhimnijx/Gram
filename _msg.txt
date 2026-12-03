@@ -1,60 +1,43 @@
-test: T-3's corpus clause closed -- all four fuzz surfaces now have a committed corpus and a CI-run target
+ops: S-8's degraded mode -- a full disk stops mining, keeps serving, and recovers without a restart
 
-The item names four surfaces. Three already had committed coverage; the wire decoder did not, and that was the
-outstanding clause. It does now, and the last pinned defect is fixed.
+The item's numbers were already published and the STORE's behaviour was already correct: `save_chain` raises
+`OSError` errno 28 and the original file is byte-for-byte intact because `atomic_write` replaces. What was missing is
+that **the node did not catch it**, so the item stayed half done on "a graceful degraded mode". It exists now.
 
-## The wire decoder now has the same kind of corpus as the others
+## The contract
 
-`tests/corpus/wire_decoder/` follows the EXISTING convention rather than inventing a second one: one directory per
-surface, flat files plus a `manifest.json` carrying `file`, `bytes`, `expect` (accept/reject), `reason` (a documented
-refusal fragment) and a note. **22 files, 78,403 entry bytes:**
+| situation | behaviour |
+|---|---|
+| persist hits ENOSPC | node does **not** crash; enters `storage-degraded`, logs `storage.disk_full` once at error level |
+| while degraded | **mining is REFUSED** -- a block that cannot be persisted must not enter memory and then vanish on restart, which would manufacture a fork |
+| while degraded | **reads keep working**: status, accounts, history, getchain, getheaders, getdata and every HTTP read route answer normally |
+| while degraded | every write route answers **503** with a machine-readable reason (`disk.full`, `errno`, `what_to_do`) |
+| next successful persist | the flag **clears without a restart**, logs `storage.recovered`, and a block mined-but-unannounced during the outage is announced exactly once |
+| a NON-ENOSPC error | stays a 500 and does **not** set the flag -- degradation is not a catch-all |
 
-- two ACCEPT seeds that prove the format's own boundaries still encode and decode -- a 2-in/2-out canonical statement
-  and a `maximum_statement.bin` that is **exactly `MAX_STATEMENT_BYTES`**;
-- twenty hostile inputs: bad magic, bad frame version, truncations at three depths, a trailing byte, an absurd u32
-  field length, a 65,535 nullifier count, version 2, duplicate nullifier, duplicate commitment, leaf/field mismatch, a
-  wrong nested output tag, zero-count vectors, and ciphertexts below and above the legal range.
+`/api/status` and `/rpc/v1/status` always carry a `disk` object, so an operator sees it rather than guessing.
 
-**No test-time generation**: the test only reads the corpus. The manifest detects drift four ways -- the on-disk file
-set must equal the manifest set, sizes must match, derived entries must equal their documented derivation
-byte-for-byte, and the total is bounded.
+## The injection method, because it matters
 
-**The drift guard was mutation-tested, not assumed:** flipping one byte of `duplicate_nullifier.bin` fails the
-derivation test, deleting `trailing_byte.bin` fails the set and derivation tests, adding an unlisted file fails the
-set test -- then all restored. That is the whole point of a committed corpus: a corpus generated at test time is a
-seed, not a corpus.
+A small filesystem is not available here, so the tests replace `store._write_delta` with a function raising
+**`sqlite3.OperationalError("database or disk is full")`** -- the real exception SQLite's VFS produces when a page
+cannot be allocated. Everything downstream is real: `save_chain` catches `sqlite3.Error`, the store's own translation
+maps it to `OSError(errno.ENOSPC)` (the same path `test_chaos.py` already exercises with `PRAGMA max_page_count`),
+and the node handles that. **The node's handler, flag, log events and retry path are not stubbed.**
 
-Harness: 9 deterministic tests, **2,530 generated cases in ~0.35 s**, fixed seed and fixed counts, plus the two
-original tests kept under their original names and semantics.
+The reverse case uses a real `EIO` and asserts it propagates without degradation.
 
-## The four surfaces, honestly
+## What it deliberately does NOT do, and why
 
-| surface | committed corpus | CI target |
-|---|---|---|
-| wire decoder (`parse_statement_v1`) | **new**, 22 files | `test_adversarial_parsing.py`, 9 tests |
-| proof decoder | pre-existing, verified | `test_proof_fuzz.py`, 8 tests / 2,962 cases |
-| RPC | pre-existing, verified | `test_io_fuzz.py`, 1,820 RPC cases |
-| p2p parser | pre-existing, verified | `test_io_fuzz.py`, 2,440 p2p cases |
+- **No reload/rollback on ENOSPC.** The existing chaos contract requires the delta stay owed and in-memory state stay
+  served; reloading would discard the very state the contract protects.
+- **No background retry thread.** The next write attempt -- mine, send, auto-miner or peer traffic -- retries the owed
+  save and recovers. A thread that writes while the operator thinks nothing is writing is worse than a visible flag.
+- **No degraded STARTUP.** The wallet keystore, node key and config are written at boot; treating a failure there is
+  a larger change and is recorded rather than half-built.
 
-All four run in the push gate (`-m "not slow"`, Python 3.11/3.12/3.13). None needs a live socket: RPC uses an
-in-process loopback server, p2p uses an in-memory socket for the parser and a real in-process listener for
-end-to-end containment. **The stated limitation is that these are seeded mutators over reviewed corpora, not
-coverage-guided fuzzers** -- `atheris` does not install on Windows -- and that is now written down in
-`docs/FUZZING.md` rather than left to inference.
+**Format changes, stated:** a new `disk` status field and a new `storage_degraded` RPC error code. **No persisted
+format change** -- schema version, block encoding and consensus are untouched.
 
-## PLAN.md's T-3 paragraph was stale, and the last pin
-
-The tree did not match the item's "defects 4-6 remain pinned and unfixed": five of six and the explorer half of the
-sixth were already fixed, with their assertions flipped. **The one still pinned was the QR half:** `/api/qr` and
-`/api/qr.png` leaked the encoder's `ValueError` to a broad handler as a 500 instead of the documented 400. Fixed, the
-pin flipped, and `docs/API-REFERENCE.md` now documents the QR error contract.
-
-Where the corpus manifest and several docstrings still asserted the OLD wrong behaviour, that flip was completed
-rather than skipped: four RPC entries moved from `expect: drop` to the documented 400, two p2p entries moved from
-`defect` to the fixed contract (deep nesting keeps a list expectation because its outcome is genuinely
-platform-dependent), and the defect-pin tests were renamed to describe the documented behaviour.
-
-The wire-decoder target found **no new defect** -- every malformed shape is already a `ValueError` and every accept
-round-trips -- and that is asserted as such rather than implied.
-
-**Verified:** 64 passed across the adversarial, io-fuzz, proof-fuzz, node, hygiene and no-BOM modules.
+Evidence: `tests/test_s8_disk_full.py` (4 tests) covering all six behaviours, with the pre-existing full-disk chaos
+test still passing unchanged; 42 passed across disk-full, node and chaos.

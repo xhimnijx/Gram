@@ -279,6 +279,7 @@ state. Top-level keys (all present):
 | `supply` | `{notes_ever, spent, treasury, minted, genesis, total, ...}` (exact ledger accounting) |
 | `burned` | the treasury/burn report: `{atoms, units, spendable: false, policy: "burned", what, by_height}`. `atoms` is the integer amount; `units` is the **rendered** amount as a string with exactly two decimals, produced by the canonical formatter (`radix_testnet/units.py`). It is a string, not a float: a binary float is a second and lossy rendering of a value that has an exact one. See [`UNITS.md`](UNITS.md) |
 | `finality` | `{depth, finalized_height, finalized_hash, policy}` |
+| `disk` | PLAN S-8's storage state: `{persisted, full, degraded, errno, mining, last_persisted_height, recoveries}`. While `full` is `true` it also carries `since`, `last_attempt`, `failed_saves`, `reason`, `memory_height`, `unannounced_blocks` and `what_to_do`. `errno` is `28` (`ENOSPC`); `mining` is `"refused"` while degraded and `"allowed"` otherwise; `last_persisted_height` can lag `height` while a save is owed. A full disk refuses **writes** (`503 storage_degraded` on the write routes) but not reads; the first later successful save clears the mode. See [`S-8-CAPACITY.md`](S-8-CAPACITY.md) |
 | `fees` | the fee policy: `{atoms_per_unit, decimals, minimum_fee_atoms, recommended_fee_atoms, market: false, inclusion, ordering, mempool: {...}, replacement: {...}}`. A client that renders an amount for a human must use `atoms_per_unit` and `decimals` from here rather than a hard-coded 100/2; see [`UNITS.md`](UNITS.md) |
 | `p2p` | `{protocol, identity, policy, allowed_keys, identity_file, gossip, queues, budgets}`. `gossip` is N-5's bounded dedup window; `queues` is N-8's live verification/relay accounting (`depth`, `peak_depth`, `refused`, `cpu_ms_total`, `top_peers_by_cpu`); `budgets` is the remaining work allowance (verify units node-wide and per peer, inventory bytes, inbound message count) plus `top_peers_by_cpu`. See [`N-8-DOS-HARDENING.md`](N-8-DOS-HARDENING.md) |
 | `wallet` | `{fingerprint, fresh, keystore_file, encrypted, legacy_phrase_file, passphrase_source, unattended}` |
@@ -669,6 +670,7 @@ node log line. Additional keys appear where useful (`retry_after` on a `429`,
 | 500 | `internal` | a bug; the traceback is in `node.log`, not in the reply |
 | 503 | `auth_not_configured` | the node serves the descriptor but no authenticated route until a token is configured |
 | 503 | `auth_unavailable` | a token *was* configured but cannot be read or is unusable right now (fail closed) |
+| 503 | `storage_degraded` | the node's state database cannot be written (disk full, `ENOSPC`): writes — mining, sending, replacing — are refused, reads are served, and the first later successful save clears the mode (`docs/S-8-CAPACITY.md`) |
 
 A `401` also carries `WWW-Authenticate: Bearer realm="radix-rpc"`. A `405` carries
 `Allow`. A `429` carries `Retry-After` and the body's `retry_after`.

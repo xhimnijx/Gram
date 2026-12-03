@@ -51,34 +51,12 @@ def now_ms() -> float:
 
 
 def rss_mib() -> float:
-    """Working-set size on Windows, max-RSS on POSIX; diagnostic only."""
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
-            _fields_ = [
-                ("cb", wintypes.DWORD),
-                ("PageFaultCount", wintypes.DWORD),
-                ("PeakWorkingSetSize", ctypes.c_size_t),
-                ("WorkingSetSize", ctypes.c_size_t),
-                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                ("PagefileUsage", ctypes.c_size_t),
-                ("PeakPagefileUsage", ctypes.c_size_t),
-            ]
-
-        counters = PROCESS_MEMORY_COUNTERS()
-        counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
-        ctypes.windll.psapi.GetProcessMemoryInfo(
-            ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb
-        )
-        return counters.WorkingSetSize / (1024 * 1024)
-    import resource
-
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    """Resident memory of this process; diagnostic only. psutil is a measurement dep only."""
+    try:
+        import psutil
+    except ImportError:  # pragma: no cover - the probe is not part of the suite
+        return 0.0
+    return psutil.Process().memory_info().rss / (1024 * 1024)
 
 
 def in_memory_node(data_dir, faucet, miner_key=None):
@@ -119,6 +97,10 @@ def summarise(label, samples):
 
 
 def main():
+    import shutil
+
+    # A real first start for the persisted-node measurement below needs a clean directory.
+    shutil.rmtree(BUILD, ignore_errors=True)
     BUILD.mkdir(parents=True, exist_ok=True)
     print(f"python={sys.version.split()[0]} platform={sys.platform} cwd={os.getcwd()}")
     print(f"rss at start: {rss_mib():.1f} MiB", flush=True)
@@ -213,8 +195,12 @@ def main():
           f"path={result.get('path')} sync={result.get('sync')}", flush=True)
 
     section("50-peer fan-out: one announcement to 50 real listeners")
+    # Fan-out is only meaningful between nodes on the same tip: a block that is not a
+    # successor is refused for a different reason, which would hide the relay bound.
     fanout = nodes[21:71]
     peer_list = addresses[21:71]
+    for index in range(21, 71):
+        assert nodes[index].sync_from(addresses[0])["adopted"] is True
     nodes[0].peers = peer_list
     for peer in fanout:
         peer.peers = []
@@ -232,6 +218,11 @@ def main():
         if peer.chain.tip.block_hash() == nodes[0].chain.tip.block_hash()
     )
     print(f"nodes that ended on the announced tip: {reached}/50", flush=True)
+    # This is the measurement behind the 100-node topology choice: BLOCK_RELAY_QUEUE_MAX is
+    # 32, so a node with 50 peers cannot announce one block to all of them; the excess is
+    # dropped and reported. A hub degree of 27 (the shipped test topology) stays inside it.
+    print("note: >32 peers per node is outside BLOCK_RELAY_QUEUE_MAX and drops are expected",
+          flush=True)
     print(f"rss after fan-out: {rss_mib():.1f} MiB", flush=True)
 
     section("persisted node construction (restart path: keystore + SQLite)")
