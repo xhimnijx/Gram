@@ -9,9 +9,11 @@ dated record and `docs/AUDIT-PACKET-LATTICE.md` is the technical audit.
 We have a working mathematical proof that lets someone demonstrate *"I am allowed to
 spend one of these 1,024 coins, and I will not tell you which one"*, on maths a quantum
 computer cannot break. It runs, it is tested, it is written twice in two languages that
-agree, and two independent cryptographers have now put a number on it: the hard problem
-underneath is worth about **2^158** operations — far beyond anything a classical or
-quantum computer can do today.
+agree, and two independent adversarial reviews have put numbers on it: the hard problem
+underneath is worth about **2^158** operations for ring membership and **2^154** for the
+commitment relation, far beyond anything a classical or quantum computer can do today.
+Those are **generic** attack costs, and nobody outside this project has audited the
+construction: that is what "unreviewed" means here, and it is not a formality.
 
 ## What changed since this page was first written
 
@@ -19,11 +21,14 @@ This document used to say the proof had been reviewed and the parameters were un
 That is now out of date in three ways, and the corrections are more interesting than the
 original text.
 
-**The parameters are priced, and they are fine.** Two cryptography reviewers, working
-independently, put the hard problem at roughly 2^158 and 2^167 operations. The earlier
-worry that it might be far weaker came from a comparison that was backwards: the proof's
-tolerance sat *below* what an attacker could reach, which means the attack is harder than
-expected, not easier.
+**The parameters are priced.** Independent reviews put ring membership at about **2^158**
+operations and the commitment relation at **2^154** classical (**2^179** against the
+quantum-accelerated model), after the estimator was re-run against the matrix the tree
+actually proves. The earlier figure of 2^167 was for a matrix the code no longer proves, and
+the earlier worry that it might be far weaker came from a comparison that was backwards: the
+proof's tolerance sat *below* what an attacker could reach, which means the attack is harder
+than expected, not easier. A strong generic-attack cost is not a proof that no structural
+attack exists; `docs/C-17-STRUCTURAL.md` is where that was studied.
 
 **I had the numbers wrong.** My own estimate used the wrong dimension for one of the two
 problems — I used 23×128 where the correct figure was 33×128. The number 23 is the count

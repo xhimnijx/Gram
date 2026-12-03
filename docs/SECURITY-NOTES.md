@@ -124,7 +124,7 @@ explicit `ValueError`.
 ## What `2^158` means, and what it does not (2026-11-09)
 
 A delta-model sanity check of the two M-SIS instances puts them at roughly `2^158` (the
-untagged `A` relation at `k = 4`) and `2^167` (`B_0` at `W = 33`). Two things must not
+untagged `A` relation at `k = 4`) and `2^167` (`B_0` at `W = 33`), per that delta model -- the estimator later put B0 at `2^153.9`. Two things must not
 be inferred from that.
 
 **It is the cost of the assumption, not the security of the scheme.** The soundness
@@ -237,6 +237,12 @@ enforces on `(p, e1)`.
 
 
 ## The estimate is provisional, and here is what would overturn it (2026-12-01)
+
+> **Update 2026-12-03: the estimate is no longer provisional, and it moved.** The lattice estimator has been run
+> against the matrix this tree actually proves (commit `67e4e7d`): relation **A** is `2^158.0` classical /
+> `2^182.2` MATZOV, relation **B0** is **`2^153.9`** classical / `2^179.5` MATZOV at `m = 3968`, `W = 31`.
+> The delta-model figures below (`2^158` and `2^167`) were 12 bits optimistic on B0, which is the opposite of
+> the direction the per-width correction implied. `docs/ESTIMATOR.md` carries the run and the artefacts.
 
 The figures in this document -- `2^158` for A, `2^167` for B0 -- come from a delta model. A delta
 model bounds the cost of **generic** lattice algorithms. It cannot see a structural weakness.

@@ -83,6 +83,7 @@ STALE_TOKENS = {
     "109,022": "wire_2_in_2_out",
     "109022": "wire_2_in_2_out",
     "2^154.8": "b0_classical",
+    "2^167": "b0_classical",
     "2^180.3": "b0_quantum",
     "W = 30": "masking_width",
     "W=30": "masking_width",
@@ -111,7 +112,7 @@ EXEMPT_PATHS = ("docs/history/",)
 #: Lines that themselves mark the value as historical are fine inside a current document.
 HISTORICAL_LINE = re.compile(
     r"superseded|historical|retired|pre-P0-1b|before P0-1b|used to|no longer|was \d|dated|"
-    r"record|withdrawn|archive|not 2\^|rather than the|changed from|replaced|up from|->|\u2192",
+    r"record|withdrawn|archive|not 2\^|below the 2\^|rather than the|changed from|replaced|up from|->|\u2192|delta model|delta-model",
     re.IGNORECASE,
 )
 
@@ -132,54 +133,74 @@ GENESIS_RECORD_CONTEXT = re.compile(
 )
 
 
-def find_stale_genesis() -> list[tuple[str, int, str, str]]:
+def find_stale_genesis(root: pathlib.Path | None = None) -> list[tuple[str, int, str, str]]:
     """A superseded genesis hash quoted without saying it is superseded."""
+    root = ROOT if root is None else root
     current = _genesis_hash()
     problems: list[tuple[str, int, str, str]] = []
-    for path in markdown_files():
+    for path in markdown_files(root):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if is_record(text, path):
+        if is_record(text, path, root):
             continue
         for number, line in enumerate(text.splitlines(), start=1):
             for old in SUPERSEDED_GENESIS:
                 if old in line and not GENESIS_RECORD_CONTEXT.search(line):
                     problems.append(
-                        (path.relative_to(ROOT).as_posix(), number, old[:16] + "...", current[:16] + "...")
+                        (_relative(path, root), number, old[:16] + "...", current[:16] + "...")
                     )
     return problems
 
 
-def markdown_files() -> list[pathlib.Path]:
+def markdown_files(root: pathlib.Path | None = None) -> list[pathlib.Path]:
+    """Every markdown file under `root` (the repository by default).
+
+    `root` exists so the checker's own tests can scan a temporary directory instead of writing probe files into
+    the repository -- which raced under xdist, since another worker could be mid-scan and see them.
+    """
+    root = ROOT if root is None else root
     return (
-        sorted(ROOT.glob("*.md"))
-        + sorted((ROOT / "docs").rglob("*.md"))
-        + sorted((ROOT / "site").rglob("*.md"))
+        sorted(root.glob("*.md"))
+        + sorted((root / "docs").rglob("*.md"))
+        + sorted((root / "site").rglob("*.md"))
     )
 
 
-def is_record(text: str, path: pathlib.Path) -> bool:
-    relative = path.relative_to(ROOT).as_posix()
+def _relative(path: pathlib.Path, root: pathlib.Path) -> str:
+    """The path as reported, relative to the scan root when it is inside it."""
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def is_record(text: str, path: pathlib.Path, root: pathlib.Path | None = None) -> bool:
+    root = ROOT if root is None else root
+    try:
+        relative = path.relative_to(root).as_posix()
+    except ValueError:
+        relative = path.name
     if any(relative.startswith(prefix) for prefix in EXEMPT_PATHS):
         return True
     head = "\n".join(text.splitlines()[:12])
     return any(marker in head for marker in RECORD_MARKERS)
 
 
-def find_stale() -> list[tuple[str, int, str, str]]:
+def find_stale(root: pathlib.Path | None = None) -> list[tuple[str, int, str, str]]:
     """Every (file, line, token, replacement) where a current document states a superseded value."""
+    root = ROOT if root is None else root
     values = _current_values()
     values["wire_2_in_2_out"] = WIRE_2_IN_2_OUT
 
     problems: list[tuple[str, int, str, str]] = []
-    for path in markdown_files():
+    for path in markdown_files(root):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if is_record(text, path):
+        if is_record(text, path, root):
             continue
         for number, line in enumerate(text.splitlines(), start=1):
             for token, what in STALE_TOKENS.items():
@@ -188,7 +209,7 @@ def find_stale() -> list[tuple[str, int, str, str]]:
                 if HISTORICAL_LINE.search(line):
                     continue
                 replacement = values.get(what, "?")
-                problems.append((path.relative_to(ROOT).as_posix(), number, token, replacement))
+                problems.append((_relative(path, root), number, token, replacement))
     return problems
 
 
