@@ -32,6 +32,7 @@ binding, which is original and unreviewed.
 | [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
 | [`DESKTOP.md`](DESKTOP.md) | The three desktop applications -- wallet, node and miner -- as three separate programs |
 | [`ZK-CONSTRAINTS.md`](ZK-CONSTRAINTS.md) | **Why confidential amounts are blocked here**: the obstruction, the five constraints, and what a researcher must show to overturn it |
+| [`SOUNDNESS-PROOFS.md`](SOUNDNESS-PROOFS.md) | **The written soundness argument** (C-5): the assumption-to-theorem chain for spend authority, the tag and the range layer, with every gap listed |
 
 > **These documents are checked against the code.** `python scripts/check_docs_truth.py` derives the proof, wire, version, estimator and genesis figures and fails on a document that states a superseded one -- or on one that quotes a figure without declaring itself a dated record. CI runs it; see [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 | [`C-1-VALUE-BINDING.md`](C-1-VALUE-BINDING.md) | Why hiding amounts does not work at these parameters (D9) |

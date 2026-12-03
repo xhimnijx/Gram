@@ -274,9 +274,40 @@ def find_broken_site_links(path: pathlib.Path | None = None) -> list[tuple[str, 
     return problems
 
 
+
+#: Test files cited as evidence in prose. A document that says "pinned by `tests/test_x.py`" and names a file that does
+#: not exist is citing a rumour -- and the markdown link checker cannot see it, because it is a code span.
+TEST_PATH = re.compile(r"`(tests/[A-Za-z0-9_.-]+\.py)`")
+
+
+def find_missing_test_paths() -> list[tuple[str, int, str]]:
+    """A rejected code span that names a test file which does not exist."""
+    problems: list[tuple[str, int, str]] = []
+    for path in markdown_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path):
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            for match in TEST_PATH.finditer(line):
+                target = ROOT / match.group(1)
+                if not target.is_file():
+                    problems.append((_relative(path, ROOT), number, match.group(1)))
+    return problems
+
+
 def main() -> int:
     problems = find_stale() + find_stale_genesis() + find_stale_site()
     broken_links = find_broken_site_links()
+    missing_tests = find_missing_test_paths()
+    if missing_tests:
+        print(f"{len(missing_tests)} document(s) cite a test file that does not exist:", file=sys.stderr)
+        for path, number, cited in missing_tests:
+            print(f"  {path}:{number}  {cited}", file=sys.stderr)
+        return 1
+
     if broken_links:
         print(f"{len(broken_links)} broken site link(s):", file=sys.stderr)
         for name, target, reason in broken_links:

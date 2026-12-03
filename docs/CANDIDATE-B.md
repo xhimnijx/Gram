@@ -1,5 +1,11 @@
 # Candidate B - working prototype and swap plan
 
+> **Scope note 2026-12-03.** This document describes the **classical LSAG half** of Candidate B, which
+> PLAN C-16 removed from the launch tree and archived to `archive/classical-lsag/`. It is **not
+> post-quantum** and it is **not part of the product**; it is kept as the reference model the project
+> measured itself against. The shipped candidate is the lattice one in `CANDIDATE-B.md`'s sibling
+> documents and `radix_core/candidate_b/lattice/`.
+
 **Status:** protocol prototype running with a **classical** linkable ring signature.
 Not post-quantum yet. **Date:** 2026-11-08.
 
@@ -30,11 +36,11 @@ Modules:
 
 | Module | What it is |
 |---|---|
-| `radix_core/candidate_b/group.py` | 256-bit safe-prime Schnorr group, hash-to-scalar, hash-to-point, canonical encodings |
-| `radix_core/candidate_b/lsag.py` | Abe-Ohkubo-Suzuki / Liu-Wei-Wong linkable ring signature, sign/verify, encoding |
-| `radix_core/candidate_b/protocol.py` | notes, anchored rings, spends, tag set, atomic block application, decoy selection |
-| `tests/test_candidate_b_lsag.py` | 15 tests: round trips for ring sizes 1-16, tampering, linkability, encoding |
-| `tests/test_candidate_b_protocol.py` | 15 tests: balance, double spend, same-block replay, ring value equality, root/anchor, atomicity |
+| `archive/classical-lsag/classical_lsag/group.py` | 256-bit safe-prime Schnorr group, hash-to-scalar, hash-to-point, canonical encodings |
+| `archive/classical-lsag/classical_lsag/lsag.py` | Abe-Ohkubo-Suzuki / Liu-Wei-Wong linkable ring signature, sign/verify, encoding |
+| `archive/classical-lsag/classical_lsag/protocol.py` | notes, anchored rings, spends, tag set, atomic block application, decoy selection |
+| `archive/classical-lsag/tests/test_lsag.py` | 15 tests: round trips for ring sizes 1-16, tampering, linkability, encoding |
+| `archive/classical-lsag/tests/test_protocol.py` | 15 tests: balance, double spend, same-block replay, ring value equality, root/anchor, atomicity |
 
 Properties that are **actually implemented and tested**:
 

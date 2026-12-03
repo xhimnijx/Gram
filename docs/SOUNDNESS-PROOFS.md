@@ -1,0 +1,281 @@
+# Soundness proofs: what is proven, what is assumed, and what is still open
+
+**Status: written, not reviewed.** PLAN item C-5 asks for *written* soundness proofs *reviewed by an external
+cryptographer*. This document is the writing. The review has not happened, so nothing here is an audit and no wording
+on the site or in `STATUS.md` may call it one. Every claim below names its assumption and every gap is listed in §8
+rather than left to be discovered.
+
+**Scope.** This covers the shipped spend path — ring membership, the spent tag, and the value-class row (P0-1b) — plus
+the slot-amount range/balance layer, which is **implemented but not wired into consensus**. The retired shift-based
+construction is not discussed; it is broken and its record is [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md).
+
+**Relationship to the other documents.** [`C-1-VALUE-BINDING.md`](C-1-VALUE-BINDING.md) is the research argument about
+what this proof system cannot express; [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) §3 is the correction of the
+extraction argument; [`FORMAL-ARITHMETIC.md`](FORMAL-ARITHMETIC.md) is the machine-checked arithmetic. This document is
+the reduction chain: **assumption → lemma → lemma → theorem**, with the exact step that uses each assumption.
+
+---
+
+## 0. The three claims being proven
+
+| | Claim | What would break it |
+|---|---|---|
+| **S1** | **Spend authority.** An accepted spend was produced by someone who knows a secret `s` such that `A·s` is a key in the proved ring, and the member they opened is stamped as holding the declared value in the anchor ledger. | A proof accepted for a statement where no such secret exists (a forgery). |
+| **S2** | **One spend per key.** The tag is a function of that same secret, so a second spend of the same key produces the same tag; the chain refuses a tag it has already recorded. | Two accepted spends of one key with different tags, or a tag decoupled from the opened key. |
+| **S3** | **Conservation** (slot-amount layer only). A transaction's declared inputs equal its outputs plus the fee, as integers. | A spend whose amounts balance modulo `q` but not as integers — the "mint" case. |
+
+S1 is what P0-1b is about. S2 is the tag. S3 exists only in the unwired layer and is stated for completeness.
+
+**The general shape of the argument.** In each case: *if a proof verifies, then an extractor that can rewind the
+prover outputs a witness for the statement; the verifier's extra algebraic checks constrain that witness; the constraints
+have no solution outside the legitimate set except with negligible probability.* The first clause is SMILE's knowledge
+soundness and is **not proven in this repository**; it is assumption **A3**. Everything this document adds is the second
+and third clauses.
+
+---
+
+## 1. The system, precisely
+
+**Ring.** `R_q = Z_q[X]/(X^128 + 1)` with `q = 4,294,966,337`, a prime. `ord_256(q) = 4`, so `R_q ≅ ∏_{s=1..32} F_{q^4}`
+— 32 quartic slots. Ring multiplication is slot-wise. Verified by `FORMAL-ARITHMETIC.md` checks M1–M2, F1–F4.
+
+**Matrices.** `A ∈ R_q^{k0 × ℓ}` (the key rows), `A' ∈ R_q^{k' × ℓ}` (the tag rows), and for the class-row
+configuration the proved matrix is
+
+```
+A_ext = [ A ; A' ; 0 ]        (k0 + k' + class_rows rows, class_rows = 1)
+```
+
+The third block is **identically zero**. This is the whole point of P0-1b: a member stamped with a non-zero component
+there is not in the image of `A_ext` at all.
+
+**Statements.** A `Statement` is `(matrix, keys, depth)` where `keys` are the ring members, each member being the
+concatenation `pk_j ‖ T ‖ b_j` — the key, the anchor's tag, and the class component (a constant 0 or 1). The ring has
+`1,024 = 32^depth` members at `depth = 2`.
+
+**Commitment.** The BDLOP commitment `(t; u) = (B; b)·s + (0; m)`, hiding under Module-LWE and binding under Module-SIS
+(`bdlop.py`). The proof commits to the secret vector `s` and to the response masks.
+
+**Proof.** `Proof(commitment t, response z' and z, h, challenges c and c')` — SMILE Fig. 9, with the transcript
+absorbing the statement digest, the message, the commitment head, and (when present) the range and carry commitments
+**before** `c'` is drawn.
+
+**What `verify` checks.** `setmembership.verify`, in order:
+
+* **V1 shapes** — dimensions of every vector match the parameters.
+* **V2 norms** — l2 and l∞ bounds on both responses (`response_bound_infinity`, `_response_bound`).
+* **V3 units** — `c` and `c'` are units in every slot (`_is_unit`). Without this, a slot where `c` is a zero divisor
+  makes a constraint vacuous (an earlier review finding).
+* **V4 challenge derivation** — every challenge is drawn from a SHAKE256 transcript over the statement digest, the
+  message, the commitment head, and the range/carry commitments in the prover's exact order.
+* **V5 the polynomial identity** (Fig. 9 lines 10–13) — one `R_q` equation among the transmitted `f` values, the
+  challenges, and the matrix.
+* **V6 α/β slot checks** — for the range configuration, each committed bit `b` satisfies `b(b−1) = 0` in the slot the
+  α challenge names.
+* **V7 relations** — the `LinearRelation` primitive, either in the legacy summed mode or with one independent challenge
+  per relation (`independent_relation_challenges=True`).
+* **V8 tag** (when tag keys are supplied) — the tag equation.
+
+**Machine-checked arithmetic.** The slot map, CRT inverse, NTT and the parameter identities are covered by
+`FORMAL-ARITHMETIC.md` (checks M1–M2, F1–F4, C1–C5, N1–N5, R1–R4, S1–S3). This document *uses* that; it does not
+re-derive it. The one defect that document records (D1, `balance.build` cannot produce a witness) is in the slot-amount
+layer and does not touch the shipped path.
+
+---
+
+## 2. The assumptions, and exactly where each is used
+
+| | Assumption | Used by | Breaks if |
+|---|---|---|---|
+| **A1** | **M-SIS binding** of the commitment at the declared parameters. | L1 → L2, L3 | The estimator's figure is for generic attacks only; a structural attack would void this. `2^153.9` classical (`ESTIMATOR`, `vectors/estimator-sis.json`). |
+| **A2** | **M-LWE hiding** (needed for the ZK claim, not for soundness). | Not used below | — |
+| **A3** | **SMILE knowledge soundness**: a rewinding extractor yields `s*` with `M·s* = c*·E_ι`. **Not proven in this repository** (`docs/PAPER.md` §8). | L1 | Anything that breaks the paper's extraction. This is the load-bearing external assumption. |
+| **A4** | **Fiat–Shamir in the random-oracle model** (SHAKE256). | V4, and the extraction's challenge differences | A transcript collision, or a mismatch between prover and verifier absorptions. |
+| **A5** | **Rejection sampling** hides the abort distribution (the paper's lemma). | Soundness **and** ZK | A leak of the number of attempts. Measured ~6 attempts; `C-10` shows the timing channel is negligible for honest keys. |
+| **A6** | **α-slot accounting** — the per-constraint probability argument for the range rows. Written but not audited (`docs/ALPHA-SLOTS.md`). | L4 | A defect in the accounting. |
+| **A7** | **No-wrap arithmetic** — `K = 30`, every amount `< 2^30 = 1,073,741,824 ≤ q/2 = 2,147,483,168`, and every sum of amounts in a transaction stays below `q/2`. Supply cap `570,100,000 < 2^30`. | L4 | An amount or sum reaching `q/2`; then a congruence is not an integer equality. **Checked by consensus**: `MAX_ATOM = q/2`, supply cap. |
+
+**A3 is the honest weak point.** Every claim below is conditional on it, and it is exactly the thing an external
+cryptographer would have to write or refute. This document does not reduce it to anything smaller.
+
+---
+
+## 3. Lemma L1 — extraction yields a witness relation (corrected form)
+
+**Statement.** Let two accepting transcripts for the same statement and commitment share the same challenge `c` but
+differ in `c'`, with challenge difference `c* = c' − c~' ≠ 0`. Then SMILE's extractor outputs `s*` and an index `ι`
+such that
+
+```
+A_ext · s* = c* · E_ι
+```
+
+where `E_ι` is the `ι`-th proved member (`pk_ι ‖ T ‖ b_ι`). This is the **relaxed** relation: the right-hand side is
+scaled by `c*`, not equal to `E_ι`.
+
+**Proof.** This is SMILE's extraction theorem (ePrint 2021/564); the repository transcribes its verifier and its
+challenge spaces, and the extraction is not re-proven here. What this document adds is the *use* of the relation and the
+handling of the relaxation.
+
+**Prior error, recorded.** An earlier write-up of this project asserted the stronger `A_ext·w = E_ι` and concluded that
+the class row needed "no hardness assumption". Both were wrong (review, 2026-12-03): the relaxation is real, and the
+bridge from "a proof verifies" to "a witness relation exists" is knowledge soundness, which needs A1. The spec and the
+code comments were corrected. **The conclusion survives; the claim about assumptions was reduced.** This is the single
+most important correction in this document's history and it is why §2 exists.
+
+---
+
+## 4. Lemma L2 — the class row binds the declared value (P0-1b)
+
+**Statement.** Suppose L1 holds for an accepting spend whose statement is built over `A_ext = [A; A'; 0]` with one class
+row, and whose members carry class components that `_members` has validated to be the **constants** 0 or 1. Let `b_ι` be
+the component of the extracted index. Then `b_ι ≠ 1` except with probability at most the extractor's `c* = 0` event.
+
+**Proof.**
+
+1. Write the extracted relation block-wise. The zero row block of `A_ext` multiplies `s*` to zero, so the class block of
+   the relation reads
+
+   ```
+   0 = c* · b_ι .
+   ```
+
+2. `b_ι` is a **constant** polynomial — `0` or `1` — because `_members` refuses any other component (and the chain
+   derives the component from the ledger as a constant). In `R_q ≅ ∏ F_{q^4}`, a constant is a unit iff it is non-zero
+   in every slot; `1` is a unit. So `c* · b_ι = 0` with `b_ι = 1` forces `c* = 0`.
+3. `c* = 0` means two identical `c'` draws. For this challenge distribution the extractor excludes that event; the
+   review quotes ≈2^-181. Conditioned on `c* ≠ 0`, therefore, `b_ι = 0`.
+
+**Why the constant requirement is load-bearing.** If `b_ι` were an arbitrary polynomial, a **zero-divisor** `c*` could
+satisfy `c*·b_ι = 0` in a slot without forcing `b_ι = 0` there — the relaxation would hide the stamp. `verify_tagged`
+accepted any polynomial as a class component until the review found it; it now refuses anything but the constant 0 or 1
+(`_members`). The chain always passes constants, so the change costs nothing and closes a stated trust boundary.
+
+**What L2 gives, and what it does not.** It gives: *the member the spender opened is one the anchor ledger records as
+holding the declared value.* It does **not** give that the value is the note's value in some other sense — with public
+amounts there is nothing else for it to be. It does not give anonymity (`n_V` is what it is), and it does not make the
+ledger's value secret.
+
+---
+
+## 5. Lemma L3 — the tag binds the spend to the opened key (S2)
+
+**Statement.** For an accepted tagged spend, the extracted witness opens the key `pk_ι` and the tag `T` under the same
+`ι` and the same secret. Consequently the tag is a function of the key, and the chain's spent-tag registry refuses the
+second spend of that key.
+
+**Proof.**
+
+1. The tag rows are appended to the matrix (`A'`), and every member carries `T` in the same position. L1 gives one
+   `s*` satisfying the whole block, so the same `s*` satisfies both the `A` block and the `A'` block.
+2. Binding (A1) makes the opening unique: a second opening of `pk_ι` with a different secret is an M-SIS solution.
+   Since `T = A'·s` is computed from that same secret, `T` is determined by the key.
+3. The registry is **state**, not proof: `chain.py` refuses a spend whose tag it has already recorded. So S2 is a
+   hybrid statement — proof soundness gives that the tag is key-determined; the ledger gives that it is spend-once.
+
+**What this does not give.** It does not hide *which* key was spent from the ledger (the tag is public); it makes the
+repeat detectable without revealing the spender, which is the design, and the effective anonymity set is `n_V`
+(`ANONYMITY.md`).
+
+---
+
+## 6. Lemma L4 — the slot-amount layer's range and balance (S3, unwired)
+
+The only encoding this proof system admits is **one amount per slot**
+([`C-1-VALUE-BINDING.md`](C-1-VALUE-BINDING.md) §4): amount `a_j` is the slot-0 component of a committed message `A_j`,
+and `K = 30` committed bit messages `b_{j,i}` carry its binary expansion. Verification forces, as `R_q` identities,
+
+```
+e · (A_j − Σ_i 2^i b_{j,i}) = 0        e · (Σ_in A − Σ_out A − fee) = 0        b_{j,i}(b_{j,i} − 1) = 0
+```
+
+where `e` is the CRT idempotent of slot 0, so `e·x = 0` means "the slot-0 components agree".
+
+**Range.** `b(b−1) = 0` in a field forces `b ∈ {0,1}` in every slot (the `alpha`/`beta` slot checks in V6). In slot 0,
+`a_j = Σ 2^i β_{j,i}` with binary `β`, so `0 ≤ a_j < 2^K`.
+
+**Balance.** `e·(Σ_in A − Σ_out A − fee) = 0` in slot 0 is `Σ_in a − Σ_out a ≡ fee (mod q)`. With A7
+(`K = 30`, supply `< q/2`), that congruence is an integer equality.
+
+**The defect that had to be repaired.** The relation primitive originally checked only the **sum** of the relations'
+residuals: the survivors were `−c²·Σ_k ρ_k`, so `ρ_1 = −ρ_2 ≠ 0` verified. The repair gives each relation its own
+transcript challenge `η_k`, so the survivors are `−c²·Σ_k η_k ρ_k` and random `η_k` force each `ρ_k = 0` — per slot,
+one linear equation in random slot values, `q^-4` failure probability, ≈2^-123 over 32 slots by a union bound (the same
+band as A6, to the same depth of argument, not audited). `tests/test_candidate_b_relation_soundness.py` demonstrates the
+attack **positively** (the test asserts the broken mode accepts) and then the repair.
+
+**What this layer does not have.** No coin binding: it does not bind an amount message to the input/output coin. That is
+the paper's auxiliary-commitment layer (Fig. 12), a protocol change, not a relation — and it is why this layer is not
+wired.
+
+---
+
+## 7. The theorem, for the shipped configuration
+
+**Theorem.** Let A1, A3, A4, A5 hold. Then an accepted spend satisfies S1 and (with the ledger's registry) S2, up to
+the extractor's `c* = 0` event (≈2^-181) and the forging probability of M-SIS at the declared parameters.
+
+**Proof.** L1 gives the relaxed relation. L2 forces the class component of the extracted member to be 0, hence the
+member to be one the ledger records at the declared value — S1. L3 ties the tag to the same opening and the registry
+enforces one spend — S2. ∎
+
+**And for the unwired layer:** if A6 and A7 hold, L4 gives S3 for a spend using the slot-amount layer, which the chain
+does not call.
+
+---
+
+## 8. What is not proven — the list a reviewer should start from
+
+1. **A3 itself.** SMILE's extraction is not proven here. Everything is conditional on it. This is the largest single gap
+   and it is external.
+2. **A6, the α-slot accounting.** Written in `ALPHA-SLOTS.md`, not audited, and it is what turns V6 into a
+   per-slot soundness claim.
+3. **The relation-challenge mode is Python-only.** `proof_rust` still has the summed semantics; nothing is wired until
+   both agree. The mode is opt-in precisely so the byte streams stay identical in the meantime.
+4. **No-wrap depends on consensus state** (supply cap, `MAX_ATOM`). It is proven for the shipped parameters, not for an
+   arbitrary future emission schedule.
+5. **L4 has no coin binding**, so it is a range/balance layer, not a confidential transaction.
+6. **The extraction is not implemented.** Nothing in the repository *runs* an extractor; the lemmas reason about what
+   one would output. A mechanised extraction test would be a strong addition.
+7. **Zero knowledge is not proven here** (that is the simulation argument for Z1, not soundness). It is believed and
+   unwritten; `ZK-CONSTRAINTS.md` §1 says so.
+8. **This document has not been reviewed.** It is the writing C-5 asks for, and C-5 is not closed by it.
+
+---
+
+## 9. How to attack this document
+
+In rough order of expected value:
+
+1. **Find a step that uses A3 but claims not to.** The class row's value is that it adds no assumption; check that claim
+   in every place it is repeated.
+2. **Break the constant requirement.** L2 step 2 needs `b_ι` to be a constant. Find any caller that can reach
+   `verify_tagged` with a non-constant component, or a path that bypasses `_members`.
+3. **Attack the relaxation.** Is there a challenge difference `c*` that is a zero divisor *and* reachable by the
+   extractor, with `b_ι = 0` derivable from the zero row but the other rows unconstrained?
+4. **Attack the tag separation.** Can two different secrets produce the same `(pk, T)` pair without an M-SIS solution?
+5. **Attack A7.** Find a consensus-reachable amount or sum that reaches `q/2` (a fee, a treasury mint, an emission
+   edge).
+6. **Attack the relation repair.** Does the independent-challenge mode actually give one equation per relation in every
+   slot, with the challenges independent of the residual?
+7. **Check the transcript.** Does the verifier absorb exactly what the prover absorbed, in the same order, including
+   range and carry commitments, in both languages?
+
+A finding that survives reproduction here should be filed as a `docs/REVIEWS-*` record and a regression test, as the
+three reviews of 2026-12-03 were.
+
+---
+
+## 10. Reproduce the premises
+
+```powershell
+python -m pytest -q tests/test_value_binding_is_fixed.py          # S1: the forgery is refused
+python -m pytest -q tests/test_testnet_inflation_regression.py     # S1 end to end, both backends
+python -m pytest -q tests/test_candidate_b_relation_soundness.py   # L4's defect, positively, and the repair
+python -m pytest -q tests/test_candidate_b_slot_amounts.py         # L4's range and balance with real proofs
+python -m pytest -q tests/test_candidate_b_formal_arithmetic.py                # the machine-checked arithmetic this uses
+python scripts/check_docs_truth.py                                 # the figures this document quotes
+```
+
+The claims about *what is assumed* cannot be tested; they can only be read, which is why they are in a table with the
+step that uses each one.

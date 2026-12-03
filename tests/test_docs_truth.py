@@ -161,3 +161,28 @@ def test_every_link_on_the_real_site_resolves():
     module = _checker()
     problems = module.find_broken_site_links()
     assert not problems, f"the live site links to {problems} -- a reader would hit a 404"
+
+# ---------------------------------------------------------------- cited evidence
+def test_a_document_citing_a_missing_test_file_is_caught(tmp_path, monkeypatch):
+    """A document that says "pinned by tests/test_x.py" and names a file that is not there is citing a rumour."""
+    module = _checker()
+    probe = tmp_path / "probe.md"
+    probe.write_text("This is pinned by `tests/test_does_not_exist.py`.", encoding="utf-8")
+
+    oriignal_markdown_files = module.markdown_files
+    monkeypatch.setattr(module, "markdown_files", lambda root=None: [probe])
+    try:
+        problems = module.find_missing_test_paths()
+    finally:
+        monkeypatch.setattr(module, "markdown_files", oriignal_markdown_files)
+
+    assert problems and "test_does_not_exist.py" in problems[0][2]
+
+    probe.write_text("This is pinned by `tests/test_docs_truth.py`.", encoding="utf-8")
+    monkeypatch.setattr(module, "markdown_files", lambda root=None: [probe])
+    assert not module.find_missing_test_paths(), "a real test file must not be flagged"
+
+
+def test_every_test_file_cited_in_the_repository_exists():
+    module = _checker()
+    assert not module.find_missing_test_paths()
