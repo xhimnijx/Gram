@@ -18,7 +18,7 @@ proof bytes exceed `MAX_PROOF_BYTES = 65,536`. Therefore
 
     MAX_INPUTS = MAX_PROOF_BYTES // encoded_proof_bytes = 65,536 // 23,296 = 2
 
-Two inputs fit (46,592 proof bytes); three do not (67,584). `chain.max_inputs(parameters)` computes
+Two inputs fit (46,592 proof bytes); three do not (69,888). `chain.max_inputs(parameters)` computes
 this from the encoder rather than restating it, `Chain._check_spend` refuses a transaction over it by
 name, and the wallet refuses to build one. Nothing is tuned: change the proof shape or the budget and
 the limit moves with it.

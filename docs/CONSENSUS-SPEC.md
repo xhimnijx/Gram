@@ -310,7 +310,7 @@ per-transaction proof budget rather than by a separately tuned constant: each in
 encoded tagged proof (`spend.encoded_proof_bytes`), and `check_limits` refuses a transaction whose
 proof bytes exceed `MAX_PROOF_BYTES` (§12, step 2.6). At this revision's parameters a proof is
 **23,296 bytes** and `MAX_PROOF_BYTES` is **65,536**, so `MAX_INPUTS = 2`: two inputs fit
-(46,592 bytes), three do not (67,584). `chain.max_inputs` derives the same number from the same two
+(46,592 bytes), three do not (69,888). `chain.max_inputs` derives the same number from the same two
 constants, and `_check_spend` refuses a transaction over it by name (§12.1, step 2.2) — so a node
 cannot admit to its mempool a transaction it could never mine into a block any peer accepts. The
 wallet obeys the same bound (PLAN W-1); the coin-selection policy is `docs/COIN-SELECTION.md`.

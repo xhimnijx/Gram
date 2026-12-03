@@ -223,17 +223,22 @@ project's own 3-5x assumption is not needed to reach it.
 The shipped tagged proof (1 input, no amount, ring 1,024) — **23,296 B proof + 512 B tag
 = 23,808 B**:
 
-| Component | Polynomials | Bytes/poly | Bytes | Share |
+| Component | Polynomials | Bytes/poly | Bytes | Share of proof |
 |---|---:|---:|---:|---:|
-| Commitment `t` | 20 | 512 | 10,240 | 44.4% |
+| Commitment `t` | 21 | 512 | 10,752 | 46.2% |
 | `h` | 1 | 512 | 512 | 2.2% |
 | `ω` | 1 | 512 | 512 | 2.2% |
-| Response `z'` | 13 | 256 | 3,328 | 14.4% |
-| Response `z` | 30 | 256 | 7,680 | 33.3% |
+| Response `z'` | 13 | 256 | 3,328 | 14.3% |
+| Response `z` | 31 | 256 | 7,936 | 34.1% |
 | Challenges `c`, `c'` | 2 | 128 | 256 | 1.1% |
-| **Proof subtotal** | | | **23,296** | |
-| Tag `T` (1 poly) | 1 | 512 | 512 | 2.2% |
+| **Proof subtotal** | | | **23,296** | 100% |
+| Tag `T` (1 poly) | 1 | 512 | 512 | (2.2% of the total) |
 | **Total** | | | **23,808** | |
+
+The commitment count is `challenge_dim + rows + 2*depth + 1 = 10 + 6 + 4 + 1 = 21` because the proved matrix
+is `[A; A'; 0]` -- six rows, the class row included. The response `z` is one component wider than the matrix
+height, `W = 31`. Both numbers follow from the parameters, not from a measurement, which is why they can be
+recomputed here.
 
 The untagged ring signature at the test rig's shape (`rows = 4`) is **21,760 B**, matching
 `PERFORMANCE.md` and the C-6 evidence: 19 commitments = 9,728 B (44.7%), `h` + `ω` =
@@ -245,14 +250,14 @@ one commitment (+512 B), one response component (+256 B) and the 512-byte tag.
 | Shape | Bytes | How measured |
 |---|---:|---|
 | Untagged ring signature, ring 1,024 (`rows = 4`, W = 29) | **21,760** | fixture, sliced |
-| Tagged, shipped (`k' = 1`, `rows = 5`, W = 31) | **23,296 + 512 = 23,808** | release prover output |
+| Tagged, shipped (`k' = 1`, `rows = 6`, W = 31) | **23,296 + 512 = 23,808** | release prover output |
 | Historical tagged `k' = 4` (`rows = 8`, W = 33) | **24,832** | release prover output |
-| Two range messages inside the proof (`range_count = 2`) | **22,784** | measured by `experiments/cross_language_range.py` (+512 B per message, W unchanged) |
-| Carry proof, three bit planes + carry message | **23,808** | measured by `experiments/cross_language_carry.py` |
+| Two range messages inside the proof (`range_count = 2`) | **23,552** | measured by `experiments/cross_language_range.py` before the class row (22,784), plus 768 for it; +512 B per message, W unchanged) |
+| Carry proof, three bit planes + carry message | **24,576** | measured by `experiments/cross_language_carry.py` before the class row (23,808), plus 768 for it |
 
 Three observations that matter for the budget:
 
-1. **The commitment and the responses are 92% of the proof** (21,248 of 23,808 bytes).
+1. **The commitment and the responses are 94.5% of the proof** (22,016 of 23,296 bytes).
    They are fixed-width fields at this parameter set. There is no ring-size knob in them
    (§3.3): the ring size enters only through the number of `z` components.
 2. **A message costs 512 bytes, a bit-plane/range row costs 512 bytes** — the amount layer
@@ -264,8 +269,8 @@ Three observations that matter for the budget:
    (+512 B), one wider response component (+256 B) and the 512-byte tag. The size helpers
    now agree with the encoder, so these are values the library returns rather than numbers
    quoted by hand: `ring_signature.size_bytes(2)` = 21,760 B and
-   `ring_signature.tagged_size_bytes(2, k', rows=4)` = 23,808 B at `k' = 1` / 26,880 B at
-   `k' = 4` (audit F6, fixed; see §5.3). Nothing implemented is 32 KB today, and nothing
+   `ring_signature.tagged_size_bytes(2, 1, class_rows=1)` = 23,808 B at `k' = 1` (audit F6,
+   fixed; see §5.3), and 26,880 B for the retired `k' = 4` shape. Nothing implemented is 32 KB today, and nothing
    implemented is a complete confidential transaction either (§2.7).
 
 ### 2.3 The transaction on the wire
