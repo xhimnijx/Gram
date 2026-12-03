@@ -229,8 +229,10 @@ def site_text(path: pathlib.Path | None = None) -> str:
     if not path.exists():
         return ""
     raw = path.read_text(encoding="utf-8")
-    raw = re.sub(r"<script.*?</script>", " ", raw, flags=re.S)
-    raw = re.sub(r"<style.*?</style>", " ", raw, flags=re.S)
+    # Case-insensitive on purpose: a filter that only knows lower-case tags is an incomplete filter, and CodeQL is
+    # right to say so even though the stripped text is only scanned and never rendered.
+    raw = re.sub(r"<script.*?</script>", " ", raw, flags=re.S | re.I)
+    raw = re.sub(r"<style.*?</style>", " ", raw, flags=re.S | re.I)
     raw = re.sub(r"<[^>]+>", " ", raw)
     return html.unescape(raw)
 
