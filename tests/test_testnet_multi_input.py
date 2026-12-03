@@ -224,7 +224,9 @@ def test_selection_refuses_an_amount_more_than_two_notes_cover():
 def test_the_input_limit_is_derived_from_the_proof_budget():
     """Not a tuned constant: the budget divided by one encoded proof, so it cannot drift."""
     one = encoded_proof_bytes(PARAMETERS)
-    assert one == 22_528
+    assert one == 23_296, (
+        "P0-1b: the proved matrix is [A; A'; 0], so one proof is 22,528 + 768 bytes"
+    )
     assert C.max_inputs(PARAMETERS) == C.MAX_PROOF_BYTES // one == 2
     assert 2 * one <= C.MAX_PROOF_BYTES < 3 * one
 
@@ -287,9 +289,9 @@ def test_the_wire_cost_of_a_two_input_transaction_is_within_a_block():
     }
     size = len(C.canonical_payload(payload))
 
-    assert C.transaction_proof_bytes(payload) == 2 * one == 45_056
+    assert C.transaction_proof_bytes(payload) == 2 * one == 46_592
     assert size < C.MAX_BLOCK_BYTES, "a two-input transaction must fit in a block"
-    # The proofs are the largest field now: 45,056 raw bytes, and base64url costs 4/3 on the wire.
+    # The proofs are the largest field now: 46,592 raw bytes, and base64url costs 4/3 on the wire.
     assert size > 2 * one * 4 // 3
     # PLAN F-2 measured this shape at 106,054 bytes (docs/WIRE-V5.md); the D7 wire budget is
     # 120,000. The bound catches a regression to hex without pinning an exact number that test
@@ -387,9 +389,9 @@ def test_a_forged_input_value_is_shifted_for_its_own_input_only():
 
     Two inputs, one honest (declares 3,000, its note holds 3,000) and one forged (declares 10^9,
     its note holds 4,000). The chain derives each input's statement from **that input's** declared
-    value: the honest member is unchanged, the forged input's own member is shifted by -g*10^9 and
-    therefore has no witness. The lie is rejected at its own input; nothing about the honest input
-    makes the forged one open.
+    value: the honest input's own member carries class component 0, the forged input's carries 1
+    and therefore is not in the image of the proved matrix. The lie is rejected at its own input;
+    nothing about the honest input makes the forged one open.
     """
     honest_key, forged_key = synthetic_key(1), synthetic_key(2)
     chain = stub_chain([(honest_key, 3_000), (forged_key, 4_000)])
@@ -413,16 +415,23 @@ def test_a_forged_input_value_is_shifted_for_its_own_input_only():
 
     honest_member = rings[0].index(honest_key)
     forged_member = rings[1].index(forged_key)
-    assert bound.rings[0][honest_member] == honest_key, "an input that holds its declared value is unchanged"
-    assert bound.rings[1][forged_member] == VB.adjusted(forged_key, -1_000_000_000)
-    assert bound.rings[1][forged_member] != forged_key
+    assert bound.rings[0] == forged.rings[0], "P0-1b must not rewrite any ring reference"
+    assert bound.class_bits[0][honest_member][0] == (0,) * 128, (
+        "an input that holds its declared value must have class component 0"
+    )
+    assert bound.class_bits[1][forged_member][0] == (1,) + (0,) * 127, (
+        "an input declaring a value its note does not hold must have class component 1, which "
+        "puts its member outside the image of the proved matrix"
+    )
+    assert bound.rings[1] == forged.rings[1], "the forged input's ring is untouched too"
 
 
 def test_the_prover_refuses_a_forged_value_in_a_multi_input_build():
     """Given the ledger's classes, the builder will not produce the multi-input lie at all.
 
-    The forged input is first so the reference prover's pre-flight check fires before any real
-    proof is computed -- the same cheap guarantee the single-input case has.
+    The forged input is first so the builder's value-class check fires before any real proof is
+    computed -- the same cheap guarantee the single-input case has. The check is expressed
+    per input, so the honest input does not shield the forged one.
     """
     secret_a, public_a = RS.keygen(PARAMETERS, random.Random(101))
     secret_b, public_b = RS.keygen(PARAMETERS, random.Random(102))
@@ -436,7 +445,7 @@ def test_the_prover_refuses_a_forged_value_in_a_multi_input_build():
     previous = prover.BACKEND
     prover.set_backend("python")
     try:
-        with pytest.raises((S.SetMembershipError, rust_backend.RustProverError), match="does not open"):
+        with pytest.raises(T.SpendError, match="does not hold the value this spend declares"):
             T.build_tagged_spend(
                 PARAMETERS,
                 secrets=(secret_a, secret_b),

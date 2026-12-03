@@ -847,16 +847,17 @@ def test_a_balanced_spend_is_accepted_and_the_accounting_identity_holds():
         assert Output(child.key, child.value) in ledger.chain.outputs.values()
 
 
-def test_the_chain_verifies_a_spend_against_the_value_adjusted_statement():
-    """P0-1, from the chain's side: the statement handed to the verifier is value-adjusted.
+def test_the_chain_verifies_a_spend_against_the_class_row_statement():
+    """P0-1b, from the chain's side: the statement handed to the verifier carries the value class.
 
-    The verifier is stubbed here, so this test captures the spend it is given. For a declared
-    value the spender's key really holds, that key is unchanged and every member that does not
-    hold the value is shifted by ``-g*V``; for a fabricated value the spender's own member is
-    shifted too, which is exactly why the proof cannot open it. The value-bound version of this
-    argument with real cryptography is ``tests/test_testnet_inflation_regression.py``.
+    The verifier is stubbed here, so this test captures the spend it is given. The ring itself is
+    never rewritten; the filter is one class component per member, ``0`` where the anchor ledger
+    records a note of the declared value and ``1`` everywhere else. For a fabricated value the
+    spender's own member is stamped ``1`` too, which puts it outside the image of the proved
+    matrix -- exactly why no proof can open it. The real-cryptography version is
+    ``tests/test_known_broken_value_binding.py`` (and, once inverted, the fixed-behaviour suite).
     """
-    from radix_core.candidate_b.lattice import value_binding as VB
+    ZERO, ONE = (0,) * 128, (1,) + (0,) * 127
 
     chain = fresh_chain([(synthetic_public(1), 4_000)])
     seen: list = []
@@ -886,12 +887,14 @@ def test_the_chain_verifies_a_spend_against_the_value_adjusted_statement():
     chain.submit(honest, indices)
     statement = seen[-1]
     assert statement.rings[0][real_index] == source_key, (
-        "a member holding the declared value must be unchanged: that is what keeps honest spends"
+        "P0-1b alters the statement, not the ring: the member must be the referenced key"
     )
-    assert any(
-        adjusted != referenced
-        for adjusted, referenced in zip(statement.rings[0], ring_keys)
-    ), "the decoys were not shifted, so the statement carries no value at all"
+    assert statement.class_bits[0][real_index][0] == ZERO, (
+        "the spender holds the declared value, so its class component must be 0"
+    )
+    assert all(
+        bits[0] == ONE for index, bits in enumerate(statement.class_bits[0]) if index != real_index
+    ), "every member that does not hold the declared value must be stamped 1"
 
     # The honest spend still holds its tag in the mempool; the forged variants below re-use the
     # same note, so the queue is cleared to let them reach the balance and value checks.
@@ -909,10 +912,13 @@ def test_the_chain_verifies_a_spend_against_the_value_adjusted_statement():
     )
     chain.submit(forged, indices)
     forged_statement = seen[-1]
-    assert forged_statement.rings[0][real_index] == VB.adjusted(
-        source_key, -1_000_000_000
-    ), "the spender's member was not shifted for a value its note does not hold"
-    assert forged_statement.rings[0][real_index] != source_key
+    assert forged_statement.class_bits[0][real_index][0] == ONE, (
+        "the spender's member must be stamped 1 for a value its note does not hold: that is what "
+        "puts it outside the image of the proved matrix"
+    )
+    assert all(bits[0] == ONE for bits in forged_statement.class_bits[0]), (
+        "no member of the forged statement may be openable"
+    )
     assert value_classes[source_key] == {4_000}
 
 
@@ -965,11 +971,11 @@ def test_the_accounting_identity_alone_cannot_catch_a_forged_input():
 
 
 def test_the_prover_refuses_to_sign_a_forged_input_value():
-    """P0-1: given the ledger's notes, the prover will not produce the lie at all.
+    """P0-1b: given the ledger's notes, the prover will not produce the lie at all.
 
-    `build_tagged_spend` derives the value-adjusted ring first, so the secret no longer opens the
-    member it is asked to prove and the Python reference prover raises before sampling a mask.
-    This is the cheap end of the same guarantee the slow regression checks through the verifier:
+    `build_tagged_spend` checks the declared value against the anchor ledger's classes before it
+    builds anything, and refuses by name when the key being spent does not hold it. This is the
+    cheap end of the same guarantee the real-cryptography regressions check through the verifier:
     a wallet that passes the ledger cannot build the 10^9-atom spend, so there is nothing to
     submit.
     """
@@ -985,7 +991,7 @@ def test_the_prover_refuses_to_sign_a_forged_input_value():
     indices = (chain.ring_for(public, random.Random(1)),)
     ring_keys = tuple(chain.pool[position] for position in indices[0])
 
-    with pytest.raises(S.SetMembershipError, match="does not open"):
+    with pytest.raises(T.SpendError, match="does not hold the value this spend declares"):
         T.build_tagged_spend(
             parameters,
             secrets=(secret,),

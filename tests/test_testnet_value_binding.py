@@ -30,7 +30,7 @@ from radix_core.candidate_b.lattice.spend import Output
 from radix_testnet import chain as C
 from radix_testnet import params as P
 from radix_testnet.chain import Chain, ChainError
-from radix_testnet.tagged import TaggedSpend, build_tagged_spend, value_bound
+from radix_testnet.tagged import SpendError, TaggedSpend, build_tagged_spend, value_bound
 
 PARAMETERS = P.parameters()
 
@@ -163,22 +163,29 @@ def test_adjust_ring_refuses_to_guess_without_the_ledger():
         VB.adjust_ring((key(1),), 1_000, None)
 
 
-def test_the_adjusted_statement_removes_the_witness_for_a_wrong_value():
+def test_the_class_row_removes_the_witness_for_a_wrong_value():
     """What the prover's pre-flight check sees, without paying for a proof.
 
-    For the honest value the real member still equals `A_ext * secret`; for any other value it
-    does not. That inequality is exactly the check `setmembership._prove_once` performs, and it
-    is why `build_tagged_spend` refuses the forged spend before sampling a mask.
+    P0-1b: the proved matrix is `[A; A'; 0]`, so the last component of `M * secret` is always the
+    zero polynomial. For the honest value the ledger stamps the real member with 0 on that row and
+    the two agree; for any other value it stamps 1 and they cannot agree -- the member is simply
+    not in the image of M. That inequality is the check `setmembership._prove_once` performs, and
+    it is why `build_tagged_spend` refuses the forged spend before sampling a mask.
     """
     secret, public = RS.keygen(PARAMETERS, random.Random(17))
     tag = RS.tag_of(PARAMETERS, secret)
     expected = tuple(ring.dot(row, secret) for row in PARAMETERS.extended)
+    zero, one = (0,) * 128, (1,) + (0,) * 127
 
-    honest = VB.adjust_ring((public,), 4_000, VB.value_classes([(public, 4_000)]))[0] + tag
-    assert honest == expected
+    honest_bits = VB.class_components((public,), 4_000, VB.value_classes([(public, 4_000)]))
+    assert honest_bits[0][0] == zero
+    assert public + tag + honest_bits[0] == expected
 
-    forged = VB.adjust_ring((public,), 1_000_000_000, VB.value_classes([(public, 4_000)]))[0] + tag
-    assert forged != expected
+    forged_bits = VB.class_components(
+        (public,), 1_000_000_000, VB.value_classes([(public, 4_000)])
+    )
+    assert forged_bits[0][0] == one
+    assert public + tag + forged_bits[0] != expected
 
 
 # ------------------------------------------------------------- the chain's use of it
@@ -209,17 +216,25 @@ def test_the_chain_derives_the_statement_from_the_ledger_not_from_the_spend():
     assert candidate.proof_rings is None
 
 
-def test_the_value_bound_statement_shifts_the_decoys_for_a_false_claim():
+def test_the_value_bound_statement_stamps_every_member_with_its_class():
+    """The chain's statement: 0 for a member the ledger records at the declared value, 1 otherwise.
+
+    No key is altered -- P0-1b alters the *statement*, not the ring -- so the ring references stay
+    exactly what the wire carried, and the filter lives in the extra component.
+    """
     chain = funded_stub_chain()
     source = key(1)
     spend, _indices = a_spend(chain, value_in=1_000, source=source)
     bound = value_bound(spend, chain.note_values())
+    assert bound.rings == spend.rings, "P0-1b must not rewrite the ring references"
     real = spend.rings[0].index(source)
-    assert bound.rings[0][real] == VB.adjusted(source, -1_000), (
-        "the source key holds 4,000, so a 1,000 claim must shift it"
-    )
-    assert bound.rings[0][real] != source
-    assert len(bound.rings[0]) == C.DECOYS
+    zero, one = (0,) * 128, (1,) + (0,) * 127
+    # The source was funded at 4,000 and this spend declares 1,000, so its component is 1: it does
+    # not hold the value it claims. `a_spend` is only accepted because the stub verify is lax.
+    assert bound.class_bits[0][real][0] == one
+    assert all(bits[0] == one for index, bits in enumerate(bound.class_bits[0]) if index != real)
+    assert len(bound.class_bits[0]) == C.DECOYS
+    del zero
 
 
 def test_the_note_values_map_is_a_projection_of_the_ledger():
@@ -330,10 +345,11 @@ def test_a_retired_envelope_version_is_refused_by_name():
 def test_the_builder_binds_the_declared_value_when_it_is_given_the_ledger():
     """No proof is produced here: the pre-flight check is what this pins.
 
-    `build_tagged_spend` derives the value-adjusted ring first and then asks the prover to open
-    it. With the ledger's classes a member that does not hold the declared value has no witness,
-    so the reference prover raises before sampling a mask -- which is the cheap half of the
-    guarantee the slow regression checks through the real verifier.
+    P0-1b: `build_tagged_spend` looks the declared value up in the anchor ledger's classes before it
+    builds anything, and refuses by name when the key being spent does not hold it. That is an
+    earlier and clearer failure than the proof system's own "does not open" -- the spender learns
+    *why* rather than that a lattice check failed -- and it is the cheap half of the guarantee the
+    slow regressions check through the real verifier.
     """
     secret, public = RS.keygen(PARAMETERS, random.Random(23))
     chain = stub_chain()
@@ -346,7 +362,7 @@ def test_the_builder_binds_the_declared_value_when_it_is_given_the_ledger():
     original = prover.BACKEND
     prover.set_backend("python")
     try:
-        with pytest.raises(S.SetMembershipError, match="does not open"):
+        with pytest.raises(SpendError, match="does not hold the value this spend declares"):
             build_tagged_spend(
                 PARAMETERS,
                 secrets=(secret,),
