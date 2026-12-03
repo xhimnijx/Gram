@@ -83,3 +83,37 @@ def test_the_node_consumes_the_constructor_passphrase(monkeypatch):
     )
     # The file path is not secret and is kept, so a later operation can still read it.
     assert instance._wallet_passphrase_file is None
+
+# --------------------------------------------------------------------------- M8: the binary path
+def test_the_environment_cannot_choose_the_prover_binary(monkeypatch):
+    """`RADIX_PROVE_BIN` names the executable that receives the proving request, so it needs an opt-in.
+
+    The child gets the spend secret in its request. The four O-3 fixes removed the child's inherited
+    environment; this pins that the parent's environment cannot silently redirect the executable either.
+    """
+    from radix_testnet import rust_backend as R
+
+    monkeypatch.delenv(R._UNATTENDED_ENV, raising=False)
+    monkeypatch.setenv("RADIX_PROVE_BIN", "/tmp/attacker-controlled")
+
+    with pytest.raises(R.RustProverError, match="RADIX_TESTNET_UNATTENDED=1"):
+        R.binary_path()
+
+    # With the explicit opt-in the override works: CI and developer debug builds need it.
+    monkeypatch.setenv(R._UNATTENDED_ENV, "1")
+    assert R.binary_path() == pathlib.Path("/tmp/attacker-controlled")
+
+    # And without the variable at all, the installed binary is used.
+    monkeypatch.delenv("RADIX_PROVE_BIN", raising=False)
+    assert R.binary_path() == R.DEFAULT_BINARY
+
+
+def test_the_verify_binary_override_uses_the_same_gate(monkeypatch):
+    from radix_testnet import rust_backend as R
+
+    monkeypatch.delenv(R._UNATTENDED_ENV, raising=False)
+    monkeypatch.setenv("RADIX_VERIFY_BIN", "/tmp/other-verifier")
+    with pytest.raises(R.RustProverError, match="RADIX_TESTNET_UNATTENDED=1"):
+        R.verify_binary_path()
+    monkeypatch.setenv(R._UNATTENDED_ENV, "1")
+    assert R.verify_binary_path() == pathlib.Path("/tmp/other-verifier")
