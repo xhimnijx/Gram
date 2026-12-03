@@ -97,13 +97,19 @@ def test_a_block_with_bad_work_is_not_announced(tmp_path, monkeypatch):
 
 
 def test_a_block_that_fails_verification_is_announced_and_refused(tmp_path, monkeypatch):
-    """The accepted cost: the announcement happened, the node refused the block, and it says so."""
+    """The accepted cost: the announcement happened, the node refused the block, and it says so.
+
+    The refusal is forced at the verification seam (`Chain.append` raising) rather than by mining a tampered block:
+    a tampered header changes the hash and therefore needs fresh proof of work, which makes that setup flaky by
+    construction. What is under test is the accounting, not the difficulty.
+    """
     node, block = _peer_block(tmp_path)
     calls: list[bool] = []
     events: list[str] = []
 
     monkeypatch.setattr(node, "broadcast_block", lambda *args, **kwargs: calls.append(True) or {})
     monkeypatch.setattr(node, "peers", ["peer-a"], raising=False)
+
     original_log = node.log.event
 
     def record(name, *args, **kwargs):
@@ -112,40 +118,17 @@ def test_a_block_that_fails_verification_is_announced_and_refused(tmp_path, monk
 
     monkeypatch.setattr(node.log, "event", record)
 
-    # Tamper with the body: a transaction that keeps the header valid is hard to build, so tamper with the coinbase
-    # key instead -- the hash changes, so re-sign the hash agreement by using the new hash everywhere.
-    broken = C.Block(
-        version=block.version,
-        height=block.height,
-        previous=block.previous,
-        anchor=block.anchor,
-        transactions=block.transactions,
-        nonce=block.nonce,
-        timestamp=block.timestamp,
-        target=block.target,
-        coinbase=block.coinbase[:-1] + bytes([block.coinbase[-1] ^ 1]),
-        state_root=block.state_root,
-    )
-    # Re-mine the tampered block so its proof of work is valid: the cheap checks must pass, verification must fail.
-    for nonce in range(0, 20_000):
-        candidate = C.Block(
-            version=broken.version,
-            height=broken.height,
-            previous=broken.previous,
-            anchor=broken.anchor,
-            transactions=broken.transactions,
-            nonce=nonce,
-            timestamp=broken.timestamp,
-            target=broken.target,
-            coinbase=broken.coinbase,
-            state_root=broken.state_root,
-        )
-        if candidate.meets_power():
-            broken = candidate
-            break
+    def refuse(**kwargs):  # noqa: ARG001 - mirrors the append signature
+        raise C.ChainError("forced verification failure for the test")
 
-    result = node._accept_peer_block(broken, broken.block_hash().hex(), "peer-a")  # noqa: SLF001
+    def append(block_arg, verify_transactions: bool = True):  # noqa: ARG001 - mirrors the append signature
+        refuse()
+
+    monkeypatch.setattr(node.chain, "append", append)
+
+    result = node._accept_peer_block(block, block.block_hash().hex(), "peer-a")  # noqa: SLF001
     assert result.get("type") == "error", result
     assert calls, "the block was not announced even though its cheap checks passed"
     assert "block.relayed_before_verification" in events
     assert "block.relayed_before_verification_failed" in events
+    assert node.chain.height == 0
