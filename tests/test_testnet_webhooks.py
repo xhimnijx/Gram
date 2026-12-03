@@ -25,6 +25,7 @@ they ship.
 
 from __future__ import annotations
 
+import os
 import json
 import pathlib
 import threading
@@ -289,12 +290,25 @@ def test_webhooks_are_opt_in_and_refuse_an_incomplete_or_unsafe_policy(tmp_path)
     with pytest.raises(W.WebhookError, match="timeout_seconds"):
         W.WebhookConfig.load(tmp_path)
 
-    # The secret file is a secret: a readable-by-others file is refused on POSIX.
-    (tmp_path / "good-secret.txt").write_text(SECRET + "\n", encoding="utf-8")
+    # The secret file is a secret. A correctly-permissioned one loads...
+    good = tmp_path / "good-secret.txt"
+    good.write_text(SECRET + "\n", encoding="utf-8")
+    if os.name != "nt":
+        # POSIX modes are a fiction on Windows, so the property only exists here.
+        os.chmod(good, 0o600)
     write_config(tmp_path, secret=None, secret_file="good-secret.txt")
     loaded = W.WebhookConfig.load(tmp_path)
     assert loaded.secret == SECRET.encode()
     assert loaded.secret_kind == "file"
+
+    # ...and a readable-by-others one is REFUSED, which is what this file's comment always claimed.
+    if os.name != "nt":
+        broad = tmp_path / "broad-secret.txt"
+        broad.write_text(SECRET + "\n", encoding="utf-8")
+        os.chmod(broad, 0o644)
+        write_config(tmp_path, secret=None, secret_file="broad-secret.txt")
+        with pytest.raises(W.WebhookError, match="readable by group or other"):
+            W.WebhookConfig.load(tmp_path)
 
 
 def test_a_node_with_a_broken_webhook_policy_refuses_to_start(tmp_path):
