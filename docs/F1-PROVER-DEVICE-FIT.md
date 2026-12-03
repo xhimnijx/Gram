@@ -1,5 +1,11 @@
 # F-1: the prover on target devices — profile, memory floor, and the phone bound
 
+> **Evidence status 2026-12-03: quarantined.** The document's *conclusions* (it is not done; there is no phone
+> here) still hold, but the numbers it quotes come from the F-1 profiler, which stopped measuring the prover after
+> the class row and the RNG change: it reports one attempt per proof where the real prover averages ~6, a
+> set-matrix multiplication count of zero, and 0.14 s per proof against a measured ~1.5 s. That is recorded in
+> [`BLOCKED.md`](BLOCKED.md); do not re-derive the phone bound from these figures until the profiler is repaired.
+
 **Status:** measured on the desktop, inferred for a phone, **not done**. PLAN F-1's
 done-when is *"a phone-class device produces a spend inside the declared UX budget."*
 There is no phone on this machine, so that sentence cannot be tested here. What this
