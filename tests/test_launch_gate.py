@@ -39,6 +39,7 @@ from radix_core.launch import (
     RESEARCH_PARAMETERS,
     SMILE_RING_SIZE,
     SMILE_TAG_ROWS,
+    SMILE_CLASS_ROWS,
     SMILE_TAGGED_PROOF_BYTES,
     TESTNET_PARAMETERS,
     UNRESOLVED_DISCOVERY,
@@ -268,7 +269,7 @@ def test_parameters_hash_covers_every_field():
         {"max_block_bytes": 1},
         {"finality_depth": 7},
         {"supply_cap_atoms": 1},
-        {"version": 3},
+        {"version": RESEARCH_PARAMETERS.version + 1},
         {"network_magic": b"radix-other-v1"},
         {"genesis_hash": b"\x33" * 32},
         {"recipient_discovery": "pq-stealth-address-v2"},
@@ -385,7 +386,8 @@ def test_the_proof_profile_matches_the_shipped_smile_configuration():
 
     assert SMILE_RING_SIZE == S.SLOTS**P.DEPTH
     assert SMILE_TAG_ROWS == P.TAG_ROWS
-    assert SMILE_TAGGED_PROOF_BYTES == RS.tagged_size_bytes(P.DEPTH, tag_rows=P.TAG_ROWS)
+    assert SMILE_CLASS_ROWS == P.CLASS_ROWS
+    assert SMILE_TAGGED_PROOF_BYTES == RS.tagged_size_bytes(P.DEPTH, tag_rows=P.TAG_ROWS, class_rows=P.CLASS_ROWS)
     profile = RESEARCH_PARAMETERS.proof_profile
     assert (profile.ring_size, profile.tag_rows, profile.proof_bytes) == (
         SMILE_RING_SIZE,

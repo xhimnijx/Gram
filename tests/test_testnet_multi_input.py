@@ -652,7 +652,7 @@ def test_a_two_input_spend_is_proven_and_verified_with_real_cryptography(backend
     assert len(set(spend.tag_bytes())) == 2
 
     payload = C.spend_to_wire(spend, indices)
-    assert C.transaction_proof_bytes(payload) == 2 * encoded_proof_bytes(PARAMETERS) == 45_056
+    assert C.transaction_proof_bytes(payload) == 2 * encoded_proof_bytes(PARAMETERS) == 46_592
 
     identifier = chain.submit(spend, indices)  # real verification, both inputs
     block = chain.mine(timestamp=next_timestamp(chain))

@@ -47,7 +47,7 @@ from radix_testnet import store
 from radix_testnet.chain import Chain
 from radix_testnet.tagged import TaggedSpend
 
-PROOF_BYTES = 22_528
+PROOF_BYTES = 23_296
 VERIFY = lambda *arguments, **keywords: True  # noqa: E731 - a test seam, not library code
 
 

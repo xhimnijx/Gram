@@ -85,13 +85,14 @@ def test_the_policy_limits_standing_authority_to_halt_and_contain():
 
 def test_the_policy_quotes_the_version_axes_the_code_has():
     text = policy_text()
-    assert C.PROTOCOL_VERSION == 2
-    assert C.MIN_PROTOCOL_VERSION == 2
-    assert "`PROTOCOL_VERSION` 1 → 2" in text
-    assert "`MIN_PROTOCOL_VERSION` 2" in text
+    assert C.PROTOCOL_VERSION == 3
+    assert C.MIN_PROTOCOL_VERSION == 3
+    assert "`PROTOCOL_VERSION` **1 → 2 → 3**" in text
+    assert "`MIN_PROTOCOL_VERSION` 3" in text
     assert C.RETIRED_PROTOCOL_VERSIONS, "the retired-version map is gone"
-    assert set(C.RETIRED_PROTOCOL_VERSIONS) == {1}
+    assert set(C.RETIRED_PROTOCOL_VERSIONS) == {1, 2}
     assert "`RETIRED_PROTOCOL_VERSIONS` names **1**" in text
+    assert "`RETIRED_PROTOCOL_VERSIONS` names **2**" in text
     assert store.STATE_VERSION == 10
     assert "`STATE_VERSION` 9 → 10" in text
     assert P.GENESIS_VERSION == "v1"
@@ -175,7 +176,7 @@ def test_the_policy_records_the_genesis_change_with_both_hashes():
 
 def test_the_policy_quotes_the_consensus_vectors_that_were_regenerated():
     vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
-    assert vectors["constants"]["protocol_version"] == C.PROTOCOL_VERSION == 2
+    assert vectors["constants"]["protocol_version"] == C.PROTOCOL_VERSION == 3
     assert "difficulty_guards" in vectors, "the D13 vector section disappeared"
     text = flat_policy()
     assert "difficulty_guards" in text

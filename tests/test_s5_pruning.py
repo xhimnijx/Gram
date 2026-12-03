@@ -43,7 +43,7 @@ from radix_testnet.tagged import TaggedSpend
 #: The measured tagged-proof size. The bytes matter (a body is mostly proof), the cryptography
 #: does not, so the codec is stubbed to a correctly-sized blob exactly as S-3's growth
 #: measurement and the other fast chain tests do.
-PROOF_BYTES = 22_528
+PROOF_BYTES = 23_296
 
 
 @pytest.fixture(autouse=True)

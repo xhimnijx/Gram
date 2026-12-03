@@ -83,13 +83,13 @@ def test_the_profile_is_a_real_captured_wallet_request_and_a_verified_proof():
     assert profile["item"].startswith("PLAN F-1")
     assert profile["spend"]["inputs"] == 2
     assert profile["spend"]["outputs"] == 2
-    assert all(size == 22_528 for size in profile["spend"]["signature_bytes"])
+    assert all(size == 23_296 for size in profile["spend"]["signature_bytes"])
     assert all(size == 2_975_088 for size in profile["spend"]["request_bytes"])
     assert profile["profile"]["shape"]["rows"] == 5  # tagged: A + one tag row
     assert profile["profile"]["shape"]["depth"] == 2  # ring = 32^2 = 1,024, asserted below
     assert 32 ** profile["profile"]["shape"]["depth"] == 1024
     assert profile["profile"]["all_verified"] is True
-    assert profile["rust_shipped"]["proof_bytes"] == 22_528
+    assert profile["rust_shipped"]["proof_bytes"] == 23_296
     assert all(
         all(accepted for accepted in result["verified"])
         for result in profile["rust_shipped"]["inputs"]
@@ -243,7 +243,7 @@ def test_the_whole_spend_evidence_supports_the_user_facing_number():
     assert result["spend"]["outputs"] == 2
     assert result["spend"]["proofs"] == 2
     assert result["spend"]["wire_bytes"] == 109_022
-    assert result["spend"]["proof_bytes"] == [22_528, 22_528]
+    assert result["spend"]["proof_bytes"] == [23_296, 23_296]
     assert result["samples"] and len(result["samples"]) == 7
     assert 1.0 < result["seconds_median"] < 3.0
     assert result["seconds_median"] <= result["seconds_max"]

@@ -130,8 +130,8 @@ def test_the_spec_header_sizes_match_the_parameter_arity():
     genesis_header = fixed_with_roots - 32
     assert str(mined_header) in text, f"the spec does not state the {mined_header}-byte header"
     assert str(genesis_header) in text, f"the spec does not state the {genesis_header}-byte header"
-    assert C.PROTOCOL_VERSION == 2  # the spec table's value; a bump must edit this test too
-    assert C.MIN_PROTOCOL_VERSION == 2
+    assert C.PROTOCOL_VERSION == 3  # the spec table's value; a bump must edit this test too
+    assert C.MIN_PROTOCOL_VERSION == 3
     # D13: the retired version must be refused by name in the specification as well, because a
     # second implementation has to know that version 1 blocks are not merely old but invalid.
     assert "RETIRED_PROTOCOL_VERSIONS" in text

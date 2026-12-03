@@ -627,7 +627,7 @@ def check_input_limit():
         + S.masking_width(P.DEPTH, SMILE, rows) * SMILE.ring_degree * 2
         + 2 * SMILE.ring_degree
     )
-    assert encoded == independent_size == 22_528
+    assert encoded == independent_size == 23_296
     assert C.max_inputs(parameters) == C.MAX_PROOF_BYTES // encoded == 2
 
     chain = D.fresh_chain()

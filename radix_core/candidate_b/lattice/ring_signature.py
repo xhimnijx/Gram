@@ -308,7 +308,7 @@ def tagged_size_bytes(
         raise RingSignatureError("class_rows must be a non-negative integer")
     base_rows = sm.matrix_rows if rows is None else rows
     tag_bytes = tag_rows * sm.ring_degree * 4
-    return _proof_size(depth, base_rows + tag_rows, sm) + tag_bytes
+    return _proof_size(depth, base_rows + tag_rows + class_rows, sm) + tag_bytes
 
 
 def tag_of(

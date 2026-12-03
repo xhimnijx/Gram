@@ -1207,7 +1207,7 @@ def test_the_measured_block_size_and_the_compact_block_decision(tmp_path, monkey
     # The repo's own audit figure for one real proof verification is 100-200 ms (AUDIT-3 H-2,
     # `PEER_VERIFY_BURST`); a body of this size is orders of magnitude cheaper to move.
     assert per_frame < 0.5, f"sealing+opening a {full_wire}-byte body took {per_frame:.3f}s"
-    assert proof_bytes == 22_528, (
+    assert proof_bytes == 23_296, (
         "the measured decision is tied to the encoded proof size; re-measure if it changes"
     )
     print(

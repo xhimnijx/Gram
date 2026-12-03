@@ -15,7 +15,7 @@ implementation is considered to match this specification when it reproduces ever
 >
 > The **difficulty rule** now sanitises its timestamp input monotonically and clamps each solve time
 > to `[1, SOLVE_CLAMP · TARGET_INTERVAL] = [1, 720]` seconds before weighting (§11), fixing the
-> time-warp attack measured in `docs/LWMA-REVIEW.md` D1, and the **block protocol version is 2**.
+> time-warp attack measured in `docs/LWMA-REVIEW.md` D1, and the **block protocol version is 3**.
 > Version 1 is **retired and refused by name** (§12 step 1, §15 note W).
 >
 > * **every block hash changes on every chain, genesis included** -- the protocol version is the
@@ -107,8 +107,8 @@ against the `constants` section of the vector file.
 | `k` (`matrix_rows`) | 4 | polynomials per key |
 | `depth` | 2 | ring-signature tree depth |
 | `k'` (`tag_rows`) | 1 | extra rows for the tag |
-| `PROTOCOL_VERSION` | 2 | newest block protocol version accepted (D13) |
-| `MIN_PROTOCOL_VERSION` | 2 | oldest block protocol version accepted (D13) |
+| `PROTOCOL_VERSION` | 3 | newest block protocol version accepted (P0-1b) |
+| `MIN_PROTOCOL_VERSION` | 3 | oldest block protocol version accepted (P0-1b) |
 | `RETIRED_PROTOCOL_VERSIONS` | `1` | refused **by name**: predates the D13 difficulty fix, so its blocks are not reproducible (§11, §15 note W) |
 | `GENESIS_TARGET` | `2^50` | target of block 0 |
 | `MIN_TARGET` | `2^32` | hardest target the chain will ask for |
@@ -139,7 +139,7 @@ against the `constants` section of the vector file.
 | `MAX_PROOF_BYTES` | 65 536 | per transaction |
 | `GENESIS_TIME` | 1 700 000 000 | block 0 timestamp |
 | `NETWORK_MAGIC` | `b"radix-testnet-v1"` | network identity in the signed message |
-| `ENVELOPE_VERSION` | 5 | current transaction envelope version, the compact encoding (§7.1) |
+| `ENVELOPE_VERSION` | 6 | current transaction envelope version (P0-1b; the payload fields are §7.1's) |
 | `RETIRED_ENVELOPES` | `1`, `2`, `3`, `4` | refused by name: 1/2 name ring positions, 3 predates value binding, 4 is the hex/decimal encoding (§7.1) |
 | `RING_KEY_HASH_DOMAIN` | `b"radix/ring-key/v1"` | domain prefix of a ring member's key hash (§7.3) |
 | `RING_REFERENCE_BYTES` | 12 | bytes of the key hash a wire reference carries (§7.3) |
@@ -284,7 +284,7 @@ irrelevant:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `v` | int | envelope version; MUST be `5` in this revision |
+| `v` | int | envelope version; MUST be `6` in this revision |
 | `anchor` | lowercase hex string (32 bytes) | block hash the spend is anchored to; still hex in v5 (32 bytes is small, and the node compares it as text) |
 | `input_values` | list[int] | declared value of each input; each MUST be in `(0, MAX_ATOM)` and MUST be bound to a note of that value by the proof (§8.2) |
 | `ring_key_hashes` | list[list[base64url string (12 bytes)]] | one **ordered** tuple of `DECOYS` ring-member **references** per input; see section 7.3 |
@@ -473,21 +473,16 @@ version there is no alternative label a relay could choose, which is what the ol
 rule protected against. The feature is gated by `ACTIVATIONS["stealth-output"]`, checked both when a
 spend is admitted and unconditionally when a block is applied.
 
-### 8.2 The value-adjusted ring statement (P0-1)
+### 8.2 The value-class statement (P0-1b)
 
-> This is the rule that binds a declared input value to a note. It changes no signed byte and no
-> proof byte; it changes the **statement** the verifier derives and checks the signature against.
-> `docs/VALUE-BINDING.md` is the design note and the soundness argument; this section is normative.
+> This is the rule that binds a declared input value to a note. It changes no signed byte; it changes
+> the **statement** the verifier derives and checks the signature against, and the proved matrix's
+> height. `docs/VALUE-BINDING.md` is the design note and the soundness argument; this section is
+> normative.
 
-**The shift.** `g` is a public vector of `k = 4` polynomials:
-
-```
-material = b"radix/b/value-shift/v1" || u64le(q) || u32le(d) || u32le(k)
-g        = SHAKE256(material).digest(k · d · 4), read as little-endian u32 words reduced mod q
-```
-
-`adjusted(key, delta) = key + delta · g`, coefficient by coefficient (scalar multiplication of each
-polynomial by the constant `delta mod q`). `MAX_ATOM = q // 2`.
+**The proved matrix.** `M = [ A ; A' ; 0 ]`: the ring matrix `A` (`k = 4` rows), the tag matrix `A'`
+(`k' = 1` row), and **one identically zero row**. `MAX_ATOM = q // 2`. At depth 2 the masking width
+is `W = kappa + lambda + (k + k' + 1) + 2m + 1 = 31`, and one encoded proof is **23,296 bytes**.
 
 **The value classes.** For each key the anchor state's ledger records the set of values of the notes
 ever paid to it. Write `has_note_value(key, V)` for membership. This is derived state: it MUST be
@@ -496,24 +491,45 @@ transaction, so every transaction in a block is judged against the same anchor
 (`Chain._apply` snapshots it). A spend cannot rely on an output of an earlier transaction in the
 same block.
 
-**The statement.** For each input with declared value `V` and referenced ring `(P_1, …, P_n)`, the
-verifier checks that input's signature against
+**The statement.** For each input with declared value `V` and referenced ring `(P_1, ..., P_n)`, the
+verifier derives one component per member on the zero row:
 
 ```
-K_j = P_j                  if has_note_value(P_j, V)
-K_j = P_j - g · V          otherwise
+b_j = 0  if has_note_value(P_j, V)
+b_j = 1  otherwise
 ```
 
-with the tag block unchanged: the statement is the ordered `(K_j, tag)` sequence, exactly where the
-referenced `(P_j, tag)` sequence used to be. The verifier MUST derive the `K_j` itself from the raw
-references and the anchor state; it MUST NOT accept a statement, a `proof_rings` field or any
-other derived ring data from the transaction.
+and checks that input's signature against the ordered member sequence
 
-**Amount bounds, which this rule depends on.** Every `input_values` entry MUST be in `(0, MAX_ATOM)`;
-every output `value` MUST be in `[0, MAX_ATOM)`; the `fee` MUST be in `[0, MAX_ATOM)`. Zero is
-forbidden for an input because at `V = 0` the shift is the identity and *any* key would open; values
-at or above `q/2` are forbidden because `V` and `V + q` would be indistinguishable in the field.
-The supply cap (§13.5) is far below the bound, so no honest note is affected.
+```
+E_j = ( P_j , tag , b_j )
+```
+
+under the matrix `M`. The ring references themselves are **not** rewritten. The verifier MUST derive
+the `b_j` itself from the raw references and the anchor state; it MUST NOT accept a statement, a
+class-component list, a `proof_rings` field or any other derived data from the transaction.
+
+**Why this binds the value.** The last row of `M` is zero, so `(M w)_last = 0` for **every** vector
+`w`, short or long. An accepting proof therefore forces `b_iota = 0` for the opened index `iota`: a
+member the ledger did not record at the declared value is not in the image of `M` at all, so no
+witness exists for it -- this is exact algebra, not a hardness assumption. The opened member is thus
+one the ledger funded with exactly `V`. Because a key can be spent only once (the tag is per key), a
+fresh tag means every note ever paid to it is unspent, so the declared value is the value of a real
+unspent note. **A spend is not merely a claim about a value; the value is part of what the proof
+opens.**
+
+**Several inputs are bound independently (PLAN W-1).** The rule is per input: input `i` with declared
+value `V_i` is checked against the class components derived from **its own** declared value and the
+anchor state. Nothing is aggregated, so an honest input cannot carry a forged one: the honest input
+opened by its own witness has `b = 0`, while a forged input's own member has `b = 1` and therefore no
+witness.
+
+**Amount bounds.** Every `input_values` entry MUST be in `(0, MAX_ATOM)`; every output `value` MUST be
+in `[0, MAX_ATOM)`; the `fee` MUST be in `[0, MAX_ATOM)`. A zero input is forbidden because it would
+claim a note of no value while consuming a key; values at or above `q/2` are forbidden because they
+must remain unambiguous integers that the 8-byte canonical frame and every comparison can carry
+without a modular coincidence. The supply cap (§13.5) is far below the bound, so no honest note
+is affected.
 
 **Tags within one transaction MUST be distinct.** Two inputs with the same key publish one tag; the
 verifier MUST refuse the transaction. Otherwise one key's value could be claimed twice while the

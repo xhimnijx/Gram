@@ -133,7 +133,7 @@ on a live network.
 |---|---|---|---|
 | 1 | **Classify** with the §2.3 test | written classification: soft change vs hard fork, and why | **EXERCISED** — D13 changed header field 0, so every hash including genesis changed |
 | 2 | **Decision record + normative spec** | owner-signed entry in [`DECISIONS.md`](DECISIONS.md) and the change stated normatively in [`CONSENSUS-SPEC.md`](CONSENSUS-SPEC.md) so a third party can implement it | **PARTIAL** — D13 is written and the spec is normative (§3, §5, §10, §11, §12, §15 note W); **the owner's signature on D13 is still outstanding** |
-| 3 | **Version bump(s)** | the affected axes in [`RELEASING.md`](RELEASING.md) §2.2 bump; the old version is **retired by name**, not merely out of range | **EXERCISED** — `PROTOCOL_VERSION` 1 → 2, `MIN_PROTOCOL_VERSION` 2, `RETIRED_PROTOCOL_VERSIONS = {1: reason}`, `STATE_VERSION` 9 → 10 |
+| 3 | **Version bump(s)** | the affected axes in [`RELEASING.md`](RELEASING.md) §2.2 bump; the old version is **retired by name**, not merely out of range | **EXERCISED twice** — `PROTOCOL_VERSION` **1 → 2 → 3**, `MIN_PROTOCOL_VERSION` 3, `RETIRED_PROTOCOL_VERSIONS = {1: reason, 2: reason}`, `STATE_VERSION` 9 → 10 |
 | 4 | **Implementation + tests** | both guards/rule change implemented; a positive control (honest blocks still accepted) and negative controls for every refusal; the test fails when the fix is reverted | **EXERCISED** — both guards required (either alone reopens an attack), measured and pinned; the pre-D13 rule is kept in the reference as a labelled non-rule |
 | 5 | **Regenerate the consensus vectors** | `experiments/consensus_vectors.py` regenerated, `docs/vectors/consensus-v1.json` committed, `python experiments/consensus_vectors.py --check` green, `tests/test_consensus_vectors.py` green; a new section pins the changed rule | **EXERCISED** — vectors regenerated with protocol version 2 and a `difficulty_guards` section |
 | 6 | **Update the differential reference** | the independent reference implements the new rule; the differential harness is re-run; `docs/DIFFERENTIAL.md` still generates from the tests | **EXERCISED** — reference updated; the pre-D13 rule kept as `spec_next_target_pre_d13`; 9,201 histories, 0 disagreements |
@@ -220,7 +220,7 @@ legal forward jump was charged in full, every time.
 |---|---|
 | **Classify** | Hard fork. The fix changes the difficulty *rule*, and it also bumps the block protocol version — header field 0 — so **every block hash on every chain, genesis included, changed**. It cannot be a stop-and-fix: a version-1 block and a version-2 block are not the same chain. |
 | **Decision record + spec** | Written as D13 with the measurement, the two guards and an explicit list of what is *not* changed (base, clamps, slow start, integer arithmetic). The normative text is in `CONSENSUS-SPEC.md` §3, §5, §10, §11, §12, §15 note W. **The owner's signature is still required** for it to be a ratified protocol commitment; D13 says so in its own header, and this document repeats it rather than presenting a proposal as a decision. |
-| **Version bump** | `PROTOCOL_VERSION` 1 → 2, `MIN_PROTOCOL_VERSION` 2, `RETIRED_PROTOCOL_VERSIONS` names **1** with the reason. `STATE_VERSION` 9 → 10; there is **no migration** — a v9 `chain.json` is refused at load by name. |
+| **Version bump** | `PROTOCOL_VERSION` 1 → 2, `MIN_PROTOCOL_VERSION` 2, `RETIRED_PROTOCOL_VERSIONS` names **1** with the reason. `STATE_VERSION` 9 → 10; there is **no migration** — a v9 `chain.json` is refused at load by name. (D13 was the first worked example; P0-1b repeated it the next day — see §6.1.) |
 | **Implementation + tests** | Two guards, both required: **monotone sanitisation** (`t_i := max(t_i, t_{i-1}+1)`) and a **per-solve clamp** to `[1, 6·T] = [1, 720] s`. Measured, either guard alone leaves an attack alive; together, the 1-in-6 attack peaks at **1.61×** genesis and never reaches `MAX_TARGET`, the alternating attack at **2.06×**, and the 10% mixed attacker holds the target at **0.68×** (the target hardens; the chain slows) instead of 16,207×. The single 86,400 s lie moves the target **1.110×** (was 2.000×). On honest histories where the guards cannot bind, the target trace is **bit-identical** to the old rule — the safety argument for a consensus fix. |
 | **Vectors** | Regenerated: protocol version 2, changed genesis/header/hash vectors, and a new `difficulty_guards` section pinning the guards, the single-lie bound and the review's attack sequence (`docs/vectors/consensus-v1.json`, `tests/test_consensus_vectors.py`). |
 | **Differential reference** | `experiments/lwma_reference.py` updated to the fixed rule; `experiments/lwma_differential.py` reports **9,201 histories, 0 disagreements**, atom for atom. The pre-D13 rule is kept as `spec_next_target_pre_d13`, labelled as a rule no node runs, so the before/after evidence is reproducible rather than a claim. |
@@ -292,3 +292,18 @@ and quoted measured timings with `radix_testnet/chain.py`, `radix_testnet/store.
 `radix_testnet/params.py`, `docs/GENESIS-HASH.md` and `docs/ABORT-PLAN.md`. A fork that does not
 update this document is a red suite, the same way [`CONSENSUS-SPEC.md`](CONSENSUS-SPEC.md) and
 [`UNITS.md`](UNITS.md) are kept true.
+
+## 6.1 Second worked example (2026-12-03): P0-1b, the value-class filter
+
+The same procedure, exercised again within a day, which is the point of a procedure: it was followed
+under time pressure by an agent that had just been shown its previous construction was broken.
+
+| Step | What happened |
+|---|---|
+| **Trigger** | An independent review (`docs/VALUE-BINDING-REVIEW.md`) demonstrated that P0-1's value shift did not bind value: a planted key let any spend declare any amount. Reproduced independently before it was believed. |
+| **Classify** | **Hard fork.** The fix changes the probed matrix from `[A; A']` to `[A; A'; 0]`, so every spend proof is 23,296 bytes instead of 22,528. The protocol version is header field 0, so **every block hash changed, genesis included**. |
+| **Version bump** | `PROTOCOL_VERSION` 2 → 3, `MIN_PROTOCOL_VERSION` 3, `RETIRED_PROTOCOL_VERSIONS` names **2** with the reason. `ENVELOPE_VERSION` 5 → 6, envelope 5 retired by name. `STATE_VERSION` stays 10: no persisted field changed, only the proof format. |
+| **Vectors** | Regenerated (`experiments/consensus_vectors.py`, 147 vectors); `docs/vectors/consensus-v1.json` committed. |
+| **Genesis publication** | `f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb` → **`1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`**, because the version field is in the header. Both hashes are in [`GENESIS-HASH.md`](GENESIS-HASH.md) with the superseded one kept and dated; `scripts/genesis.py check` and `history` re-derive all five superseded hashes from this tree. |
+| **What did not change** | The genesis allocation, the genesis version, the header layout, the signed message, the outputs, the state root and the wallet note data. `STATE_VERSION` did not move because no persisted field did. |
+| **Rollback** | None. A version-2 block and a version-3 block are not the same chain, and a version-5 envelope's signature cannot be repaired into a version-6 one. Rebuild the chain. |

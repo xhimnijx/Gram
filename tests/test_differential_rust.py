@@ -436,7 +436,7 @@ def test_a_python_proof_is_accepted_by_the_rust_verifier(rig):
         parameters, rig["secret"], rig["public"], rig["statement_ring"], message,
         random.Random(707),
     )
-    assert proof.size_bytes == 22_528
+    assert proof.size_bytes == 23_296
     statement = S.Statement(
         matrix=parameters.extended,
         keys=tuple(key + tag for key in rig["statement_ring"]),

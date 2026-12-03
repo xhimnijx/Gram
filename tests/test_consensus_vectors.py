@@ -170,9 +170,9 @@ def test_the_ring_reference_domain_is_part_of_the_hash(vectors):
 
 
 def test_the_envelope_version_and_retired_versions_are_recorded(vectors):
-    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 5
-    assert C.RETIRED_ENVELOPES == {1, 2, 3, 4}
-    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3, 4]
+    assert C.ENVELOPE_VERSION == vectors["ring_references"]["envelope_version"] == 6
+    assert C.RETIRED_ENVELOPES == {1, 2, 3, 4, 5}
+    assert vectors["ring_references"]["retired_envelopes"] == [1, 2, 3, 4, 5]
     assert vectors["ring_references"]["reference_bytes"] == C.RING_REFERENCE_BYTES == 12
     assert vectors["ring_references"]["reference_encoding"] == "unpadded-base64url"
 

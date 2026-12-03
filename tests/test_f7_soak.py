@@ -35,7 +35,7 @@ RESULT = ROOT / "experiments" / "f7-results" / "soak-declared-shortened.json"
 JOURNAL = ROOT / "experiments" / "f7-results" / "soak-declared-shortened.journal.jsonl"
 DOC = ROOT / "docs" / "F7-SOAK.md"
 
-PROOF_BYTES = 22_528
+PROOF_BYTES = 23_296
 ENVELOPE_BYTES = 109_022
 
 

@@ -258,6 +258,23 @@ def class_components(
     return tuple((class_component(key, value, note_values, parameters),) for key in ring_keys)
 
 
+def neutral_components(ring_keys, parameters: SmileParameters | None = None):
+    """All-zero class components: the statement as if every member held the declared value.
+
+    For tests and offline builds only. The chain never uses this -- it derives the components from
+    its anchor state -- so a proof made over the neutral statement is rejected on-chain unless the
+    spender's key really does hold the declared value (in which case the two statements agree on the
+    member that matters).
+    """
+    p = _params(parameters)
+    return tuple((_zero(p),) for _ in ring_keys)
+
+
+def neutral_rings(rings, parameters: SmileParameters | None = None):
+    """``neutral_components`` per input, in input order."""
+    return tuple(neutral_components(ring_keys, parameters) for ring_keys in rings)
+
+
 def class_rings(rings, input_values, note_values, parameters: SmileParameters | None = None):
     """``class_components`` per input, in input order."""
     rings = tuple(rings)

@@ -85,8 +85,8 @@ The package version is not the protocol version. A release must state each axis 
 | Axis | Current | Where | A change means |
 |---|---:|---|---|
 | release / package version | `0.1.0` | `pyproject.toml` | this document |
-| block protocol version | `2` | `radix_testnet/chain.py` (`PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION`) | hard fork; headers, every block hash, genesis — §2 of [`FORK-POLICY.md`](FORK-POLICY.md) |
-| transaction envelope version | `5` | `radix_testnet/chain.py` (`ENVELOPE_VERSION`) | every transaction and its txid invalid |
+| block protocol version | `3` | `radix_testnet/chain.py` (`PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION`) | hard fork; headers, every block hash, genesis — §2 of [`FORK-POLICY.md`](FORK-POLICY.md) |
+| transaction envelope version | `6` | `radix_testnet/chain.py` (`ENVELOPE_VERSION`) | every transaction and its txid invalid |
 | p2p wire protocol | `5` | `radix_testnet/p2p.py` (`PROTOCOL_VERSION`) | mixed-version peers cannot connect; upgrade together |
 | RPC contract | `1` | `radix_testnet/node.py` (`RPC_VERSION`) | [`RPC.md`](RPC.md) §2 |
 | persisted state schema | `10` | `radix_testnet/store.py` (`STATE_VERSION`) | older/newer `chain.json` refused by name |
@@ -344,7 +344,7 @@ header, and an unknown version answers with the list of versions that *are* serv
 |---|---|---|
 | `/rpc/v0` (alias of `/api`) | **deprecated**, successor `/rpc/v1`, deprecation headers | [`RPC.md`](RPC.md) §2 |
 | block protocol version 1 | **retired**, refused by name with the D13 reason | `RETIRED_PROTOCOL_VERSIONS`, [`FORK-POLICY.md`](FORK-POLICY.md) |
-| transaction envelope versions 1–4 | **retired**, refused by name | `docs/WIRE-V5.md` |
+| transaction envelope versions 1–5 | **retired**, refused by name | `docs/WIRE-V5.md`, `docs/DECISIONS.md` D14 |
 | persisted state schemas ≤ 9 with a chain | **refused**, no migration | `radix_testnet/store.py` `_migrate_v9_to_v10` |
 
 There is no automated deprecation registry outside the RPC descriptor, and no `Deprecation` header on

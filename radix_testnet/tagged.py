@@ -171,9 +171,9 @@ def build_tagged_spend(
     it, ``1`` otherwise -- so only members holding the declared value are openable, and the
     prover refuses before computing a proof if its own note does not hold the value it is
     declaring ("this note does not hold the value this spend declares"). When it is omitted the
-    rings are proved as given; the chain will still derive its own statement and reject the
-    result, so the omission fails closed on-chain and is only appropriate for unit tests with
-    synthetic rings.
+    rings are proved over the **neutral** statement (every class component 0); the chain still
+    derives its own components from the ledger and rejects any disagreement, so the omission fails
+    closed on-chain and is only appropriate for unit tests with synthetic rings.
     """
     if not (len(secrets) == len(publics) == len(rings) == len(input_values)):
         raise SpendError("one secret, ring and value per input are required")
@@ -182,7 +182,11 @@ def build_tagged_spend(
 
     rings = tuple(tuple(ring_keys) for ring_keys in rings)
     if note_values is None:
-        class_bits = None
+        # No ledger: prove the neutral statement (every component 0). The chain derives its own and
+        # will reject a mismatch, so this is the same test-only escape hatch it always was.
+        class_bits = (
+            VB.neutral_rings(rings, params) if parameters.class_rows else None
+        )
     else:
         class_bits = VB.class_rings(rings, input_values, note_values, params)
         for public, ring_keys, bits, value in zip(publics, rings, class_bits, input_values):

@@ -93,12 +93,15 @@ PQ_STEALTH_ADDRESS_V1 = "pq-stealth-address-v1"
 MAINNET_DISCOVERY_VALUES = frozenset({PQ_STEALTH_ADDRESS_V1})
 
 #: The SMILE ring configuration the testnet ships and the numbers below describe:
-#: ring size 1,024 (32^2, the anonymity set claimed in `docs/DECISIONS.md` D2), one tag
-#: row (`radix_testnet/params.py` TAG_ROWS), and 23,040 encoded bytes for one tagged
-#: proof at depth 2 (`ring_signature.tagged_proof_size`; `docs/PROOF-BUDGET.md`).
+#: ring size 1,024 (32^2, the *nominal* anonymity set -- see `docs/DECISIONS.md` D2 for the
+#: effective set, which is bounded by the number of notes holding the declared value), one tag
+#: row (`radix_testnet/params.py` TAG_ROWS), one zero class row (`CLASS_ROWS`, P0-1b), and 23,808
+#: encoded bytes for one tagged proof at depth 2: 22,528 + 768 for the class row, plus 512 for the
+#: published tag (`ring_signature.tagged_size_bytes`; `docs/PROOF-BUDGET.md`).
 SMILE_RING_SIZE = 1024
 SMILE_TAG_ROWS = 1
-SMILE_TAGGED_PROOF_BYTES = 23_040
+SMILE_CLASS_ROWS = 1
+SMILE_TAGGED_PROOF_BYTES = 23_808
 
 #: Owner requirement: a mainnet configuration must be able to prove on a phone-class
 #: device under this hard cap. This is a budget, not a measurement.
@@ -119,7 +122,7 @@ MAINNET_MAX_PROOF_BYTES = MAX_PROOF_BYTES
 #: `radix_testnet`, so these are copies; `tests/test_launch_gate.py` compares them with
 #: the live constants and fails on drift. Changing one of them at launch is a consensus
 #: change, not a review detail.
-BLOCK_PROTOCOL_VERSION = 2  # radix_testnet/chain.py PROTOCOL_VERSION
+BLOCK_PROTOCOL_VERSION = 3  # radix_testnet/chain.py PROTOCOL_VERSION
 BLOCK_INTERVAL_SECONDS = 120  # radix_testnet/chain.py TARGET_INTERVAL
 MAX_TRANSACTIONS_PER_BLOCK = 256  # radix_testnet/chain.py MAX_TRANSACTIONS
 MAX_BLOCK_BYTES = 1_000_000  # radix_testnet/chain.py MAX_BLOCK_BYTES
