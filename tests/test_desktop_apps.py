@@ -161,3 +161,69 @@ def test_the_tk_message_is_actionable(monkeypatch):
     with pytest.raises(paths.DesktopError) as error:
         load_tkinter()
     assert "python3-tk" in str(error.value)
+
+
+# ---------------------------------------------------------------- wallet refresh
+def _wallet_window_without_display(monkeypatch):
+    """A WalletWindow whose Tk parts are stubs, so the engine logic can be tested headless."""
+    from radix_desktop.wallet_app import WalletWindow
+
+    window = WalletWindow.__new__(WalletWindow)
+    window.data_dir = pathlib.Path("C:/fake/wallet")
+    window.lines = []
+
+    def append(lines):
+        window.lines.extend(lines)
+
+    window._append = append  # noqa: SLF001
+    window._say = lambda text, colour=None: None  # noqa: SLF001
+    return window
+
+
+def test_wallet_refresh_pipes_the_passphrase_and_keeps_it_off_argv(monkeypatch):
+    from radix_desktop import wallet_app
+
+    window = _wallet_window_without_display(monkeypatch)
+    monkeypatch.setattr(window, "ask_passphrase", lambda: "correct horse battery")
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append((list(argv), kwargs))
+
+        import types
+
+        return types.SimpleNamespace(returncode=0, stdout="account 1", stderr="")
+
+    monkeypatch.setattr(wallet_app.subprocess, "run", fake_run)
+    window.refresh()
+
+    assert seen, "refresh ran nothing"
+    for argv, kwargs in seen:
+        assert kwargs.get("input") == "correct horse battery\ncorrect horse battery\n"
+        assert "correct horse battery" not in " ".join(argv), "the passphrase must never be an argument"
+        assert kwargs.get("shell") is False
+
+
+def test_wallet_refresh_without_a_passphrase_gives_the_child_no_stdin(monkeypatch):
+    from radix_desktop import wallet_app
+
+    window = _wallet_window_without_display(monkeypatch)
+    monkeypatch.setattr(window, "ask_passphrase", lambda: None)
+    seen = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(kwargs)
+
+        import types
+
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(wallet_app.subprocess, "run", fake_run)
+    window.refresh()
+
+    assert seen
+    for kwargs in seen:
+        assert "input" not in kwargs or kwargs["input"] is None
+        assert kwargs.get("stdin") is wallet_app.subprocess.DEVNULL, (
+            "without a passphrase the child must get DEVNULL, not an undefined stdin"
+        )

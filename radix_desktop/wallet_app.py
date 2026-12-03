@@ -53,13 +53,28 @@ class WalletWindow(AppWindow):
         return [("Refresh", self.refresh), ("Open folder", lambda: open_log_folder(self))]
 
     def refresh(self) -> None:
-        """Run a one-shot engine command and show its output. No process is left running."""
+        """Run a one-shot engine command and show its output. No process is left running.
+
+        The passphrase is piped, twice: the engine reads one line to unlock, and two when the wallet does not exist
+        yet (passphrase, then confirmation). A child with no stdin gets EOF, which reads as a corrupt wallet -- so
+        when there is no passphrase the window gives it DEVNULL explicitly rather than leaving it undefined.
+        """
+        passphrase = self.ask_passphrase()
+        options = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": 120,
+            "cwd": str(self.data_dir),
+            "shell": False,
+        }
         for label, argv in (("status", status_argv(self.data_dir)), ("accounts", self.accounts_argv())):
             try:
-                completed = subprocess.run(
-                    argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                    timeout=120, cwd=str(self.data_dir), shell=False,
-                )
+                if passphrase:
+                    completed = subprocess.run(argv, input=f"{passphrase}\n{passphrase}\n", **options)
+                else:
+                    completed = subprocess.run(argv, stdin=subprocess.DEVNULL, **options)
             except (OSError, subprocess.TimeoutExpired) as error:
                 self._append([f"{label}: could not run the engine: {error}"])
                 continue
