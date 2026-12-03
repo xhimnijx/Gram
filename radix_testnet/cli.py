@@ -175,7 +175,7 @@ def command_faucet(args: argparse.Namespace) -> int:
             print(json.dumps(receipt, indent=2, sort_keys=True))
             return 0
         print(
-            f"paid {receipt['amount']} atoms (fee {receipt['fee']}) to {receipt['address']}"
+            f"paid {receipt['amount']} atoms (fee {receipt['fee']} atoms) to {receipt['address']}"
         )
         print(f"txid        {receipt['txid']}")
         if receipt.get("confirmed"):
@@ -628,7 +628,7 @@ def command_mempool(args: argparse.Namespace) -> int:
         else:  # a node that predates W-8
             hint = ""
         print(
-            f"{entry['id']}  fee {entry['fee']}  value {entry['value']}  "
+            f"{entry['id']}  fee {entry['fee']} atom(s)  value {entry['value']} atom(s)  "
             f"outputs {entry['outputs']}{hint}"
         )
     _print_next_page(payload)
@@ -691,7 +691,7 @@ def command_history(args: argparse.Namespace) -> int:
         suffix = ("  " + "  ".join(notes)) if notes else ""
         print(
             f"{entry['status']:<9}  {entry['id']}  block {height:>5}  "
-            f"value {entry['value']}  fee {entry['fee']}{suffix}"
+            f"value {entry['value']} atom(s)  fee {entry['fee']} atom(s){suffix}"
         )
     hidden = len(entries) - len(shown)
     if hidden:
@@ -866,7 +866,7 @@ def command_replace(args: argparse.Namespace) -> int:
         return 0
     action = "cancellation" if args.cancel else "replacement"
     print(
-        f"submitted {action} {result['id']} (fee {result['fee']}), "
+        f"submitted {action} {result['id']} (fee {result['fee']} atom(s)), "
         f"replacing {result['replaced']}"
     )
     print("mine it with: mine")

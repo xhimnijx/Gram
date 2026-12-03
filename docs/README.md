@@ -107,6 +107,7 @@ binding, which is original and unreviewed.
 | [`FAUCET.md`](FAUCET.md) | The testnet faucet |
 | [`EXCHANGE-INTEGRATION.md`](EXCHANGE-INTEGRATION.md) | What an exchange must do |
 | [`EXPLORER.md`](EXPLORER.md) | The block explorer |
+| [`UNITS.md`](UNITS.md) | The unit and decimals standard: what an atom is, how an amount is rendered and parsed, and which surfaces agree (E-8) |
 
 ## 8. Operations
 
@@ -118,6 +119,8 @@ binding, which is original and unreviewed.
 | [`../DEPLOY.md`](../DEPLOY.md) | Deploying a node on a second machine |
 | [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md) | Where the documentation had drifted from the code, and the fix |
 | [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) | Reproducible builds |
+| [`RELEASING.md`](RELEASING.md) | Release cadence, versioning scheme, support window and what must be green (O-10) |
+| [`FORK-POLICY.md`](FORK-POLICY.md) | Hard forks, emergency response, and the D13 worked example (X-7) |
 
 ---
 

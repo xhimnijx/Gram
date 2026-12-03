@@ -737,7 +737,6 @@ action (`node-only` means the route has no command and a reason, see `docs/CLI.m
 | GET | `/api/explorer/address` | node-only | validate an address, state that the chain cannot compute its balance, and show the local wallet's view on a loopback listener only |
 | GET | `/api/qr.png` | node-only | QR code as a PNG, for the Android app |
 | GET | `/api/qr` | node-only | QR code as SVG, for the GUI's Receive page |
-| GET | `/static/units.js` | node-only | the shared amount formatter loaded by the wallet and explorer pages (E-8) |
 | POST | `/api/send` | `send` | build and sign a spend from the node's wallet |
 | POST | `/api/replace` | `replace` | replace a pending transaction with a higher-fee one that spends the same tags, or cancel it by paying it back to this wallet (the old one is evicted) |
 | POST | `/api/mine` | `mine` | mine the mempool into a block |

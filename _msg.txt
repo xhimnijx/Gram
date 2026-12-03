@@ -1,34 +1,67 @@
-security: review the seven CodeQL alerts, suppress the six false positives with written reasons
+docs: E-8, O-10 and X-7 -- a units standard that the surfaces actually follow, a release policy, and a fork policy anchored in D13
 
-I looked at every one rather than bulk-dismissing them, because "CodeQL found something in the new security tests"
-and "the new security tests are insecure" are very different claims.
+Three items, and the first one found real defects rather than writing prose.
 
-## Six are false positives, and the reason matters
+## E-8: wallets and explorers did NOT agree on formatting
 
-**`experiments/f2_wire_size.py:372`** prints a ring-reference **collision probability** table
-(`row["birthday"][...]`). There is no secret anywhere in the expression.
+The done-when is "wallets and explorers agree on formatting", so this was verified in the code and the answer was no:
 
-**Five are in the O-3 tests, and their PURPOSE is to handle a secret.** They write a fixture passphrase to a file so
-they can prove that the node REFUSES a world-readable passphrase file, accepts a 0600 one, and that a byte scanner
-finds a secret hidden under an innocently-named config key. The value is a test fixture in a `tmp_path`. Suppressing
-is honest here; **renaming the variable to dodge the taint analysis would be evasion**, and that is the exact
-anti-pattern this project has been correcting all week.
+1. **The wallet web UI displayed raw atom integers labelled "testnet units"** -- a **100x mislabel** of every balance
+   on the main screen -- and its Send and Replace forms treated typed input as atoms.
+2. **The explorer rendered atom counts** under a different rule again, so two surfaces of one product showed the
+   same number differently.
+3. **The API's `burned.units` was `burned / 100`**, a binary float, so a treasury figure could drift in the last
+   digit.
+4. **The CLI's fee floor used float `:.2f`.**
 
-## One is a real design decision, already documented
+All four now use one canonical formatter/parser. The wallet and explorer carry the **byte-identical inlined formatter
+block** -- asserted by test, and both inline scripts are run through `node --check`, with a JS-versus-Python renderer
+comparison under Node that skips with a stated reason if Node is absent. The API returns the exact canonical string.
+Raw atom values that remain in CLI output are now LABELLED `atom(s)` rather than looking like units.
 
-**`radix_testnet/p2p.py:4603`** binds `(self.host, self.port)` where `self.host` **defaults to 127.0.0.1**. Binding
-all interfaces is an explicit operator choice (`--p2p-host 0.0.0.0`), because a peer listener that cannot be dialled
-is not a peer listener. The mitigation is elsewhere and deliberate: the RPC/HTTP surface, which CAN move funds, stays
-loopback-only and authenticated under the A-2 rule -- and **O-3 verified the default install binds 127.0.0.1 on both
-ports**.
+`docs/UNITS.md` states the standard: smallest unit **atom**, display unit **unit**, **100 atoms/unit**, **2
+decimals**, exact render/parse, and which rounding is forbidden (there is none: a value that cannot be represented
+exactly is refused rather than rounded).
 
-The comment block above that line already explained all of this; the suppression now points at it instead of
-repeating it.
+**And it found a contradiction in the decision record, which is recorded rather than silently rewritten:** D8 says
+the cap is **570,100,000 units = 57,010,000,000 atoms**, the reward is **1.0 unit/block** and the tail is
+**perpetual**. The code says cap **570,100,000 ATOMS**, reward **2000 atoms/block** decaying to **60 atoms/block**
+ending at block 1,000,104 -- and `sum(emission(1..TAIL_END_BLOCKS-1)) == 570_100_000` exactly. D4 in the same file
+is correct; D8 is wrong in three places, and `PLAN.md` E-1 repeats it. **That is an owner correction, not a
+formatting edit**, so it is recorded in `docs/UNITS.md` section 7 with what each claim should say.
 
-## What each suppression says
+## O-10: release cadence and support policy
 
-Every marker carries a one-line reason, and the two that are longer say why the secret is there on purpose. An
-unexplained `# codeql[...]` is how a codebase learns to silence its own scanner, which is precisely the failure this
-whole audit exists to prevent.
+`docs/RELEASING.md` with the versioning scheme (SemVer 2.0.0 semantics, PEP 440 encoding, explicit 0.x meaning, what
+"breaking" means by compatibility), the independent protocol axes and their current values, tag and branch
+convention, what must be green written as the **actual CI job names**, artefact production and verification, the
+support window, the deprecation policy with D13 and the RPC-version precedent -- and an explicit table of what is
+**not** implemented.
 
-**Verified:** the five edited test modules plus hygiene and no-BOM: **42 passed, 4 skipped**; every file parses.
+`scripts/check_release_version.py` mechanically checks that pyproject, `__version__`, the Windows version resource,
+`release.yml` asset names, the SBOM filename, the Docker label and CITATION all agree, and `--tag v<version>` checks
+a tag against them.
+
+**It found a real defect:** `release.yml`'s artefact smoke test asserts `status["faucet"]["balance"] > 0`, but since
+the L-8 burn a fresh node reports **0** (measured: faucet 0, genesis 4000, minted 0). **The smoke test cannot pass at
+HEAD.** Pinned by a tripwire test and recorded; the workflow is not fixed here and the gap is stated.
+
+## X-7: hard-fork and emergency-response policy
+
+`docs/FORK-POLICY.md`, anchored in the worked example that actually happened. It defines hard fork versus soft change
+using the abort plan's authoritative test, states who decides and **explicitly repeats that the incident-response
+standing authority covers HALT and CONTAIN only** -- re-genesis and declaring a chain invalid need a written owner
+decision -- and documents the activation mechanisms that exist (the both-direction block version gate with
+`RETIRED_PROTOCOL_VERSIONS` refused by name, the height `ACTIVATIONS` table, envelope/state/genesis-identity
+refusals, finality, code rollback) alongside a precise list of what does not (no launched network, no on-chain
+signalling or version bits, no governance body, no operator channel, no undo journal, no value reconciliation).
+
+Every fork step is labelled **EXERCISED / PARTIAL / NOT EXERCISED**, and D13 is walked through the process step by
+step -- including that **D13's owner signature is still outstanding**, quoted as outstanding rather than presented as
+ratified.
+
+## Tests
+
+241 passed in the first combined run and 176 in the final batch, across the units, release-policy, fork-policy,
+hygiene, no-BOM, link-check, spec-currency, units, treasury, CLI, SDK, explorer, RPC and monitoring modules;
+`check_markdown_links.py` resolves 275 links; SBOM and release-version checks green.

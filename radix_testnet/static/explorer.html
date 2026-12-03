@@ -161,8 +161,44 @@
 
 <main id="app"><div class="empty">loading…</div></main>
 
-<!-- E-8: the shared atom->unit formatter. The wallet page loads the same file. -->
-<script src="/static/units.js"></script>
+<script>
+/* E-8 BEGIN amount-formatter (identical copy in index.html and explorer.html: both pages are
+   deliberately self-contained with no external asset, so the formatter is inlined in each and
+   tests/test_units_standard.py compares the copies byte for byte and runs this one under Node
+   against its Python twin, radix_testnet/units.py). */
+(function (root) {
+  "use strict";
+  var ATOMS_PER_UNIT = 100;
+  var DECIMALS = 2;
+  function formatAtoms(atoms) {
+    if (typeof atoms !== "number" || !Number.isInteger(atoms)) {
+      throw new TypeError("an amount is integer atoms, not " + typeof atoms);
+    }
+    var sign = atoms < 0 ? "-" : "";
+    var magnitude = Math.abs(atoms);
+    var whole = Math.floor(magnitude / ATOMS_PER_UNIT);
+    var fraction = magnitude % ATOMS_PER_UNIT;
+    return sign + String(whole) + "." + String(fraction).padStart(DECIMALS, "0");
+  }
+  function parseAtoms(text) {
+    if (typeof text !== "string") return null;
+    var match = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]{1,2}))?$/.exec(text);
+    if (match === null) return null;
+    var whole = Number(match[2]);
+    var fraction = (match[3] || "").padEnd(DECIMALS, "0");
+    var atoms = whole * ATOMS_PER_UNIT + Number(fraction || "0");
+    var signed = match[1] === "-" ? -atoms : atoms;
+    return signed === 0 ? 0 : signed;
+  }
+  root.GramUnits = {
+    ATOMS_PER_UNIT: ATOMS_PER_UNIT,
+    DECIMALS: DECIMALS,
+    formatAtoms: formatAtoms,
+    parseAtoms: parseAtoms,
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
+/* E-8 END amount-formatter */
+</script>
 
 <footer>
   <b>Metadata-only explorer.</b> It serves blocks, fees, sizes and inclusion — not amounts,
@@ -191,7 +227,7 @@ const time = (stamp) => {
   return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 };
 /* E-8: amounts are integer atoms on the wire and are rendered in units (100 atoms = 1 unit, two
-   decimals) by the shared formatter loaded above — the same file the wallet page uses. */
+   decimals) by the formatter inlined above — the same implementation the wallet page carries. */
 const units = (value) => `${GramUnits.formatAtoms(value)} units`;
 const link = (hash, label) => `<a href="#${esc(hash)}">${esc(label)}</a>`;
 

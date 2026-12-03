@@ -304,19 +304,6 @@ RPC_ENDPOINTS = {
             "address the code encodes"
         ),
     },
-    # PLAN E-8: the one amount formatter both browser pages load, served from disk so the wallet
-    # and the explorer cannot drift into two renderings of the same atom. It is presentation only:
-    # no data, no secret, and the same loopback/Host rules as the pages that use it. The Python
-    # twin is `radix_testnet/units.py`; `tests/test_units_standard.py` compares them.
-    "/static/units.js": {
-        "methods": ("GET",),
-        "cli": None,
-        "purpose": "the shared amount formatter loaded by the wallet and explorer pages (E-8)",
-        "why": (
-            "it is a browser asset with no terminal equivalent; the CLI prints integer atoms and "
-            "`docs/UNITS.md` states the rendering rule it follows"
-        ),
-    },
     SEND_ROUTE: {
         "methods": ("POST",),
         "cli": "send",
@@ -5962,12 +5949,6 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 else:
                     self._json(200, service.status())
-            # PLAN E-8: the shared formatter for the wallet and explorer pages. A fixed asset from
-            # the package's own `static/` directory (no path is taken from the request), so this
-            # is a read like `/` and `/explorer`, not a new data route.
-            elif path == "/static/units.js":
-                page = STATIC / "units.js"
-                self._send(200, page.read_bytes(), "application/javascript; charset=utf-8")
             # PLAN A-3: the block explorer. All read-only; `explorer.py` owns the policy and
             # every refusal, and `docs/EXPLORER.md` is the document it implements.
             elif path == "/explorer":

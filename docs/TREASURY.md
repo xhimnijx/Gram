@@ -25,7 +25,7 @@ The figure is real, auditable and grows forever, so it is exposed and watchable.
 ```json
 "burned": {
   "atoms": 123400,
-  "units": 1234.0,
+  "units": "1234.00",
   "spendable": false,
   "policy": "burned",
   "what": "10% of every block's emission is booked to a treasury entry that NO RULE CAN SPEND ...",

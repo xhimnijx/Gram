@@ -18,7 +18,7 @@ decision ([`NAMING.md`](NAMING.md)); nothing in this document renames them.
 | What is the smallest unit? | The **atom**. Amounts in consensus, on the wire, in the API and in the SDKs are integer atoms. There is nothing smaller. | [`../radix_testnet/units.py`](../radix_testnet/units.py), [`CONSENSUS-SPEC.md`](CONSENSUS-SPEC.md) §2 |
 | What is the display unit? | The **unit**. One unit is `100` atoms. **"Unit" is the word; no ticker or symbol has been decided** (a ticker is a naming decision, and `NAMING.md` deliberately covers the project name only). | `ATOMS_PER_UNIT = 100` in `units.py` |
 | How many decimals? | **2**. `DECIMALS = 2`, and `ATOMS_PER_UNIT == 10 ** DECIMALS` is asserted by a test. | `units.py` |
-| How is a value rendered? | Integer atoms → the canonical decimal string: optional `-`, the integer part with no leading zeros, `.`, **exactly two** fraction digits. `0` → `"0.00"`, `1` → `"0.01"`, `100` → `"1.00"`, `12345` → `"123.45"`, `-12345` → `"-123.45"`. No grouping, no exponent, no trailing dot. | `units.format_atoms`; browser twin [`../radix_testnet/static/units.js`](../radix_testnet/static/units.js) |
+| How is a value rendered? | Integer atoms → the canonical decimal string: optional `-`, the integer part with no leading zeros, `.`, **exactly two** fraction digits. `0` → `"0.00"`, `1` → `"0.01"`, `100` → `"1.00"`, `12345` → `"123.45"`, `-12345` → `"-123.45"`. No grouping, no exponent, no trailing dot. | `units.format_atoms`; the identical browser copy inlined in both pages (`radix_testnet/static/index.html`, `explorer.html`) |
 | How is a value parsed? | Canonical text → integer atoms, exactly: optional `-`, no leading zeros, **at most** two fraction digits, nothing else. It **refuses** rather than rounds: `"1.234"`, `"01.00"`, `"1,000.00"`, `"+1.00"`, `"1e3"`, `" 1.00"`, `""` and a float argument are all errors. | `units.parse_units`; `GramUnits.parseAtoms` |
 | What rounding is permitted? | **None in formatting or parsing.** A whole atom cannot be divided, and text with more precision than a whole atom is refused. Integer arithmetic (floor divisions used by consensus) is not "rounding a display value" and is outside this standard. | §5 below |
 
@@ -72,8 +72,9 @@ Two helpers in the same module are **not** formatting paths and must not be used
 
 `radix_core/monetary.py` is **not** the chain's unit system. It is Candidate A's illustrative
 emission proposal at `10^12` "base units per RAD", explicitly described in its own docstring as
-"not selected consensus policy"; nothing in the shipped node imports it for amounts. It must never
-be used to convert or render a Gram amount. See §7.
+"not selected consensus policy". The shipped node does not use it for amounts: importing
+`radix_testnet` does not even load the module. It must never be used to convert or render a Gram
+amount. See §7.
 
 ---
 
@@ -169,7 +170,7 @@ together is [`../tests/test_units_standard.py`](../tests/test_units_standard.py)
 | CLI | operator output is integer atoms and labels them (`atom(s)`, `balance(atom)`); the one place a human-facing unit is shown (the fee floor) uses `format_atoms`, replacing a float `:.2f` formatting | `radix_testnet/cli.py` |
 | Wallet browser page | amounts are entered and displayed in **units**, two decimals, using the shared `formatAtoms` / `parseAtoms`; the form parses text to atoms before calling `/api/send`, so the node still receives integers. Before E-8 this page showed raw atom counts under the label "testnet units" — a 100× error, now fixed | [`../radix_testnet/static/index.html`](../radix_testnet/static/index.html) |
 | Block explorer | fees, supply figures and the local wallet balance are shown in **units**, two decimals, by the same shared formatter; header labels say `(units)`. Before E-8 it showed atom counts labelled "atoms" — internally consistent, but a second rendering rule from the wallet's | [`../radix_testnet/static/explorer.html`](../radix_testnet/static/explorer.html) |
-| Browser formatter | one file, loaded by both pages, served at `/static/units.js`; its behaviour is compared with the Python renderer by a test that runs it under Node when Node is available, and its output on the page is limited to canonical strings | `radix_testnet/static/units.js`, `node.py` route |
+| Browser formatter | the same inline block appears in both pages (both pages are deliberately self-contained — a test refuses an external `<script src>` — so the formatter is duplicated, not shared). The two copies must be **byte-identical**, and the block is executed under Node and compared with the Python renderer | `radix_testnet/static/index.html`, `explorer.html` |
 | SDKs (Python, JS, Rust) | all three carry amounts as **integer atoms** and export `ATOMS_PER_UNIT = 100`; none converts for display, rounds, or accepts a fractional atom | `sdk/python/radix_sdk/client.py`, `sdk/js/src/index.js`, `sdk/rust/src/client.rs` |
 | Other documents | `CONSENSUS-SPEC.md` §2 states "atoms are the atomic unit, 100 atoms = 1 unit, `DECIMALS = 2`"; `EXCHANGE-INTEGRATION.md` and `WEBHOOKS.md` say amounts are integer atoms | those files |
 
@@ -202,7 +203,7 @@ than patched into a decision record.
 | Test | What it pins |
 |---|---|
 | [`../tests/test_testnet_units.py`](../tests/test_testnet_units.py) | the scale, the cap's headroom under `q/2`, the exact emission total, and `format_atoms`' own table |
-| [`../tests/test_units_standard.py`](../tests/test_units_standard.py) | the renderer/parser agreement, cross-surface constants (chain ↔ units ↔ SDKs), the real `/api/status` and `/api/accounts` shapes, the wallet/explorer HTML using the one shared formatter, the JS renderer under Node, and this document's own claims against the code |
+| [`../tests/test_units_standard.py`](../tests/test_units_standard.py) | the renderer/parser agreement, cross-surface constants (chain ↔ units ↔ SDKs), the real `/api/status` and `/api/accounts` shapes, the wallet/explorer carrying byte-identical formatter blocks, the JS renderer run under Node, and this document's own claims against the code |
 | [`../tests/test_testnet_burned_treasury.py`](../tests/test_testnet_burned_treasury.py) | `burned.units` is `format_atoms(burned.atoms)` and is a string, not a float |
 | [`../tests/test_sdk_python.py`](../tests/test_sdk_python.py) etc. | the SDKs carry integer atoms (existing contract tests) |
 
