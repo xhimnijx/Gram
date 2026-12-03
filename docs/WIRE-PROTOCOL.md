@@ -9,13 +9,14 @@ Python implementation). The executable vectors are `docs/vectors/wire-v5.json`, 
 `experiments/wire_vectors.py` and checked by both implementations.
 
 **Relationship to other documents.** `docs/TRANSPORT-ENCRYPTION.md` and `docs/GOSSIP.md`
-describe the protocol-4 era and are **stale on the version number**; where they disagree with
-this document, this document and the code win, and §17 records the differences. `docs/WIRE-V5.md`
+describe the transport and the inventory relay; both were re-versioned to protocol 5 on
+2026-12-03 (see §18.3), and where they disagree with this document, this document and the code
+win. `docs/WIRE-V5.md`
 is about the **transaction envelope** version 5, which is a different number in a different
 namespace; §14 disambiguates. `docs/CONSENSUS-SPEC.md` is normative for block and transaction
 payload rules, which this document treats as opaque bodies. `docs/N-10-SYNC.md` (the sync work
-stream's note, with its two numeric slips listed in §18.3) describes the sync algorithm; §12.4
-here specifies only the messages it uses.
+stream's note) describes the sync algorithm; §12.4 here specifies only the messages it uses,
+and §18.3 records its one remaining imprecision in the `getchain` cap row.
 
 **Scope.** This document covers: TCP transport, frame layout, the handshake (hybrid X25519 +
 ML-KEM-768, Ed25519 identities), the AEAD session layer, the trust/allowlist model, version
@@ -1255,40 +1256,40 @@ v4 added AES-256-GCM frame encryption (N-3) and the inventory relay (N-5) to the
 v3 frames were cleartext JSON with an HMAC; a v5 receiver refuses them by their leading `{`
 (§8.3) rather than trying to interpret them as ciphertext.
 
-### 18.3 Known document drift at the time of writing (a finding, not a claim)
+### 18.3 Documentation drift, and what the docs sweep fixed (2026-12-03)
 
-The code is the deployed truth and this document follows it. The following documents describe
-the **v4** protocol and are stale on the version number, and two of them quote limits that
-changed:
+This section previously listed the explanatory documents that described the **v4** protocol. The
+PLAN.md Z-9 documentation sweep re-versioned them to the v5 transport:
 
-- `docs/TRANSPORT-ENCRYPTION.md` — describes protocol 4 throughout, says `PROTOCOL_VERSION is
-  4`, and shows a v4 AAD label. The transport it describes is otherwise the v5 transport with
-  the v4→v5 label bump. **This document supersedes it for the wire contract.**
-- `docs/GOSSIP.md` — says "`PROTOCOL_VERSION` therefore stays **4**", lists
-  `GETDATA_MAX_BLOCKS = 16`, and says a `getdata` block pull is "refused by name". At HEAD the
-  version is 5, the cap is 64, and `getdata` serves block bodies by height (N-10). The relay
-  mechanics it describes are otherwise correct.
-- `docs/RUNBOOKS.md` and `docs/DEPLOY-DRIFT.md` contain older still (protocol 3/4) statements,
-  marked as rehearsal snapshots.
+- `docs/TRANSPORT-ENCRYPTION.md` — now describes the v5 transport (including the
+  `radix/p2p/frame/v5` AAD label) and records the 3→4→5 version history.
+- `docs/GOSSIP.md` — no longer says `PROTOCOL_VERSION` "stays 4"; the inventory relay was added
+  at protocol 4 and is unchanged at 5. `GETDATA_MAX_BLOCKS` is 64, `getdata` serves block bodies
+  by height, and the pre-N-5 fallback is marked unreachable in a v5-only network (a v4 peer is
+  refused by the handshake before it can answer `inv`).
+- `docs/RUNBOOKS.md` — the wire-rule evidence is labelled as the protocol-3 rehearsal and the
+  current refusal text is quoted; the schema sentence now says v1→…→v10.
+- `docs/DEPLOY-DRIFT.md` — transport-version statements are annotated with the current number
+  and DD-7 is marked fixed. DD-1's **drift against `DEPLOY.md` is still open**, because
+  `DEPLOY.md` itself was not re-versioned and still says protocol 3 / "not encrypted".
+- `docs/PAPER.md` — its "authenticated but not encrypted" limitation now describes the current
+  sealed transport.
+- `tests/test_testnet_transport_encryption.py` — its docstring and the cleartext-frame test name
+  now say protocol 5.
+
+What remains stale, comment-only, and behaviour-correct (outside the docs sweep's scope):
+
 - `radix_testnet/p2p.py::encode_frame`'s docstring says "a protocol-4 session frame is not JSON";
-  the behaviour is correct, the comment is stale. `node.py` comments that describe accepting
-  an "older v4 peer" are likewise unreachable in a v5-only network (a v4 peer is refused by
-  version before that code path).
-- `docs/WIRE-V5.md` (transaction envelope) and `docs/N-10-SYNC.md` are cross-referenced by the
-  p2p docstrings; neither is the p2p protocol document, and `docs/WIRE-V5.md`'s "version 5" is
-  the transaction envelope, not this protocol. Two *numeric* slips in `docs/N-10-SYNC.md`'s cap
-  table disagree with the code: it lists `SYNC_MAX_HEADER_BATCHES` as **3,909** (the code, and
-  the formula in its own `p2p.py`, give `1,000,000 // 256 + 2 = 3,908`), and it says a `getchain`
-  reply may carry "at most 256 blocks" (the code refuses only when the chain *height* exceeds
-  256, so a reply can carry 257 objects including genesis). The committed vectors use the code
-  values, and §13.3 here does too.
-- `docs/N-8-DOS-HARDENING.md`, which `docs/GOSSIP.md` and `docs/N-10-SYNC.md` reference, is
-  absent from the tree; the N-8 policy itself exists in `radix_testnet/node.py`.
-- `tests/test_testnet_transport_encryption.py`'s docstring says "protocol 4" while its
-  assertions already pin protocol 5; the test itself is correct. `tests/test_io_fuzz.py` had two
-  version-pinned cases left over from the v4 era (a "protocol 5" refusal case that is now the
-  accepted version, and a "v4 session frame" fragment) — N-12 updated those expectations to
-  "future protocol" and "v5 session frame".
+  the behaviour is correct. `radix_testnet/` was not edited.
+- `radix_testnet/node.py` comments that describe accepting an "older v4 peer" describe a path a
+  real v4 peer cannot reach: the handshake refuses the version first.
+- `docs/N-10-SYNC.md`'s cap table lists `GETCHAIN_MAX_BLOCKS` as the number of blocks a reply
+  may carry; the code bounds the chain *height* (`height > GETCHAIN_MAX_BLOCKS` refuses), so a
+  reply can carry 257 objects including genesis. Its batch count is correct: this section's
+  earlier note of a 3,909/3,908 discrepancy is resolved — the document and the code both give
+  `1_000_000 // 256 + 2 = 3,908`.
+- `docs/N-8-DOS-HARDENING.md` exists in the tree (an earlier revision of this section said it
+  was absent); `docs/GOSSIP.md` and `docs/N-10-SYNC.md` reference it correctly.
 
 None of these are wire bugs. They are documentation drift: the deployed code moved to v5 and
 several explanatory documents were not re-versioned. The vectors and the `--check` gate are what

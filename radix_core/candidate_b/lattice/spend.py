@@ -1,26 +1,28 @@
 """Candidate-B spend authorisation: a lattice ring signature over a transaction message.
 
-This is the integration point between the SMILE ring signature and a transaction.
-It authorises a spend and checks value balance. It is deliberately *not* a
-transaction layer yet, and the gap is specific:
+This is the integration point between the SMILE ring signature and a transaction. It
+authorises a spend and checks value balance, and it is the **untagged** half of the
+spend layer: `Spend` carries no linkable handle, so a ledger cannot tell a first
+spend from a second one. The live chain therefore does not use it. It uses
+`radix_testnet.tagged.TaggedSpend`, built on `ring_signature.sign_tagged`, which adds
+the same-witness tag that makes double spending detectable and the P0-1 value-adjusted
+rings that bind the declared input value to a real note.
 
-**SMILE's ring signature is anonymous but not linkable.** Nothing in Figs. 7-9
-produces a per-note tag, so this module cannot stop the same note being spent
-twice: a spender who knows one key can sign any number of messages with it, and
-each signature looks independent. Prevention needs a *nullifier proof* -- a
-zero-knowledge proof that a revealed tag is ``PRF(secret, note)`` -- which is a
-separate relation that this codebase does not yet implement. Until it exists,
-`Ledger` below refuses every spend: the authorisation layer is complete, the
-double-spend layer is absent, and pretending otherwise would be the exact kind of
-fabrication this project avoids.
-
-What *is* real here:
+The untagged path is still real, still tested, and still shipped as a reference: the
+`radix_testnet.prover` seam exposes it for the tests that exercise the untagged
+construction (the Rust port implements the tagged protocol and refuses this path rather
+than pretending). What it does is specific:
 
 * canonical message encoding bound into the signature's ``c'`` challenge;
-* equal-value rings, so no amount commitment or range proof is needed to keep the
-  balance check sound (all ring members share the input's value);
-* value balance ``sum(inputs) = sum(outputs) + fee``;
+* value balance ``sum(inputs) = sum(outputs) + fee`` over public amounts (D9: amounts
+  are public, so there is no commitment or range proof in this statement);
 * the ring per input, checked to have exactly ``l^m`` members.
+
+What it does NOT provide is double-spend prevention: SMILE's ring signature is
+anonymous but not linkable, and an untagged signature is indistinguishable from any
+other spend by the same key. That is what `sign_tagged` and the spent-tag ledger add.
+The withdrawn separate tag proof that once lived in `tag.py` was forgeable and is
+archived rather than reachable -- see `archive/tag-withdrawn/`.
 """
 
 from __future__ import annotations
@@ -283,47 +285,3 @@ def encoded_proof_bytes(
         response=(poly,) * width,
     )
     return len(proof.encode())
-
-
-class TagSet:
-    """Spent tags. Immutable: ``accept`` returns a new set or raises.
-
-    This is the double-spend check that SMILE's ring signature does not provide on
-    its own. It only works on **tagged** spends: an untagged spend has no
-    linkable handle, so it is refused rather than quietly accepted.
-    """
-
-    __slots__ = ("_tags",)
-
-    def __init__(self, tags: frozenset[bytes] = frozenset()) -> None:
-        self._tags = tags
-
-    @property
-    def tags(self) -> frozenset[bytes]:
-        return self._tags
-
-    def contains(self, tag: bytes) -> bool:
-        return tag in self._tags
-
-    def accept(self, spend: Spend, params: SmileParameters | None = None) -> "TagSet":
-        """Add a spend's tags, refusing a replay or a duplicate within the spend."""
-        if not verify_spend_or_shape(spend):
-            raise SpendError("the spend is malformed")
-        tags = spend.tags
-        if tags is None:
-            raise SpendError("an untagged spend cannot be checked for double spending")
-        fresh = tuple(tags)
-        if len(set(fresh)) != len(fresh):
-            raise SpendError("the spend reuses a tag within itself")
-        for tag in fresh:
-            if tag in self._tags:
-                raise SpendError("this note has already been spent")
-        return TagSet(self._tags | frozenset(fresh))
-
-
-def verify_spend_or_shape(spend: Spend) -> bool:
-    """Cheap structural check used before touching a tag set."""
-    try:
-        return bool(spend.rings) and spend.balanced and len(spend.signatures) == len(spend.rings)
-    except (TypeError, ValueError):
-        return False

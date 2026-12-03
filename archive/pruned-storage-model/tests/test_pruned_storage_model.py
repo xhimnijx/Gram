@@ -1,3 +1,17 @@
+"""Tests for the archived Candidate-A pruned-storage planning model.
+
+These are the tests that used to be `tests/test_pruned_storage_model.py`, kept
+with their subject in `archive/pruned-storage-model/` under PLAN.md Z-7. The
+model is not part of the launch tree, is not imported by anything that ships, and
+describes Candidate A's depth-64 Merkle/RDXL design, which is archived. The tests
+are retained, and `tests/test_pruned_storage_model_is_archived.py` runs them in
+CI, so the record cannot rot.
+
+The only edits from the original file are the import path (the model is now the
+sibling module rather than `radix_core.pruned_storage_model`) and the repo-root
+calculation below, which gained one level because the file moved.
+"""
+
 import re
 from dataclasses import replace
 from fractions import Fraction
@@ -5,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from radix_core.pruned_storage_model import (
+from pruned_storage_model import (
     DECIMAL_TB,
     MAX_DEPTH64_PROOF_PAYLOAD_BYTES,
     MAX_SINGLE_STATEMENT_BOUND_ENVELOPE_BYTES,
@@ -61,7 +75,7 @@ def test_envelope_payload_fit_flag_uses_unwrapped_exact_capacity():
 
 
 def test_rdxl_envelope_model_caps_match_rust_decoder_limits():
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[3]
     rust_source = (root / "archive" / "candidate-a" / "proof_harness" / "src" / "depth64_path_opening.rs").read_text(
         encoding="utf-8"
     )

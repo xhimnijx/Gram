@@ -23,6 +23,14 @@ ledger, as implemented in `radix_core/candidate_b/lattice/` (Python, the specifi
 - `launch.py` describes a Plonky3/STARK design that does not exist here. It must either describe
   Candidate B or be removed; a "mainnet switch" that gates a different system is worse than none,
   because it looks like a safety mechanism and is not one. Formal fix is Z-8.
+  **Amended 2026-12-03 (PLAN Z-8, now done).** `launch.py` describes Candidate B: one SMILE
+  proof profile (1,024 keys, tagged, 23,040 B per input), the shipped node's consensus
+  constants, ML-KEM-768 only where the tree really uses it (the hybrid p2p handshake and the
+  stealth viewing key), and an explicit statement that the gate is **not wired into the
+  node** — the running node does not import it, so opening the gate changes no node's
+  behaviour. The Plonky3/STARK profile, the FRI knobs and the classical-LSAG prototype
+  profile are deleted. What remains open is the wiring: making the node refuse mainnet
+  unless `open_launch_gate` returns is a separate, outstanding change.
 
 **Consequences.**
 

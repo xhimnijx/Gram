@@ -1,9 +1,11 @@
 # Inventory gossip (PLAN N-5)
 
 **Status: implemented, tested, not independently audited.** All of the relay below travels in
-the protocol-4 session frames described in `docs/TRANSPORT-ENCRYPTION.md` -- there is one
-framing and one authentication path, and N-5 added message *types*, not bytes on the wire.
-`PROTOCOL_VERSION` therefore stays **4**. The code is `radix_testnet/p2p.py` (caps, wire
+the v5 session frames described in `docs/TRANSPORT-ENCRYPTION.md` -- there is one framing and
+one authentication path, and N-5 added message *types*, not bytes on the wire. The relay
+mechanics below were introduced at protocol 4 and are unchanged at **protocol 5**; PLAN N-10
+bumped the version number and every domain separator for the headers-first sync redesign (see
+`docs/N-10-SYNC.md`). The code is `radix_testnet/p2p.py` (caps, wire
 codec) and `radix_testnet/node.py` (relay decisions, dedup, budgets); the tests are
 `tests/test_testnet_gossip.py` with the multi-hop transaction path covered in
 `tests/test_testnet_relay.py`.
@@ -18,14 +20,16 @@ refuse it", which is both noisy and work.
 
 ## What changed on the wire
 
-Five message types were added. No frame byte, handshake step, domain separator or version
-number changed; `Session.send`/`Session.receive` remain the only path a message may take.
+Five message types were added at N-5. No frame byte, handshake step or domain separator
+changed *then*; `Session.send`/`Session.receive` remain the only path a message may take.
+(PLAN N-10 later bumped the protocol number to 5 and moved the domain separators for the
+chain-sync redesign; the inventory relay itself is unchanged.)
 
 | message | direction | payload | reply | purpose |
 |---|---|---|---|---|
 | `inv` | announcer → receiver | `blocks`: block hashes (hex), `txs`: transaction ids (hex) | `getdata` | "here is what I have" |
 | `getdata` | receiver → announcer (as the reply to `inv`) | `blocks`, `txs` | -- | "send me these; the rest I have" |
-| `getdata` | requester → peer (a pull) | `txs`; `blocks` is refused by name | `data` | fetch transaction bodies (mempool sync) |
+| `getdata` | requester → peer (a pull) | `txs`; `blocks` may name **heights** for a bounded body pull (N-10), not hashes | `data` | fetch transaction bodies (mempool sync) or block bodies after headers |
 | `data` | peer → requester | `txs`: wire payloads, `missing`: ids it does not have | -- | the pulled bodies |
 | `getmempool` | requester → peer | -- | `mempool` | "what is pending at your node?" |
 | `mempool` | peer → requester | `txs`: pending ids, `truncated`, `height` | -- | the pending inventory |
@@ -57,14 +61,17 @@ A (has a new block)                                   B
 * **Mempool sync** (`Node.sync_mempool(peer)`) is `getmempool` for the id list, then `getdata`
   for the bodies this node lacks, in request-sized chunks. A joining or restarted node does not
   wait for the next announcement.
-* **Mixed network:** a protocol-4 node from before N-5 answers `inv` with an `error`
-  ("unknown message type 'inv'"). The announcer detects that and falls back to the direct
-  `block`/`tx` push this code sent before, so the change is additive in practice: a mixed
-  network still moves blocks and transactions, one hop only and without inventory dedup. The
-  fallback is logged (`p2p.inv_unsupported`). **What is invalidated:** nothing in the
-  handshake, the framing, the AEAD rules or the on-disk formats. Tooling that pushed `block`/
-  `tx` directly keeps working; a *duplicate* push of a block now returns `ok` with
-  `known: true` instead of an error (the safety property is unchanged -- see dedup, below).
+* **Mixed network, and why the fallback is unreachable today.** At N-5, a pre-N-5 peer
+  (protocol 4) answered `inv` with an `error` ("unknown message type 'inv'"), so the announcer
+  fell back to the direct `block`/`tx` push. In a **protocol 5** network that peer cannot
+  connect at all: the handshake refuses protocol 4 by number before any message is parsed
+  (`docs/WIRE-PROTOCOL.md` §4). The fallback is retained as a defensive path, is logged
+  (`p2p.inv_unsupported`) and is exercised against a simulated error reply in
+  `tests/test_testnet_gossip.py`; it cannot be reached by a real v4 peer. **What is
+  invalidated by N-5 itself:** nothing in the handshake, the framing, the AEAD rules or the
+  on-disk formats. Tooling that pushed `block`/`tx` directly keeps working; a *duplicate* push
+  of a block returns `ok` with `known: true` instead of an error (the safety property is
+  unchanged -- see dedup, below).
 
 ## Bounds, and why they are before any work
 
@@ -78,7 +85,7 @@ the incoming message before any lookup, serialisation or allocation whose size t
 |---|---|---|
 | `INV_MAX_BLOCKS` | 64 | block hashes in one `inv` |
 | `INV_MAX_TXS` | 256 | transaction ids in one `inv` |
-| `GETDATA_MAX_BLOCKS` | 16 | block hashes one `inv` reply (one `getdata`) may ask for |
+| `GETDATA_MAX_BLOCKS` | 64 | block heights one `getdata` body pull may name (N-5 was 16; N-10 lifted it to 64) |
 | `GETDATA_MAX_TXS` | 128 | transaction ids in one `getdata`, and bodies in one `data` |
 | `GETDATA_MAX_BYTES` | 4 MiB | body bytes served for one `getdata`; the rest is reported `missing` |
 | `MEMPOOL_SYNC_MAX` | 256 | pending ids in one `mempool` reply |

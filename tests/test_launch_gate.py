@@ -1,25 +1,45 @@
-"""Tests for the mainnet launch gate.
+"""Tests for the mainnet review gate.
 
-The contract under test: mainnet is refused by default, every consensus field is
-covered by the reviewer's signature, and opening the gate is one reviewed edit
-plus a signed manifest — not a code path or an environment flag.
+The contract under test: mainnet is refused by default, every declared value is covered
+by the reviewer's signature, and opening the gate is one reviewed edit plus a signed
+manifest — not a code path or an environment flag.
+
+**What this gate is, and is not.** It is a review record: `radix_core.launch` is not
+imported by `radix_testnet` and no node reads it, so opening it changes no node's
+behaviour (see the module docstring). These tests pin both halves: the mechanism, and
+the honesty of what the record claims. The record describes **Candidate B** — the SMILE
+lattice ring signature over a spent-tag ledger — and the shipped node's real consensus
+constants. It names no STARK/FRI/Plonky3 system, because this project has none, and it
+claims ML-KEM-768 only where the tree really uses it: the hybrid p2p handshake and the
+stealth viewing key.
 """
 
+import ast
+import pathlib
 from dataclasses import replace
 from hashlib import sha256
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from radix_core.candidate_b.lattice import ring_signature as RS
+from radix_core.candidate_b.lattice import setmembership as S
+from radix_core.candidate_b.lattice import spend as SP
 from radix_core.launch import (
     CANDIDATE_B_PROTOTYPE_SECURITY,
     MAINNET_DEVICE_BUDGET_BYTES,
+    MAINNET_DISCOVERY_VALUES,
     MAINNET_MAX_PROOF_BYTES,
     MAINNET_PARAMETERS,
     MAINNET_SECURITY,
     MAINNET_SWITCH,
+    MAX_PROOF_BYTES,
+    PQ_STEALTH_ADDRESS_V1,
     REQUIRED_MAINNET_SCOPES,
     RESEARCH_PARAMETERS,
+    SMILE_RING_SIZE,
+    SMILE_TAG_ROWS,
+    SMILE_TAGGED_PROOF_BYTES,
     TESTNET_PARAMETERS,
     UNRESOLVED_DISCOVERY,
     Attestation,
@@ -28,12 +48,18 @@ from radix_core.launch import (
     LaunchRefused,
     NetworkMode,
     PENDING_GENESIS,
+    ProofProfile,
     SecurityProfile,
     finalize_genesis,
     open_launch_gate,
     with_mode,
 )
+from radix_testnet import chain as C
+from radix_testnet import p2p
+from radix_testnet import units as U
 
+REPO = pathlib.Path(__file__).resolve().parent.parent
+LAUNCH_SOURCE = (REPO / "radix_core" / "launch.py").read_text(encoding="utf-8")
 ISSUED_AT = 1_760_000_000
 
 
@@ -49,9 +75,9 @@ class Signer:
 
 
 def _resolved_mainnet():
-    """A mainnet block with the genesis and discovery blocker resolved."""
+    """A mainnet block with the genesis and discovery blockers resolved."""
     parameters = finalize_genesis(MAINNET_PARAMETERS, b"\x11" * 32)
-    return replace(parameters, recipient_discovery="pq-stealth-address-v1")
+    return replace(parameters, recipient_discovery=PQ_STEALTH_ADDRESS_V1)
 
 
 def _manifest(parameters, signers, scopes=frozenset(REQUIRED_MAINNET_SCOPES)):
@@ -85,6 +111,8 @@ def test_gate_opens_with_two_trusted_reviewers_over_the_same_parameters():
     parameters = _resolved_mainnet()
     gate = LaunchGate(parameters, (alice.public, bob.public))
 
+    assert gate.is_open is True
+    assert gate.describe_refusals() == ()
     assert open_launch_gate(gate, _manifest(parameters, (alice, bob))) == parameters
 
 
@@ -101,7 +129,7 @@ def test_changing_any_consensus_field_invalidates_the_manifest():
     alice, bob = Signer("alice"), Signer("bob")
     parameters = _resolved_mainnet()
     manifest = _manifest(parameters, (alice, bob))
-    gate = LaunchGate(replace(parameters, max_block_payload_bytes=8_000_000), (alice.public, bob.public))
+    gate = LaunchGate(replace(parameters, max_block_bytes=2_000_000), (alice.public, bob.public))
 
     with pytest.raises(LaunchRefused, match="different parameters"):
         open_launch_gate(gate, manifest)
@@ -143,10 +171,51 @@ def test_missing_review_scope_blocks_the_launch():
         open_launch_gate(gate, partial)
 
 
-def test_test_grade_proof_parameters_cannot_be_promoted_to_mainnet():
-    with_genesis = finalize_genesis(RESEARCH_PARAMETERS, b"\x44" * 32)
-    with pytest.raises(LaunchRefused, match="production proof profile"):
-        with_mode(with_genesis, NetworkMode.MAINNET)
+def test_a_development_proof_profile_cannot_be_promoted_to_mainnet():
+    """A smaller ring (a quicker test configuration) is not a mainnet profile."""
+    development = ProofProfile(
+        name="smile-ring-32-testing", ring_size=32, tag_rows=1, proof_bytes=16_384
+    )
+    parameters = finalize_genesis(
+        replace(RESEARCH_PARAMETERS, proof_profile=development), b"\x44" * 32
+    )
+    with pytest.raises(LaunchRefused, match="proof profile"):
+        with_mode(parameters, NetworkMode.MAINNET)
+
+
+def test_an_oversized_proof_profile_cannot_be_promoted_to_mainnet():
+    oversized = ProofProfile(
+        name="smile-oversized",
+        ring_size=SMILE_RING_SIZE,
+        tag_rows=SMILE_TAG_ROWS,
+        proof_bytes=MAX_PROOF_BYTES + 1,
+    )
+    assert not oversized.is_production_grade()
+    parameters = finalize_genesis(
+        replace(RESEARCH_PARAMETERS, proof_profile=oversized), b"\x44" * 32
+    )
+    with pytest.raises(LaunchRefused, match="proof profile"):
+        with_mode(parameters, NetworkMode.MAINNET)
+
+
+def test_a_profile_without_the_linkable_tag_cannot_be_constructed():
+    """A mainnet record without a tag row cannot express a spend-detectable profile."""
+    with pytest.raises(ValueError):
+        ProofProfile(
+            name="smile-untagged",
+            ring_size=SMILE_RING_SIZE,
+            tag_rows=0,
+            proof_bytes=21_760,
+        )
+
+
+def test_the_shipped_prototype_security_profile_is_not_a_mainnet_profile():
+    """The testnet profile has no independent review, so promotion must be refused."""
+    assert CANDIDATE_B_PROTOTYPE_SECURITY.zero_knowledge_established is False
+    with pytest.raises(LaunchRefused, match="signer anonymity"):
+        with_mode(
+            finalize_genesis(RESEARCH_PARAMETERS, b"\x44" * 32), NetworkMode.MAINNET
+        )
 
 
 def test_pending_genesis_blocks_the_launch():
@@ -171,8 +240,18 @@ def test_unreviewed_recipient_discovery_blocks_the_launch():
 
 def test_research_and_testnet_do_not_require_the_gate():
     assert RESEARCH_PARAMETERS.mode is NetworkMode.RESEARCH
-    assert TESTNET_PARAMETERS.genesis_hash != PENDING_GENESIS
-    assert TESTNET_PARAMETERS.proof_profile.is_production_grade() is False
+    assert TESTNET_PARAMETERS.mode is NetworkMode.TESTNET
+    # Neither shipped record carries a finalised genesis: the gate is not wired, so it
+    # does not carry the node's computed genesis; finalising is a mainnet-launch step.
+    assert TESTNET_PARAMETERS.genesis_hash == PENDING_GENESIS
+    assert RESEARCH_PARAMETERS.genesis_hash == PENDING_GENESIS
+    assert TESTNET_PARAMETERS.recipient_discovery == PQ_STEALTH_ADDRESS_V1
+    # One proof profile is shipped; the modes differ in identity, discovery and review.
+    assert (
+        RESEARCH_PARAMETERS.proof_profile
+        is TESTNET_PARAMETERS.proof_profile
+        is MAINNET_PARAMETERS.proof_profile
+    )
 
 
 def test_parameters_hash_covers_every_field():
@@ -181,19 +260,19 @@ def test_parameters_hash_covers_every_field():
     mutated_security = replace(
         base.security, post_quantum_assumptions=("SHAKE256",)
     )
+    mutated_profile = replace(base.proof_profile, name="smile-other")
     mutations = (
+        {"mode": NetworkMode.TESTNET},
         {"block_interval_seconds": 60},
-        {"max_transfers_per_block": 1},
-        {"max_outputs_per_block": 1},
-        {"max_block_payload_bytes": 1},
-        {"max_aggregate_fee": 1},
-        {"min_anchor_age_blocks": 61},
-        {"max_anchor_age_blocks": 10_001},
-        {"memo_profile": "other"},
-        {"recipient_discovery": "pq-stealth-address-reviewed"},
-        {"version": 2},
-        {"chain_id": b"\x22" * 32},
+        {"max_transactions_per_block": 1},
+        {"max_block_bytes": 1},
+        {"finality_depth": 7},
+        {"supply_cap_atoms": 1},
+        {"version": 3},
+        {"network_magic": b"radix-other-v1"},
         {"genesis_hash": b"\x33" * 32},
+        {"recipient_discovery": "pq-stealth-address-v2"},
+        {"proof_profile": mutated_profile},
         {"security": mutated_security},
     )
     for mutation in mutations:
@@ -202,7 +281,9 @@ def test_parameters_hash_covers_every_field():
 
 
 # ---------------------------------------------------------------------------
-# The owner's non-negotiables: ZK, transparency, post-quantum, device budget.
+# The owner's non-negotiables: signer anonymity, transparency, post-quantum,
+# device budget. "Zero knowledge" here means the ring signature's signer anonymity,
+# which is the only zero-knowledge-style property this construction claims.
 # ---------------------------------------------------------------------------
 
 
@@ -223,8 +304,8 @@ def _refusal_for_security(security: SecurityProfile) -> str:
     return str(error.value)
 
 
-def test_gate_refuses_a_profile_without_established_zero_knowledge():
-    assert "zero knowledge is not established" in _refusal_for_security(
+def test_gate_refuses_a_profile_without_established_signer_anonymity():
+    assert "signer anonymity is not established" in _refusal_for_security(
         replace(MAINNET_SECURITY, zero_knowledge_established=False)
     )
 
@@ -249,16 +330,112 @@ def test_gate_refuses_a_prover_budget_above_the_phone_cap():
     )
 
 
-def test_gate_refuses_the_classical_candidate_b_prototype():
-    # The working Candidate-B backend is a discrete-log ring signature; Shor
-    # breaks it. The gate must not let it be declared as the mainnet profile.
-    assert CANDIDATE_B_PROTOTYPE_SECURITY.post_quantum_assumptions == ()
-    assert "no post-quantum assumptions" in _refusal_for_security(
-        CANDIDATE_B_PROTOTYPE_SECURITY
-    )
-
-
 def test_gate_refuses_a_proof_larger_than_the_relay_cap():
     assert "relay cap" in _refusal_for_security(
         replace(MAINNET_SECURITY, max_proof_bytes=MAINNET_MAX_PROOF_BYTES + 1)
     )
+
+
+# ---------------------------------------------------------------------------
+# Z-8: the record must describe the system that exists, item by item.
+# ---------------------------------------------------------------------------
+
+
+def test_the_manifest_names_no_proof_system_the_project_does_not_use():
+    """The pre-Z-8 file named Plonky3/FRI/STARK and a classical LSAG Candidate B.
+
+    None of those are the launch path: Candidate A (the STARK) is archived and the
+    classical LSAG track is archived; the chain runs SMILE. These exact identifiers must
+    not come back into a manifest a reviewer signs. (The module docstring may *name* the
+    absent systems in order to say they are absent; what is banned is the old record.)
+    """
+    banned = (
+        "plonky3-new_testing_zk",
+        "plonky3-fri-uni-stark",
+        "stark-fri-univariate-babybear-v1",
+        "research-test-stark",
+        "log_blowup",
+        "num_queries",
+        "query_proof_of_work_bits",
+        "candidate-b-prototype-classical-lsag",
+        "lsag-256-schnorr",
+        "ml-kem-768-static-reviewed",
+    )
+    for token in banned:
+        assert token not in LAUNCH_SOURCE, f"launch.py still names the fictional {token!r}"
+    assert "smile-lattice-ring-signature" in LAUNCH_SOURCE
+    assert "candidate b" in LAUNCH_SOURCE.lower()
+
+
+def test_the_declared_consensus_values_match_the_shipped_node():
+    """`radix_core` cannot import `radix_testnet`, so the record copies its constants."""
+    assert RESEARCH_PARAMETERS.version == C.PROTOCOL_VERSION
+    assert RESEARCH_PARAMETERS.block_interval_seconds == C.TARGET_INTERVAL
+    assert RESEARCH_PARAMETERS.max_transactions_per_block == C.MAX_TRANSACTIONS
+    assert RESEARCH_PARAMETERS.max_block_bytes == C.MAX_BLOCK_BYTES
+    assert RESEARCH_PARAMETERS.finality_depth == C.FINALITY_DEPTH
+    assert RESEARCH_PARAMETERS.supply_cap_atoms == U.SUPPLY_CAP_ATOMS
+    assert MAX_PROOF_BYTES == C.MAX_PROOF_BYTES
+    assert TESTNET_PARAMETERS.network_magic == SP.NETWORK_MAGIC
+    assert MAINNET_PARAMETERS.network_magic != SP.NETWORK_MAGIC
+
+
+def test_the_proof_profile_matches_the_shipped_smile_configuration():
+    from radix_testnet import params as P
+
+    assert SMILE_RING_SIZE == S.SLOTS**P.DEPTH
+    assert SMILE_TAG_ROWS == P.TAG_ROWS
+    assert SMILE_TAGGED_PROOF_BYTES == RS.tagged_size_bytes(P.DEPTH, tag_rows=P.TAG_ROWS)
+    profile = RESEARCH_PARAMETERS.proof_profile
+    assert (profile.ring_size, profile.tag_rows, profile.proof_bytes) == (
+        SMILE_RING_SIZE,
+        SMILE_TAG_ROWS,
+        SMILE_TAGGED_PROOF_BYTES,
+    )
+    assert profile.is_production_grade()
+
+
+def test_the_mlkem_claim_is_real_and_is_not_a_proof_system():
+    """ML-KEM-768 is in the p2p handshake and the stealth view key, not in the proof."""
+    assert "mlkem768" in p2p.HYBRID_KEX
+    stealth_source = (REPO / "radix_testnet" / "stealth.py").read_text(encoding="utf-8")
+    assert "MLKEM768" in stealth_source or "ML-KEM-768" in stealth_source
+    for profile in (MAINNET_SECURITY, CANDIDATE_B_PROTOTYPE_SECURITY):
+        assert any(
+            "ML-KEM-768" in item for item in profile.post_quantum_assumptions
+        ), profile.name
+
+
+def _imports_launch(tree: ast.AST):
+    """Line numbers of imports that reach `radix_core.launch`."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "radix_core.launch" or alias.name.startswith("radix_core.launch."):
+                    yield node.lineno
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "radix_core.launch" or module.startswith("radix_core.launch."):
+                yield node.lineno
+            elif module in ("radix_core",) and any(
+                alias.name == "launch" for alias in node.names
+            ):
+                yield node.lineno
+
+
+def test_the_gate_is_not_wired_into_the_node():
+    """The gate is a review record, not a switch. Its docstring says so; this proves it.
+
+    Wiring the node to consult `open_launch_gate` is a real future change; when it lands
+    this test must be updated deliberately, because the claim in the module docstring
+    will have changed with it.
+    """
+    offenders = []
+    for path in sorted((REPO / "radix_testnet").rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for line in _imports_launch(tree):
+            offenders.append(f"{path.relative_to(REPO)}:{line}")
+    assert not offenders, "radix_testnet imports the launch gate: " + ", ".join(offenders)
+    assert "not wired into the node" in LAUNCH_SOURCE

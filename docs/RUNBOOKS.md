@@ -30,7 +30,8 @@ between 03:36 and 03:41 UTC on the rehearsal day, adding CLI read commands, a `-
 the `rpc` status block and the A-2 send rule. Every procedure below was re-checked against the
 tree *after* those edits (last re-check ~03:48 UTC), including first start, a 104-block
 restart, phrase removal/restore, corrupt and newer-schema chain refusal, directory wipe,
-p2p v2/v3 handshake, allowlist refusal, peer-no-sync, and the A-2 rule. Line numbers are from
+p2p v2/v3 handshake (the tree was protocol 3 then; the current build is protocol 5),
+allowlist refusal, peer-no-sync, and the A-2 rule. Line numbers are from
 that tree; if the checkout has moved again, re-run the R11 checklist before trusting them.
 
 > [!WARNING]
@@ -493,20 +494,33 @@ same, with the current version number substituted.
 
 `/api/status` previously could not be used to check the peer protocol: it reported
 `p2p.protocol: 2` while the wire was version 3 (hard-coded at `radix_testnet/node.py:960`). The
-refusal itself, which the refusing node writes to its log, was the reliable evidence, for
-example (observed by sending a v2 handshake to a v3 node):
+refusal itself, which the refusing node writes to its log, was the reliable evidence. The
+current build refuses a v4 peer with this text (the same shape, current numbers):
+
+```json
+{"event": "p2p.refused", "peer": "127.0.0.1:54389", "reason": "the peer speaks p2p protocol 4; this node speaks protocol 5. There is no downgrade path: v1 and v2 (the classical X25519-only handshake), v3 (authenticated but unencrypted frames) and v4 (the N-3/N-5 era) are refused; upgrade both nodes.", "ts": "..."}
+```
+
+Historical v3-era observation, kept so the version bump is visible (sending a v2 handshake to a
+v3 node):
 
 ```json
 {"event": "p2p.refused", "peer": "127.0.0.1:54389", "reason": "the peer speaks p2p protocol 2; this node speaks 3. There is no downgrade path: v1 and v2 (the classical X25519-only handshake) are refused; upgrade both nodes.", "ts": "..."}
 ```
 
-and the client side raises the same text: `REFUSED: the peer refused the handshake: …`.
+and the client side raises the same text: `REFUSED: the peer refused the handshake: …`. The
+current refusal is pinned by
+`tests/test_testnet_transport_encryption.py::test_protocol_3_is_refused_by_name_at_both_ends`
+(which asserts `p2p.PROTOCOL_VERSION == 5` and the v3 refusal text at both ends).
 
-Rehearsed evidence for the rule (all TESTED on this machine):
+Rehearsed evidence for the rule (all TESTED on this machine, against the **protocol-3** tree;
+the same checks at protocol 5 are covered by the test above, not re-executed by hand here):
 
 - A v3 client handshake against a v3 node succeeded and returned
   `{"genesis": "f48109e4…17eb", "height": 104, "tip": "0000c625…3c32", "type": "hello", "work": 11312843…}`.
-- A raw `p2p.client` frame with `"proto": 2` was refused with the message above.
+  (At protocol 5 that handshake is refused by number; only v5 peers connect.)
+- A raw `p2p.client` frame with `"proto": 2` was refused with the v3-era message above. The
+  current build refuses "proto": 2 and "proto": 4 the same way, with the text shown first.
 - A proto-3 hello offering only classical X25519 (`"kex": "x25519"`) was refused:
   `"the peer offered key exchange 'x25519' … there is no downgrade path: a classical-only peer is refused rather than negotiated down, because a classical session key is not post-quantum."`
 - A retired shared-secret variable is now ignored loudly. Starting with
@@ -547,7 +561,7 @@ on this machine:
   `radix_testnet/` + `radix_core/`, standing in for `/opt/radix`), stopped, and started again
   from the original checkout. Both runs served `height 104`, same tip, `balance 187200`. This
   validates the `rsync`-code / keep-data shape of `install-node.sh`, not any version change.
-- **Old data loads in new code.** The loader migrates schema v1→v2→v3 and refuses newer
+- **Old data loads in new code.** The loader migrates schema v1→…→v10 and refuses newer
   (R5). A genuine old release was not available to rehearse a real migration.
 - **A protocol-breaking release is not peer-compatible.** TESTED from the receiving side: v2
   and classical-only handshakes are refused with the exact messages above. There was no v2
@@ -1292,7 +1306,8 @@ Every claim above that is marked TESTED is backed by an execution on 2026-12-02 
 modified). The first pass ran against the tree as it stood at ~03:29–03:38 UTC; the node and
 CLI were edited concurrently at 03:36–03:41 UTC, so **every procedure below was re-executed
 against the final tree at ~03:46–03:48 UTC** — first start, the 104-block restart, phrase
-removal/restore, corrupt/newer chain, wipe, p2p v3/v2, peer-no-sync and A-2 — and the quoted
+removal/restore, corrupt/newer chain, wipe, p2p v3/v2 (at protocol 3; the current build
+refuses v2-v4), peer-no-sync and A-2 — and the quoted
 output is from that pass. (The allowlist code is in `p2p.py`, which was not edited in that
 window; its rehearsal stands. Other modules edited concurrently were re-read for any effect.)
 Summary of what was actually run:
@@ -1305,7 +1320,7 @@ Summary of what was actually run:
 | R3 backup | copy stopped directory, `wallet` inspect, record height/tip/fingerprint/node key | TESTED (copy); `Get-FileHash` is the verification step shown but not recorded here; `tar`/systemctl UNTESTED. W-3: the backup now contains `wallet.keystore`, and the passphrase must be recorded separately (R12) |
 | R4 upgrade | `git pull` + `install-node.sh` + systemctl; real version change | **UNTESTED** — no systemd, no older release, git not run |
 | R4 partial | code swap between two copies of the same build over one data dir | TESTED: height 104 preserved both directions |
-| R4 wire rule | v3 handshake; v2 raw frame; classical-only kex; legacy secret env | TESTED: v3 accepted; v2 and classical refused with exact reasons; legacy var warned and ignored |
+| R4 wire rule | v3 handshake; v2 raw frame; classical-only kex; legacy secret env (rehearsed against the protocol-3 tree) | TESTED then: v3 accepted; v2 and classical refused with exact reasons; legacy var warned and ignored. **Current build is protocol 5**; v1-v4 are refused by number, pinned by `tests/test_testnet_transport_encryption.py::test_protocol_3_is_refused_by_name_at_both_ends` |
 | R5 rollback | code rollback; schema-4 refusal; restore `chain.json` from backup | code rollback **UNTESTED**; version-4 refusal TESTED; state restore TESTED (height 104/tip/balance back) |
 | R6 reindex | CLI help; `--peer` against a 104-block peer for 8 s; missing-chain starts | TESTED: no reindex/sync command; peer node stayed at height 0; missing `chain.json` → fresh genesis |
 | R7 restore | remove the wallet file with chain present; restore with/without `--force`; wrong phrase with `--force`; phrase-only on wiped dir; wipe; full restore; partial restore; custom phrase | all TESTED before W-3; after W-3 the same procedures apply with `wallet.keystore` and a passphrase, and `wallet --restore` writes an encrypted keystore (R12). Exact messages and values in R7 |

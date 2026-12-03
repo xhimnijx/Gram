@@ -3,10 +3,12 @@
 THE CLAIM UNDER TEST. Protocol 3 authenticated every post-handshake frame with an HMAC but
 sent the whole JSON body in cleartext, so a passive observer could read every block,
 transaction and mempool message a node relayed -- including which message kind it was.
-Protocol 4 seals the frame body with AES-256-GCM under a per-direction session key, derives
-the nonce from the sequence counter, and binds the sequence number and the session transcript
-into the AEAD associated data. This file asserts the *properties* the done-when names, not the
-mechanism:
+Protocol 4 introduced the sealed frame: the body is encrypted with AES-256-GCM under a
+per-direction session key, the nonce is derived from the sequence counter, and the sequence
+number and the session transcript are bound into the AEAD associated data. PLAN N-10 later
+bumped the protocol number to 5 (headers-first sync); the frame format and AEAD rules are
+unchanged, only the version number and domain labels moved. This file asserts the
+*properties* the done-when names, not the mechanism:
 
 1. a passive observer cannot read a frame: a distinctive marker inside the message and the
    message ``type`` do not appear in the exact bytes a session writes, and those bytes are not
@@ -232,10 +234,10 @@ def test_a_frame_captured_within_a_session_is_refused_when_replayed(tmp_path):
         server.stop()
 
 
-def test_a_cleartext_v3_frame_cannot_be_injected_into_a_v4_session(tmp_path):
-    """An attacker cannot get plaintext business JSON accepted by a v4 session.
+def test_a_cleartext_v3_frame_cannot_be_injected_into_a_v5_session(tmp_path):
+    """An attacker cannot get plaintext business JSON accepted by a current (v5) session.
 
-    Before N-3 the post-handshake format *was* cleartext JSON plus a MAC; a v4 receiver must
+    Before N-3 the post-handshake format *was* cleartext JSON plus a MAC; a v5 receiver must
     refuse those bytes rather than try to interpret them as ciphertext.
     """
     listening_node = node(tmp_path)
@@ -363,7 +365,7 @@ def test_protocol_3_is_refused_by_name_at_both_ends(tmp_path):
         assert "protocol 3" in refusal["reason"], refusal
         assert "v3" in refusal["reason"], refusal
 
-        # The same node still completes an honest v4 handshake: the refusal is the version,
+        # The same node still completes an honest v5 handshake: the refusal is the version,
         # not a broken listener.
         assert p2p.Peer.parse(address).call({"type": "hello"})["type"] == "hello"
     finally:

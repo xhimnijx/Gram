@@ -17,6 +17,13 @@ by another agent landed (`rust_backend.py`, `cli.py` and `node.py` changed at 03
 observed in the first rehearsal pass and what is true in the final tree; DD-17 is new in that
 final tree.
 
+> **Transport-version note (2026-12-03).** This record was written against the **protocol-3**
+> tree. The transport has since moved: N-3 sealed session frames with AES-256-GCM at
+> **protocol 4**, and N-10 bumped the number to **protocol 5** for headers-first sync. Where a
+> finding below states the p2p version it has been annotated with the current value; the
+> *drift reported against `DEPLOY.md`* is still real, because `DEPLOY.md` itself was never
+> re-versioned (see DD-1). The audit's method and the other findings are unchanged.
+
 ---
 
 ## DD-1 — `DEPLOY.md` still describes the pre-N-2 peer layer: HMAC shared secret, not Ed25519 identities {#dd-1}
@@ -26,12 +33,16 @@ reconciliation, discover peers two hops out, and authenticate every message with
 a shared secret is configured. What is still true is that the transport is not encrypted … and
 a node's identity is a shared secret rather than a key."
 
-**Reality** (source and rehearsal): `radix_testnet/p2p.py` is **protocol 3**
-(`PROTOCOL_VERSION = 3`, `p2p.py:165`). Authentication is per-node **Ed25519** identity
-plus a hybrid **X25519 + ML-KEM-768** session key; every post-handshake frame carries a
-sequence number and an HMAC under the session key. The shared-secret model was retired
-(PLAN N-2, `docs/AUDIT-REMEDIATION.md` A3-H1). The allowlist is now the environment variable
-`RADIX_P2P_ALLOWED_KEYS` (`p2p.py:172-179`); the old `RADIX_P2P_SECRET` is read only to log
+**Reality** (source and rehearsal, updated 2026-12-03): the transport is **protocol 5**
+(`PROTOCOL_VERSION = 5`, `p2p.py`). It is per-node **Ed25519** identity plus a hybrid
+**X25519 + ML-KEM-768** session key, and every post-handshake frame is **AES-256-GCM sealed**
+under that session key with a sequence number as nonce and the transcript in the AAD (N-3,
+protocol 4; N-10 bumped the version number to 5 and moved the domain separators). There is no
+HMAC on a session frame any more. At the time of this rehearsal the tree was protocol 3 and
+frames carried a sequence number and an HMAC over cleartext JSON; that is why the quoted
+`DEPLOY.md` text says otherwise. The shared-secret model was retired
+(PLAN N-2, `docs/AUDIT-REMEDIATION.md` A3-H1). The allowlist is the environment variable
+`RADIX_P2P_ALLOWED_KEYS`; the old `RADIX_P2P_SECRET` is read only to log
 `p2p.legacy_secret_ignored`. Rehearsed: setting `RADIX_P2P_SECRET=old-shared-secret` started
 the node normally and logged the retirement warning; a v2 handshake was refused.
 
@@ -39,10 +50,14 @@ the node normally and logged the retirement warning; a v2 handshake was refused.
 shared secret, see a warning they may not read, and believe the link is authenticated to a
 password when the actual boundary is now either open enrollment or an allowlist. The
 `deploy/radix-node.service` comment (lines 13–21) is current; `DEPLOY.md` is not. The claim
-"the transport is not encrypted" is still true and should be kept.
+"the transport is not encrypted" was already false at protocol 4 and is false at protocol 5:
+the frames are sealed. `DEPLOY.md:13-29` still says protocol 3, HMAC frames and "not
+encrypted", and has to be rewritten.
 
-**Fix:** rewrite `DEPLOY.md:13-20` around the v3 transport and `RADIX_P2P_ALLOWED_KEYS` (or
-point at `deploy/radix-node.service` and `RUNBOOKS.md` §9). Docs owner.
+**Fix:** rewrite `DEPLOY.md:13-29` around the **v5** transport (AES-256-GCM frames, no HMAC)
+and `RADIX_P2P_ALLOWED_KEYS` (or point at `deploy/radix-node.service` and `RUNBOOKS.md` §9).
+Docs owner. `DEPLOY.md` is a repository-root document, outside the scope of the docs sweep
+that annotated this record.
 
 ---
 
@@ -157,23 +172,28 @@ say why), or `DEPLOY.md` must show the real override (a drop-in with a replaceme
 
 ---
 
-## DD-7 — `/api/status` reports `p2p.protocol: 2`; the wire is 3 {#dd-7}
+## DD-7 — `/api/status` reported `p2p.protocol: 2`; the wire was 3 {#dd-7}
 
-**Reality:** `radix_testnet/node.py:960` hard-codes `"protocol": 2` inside the `p2p` block of
-`/api/status`. `radix_testnet/p2p.py:165` is `PROTOCOL_VERSION = 3`. Rehearsed every
+**FIXED since this rehearsal.** `/api/status` now reports `p2p.PROTOCOL_VERSION`
+(`node.py`, in the `p2p` block, with a comment explaining that the field used to be a stale
+copy of the constant). This entry is kept as the record of the defect and its shape.
+
+**Reality at rehearsal:** `radix_testnet/node.py:960` hard-coded `"protocol": 2` inside the
+`p2p` block of `/api/status`, while `radix_testnet/p2p.py:165` was `PROTOCOL_VERSION = 3`.
+(The transport is now **protocol 5**; the status field follows the constant.) Rehearsed every
 status call:
 
 ```json
 "p2p": {"protocol": 2, "identity": "...", "policy": "open-enrollment", "allowed_keys": 0, "identity_file": "node.key"}
 ```
 
-**Why it matters:** "check `/api/status` on both nodes" is the obvious operator verification
-for the wire-change rule (R4a) and it cannot detect a mismatch — both a v2 and a v3 node would
-have reported 2 before the change, and a v3 node still reports 2 now. The version the operator
-needs is `p2p.PROTOCOL_VERSION`, not `chain.PROTOCOL_VERSION` (which legitimately was 1 when this
-finding was written; D13 later moved the block protocol version to 2 and retired 1).
-Today the only reliable mismatch signal is a refusal in the peer's log
-(`p2p.refused`, exact text in `RUNBOOKS.md` §4a).
+**Why it mattered:** "check `/api/status` on both nodes" is the obvious operator verification
+for the wire-change rule (R4a) and it could not detect a mismatch — both a v2 and a v3 node
+reported 2 before the change, and a v3 node still reported 2 then. The version the operator
+needs is `p2p.PROTOCOL_VERSION`, not `chain.PROTOCOL_VERSION` (which legitimately was 1 when
+this finding was written; D13 later moved the block protocol version to 2 and retired 1).
+Before the fix the only reliable mismatch signal was a refusal in the peer's log
+(`p2p.refused`, exact text in `RUNBOOKS.md` §4a); now the status field is also reliable.
 
 **Fix:** `"protocol": p2p.PROTOCOL_VERSION` in `node.py::status`, and consider also exposing
 `chain.PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION` and `store.STATE_VERSION` (the upgrade
@@ -280,15 +300,12 @@ is a file, an upgrade is only a code swap. A parameter change would not be — i
 derivation version…". It mentions only the derivation `v1` tag in `mnemonic.wallet_seed`.
 
 **Reality:** an upgrade is only a code swap if four compatibility surfaces do not move:
-p2p `PROTOCOL_VERSION` (3), block `PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION` (1/1,
-`chain.py:99-100`), on-disk `STATE_VERSION` (3, `store.py:39`), and genesis
+p2p `PROTOCOL_VERSION` (**5** today; 3 when this finding was written), block
+`PROTOCOL_VERSION`/`MIN_PROTOCOL_VERSION` (2/2 today; 1/1 then, `chain.py`), on-disk
+`STATE_VERSION` (10 today; 3 then, `store.py`), and genesis
 (`GENESIS_VERSION`/`RADIX_GENESIS_SEED`). A p2p or block protocol bump **requires every node
 to upgrade together** and cannot be rolled back by mixing versions (there is no downgrade
-path; rehearsed refusals in `RUNBOOKS.md` §4a). `DEPLOY.md` never states this. (Numbers are the
-ones when this finding was written; D13 later made the block protocol 2/2 with version 1 retired
-and the state schema 10. The property being stated is unchanged and is the reason D13 was a fork.) (Numbers are the
-ones when this finding was written; D13 later made the block protocol 2/2 with version 1 retired
-and the state schema 10. The property being stated is unchanged and is the reason D13 was a fork.)
+path; rehearsed refusals in `RUNBOOKS.md` §4a). `DEPLOY.md` never states this.
 
 **Fix:** add the version table and the "both nodes together" rule to `DEPLOY.md`'s upgrade
 section (or link `RUNBOOKS.md` §4). Docs owner.
@@ -425,7 +442,7 @@ So the list above is read as "everything else is fine", these were explicitly ch
 | A corrupt chain is refused, not silently replaced | `node.py:296-321` | Confirmed: `chain.json could not be read (…)`, exit 1, old file untouched. |
 | A newer-schema database is refused by an older build | `store.py:133-138` | Confirmed with `"version": 4` (simulation), `RUNBOOKS.md` §5b. |
 | A malformed allowlist refuses to start rather than running open | `deploy/radix-node.service:13-21`, `p2p.py:398-405` | Confirmed: `ValueError: node key 'not-a-hex-key' is not hex`, exit 1. |
-| No downgrade path from protocol v3; both nodes must upgrade together | `p2p.py:58-67` | Confirmed from the receiver side: v2 hello and classical-only kex both refused with the documented reasons. |
+| No downgrade path from the p2p protocol; both nodes must upgrade together | `p2p.py` | Confirmed from the receiver side at rehearsal (protocol 3): v2 hello and classical-only kex both refused with the documented reasons. At protocol 5 the handshake refuses v1-v4 by number. |
 | `--data-dir` is a top-level option and must precede the subcommand | `deploy/radix-node.service:23` | Confirmed by CLI usage (`--data-dir` before `node`). |
 | `RADIX_P2P_SECRET` is retired and ignored loudly | `p2p.py:176-179`, `node.py:344-352` | Confirmed: warning event, node otherwise normal. |
 | A-2: `/api/send` is served only on a loopback bind | `node.py:77-81`, `:207-235`, `:1310-1323` | Confirmed: 403 + `rpc.send.enabled: false` on `0.0.0.0`, enabled on `127.0.0.1` (DD-17 is that `DEPLOY.md` disagrees). |
@@ -447,7 +464,8 @@ Not verified because it was not executable here: everything involving systemd on
    abrupt stop, restart, corrupt chain, newer-schema chain, missing/corrupt/restored
    wallet phrase, wiped directory, phrase-only restore, wrong-phrase restore, full and
    partial backup restore, two processes on one data directory, a code swap between two copies
-   of the tree, a v3 handshake, a v2 hello, a classical-only kex, allowlist set and unset,
+   of the tree, a v3 handshake (the tree was protocol 3 at rehearsal; a v5 node now refuses
+   v3 and v4 by number), a v2 hello, a classical-only kex, allowlist set and unset,
    malformed allowlist, legacy secret env, a peer-configured node left running to see whether
    it syncs, and both the loopback and the `0.0.0.0` bind for A-2. **Two passes:** one against
    the tree at ~03:29–03:38 UTC, then a full re-run of the core procedures after another agent
