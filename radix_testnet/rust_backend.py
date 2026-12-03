@@ -403,16 +403,28 @@ def verify_tagged_spend(parameters, spend) -> bool:
     """The node's verifier, routed through Rust, for a tagged spend.
 
     Mirrors `tagged.verify_tagged_spend` but hands each proof to the Rust verifier.
-    The statement is the extended one: `A_ext = [A; A']` and `(pk_j, T)` for every
-    member, exactly as the prover built it.
+    The statement is the extended one: `[A; A'; 0]` and `(pk_j, T, class_j)` for every
+    member, exactly as the prover built it. The class components must come from the ledger
+    (`value_bound`), never from the spend's own claim; a missing set fails closed.
     """
     if not spend.balanced:
         return False
     message = spend.message()
     keys = parameters.keys
-    extended_matrix = parameters.matrix + parameters.tag_matrix
-    for ring_keys, tag, signature in zip(spend.rings, spend.tags, spend.signatures):
-        extended_ring = tuple(key + tag for key in ring_keys)
+    extended_matrix = parameters.extended
+    bits_per_input = spend.class_bits
+    if parameters.class_rows and bits_per_input is None:
+        return False
+    for position, (ring_keys, tag, signature) in enumerate(
+        zip(spend.rings, spend.tags, spend.signatures)
+    ):
+        if parameters.class_rows:
+            bits = bits_per_input[position]
+            extended_ring = tuple(
+                key + tag + tuple(member_bits) for key, member_bits in zip(ring_keys, bits)
+            )
+        else:
+            extended_ring = tuple(key + tag for key in ring_keys)
         statement = S.Statement(
             matrix=extended_matrix, keys=extended_ring, depth=parameters.depth
         )
@@ -428,18 +440,29 @@ def prove_tagged(
     ring_keys,
     message: bytes,
     seed: int | None = None,
+    class_bits=None,
 ):
-    """The tagged path the testnet needs: prove over `A_ext` with the tag folded in.
+    """The tagged path the testnet needs: prove over `[A; A'; 0]` with the tag folded in.
 
     Mirrors `ring_signature.sign_tagged` but routes the proof through Rust. The tag
-    itself is computed here, in Python, from the same `A'` the parameters carry.
+    itself is computed here, in Python, from the same `A'` the parameters carry, and the
+    per-member class components (P0-1b) are appended after it, one polynomial per zero row.
     """
+    from radix_core.candidate_b.lattice import ring_signature as RS
+
     tag = RS_tag_of(parameters, secret)
-    extended_matrix = parameters.matrix + parameters.tag_matrix
-    extended_public = public + tag
-    extended_ring = tuple(key + tag for key in ring_keys)
-    if extended_public not in extended_ring:
-        raise RustProverError("the public key is not in the ring")
+    extended_matrix = parameters.extended
+    if parameters.class_rows:
+        if class_bits is None or len(class_bits) != len(ring_keys):
+            raise RustProverError("one class component per ring member is required")
+        extended_ring = tuple(
+            key + tag + tuple(bits) for key, bits in zip(ring_keys, class_bits)
+        )
+        own = ring_keys.index(public)
+        extended_public = extended_ring[own]
+    else:
+        extended_public = public + tag
+        extended_ring = tuple(key + tag for key in ring_keys)
 
     keys = parameters.keys
     statement = S.Statement(

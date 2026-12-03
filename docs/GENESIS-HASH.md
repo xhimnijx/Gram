@@ -4,12 +4,12 @@
 
 | | |
 |---|---|
-| **Current genesis hash** | `f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb` |
+| **Current genesis hash** | `1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98` |
 | network | testnet (network magic `radix-testnet-v1`) |
-| protocol version | **2** (D13; the protocol version is header field 0) |
+| protocol version | **3** (P0-1b; the protocol version is header field 0) |
 | genesis version | `v1` (`params.GENESIS_VERSION`) |
-| published | 2026-12-02 (PLAN X-2) |
-| previous hash | `6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957` — superseded by D13 |
+| published | 2026-12-03 (PLAN P0-1b) |
+| previous hash | `f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb` — superseded by P0-1b |
 
 Block zero is the network identity every node derives locally; no peer ever hands it to you. That
 only works if the hash can be reproduced from published inputs, and if a change to it is **loud**.
@@ -28,8 +28,8 @@ Three artefacts, one claim each:
 ## The current genesis hash
 
 ```
-genesis block hash  f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb
-protocol version    2
+genesis block hash  1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98
+protocol version    3
 header              130 bytes, header hex in the machine-readable record below
 anchor              dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e
 commitment          b52a646f3bf0536e67274f94d47cc2e26f2426c64407237da0033d07576baf54
@@ -148,19 +148,35 @@ checkout and this block disagree.
     "allocation_source": "shipped-default-seed",
     "anchor": "dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e",
     "commitment": "b52a646f3bf0536e67274f94d47cc2e26f2426c64407237da0033d07576baf54",
-    "genesis_hash": "f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb",
+    "genesis_hash": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
     "genesis_version": "v1",
-    "header": "020000000000000000000000000000000000000000000000000000000000000000000000000000000000dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e000000000000000000f153650000000000000000000004000a1e2736777f80a62beb2df72b649878481c0ca10194b832b5136befbae54017",
+    "header": "030000000000000000000000000000000000000000000000000000000000000000000000000000000000dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e000000000000000000f153650000000000000000000004000a1e2736777f80a62beb2df72b649878481c0ca10194b832b5136befbae54017",
     "header_bytes": 130,
     "header_layout": "versioned",
     "network": "testnet",
-    "protocol_version": 2,
-    "published": "2026-12-02",
-    "published_by": "PLAN X-2 (D13 follow-up)",
-    "variant": "burned-key-v2"
+    "protocol_version": 3,
+    "published": "2026-12-03",
+    "published_by": "PLAN P0-1b (value-class filter)",
+    "variant": "burned-key-v3"
   },
   "document": "docs/GENESIS-HASH.md",
   "history": [
+    {
+      "allocation_kind": "burned-key",
+      "anchor": "dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e",
+      "changed": "protocol version 2 -> 3 (P0-1b, the value-class filter)",
+      "evidence": "docs/vectors/consensus-v1.json records this hash; scripts/genesis.py history recomputes it from the current tree",
+      "genesis_hash": "f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb",
+      "genesis_version": "v1",
+      "header": "020000000000000000000000000000000000000000000000000000000000000000000000000000000000dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e000000000000000000f153650000000000000000000004000a1e2736777f80a62beb2df72b649878481c0ca10194b832b5136befbae54017",
+      "header_bytes": 130,
+      "header_layout": "versioned",
+      "protocol_version": 2,
+      "reason": "D13 remains the reason this hash existed at all; it is superseded because P0-1b changed the proved matrix and therefore the proof length, which the protocol version inside the header commits to.",
+      "superseded_by": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+      "superseded_on": "2026-12-03",
+      "variant": "burned-key-v2"
+    },
     {
       "allocation_kind": "burned-key",
       "anchor": "dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e",

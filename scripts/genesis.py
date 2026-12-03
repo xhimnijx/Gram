@@ -86,17 +86,23 @@ NETWORK_MAGIC = {
     "mainnet": "radix-mainnet-v1",
 }
 
-#: The genesis variant ids used by the published record. `burned-key-v2` is current; the rest are
+#: The genesis variant ids used by the published record. `burned-key-v3` is current; the rest are
 #: superseded entries that `history` must be able to recompute from the current tree. Each row names
 #: the allocation that was in force and the header layout of that era. `pre-version` is the L-9
 #: header: no `version` field, so the fixed fields start at `height` (docs/CONSENSUS-SPEC.md
 #: section 15 note B). Reconstructing these is what makes the history a record rather than a rumour.
 VARIANT_SPECS = (
     {
-        "id": "burned-key-v2",
+        "id": "burned-key-v3",
         "allocation": "burned-key",
         "layout": "versioned",
         "protocol_version": C.PROTOCOL_VERSION,
+    },
+    {
+        "id": "burned-key-v2",
+        "allocation": "burned-key",
+        "layout": "versioned",
+        "protocol_version": 2,
     },
     {
         "id": "burned-key-v1",
@@ -124,9 +130,10 @@ VARIANT_SPECS = (
     },
 )
 
-#: History order in the record: newest superseded first. `burned-key-v2` is not in it because it is
+#: History order in the record: newest superseded first. `burned-key-v3` is not in it because it is
 #: current, and a hash must never be both.
 HISTORY_ORDER = (
+    "burned-key-v2",
     "burned-key-v1",
     "seed-wallet-v1",
     "seed-wallet-preversion",

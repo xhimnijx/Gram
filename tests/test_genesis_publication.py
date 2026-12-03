@@ -50,9 +50,12 @@ VERIFIER = SCRIPTS / "verify_genesis.py"
 #: Pinned on purpose. A protocol or genesis change must move this value, add a superseded entry to
 #: `docs/GENESIS-HASH.md`, and update this line -- which is the alarm the publication exists for.
 #: `docs/CONSENSUS-SPEC.md` says the same for `PROTOCOL_VERSION`; both are meant to be deliberate.
-PUBLISHED_HASH = "f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb"
-PUBLISHED_PROTOCOL_VERSION = 2
+PUBLISHED_HASH = "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98"
+PUBLISHED_PROTOCOL_VERSION = 3
 SUPERSEDED_BY_D13 = "6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957"
+#: The D13-era hash, superseded by P0-1b (protocol version 2 -> 3). Kept as a literal because the
+#: point of this test is that the protocol version is committed to, so each version names a hash.
+SUPERSEDED_BY_P0_1B = "f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb"
 PUBLISHED_ANCHOR = "dcea17a26b85f8c61b345e79c415e5b38d4a2765ce98c5e3f7a7341510e4c74e"
 PUBLISHED_COMMITMENT = "b52a646f3bf0536e67274f94d47cc2e26f2426c64407237da0033d07576baf54"
 
@@ -128,7 +131,7 @@ def test_the_published_record_matches_this_checkout(record):
     assert record["network"] == "testnet"
     assert record["network_magic"] == "radix-testnet-v1"
     assert record["current"]["genesis_hash"] == PUBLISHED_HASH
-    assert record["current"]["published"] == "2026-12-02"
+    assert record["current"]["published"] == "2026-12-03"
 
 
 def test_the_hash_agrees_across_the_chain_the_vector_and_the_record(record):
@@ -229,7 +232,10 @@ def test_every_superseded_hash_is_recomputed_not_just_recorded(record):
     history = record["history"]
 
     assert [entry["variant"] for entry in history] == list(genesis_tool.HISTORY_ORDER)
-    assert len(history) == 4, "four protocol/genesis changes are recorded; a fifth needs an entry"
+    assert len(history) == 5, (
+        "five protocol/genesis changes are recorded (L-9 header layout, the L-8 burn, D13, and now "
+        "P0-1b); a sixth needs an entry, and a hash must never be deleted from this list"
+    )
 
     for entry in history:
         derived = recomputed[entry["variant"]]
@@ -240,14 +246,14 @@ def test_every_superseded_hash_is_recomputed_not_just_recorded(record):
         assert entry["reason"].strip(), "a superseded hash with no reason is not a history"
         assert entry["evidence"].strip()
 
-    # Successor chain, newest first: burned-key-v1 -> current, and each older entry -> the next
-    # newer one. This is what makes the table an audit trail rather than four loose values.
+    # Successor chain, newest first: burned-key-v2 -> current, and each older entry -> the next
+    # newer one. This is what makes the table an audit trail rather than a list of loose values.
     assert history[0]["superseded_by"] == PUBLISHED_HASH
     for newer, older in zip(history, history[1:]):
         assert older["superseded_by"] == newer["genesis_hash"]
 
     hashes = [entry["genesis_hash"] for entry in history]
-    assert len(set(hashes)) == 4
+    assert len(set(hashes)) == 5
     assert PUBLISHED_HASH not in hashes
 
 
@@ -532,7 +538,8 @@ def test_the_genesis_hash_commits_to_the_allocation_and_protocol_version_not_the
     """Stated precisely in the doc so nobody reads the hash as a network identifier by itself."""
     assert genesis_tool.derive(network="devnet")["genesis_hash"] == PUBLISHED_HASH
     assert genesis_tool.derive(protocol_version=1)["genesis_hash"] == SUPERSEDED_BY_D13
-    assert genesis_tool.derive(protocol_version=2)["genesis_hash"] == PUBLISHED_HASH
+    assert genesis_tool.derive(protocol_version=2)["genesis_hash"] == SUPERSEDED_BY_P0_1B
+    assert genesis_tool.derive(protocol_version=3)["genesis_hash"] == PUBLISHED_HASH
 
     # Whitespace-normalised: the prose wraps, the claim does not.
     doc_words = " ".join(DOC.read_text(encoding="utf-8").lower().split())
