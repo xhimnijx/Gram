@@ -1,5 +1,5 @@
 /**
- * Type definitions for the Radix testnet `/rpc/v1` client.
+ * Type definitions for the Gram testnet `/rpc/v1` client.
  *
  * The node's JSON is the contract; these types describe the SDK's view of it.
  * Fields the node may add are not modelled here, and no parser rejects an added

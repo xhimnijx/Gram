@@ -2,7 +2,7 @@
 
 No jargon. This is what exists today, what it does, and what it honestly cannot do
 yet. If a sentence here disagrees with the code, the code wins; `STATUS.md` is the
-dated record and `AUDIT-PACKET-LATTICE.md` is the technical audit.
+dated record and `docs/AUDIT-PACKET-LATTICE.md` is the technical audit.
 
 ## The one-sentence version
 

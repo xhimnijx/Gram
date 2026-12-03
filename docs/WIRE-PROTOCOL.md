@@ -1,4 +1,4 @@
-# WIRE-PROTOCOL — the Radix testnet peer-to-peer protocol, version 5
+# WIRE-PROTOCOL — the Gram testnet peer-to-peer protocol, version 5
 
 **Status:** normative byte-level specification for `radix-p2p` protocol **5**, written against
 `radix_testnet/p2p.py` and `radix_testnet/node.py` at HEAD on 2026-12-02. **This is the

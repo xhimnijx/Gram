@@ -3460,7 +3460,7 @@ class SignerService:
                     "ok": True,
                     "signer_pid": os.getpid(),
                     "fingerprint": self._wallet.fingerprint,
-                    "description": "radix signing service (PLAN W-4)",
+                    "description": "gram signing service (PLAN W-4)",
                 }
             if operation == "sign_spend":
                 unknown = sorted(set(request) - _SIGNER_SIGN_FIELDS)

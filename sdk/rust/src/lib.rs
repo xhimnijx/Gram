@@ -1,4 +1,4 @@
-//! Rust client for the Radix testnet `/rpc/v1` contract.
+//! Rust client for the Gram testnet `/rpc/v1` contract.
 //!
 //! The crate speaks the authenticated, versioned HTTP contract
 //! (`docs/API-REFERENCE.md`): it queries state, verifies deposit addresses,

@@ -61,8 +61,8 @@ network, never through a port forward.
 
 ```bash
 sudo apt-get install -y git
-git clone https://github.com/xhimnijx/Radix.git
-cd Radix
+git clone https://github.com/xhimnijx/Gram.git
+cd Gram
 sudo ./deploy/install-node.sh
 ```
 
@@ -165,7 +165,7 @@ Back up the whole directory while the service is stopped:
 
 ```bash
 sudo systemctl stop radix-node
-sudo tar czf radix-backup-$(date +%F).tar.gz -C /var/lib radix
+sudo tar czf gram-backup-$(date +%F).tar.gz -C /var/lib radix
 sudo systemctl start radix-node
 ```
 
@@ -184,7 +184,7 @@ The node also writes JSONL events to `/var/lib/radix/node.log`
 ### Upgrading
 
 ```bash
-cd Radix && git pull
+cd Gram && git pull
 sudo ./deploy/install-node.sh     # re-runs rsync, keeps /var/lib/radix
 ```
 

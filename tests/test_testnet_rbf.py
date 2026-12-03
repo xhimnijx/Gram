@@ -907,7 +907,7 @@ def test_the_replace_command_posts_a_corrected_payment(monkeypatch, capsys):
         "--id",
         "cd" * 8,
         "--to",
-        "rtxm1recipient",
+        "gramm1recipient",
         "--amount",
         "90",
         "--fee",
@@ -916,7 +916,7 @@ def test_the_replace_command_posts_a_corrected_payment(monkeypatch, capsys):
     assert code == 0
     assert calls[-1]["payload"] == {
         "id": "cd" * 8,
-        "to": "rtxm1recipient",
+        "to": "gramm1recipient",
         "amount": 90,
         "fee": 25,
     }

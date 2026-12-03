@@ -124,7 +124,7 @@ CANNED = {
         "mempool": 1,
         "outputs": 9,
         "pool": 40,
-        "faucet": {"balance": 4000, "notes": 2, "address": "rtxm1short", "full_address": "rtxm1full"},
+        "faucet": {"balance": 4000, "notes": 2, "address": "gramm1short", "full_address": "gramm1full"},
         "backend": "python",
         "parameters": {"q": 4294966337, "depth": 2, "ring": 1024, "tag_rows": 1},
         "rpc": {"bind": "127.0.0.1", "send": {"enabled": True, "refusal": None}},
@@ -143,8 +143,8 @@ CANNED = {
             {
                 "index": 0,
                 "name": "Account 1",
-                "short": "rtxm1short0",
-                "address": "rtxm1" + "a" * 200,
+                "short": "gramm1short0",
+                "address": "gramm1" + "a" * 200,
                 "balance": 4000,
                 "notes": 1,
                 "spent": False,
@@ -152,8 +152,8 @@ CANNED = {
             {
                 "index": 1,
                 "name": "Account 2",
-                "short": "rtxm1short1",
-                "address": "rtxm1" + "b" * 200,
+                "short": "gramm1short1",
+                "address": "gramm1" + "b" * 200,
                 "balance": 0,
                 "notes": 0,
                 "spent": False,
@@ -182,7 +182,7 @@ CANNED = {
             },
         ]
     },
-    "/api/addressbook": {"addressbook": [{"name": "Alice", "address": "rtxm1alice"}]},
+    "/api/addressbook": {"addressbook": [{"name": "Alice", "address": "gramm1alice"}]},
     "/api/settings": {"settings": {"theme": "dark"}},
     "/api/mine": {"height": 8, "hash": "ee" * 32, "transactions": 1},
     "/api/send": {"id": "ff" * 8, "fee": 10, "amount": 100},
@@ -262,7 +262,7 @@ def test_accounts_lists_balances_and_short_addresses(calls, capsys):
     assert calls[0]["path"] == "/api/accounts"
     assert "Account 1" in output
     assert "4000" in output
-    assert "rtxm1short0" in output
+    assert "gramm1short0" in output
     assert "a" * 200 not in output, "--full was not asked for, so full addresses must not print"
     assert "funded" in output and "empty" in output
 
@@ -294,16 +294,16 @@ def test_addressbook_lists_contacts(calls, capsys):
     assert code == 0
     assert calls[0]["path"] == "/api/addressbook"
     assert calls[0]["payload"] is None
-    assert "Alice" in output and "rtxm1alice" in output
+    assert "Alice" in output and "gramm1alice" in output
 
 
 def test_addressbook_saves_a_contact(calls, capsys):
-    code, output, _ = run(capsys, "addressbook", "Bob", "rtxm1bob")
+    code, output, _ = run(capsys, "addressbook", "Bob", "gramm1bob")
 
     assert code == 0
     assert calls[0]["path"] == "/api/addressbook"
-    assert calls[0]["payload"] == {"name": "Bob", "address": "rtxm1bob"}
-    assert "saved Bob -> rtxm1bob" in output
+    assert calls[0]["payload"] == {"name": "Bob", "address": "gramm1bob"}
+    assert "saved Bob -> gramm1bob" in output
 
 
 def test_addressbook_refuses_half_a_contact(calls, capsys):
@@ -372,11 +372,11 @@ def test_tx_refuses_a_file_that_is_not_a_transaction(calls, tmp_path):
 
 
 def test_send_posts_the_spend_the_gui_posts(calls, capsys):
-    code, output, _ = run(capsys, "send", "--to", "rtxm1x", "--amount", "100", "--fee", "10")
+    code, output, _ = run(capsys, "send", "--to", "gramm1x", "--amount", "100", "--fee", "10")
 
     assert code == 0
     assert calls[0]["path"] == "/api/send"
-    assert calls[0]["payload"] == {"to": "rtxm1x", "amount": 100, "fee": 10}
+    assert calls[0]["payload"] == {"to": "gramm1x", "amount": 100, "fee": 10}
     assert "1-2 minutes" in output, "the CLI must warn that signing is slow"
     assert "submitted" in output
 
@@ -404,7 +404,7 @@ def test_address_prints_short_and_full(calls, capsys):
 
     assert code == 0
     assert calls[0]["path"] == "/api/status"
-    assert "rtxm1short" in output and "rtxm1full" in output
+    assert "gramm1short" in output and "gramm1full" in output
 
 
 def test_json_flag_is_the_raw_reply_for_a_query(calls, capsys):
@@ -453,8 +453,8 @@ def test_the_writes_drive_a_real_node(live_node, capsys):
     base, node = live_node
     argv = ["--url", base, "--backend", "python"]
 
-    assert cli.main([*argv, "addressbook", "Alice", "rtxm1alice"]) == 0
-    assert node.addressbook[0] == {"name": "Alice", "address": "rtxm1alice"}
+    assert cli.main([*argv, "addressbook", "Alice", "gramm1alice"]) == 0
+    assert node.addressbook[0] == {"name": "Alice", "address": "gramm1alice"}
 
     assert cli.main([*argv, "settings", "--set", "theme=light"]) == 0
     assert node.settings["theme"] == "light"
@@ -476,7 +476,7 @@ def test_the_cli_explains_the_a2_refusal(tmp_path, capsys):
 
         with pytest.raises(SystemExit) as error:
             cli.main(
-                ["--url", base, "--backend", "python", "send", "--to", "rtxm1x", "--amount", "1"]
+                ["--url", base, "--backend", "python", "send", "--to", "gramm1x", "--amount", "1"]
             )
         assert "disabled" in str(error.value)
         assert "loopback" in str(error.value)

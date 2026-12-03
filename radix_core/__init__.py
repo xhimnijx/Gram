@@ -1,4 +1,4 @@
-"""Radix core: the Candidate-B lattice cryptography plus the shared primitives.
+"""Gram core: the Candidate-B lattice cryptography plus the shared primitives.
 
 The launch path is Candidate B -- the SMILE lattice ring signature and the shared
 codecs, providers, wallet keystore and reference checks that `radix_testnet` uses.

@@ -1,4 +1,4 @@
-# `radix-sdk` (JavaScript/TypeScript): the Radix testnet RPC client
+# `radix-sdk` (JavaScript/TypeScript): the Gram testnet RPC client
 
 A dependency-free ES module client for the authenticated, versioned HTTP contract
 at `/rpc/v1` (`docs/API-REFERENCE.md`). Node 18+ (global `fetch`, `node:crypto`).

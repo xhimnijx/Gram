@@ -49,7 +49,7 @@ ledger, as implemented in `radix_core/candidate_b/lattice/` (Python, the specifi
 **The normative sentence.** Amended 2026-12-02 by D9: the "will become confidential" half is withdrawn,
 because C-1 proved it unreachable in this proof system rather than merely unfinished.
 
-> Radix provides **sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
+> Gram provides **sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
 > signature, and **binds every spend's declared value to a real note** so a spend cannot claim value it
 > does not hold. **Transaction amounts are public in this revision.** Confidential amounts are **not
 > reachable in this proof system** (D9, `docs/C-1-VALUE-BINDING.md`); reaching them would require a

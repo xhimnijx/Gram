@@ -62,7 +62,7 @@ host is refused unless the operator explicitly opts in.
 
 **What this does not do, stated rather than implied.** It does not see amounts as anything but
 public (D9: every value is public on this chain), it does not watch arbitrary plain addresses (a
-watch needs a viewing capability, i.e. a ``rtxw1...`` watch key from W-5, or the node's own
+watch needs a viewing capability, i.e. a ``gramw1...`` watch key from W-5, or the node's own
 wallet), it does not deliver exactly once, it does not retry past the outbox bound, and it does
 not make a confirmed deposit safe -- only ``payment.finalized`` is final, and even that is weak
 subjectivity. It reports **transaction outputs**, not block rewards: a coinbase output paying a
@@ -1897,8 +1897,8 @@ def _watched_for(node, config: WebhookConfig) -> list[WatchedAddress]:
         except ST.StealthError as error:
             raise WebhookError(
                 f"{WEBHOOK_CONFIG_FILE}: watch_keys[{position}] is not a usable watch key: "
-                f"{error}. A watch key (rtxw1...) is the viewing capability for one address; a "
-                "plain address or a meta-address (rtxm1...) cannot be watched by the node because "
+                f"{error}. A watch key (gramw1...) is the viewing capability for one address; a "
+                "plain address or a meta-address (gramm1...) cannot be watched by the node because "
                 "the payer's one-time key cannot be recognised without the viewing secret."
             ) from None
         if watch_key.network != current_network():

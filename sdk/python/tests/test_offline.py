@@ -80,12 +80,12 @@ def test_a_single_character_typo_fails_the_checksum():
 
 def test_a_short_transaction_id_is_not_an_address():
     with pytest.raises(AddressFormatError, match="2748"):
-        verify_address("rtx18e69fc339405fbe3")
+        verify_address("gram18e69fc339405fbe3")
 
 
 def test_a_non_ascii_lookalike_is_refused():
     with pytest.raises(AddressFormatError, match="ASCII"):
-        verify_address("rtxm1" + "\u0430" * 10)
+        verify_address("gramm1" + "\u0430" * 10)
 
 
 def test_another_network_is_named():

@@ -18,7 +18,7 @@ both: with `--token-file` (or `RADIX_RPC_TOKEN`) every command below switches to
 and sends the token, and without it the CLI is the loopback client it always was. Everything
 else about the commands — arguments, output, exit codes — is the same.
 
-Everything is a **valueless testnet** (`TESTNET - NO VALUE - NO SECURITY CLAIM`) and every
+Everything is a **valueless testnet** (`GRAM TESTNET -- NO VALUE, NO SECURITY CLAIM`) and every
 command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 
 ## Global options
@@ -33,8 +33,8 @@ command prints that banner. The default node URL is `http://127.0.0.1:8642`.
 | `--json` | print the raw JSON reply instead of a formatted table, for scripts |
 | `--version` | print the version and exit |
 
-Global options go **before** the subcommand: `radix-testnet --json blocks`, not
-`radix-testnet blocks --json`.
+Global options go **before** the subcommand: `gram-testnet --json blocks`, not
+`gram-testnet blocks --json`.
 
 ## Endpoint-to-CLI mapping
 

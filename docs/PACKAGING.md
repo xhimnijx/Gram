@@ -58,8 +58,8 @@ packages and the pinned wheels. Nothing else is assumed to be installed.
 ```bash
 sudo apt-get update
 sudo apt-get install -y git
-git clone https://github.com/xhimnijx/Radix.git
-cd Radix
+git clone https://github.com/xhimnijx/Gram.git
+cd Gram
 sudo bash ./deploy/install-node.sh
 ```
 
@@ -218,7 +218,7 @@ The upgrade path is deliberately a script rather than a list of commands in a RE
 release's checkout:
 
 ```bash
-cd Radix
+cd Gram
 git fetch --tags
 git checkout v0.2.0              # the release you are moving TO
 sudo bash ./deploy/upgrade-node.sh    # sources the current directory; or --source DIR

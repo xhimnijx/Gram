@@ -1,4 +1,4 @@
-"""``radix_sdk``: a typed Python client for the Radix testnet ``/rpc/v1`` contract.
+"""``radix_sdk``: a typed Python client for the Gram testnet ``/rpc/v1`` contract.
 
     >>> from radix_sdk import RadixClient
     >>> client = RadixClient("http://127.0.0.1:8642", token="...")

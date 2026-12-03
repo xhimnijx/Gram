@@ -1,4 +1,4 @@
-# Radix
+# Gram
 
 **A private payment system built to survive quantum computers. Research prototype — no value, not audited, not a
 currency.**
@@ -14,7 +14,7 @@ currency.**
 Most private cryptocurrencies (Monero, for example) hide who sent what. They rely on **elliptic-curve cryptography**,
 and a large enough quantum computer would break that — not in a decade of guessing, but quickly.
 
-Radix is the same idea built on **lattice cryptography** instead, which has no known fast quantum attack. When you
+Gram is the same idea built on **lattice cryptography** instead, which has no known fast quantum attack. When you
 spend, your transaction proves *"I own one of 1,024 keys"* without revealing **which** one. Your recipient's address
 is a fresh one every time, so two payments to the same person cannot be linked. A repeat spend is detectable without
 learning who you are.
@@ -37,14 +37,14 @@ other's proofs.** That cross-check has caught real bugs that neither implementat
 
 ## Try it
 
-**Download a desktop app:** <https://github.com/xhimnijx/Radix/releases> — Windows, macOS and Linux builds, plus an
+**Download a desktop app:** <https://github.com/xhimnijx/Gram/releases> — Windows, macOS and Linux builds, plus an
 Android app. Run it and your browser opens the wallet.
 
 **Or from source:**
 
 ```powershell
-git clone https://github.com/xhimnijx/Radix.git
-cd Radix
+git clone https://github.com/xhimnijx/Gram.git
+cd Gram
 python -m pip install -e .
 python -m radix_testnet
 ```
@@ -78,6 +78,16 @@ Start with these, in this order:
 4. [`PLAN.md`](PLAN.md) — every task, what is done and what is blocked on what
 
 Everything else is linked from [`docs/README.md`](docs/README.md).
+
+## Naming
+
+The project is **Gram**; the repository is [`xhimnijx/Gram`](https://github.com/xhimnijx/Gram). Some internal
+names were deliberately not renamed: the Python packages are still `radix_core` and `radix_testnet`, environment
+variables are still `RADIX_*`, and the wire format still carries `radix` domain-separation tags and the
+`radix-testnet-v1` network magic. Those names are load-bearing — they appear inside hashes and on the wire, so
+renaming them would invalidate every proof, signature and address checksum — which is why the public identity
+changed and the package layout and wire format did not. See [`docs/NAMING.md`](docs/NAMING.md) for what changed,
+what stayed, and the complete inventory of remaining `radix` identifiers.
 
 ## Contributing
 

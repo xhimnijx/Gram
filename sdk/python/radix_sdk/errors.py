@@ -1,4 +1,4 @@
-"""The exception hierarchy of the Radix RPC SDK.
+"""The exception hierarchy of the Gram RPC SDK.
 
 Every refusal from ``/rpc/v1`` is one JSON envelope (``docs/API-REFERENCE.md``):
 

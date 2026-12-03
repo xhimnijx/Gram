@@ -1,4 +1,4 @@
-# `radix-sdk` (Rust): the Radix testnet RPC client
+# `radix-sdk` (Rust): the Gram testnet RPC client
 
 A small Rust client for the authenticated, versioned HTTP contract at `/rpc/v1`
 (`docs/API-REFERENCE.md`). Dependencies: `ureq` (blocking HTTP + rustls TLS),

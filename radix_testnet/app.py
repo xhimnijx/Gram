@@ -67,8 +67,8 @@ def start_auto_miner(node, interval: float) -> threading.Thread:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="radix-testnet",
-        description="Start the local Radix testnet node and wallet.",
+        prog="gram-testnet",
+        description="Start the local Gram testnet node and wallet.",
     )
     # Defaults come from config.json in the data directory; flags override it.
     parser.add_argument("--host", default=None)
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             "typing it (see docs/RUNBOOKS.md, W-3)"
         ),
     )
-    parser.add_argument("--version", action="version", version=f"radix-testnet {__version__}")
+    parser.add_argument("--version", action="version", version=f"gram-testnet {__version__}")
     parser.add_argument(
         "--backend",
         default="rust",

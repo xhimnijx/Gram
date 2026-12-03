@@ -2,7 +2,7 @@
 
 **Status: rehearsed on one machine, 2026-12-02.** These are procedures, not prose. Every
 command below marked **TESTED** was actually executed against a throwaway data directory on
-a Windows 11 host (Python 3.12.10, package `radix-testnet 0.1.0`, source at `C:\Radix`), and
+a Windows 11 host (Python 3.12.10, package `gram-testnet 0.1.0`, source at `C:\Radix`), and
 the "expected output" blocks are what that execution printed. Anything that could not be
 executed here is marked **UNTESTED** with the reason; a command being in this file does not
 mean it was run.
@@ -167,14 +167,14 @@ Expected stdout on the **first** start of an empty directory (observed, with the
 passphrase path set; a terminal prompt substitutes for the two environment variables):
 
 ```text
-RADIX TESTNET -- NO VALUE, NO SECURITY CLAIM, NOT A CURRENCY. Local harness for exercising the Candidate-B proof.
+GRAM TESTNET -- NO VALUE, NO SECURITY CLAIM, NOT A CURRENCY. Local harness for exercising the Candidate-B proof.
 
 NEW WALLET - the recovery phrase is NOT printed here and is NOT stored in plain text.
 It is encrypted in <$DATA>\wallet.keystore; the passphrase is
 required to unlock it and is not stored anywhere. Back up that file AND remember
 the passphrase separately: either one alone cannot restore the wallet.
 wallet fingerprint 4c55eb13
-radix testnet node on http://127.0.0.1:18745  (Ctrl+C to stop)
+gram testnet node on http://127.0.0.1:18745  (Ctrl+C to stop)
 TESTNET - NO VALUE - NO SECURITY CLAIM
 ```
 
@@ -270,8 +270,8 @@ Ubuntu. Commands below are from [`../DEPLOY.md`](../DEPLOY.md) and
 ```bash
 # UNTESTED
 sudo apt-get install -y git
-git clone https://github.com/xhimnijx/Radix.git
-cd Radix
+git clone https://github.com/xhimnijx/Gram.git
+cd Gram
 sudo ./deploy/install-node.sh
 ```
 
@@ -473,7 +473,7 @@ The `tar`/`systemctl` version from `DEPLOY.md` was not run (no systemd here):
 ```bash
 # UNTESTED
 sudo systemctl stop radix-node
-sudo tar czf radix-backup-$(date +%F).tar.gz -C /var/lib radix
+sudo tar czf gram-backup-$(date +%F).tar.gz -C /var/lib radix
 sudo systemctl start radix-node
 ```
 
@@ -555,7 +555,7 @@ time; rehearse them before relying on them:
 
 ```bash
 # UNTESTED — 4.1 update code
-cd Radix
+cd Gram
 git pull
 git log -1 --oneline                     # record the commit you are upgrading TO
 
@@ -636,7 +636,7 @@ first needs a previous release, which this machine does not have.
 
 ```bash
 # UNTESTED
-cd Radix
+cd Gram
 git checkout <the-commit-recorded-before-the-upgrade>
 sudo systemctl stop radix-node
 sudo ./deploy/install-node.sh          # reinstalls the old code over /opt/radix

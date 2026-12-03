@@ -6077,7 +6077,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/tx":
                 self._json(200, self.node.submit_raw(payload))
             # PLAN A-6: the testnet faucet's one write. A fixed payout to a caller-named
-            # address; the only body it accepts is {"address": "<rtxm1...>"}. The refusals are
+            # address; the only body it accepts is {"address": "<gramm1...>"}. The refusals are
             # caught below with their own codes (429/503/400) so a client can tell "come back
             # later" from "that address is wrong" without parsing the sentence.
             elif path == "/api/faucet":
@@ -6333,7 +6333,7 @@ def serve(
             )
             for failure in report["failed"][:3]:
                 print(f"  unreachable {failure['address']}: {failure['reason']}")
-    print(f"radix testnet node on {rpc_url_scheme(node)}://{host}:{port}  (Ctrl+C to stop)")
+    print(f"gram testnet node on {rpc_url_scheme(node)}://{host}:{port}  (Ctrl+C to stop)")
     print(f"block explorer on {rpc_url_scheme(node)}://{host}:{port}/explorer")
     # PLAN A-1: whether the versioned RPC can authenticate anyone, said out loud at startup.
     rpc_print_startup(node)
@@ -6348,7 +6348,7 @@ def serve(
             f"{node.testnet_faucet.config.budget_atoms} atoms per "
             f"{node.testnet_faucet.config.budget_window_seconds} s)"
         )
-        print(f"  CLI: python -m radix_testnet.cli faucet --to <rtxm1...>")
+        print(f"  CLI: python -m radix_testnet.cli faucet --to <gramm1...>")
         print("  NO VALUE - anyone who can reach the port can spend the budget; see docs/FAUCET.md")
     print("TESTNET - NO VALUE - NO SECURITY CLAIM")
     try:

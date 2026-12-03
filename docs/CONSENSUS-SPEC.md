@@ -1,4 +1,4 @@
-# Radix testnet — normative consensus specification
+# Gram testnet — normative consensus specification
 
 **Version:** 7. **Status:** normative for `radix_testnet/chain.py` and the chain-level rules of
 `radix_testnet/node.py` as they exist in this revision. **Authority:** where this document and the

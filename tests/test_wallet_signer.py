@@ -498,7 +498,7 @@ def test_the_sign_command_refuses_a_missing_descriptor(tmp_path):
                 "python",
                 "sign",
                 "--to",
-                "rtxm1not-a-real-address",
+                "gramm1not-a-real-address",
                 "--amount",
                 "100",
             ]
@@ -541,7 +541,7 @@ def test_the_sign_command_submits_the_payload_the_service_signed(
                 "python",
                 "sign",
                 "--to",
-                "rtxm1recipient",
+                "gramm1recipient",
                 "--amount",
                 "100",
                 "--fee",

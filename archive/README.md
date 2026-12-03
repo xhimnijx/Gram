@@ -5,6 +5,11 @@ deleted, because the measurements it contains are what justified the current
 direction, and a project that hides its dead ends cannot be trusted about its live
 ones.
 
+> **Naming note.** These are historical records: the project was later renamed from
+> **Radix** to **Gram**, and the documents below deliberately keep the old name and
+> the old `Radix-…` filenames rather than rewriting history. See
+> [`../docs/NAMING.md`](../docs/NAMING.md).
+
 ## `candidate-a/`
 
 The original design: a global depth-64 Merkle tree over notes plus a transparent

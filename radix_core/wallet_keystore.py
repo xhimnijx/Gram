@@ -515,7 +515,7 @@ MAX_OS_KEYSTORE_FILE_BYTES = 16 * 1024
 #: signer process) fail instead of waiting for a prompt nobody can see -- the same class of
 #: defect W-3 found on Windows, where `stdin.isatty()` lies for ``NUL``.
 _DPAPI_UI_FORBIDDEN = 0x1
-_DPAPI_DESCRIPTION = "radix wallet passphrase (PLAN W-4)"
+_DPAPI_DESCRIPTION = "gram wallet passphrase (PLAN W-4)"
 
 #: (ctypes, DataBlob, CryptProtectData, CryptUnprotectData, LocalFree), resolved once.
 _DPAPI_CALLS = None
@@ -702,7 +702,7 @@ def unprotect_os_passphrase(envelope: bytes) -> bytes:
         )
     except ValueError as exc:
         raise OsKeystoreError(
-            "the OS-keystore file is malformed or not a radix OS-keystore envelope"
+            "the OS-keystore file is malformed or not a gram OS-keystore envelope"
         ) from exc
     if profile_bytes[0] not in SUPPORTED_OS_KEYSTORE_PROFILES:
         raise OsKeystoreError(

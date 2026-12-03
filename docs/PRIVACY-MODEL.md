@@ -32,7 +32,7 @@ nullifier and proof.
 two outputs, either both to `addr*` or each to a different address. Without `sk_v*`,
 the adversary guesses which with advantage negligible in the security parameter.
 
-*Monero:* holds via fresh one-time keys. *Radix-Candidate-A:* the note owner
+*Monero:* holds via fresh one-time keys. *Gram-Candidate-A:* the note owner
 `p = H_note-owner(pk_s, K)` is fresh per output because `K` is fresh, so the on-chain
 link is the KEM ciphertext, which is pseudorandom without `sk_v`. **Holds, subject to
 review.**
@@ -41,7 +41,7 @@ review.**
 one output and two candidate addresses but **neither** view key, and must decide
 which address (if either) it belongs to. Advantage negligible.
 
-*Monero:* holds (needs `a` or `r`). *Radix:* holds if ML-KEM ciphertexts are
+*Monero:* holds (needs `a` or `r`). *Gram:* holds if ML-KEM ciphertexts are
 indistinguishable from random without `sk_v`, which IND-CCA implies. **Holds,
 subject to review.**
 
@@ -50,7 +50,7 @@ identifies every output to `addr*` and links them. This must be stated as leakag
 exactly as in Monero. It is *not* a failure of G1/G2.
 
 **G4 - Sender anonymity.** Given a spend, the adversary cannot tell which unspent note
-was consumed. *Monero:* ring of 16. *Radix-A:* membership in the full unspent tree -
+was consumed. *Monero:* ring of 16. *Gram-A:* membership in the full unspent tree -
 strictly stronger *given a large unspent set*, but with no decoys the anonymity set is
 the real set, which is small early in a network's life.
 
@@ -63,13 +63,13 @@ information about other recipients. Both designs hold (subject to review).
 
 **G7 - Quantum observer.** An adversary who records ciphertexts now and can run Shor
 later must learn nothing about values or spend authority. Requires commitments,
-nullifiers, encryption and proofs to be Shor-free. *Radix-A:* SHAKE + ML-KEM +
+nullifiers, encryption and proofs to be Shor-free. *Gram-A:* SHAKE + ML-KEM +
 hash-based STARK - yes. *Monero:* no (ECDH stealth addresses and CLSAG are broken by
 Shor). **This is the whole reason the project exists.**
 
 ## 3. Evaluating the current construction
 
-| Game | Current Radix Candidate A | Verdict |
+| Game | Current Gram Candidate A | Verdict |
 |---|---|---|
 | G1 recipient unlinkability | owner `p = H(pk_s, K)` fresh per output; ciphertext pseudorandom without `sk_v` | **appears satisfied** |
 | G2 candidate testing without a secret | ML-KEM IND-CCA; no public test on `ct_kem` | **appears satisfied** |

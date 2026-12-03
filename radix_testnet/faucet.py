@@ -621,7 +621,7 @@ class Faucet:
         if not isinstance(address, str) or not address.strip():
             raise FaucetRefused(
                 "invalid_address",
-                'the request must name an address: {"address": "rtxm1..."} -- use the full '
+                'the request must name an address: {"address": "gramm1..."} -- use the full '
                 "meta-address from `accounts`, not the short display id",
                 status=400,
             )
@@ -738,7 +738,7 @@ class Faucet:
             "testnet_only": True,
             "route": FAUCET_ROUTE,
             "request": (
-                f'POST {FAUCET_ROUTE} with {{"address": "<rtxm1... meta-address>"}}; '
+                f'POST {FAUCET_ROUTE} with {{"address": "<gramm1... meta-address>"}}; '
                 "the shipped CLI does it with: cli faucet --to <address>"
             ),
             "banner": TESTNET_BANNER,

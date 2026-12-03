@@ -184,7 +184,7 @@ class HistoryEntry:
 class Account:
     """One wallet account.
 
-    ``address`` is a **meta-address** (``rtxm1...``, 5010 characters), the one to
+    ``address`` is a **meta-address** (``gramm1...``, 5010 characters), the one to
     publish for deposits. ``short`` is a 16-hex-character display id, *not* a
     payment address. ``spent`` says the account's historic notes are already
     consumed on-chain.

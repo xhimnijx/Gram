@@ -103,7 +103,7 @@ def _dispatch(client: RadixClient, args: argparse.Namespace) -> Any:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m radix_sdk",
-        description="A small client for the Radix testnet /rpc/v1 contract.",
+        description="A small client for the Gram testnet /rpc/v1 contract.",
     )
     parser.add_argument("--url", default="http://127.0.0.1:8642")
     parser.add_argument("--token-file", default=None)

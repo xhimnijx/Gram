@@ -137,11 +137,11 @@ def test_a_cross_origin_address_book_write_is_refused(served):
     reply = raw_post(
         port,
         "/api/addressbook",
-        {"name": "evil", "address": "rtx1attacker"},
+        {"name": "evil", "address": "gram1attacker"},
         {"Origin": "http://evil.example", "Content-Type": "text/plain"},
     )
     assert status_of(reply) == 403
-    assert all(entry["address"] != "rtx1attacker" for entry in node.addressbook)
+    assert all(entry["address"] != "gram1attacker" for entry in node.addressbook)
 
 
 def test_a_cross_origin_fund_moving_request_is_refused(served):
@@ -150,7 +150,7 @@ def test_a_cross_origin_fund_moving_request_is_refused(served):
     reply = raw_post(
         port,
         "/api/send",
-        {"to": "rtx1whatever", "amount": 1, "fee": 1},
+        {"to": "gram1whatever", "amount": 1, "fee": 1},
         {"Origin": "http://evil.example", "Content-Type": "text/plain"},
     )
     assert status_of(reply) == 403
@@ -215,11 +215,11 @@ def test_the_same_origin_gui_can_still_drive_the_api(served):
     reply = raw_post(
         port,
         "/api/addressbook",
-        {"name": "Alice", "address": "rtx1alice"},
+        {"name": "Alice", "address": "gram1alice"},
         {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json"},
     )
     assert status_of(reply) == 200
-    assert node.addressbook[-1]["address"] == "rtx1alice"
+    assert node.addressbook[-1]["address"] == "gram1alice"
 
 
 def test_the_cli_can_still_drive_the_api(served):

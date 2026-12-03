@@ -1528,8 +1528,8 @@ def test_rpc_known_defects_client_typed_fields_are_500(io_server):
         ("/api/send", {"Content-Type": "application/json"}),
     ):
         for payload in (
-            b'{"to": "rtx1x", "amount": [], "fee": 1}',
-            b'{"to": "rtx1x", "amount": 1, "fee": {}}',
+            b'{"to": "gram1x", "amount": [], "fee": 1}',
+            b'{"to": "gram1x", "amount": 1, "fee": {}}',
         ):
             reply = _http(io_server.server, "POST", path, body=payload, headers=headers)
             # FIXED: int() on a JSON array/object raises TypeError, which fell past the typed catch

@@ -1958,7 +1958,7 @@ def handshake_client(
         )
     if kind != "p2p.server":
         raise PeerError(
-            f"the peer does not speak Radix p2p protocol {PROTOCOL_VERSION} "
+            f"the peer does not speak Gram p2p protocol {PROTOCOL_VERSION} "
             f"(expected a signed p2p.server handshake, got {kind!r}). The handshake is a "
             "breaking wire change: both nodes must run the same protocol version."
         )
@@ -2059,7 +2059,7 @@ def handshake_server(
     kind = hello["type"]
     if kind != "p2p.client":
         raise PeerError(
-            f"the peer does not speak Radix p2p protocol {PROTOCOL_VERSION} (expected a "
+            f"the peer does not speak Gram p2p protocol {PROTOCOL_VERSION} (expected a "
             f"p2p.client handshake as the first frame, got {kind!r}). The handshake is a "
             "breaking wire change: both nodes must run the same protocol version."
         )

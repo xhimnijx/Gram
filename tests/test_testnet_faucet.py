@@ -233,7 +233,7 @@ def test_an_absent_faucet_json_means_no_faucet_route(tmp_path):
         status, body, _ = rpc_support.call(server, "/api/faucet")
         assert status == 404, body
         status, body, _ = rpc_support.call(
-            server, "/api/faucet", method="POST", body={"address": "rtxm1nope"}
+            server, "/api/faucet", method="POST", body={"address": "gramm1nope"}
         )
         assert status == 404, body
         status, body = rpc_support.call(server, "/api/status")[:2]

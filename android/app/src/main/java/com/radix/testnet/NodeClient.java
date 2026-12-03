@@ -11,7 +11,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * The only way this app talks to the world: plain HTTP to a Radix node on the local
+ * The only way this app talks to the world: plain HTTP to a Gram node on the local
  * network. No third-party HTTP library, because the fewer things that can fail to
  * download at build time the better.
  *

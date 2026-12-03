@@ -3,7 +3,7 @@
     python -m radix_testnet.cli node
     python -m radix_testnet.cli status
     python -m radix_testnet.cli mine
-    python -m radix_testnet.cli send --to rtx1... --amount 100 --fee 10
+    python -m radix_testnet.cli send --to gram1... --amount 100 --fee 10
     python -m radix_testnet.cli address
     python -m radix_testnet.cli gui
 
@@ -15,7 +15,7 @@
     python -m radix_testnet.cli settings [--set KEY=VALUE ...]
     python -m radix_testnet.cli tx --file spend.json
     python -m radix_testnet.cli replace --id TXID --cancel --fee 25
-    python -m radix_testnet.cli replace --id TXID --to rtx1... --amount 100 --fee 25
+    python -m radix_testnet.cli replace --id TXID --to gram1... --amount 100 --fee 25
     python -m radix_testnet.cli fees
     python -m radix_testnet.cli label [TXID [TEXT] | --clear TXID]
 
@@ -207,7 +207,7 @@ def command_faucet(args: argparse.Namespace) -> int:
         f"atoms ({source['balance_note']})"
     )
     print(f"already paid  {budget['total_spent_atoms']} atoms in total")
-    print("ask for one:  faucet --to <rtxm1... full meta-address>")
+    print("ask for one:  faucet --to <gramm1... full meta-address>")
     return 0
 
 
@@ -1409,7 +1409,7 @@ def command_gui(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="radix-testnet",
+        prog="gram-testnet",
         description="A valueless local testnet for the Candidate-B proof.",
     )
     parser.add_argument("--url", default=DEFAULT_URL, help=f"node URL (default {DEFAULT_URL})")
@@ -1460,7 +1460,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the raw JSON reply instead of a formatted table (for scripts)",
     )
-    parser.add_argument("--version", action="version", version=f"radix-testnet {__version__}")
+    parser.add_argument("--version", action="version", version=f"gram-testnet {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     node = sub.add_parser("node", help="run the node and the GUI")
@@ -1524,7 +1524,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="ADDRESS",
         help=(
-            "full rtxm1... meta-address to pay; without it, print the faucet's policy and "
+            "full gramm1... meta-address to pay; without it, print the faucet's policy and "
             "budget. A payout is a real transaction and is usually confirmed by the time the "
             "command prints"
         ),
@@ -1537,7 +1537,7 @@ def build_parser() -> argparse.ArgumentParser:
     mine.set_defaults(func=command_mine)
 
     send = sub.add_parser("send", help="sign and submit a spend (the node signs)")
-    send.add_argument("--to", required=True, help="recipient rtx1... address")
+    send.add_argument("--to", required=True, help="recipient gram1... address")
     send.add_argument("--amount", type=int, required=True)
     send.add_argument("--fee", type=int, default=10)
     send.set_defaults(func=command_send)
@@ -1799,7 +1799,7 @@ def build_parser() -> argparse.ArgumentParser:
         "sign",
         help="ask the signing service for a signed spend and submit it (the signer signs, W-4)",
     )
-    sign.add_argument("--to", required=True, help="recipient rtx1.../rtxm1... address")
+    sign.add_argument("--to", required=True, help="recipient gram1.../gramm1... address")
     sign.add_argument("--amount", type=int, required=True)
     sign.add_argument("--fee", type=int, default=10)
     sign.add_argument(

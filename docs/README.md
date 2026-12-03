@@ -17,6 +17,7 @@ Read in this order. Each one assumes only the previous.
 | [`../vault/`](../vault/) | The full explanation, from A-Level maths upwards |
 | [`PAPER.md`](PAPER.md) | An implementation-study draft, with the claims and their limits |
 | [`DECISIONS.md`](DECISIONS.md) | Every architecture decision, frozen, with the reasoning |
+| [`NAMING.md`](NAMING.md) | Why the project is Gram while the packages are still `radix_*` |
 
 ## 2. The security argument — and its holes
 

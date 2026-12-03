@@ -1,4 +1,4 @@
-# `radix_sdk`: the Python client for the Radix testnet RPC
+# `radix_sdk`: the Python client for the Gram testnet RPC
 
 A typed, standard-library-only client for the authenticated, versioned HTTP
 contract at `/rpc/v1` (`docs/API-REFERENCE.md`). It is the reference SDK: the JS/TS

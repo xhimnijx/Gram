@@ -2,7 +2,7 @@
 name = "radix-sdk"
 version = "0.1.0"
 edition = "2021"
-description = "Rust client for the Radix testnet /rpc/v1 contract (signing stays on the node)"
+description = "Rust client for the Gram testnet /rpc/v1 contract (signing stays on the node)"
 license = "MIT"
 readme = "README.md"
 

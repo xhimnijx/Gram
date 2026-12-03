@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "radix-sdk"
 version = "0.1.0"
-description = "Python client for the Radix testnet /rpc/v1 contract (signing stays on the node)"
+description = "Python client for the Gram testnet /rpc/v1 contract (signing stays on the node)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

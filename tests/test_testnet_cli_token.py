@@ -278,14 +278,14 @@ def test_the_cli_can_send_to_a_network_bound_node_with_a_token(tmp_path, token_f
                 str(token_file),
                 "send",
                 "--to",
-                "rtxm1x",
+                "gramm1x",
                 "--amount",
                 "0",
             )
         assert "amount must be positive" in str(error.value)
 
         with pytest.raises(SystemExit) as error:
-            run(capsys, "--url", base, "send", "--to", "rtxm1x", "--amount", "1")
+            run(capsys, "--url", base, "send", "--to", "gramm1x", "--amount", "1")
         assert "loopback" in str(error.value)
 
 

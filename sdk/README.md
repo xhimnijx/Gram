@@ -1,4 +1,4 @@
-# Client SDKs for the Radix testnet RPC
+# Client SDKs for the Gram testnet RPC
 
 Three clients for the same authenticated contract: `GET/POST /rpc/v1`
 ([`docs/API-REFERENCE.md`](../docs/API-REFERENCE.md), the frozen contract is

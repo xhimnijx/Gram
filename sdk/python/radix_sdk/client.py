@@ -489,7 +489,7 @@ class RadixClient:
         keys -- and signs with its wallet. **No secret leaves the node.**
 
         Args:
-            to: a ``rtxm1...`` meta-address or an ``rtx1...`` payment address of
+            to: a ``gramm1...`` meta-address or an ``gram1...`` payment address of
                 this network. The returned ``id`` is the 16-character short id;
                 the full transaction id is on the ``history`` entry.
             amount: atoms (100 atoms = 1 unit).

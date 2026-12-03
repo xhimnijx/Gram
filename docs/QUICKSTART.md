@@ -1,4 +1,4 @@
-# Quickstart: your first ten minutes on the Radix testnet RPC
+# Quickstart: your first ten minutes on the Gram testnet RPC
 
 > **TESTNET - NO VALUE - NO SECURITY CLAIM.** This is a research harness. The
 > bearer token can spend the node's wallet. Do not put it anywhere that matters.

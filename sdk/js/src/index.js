@@ -1,5 +1,5 @@
 /**
- * JavaScript/TypeScript client for the Radix testnet `/rpc/v1` contract.
+ * JavaScript/TypeScript client for the Gram testnet `/rpc/v1` contract.
  *
  * No build step and no dependencies: this is an ES module that uses the global
  * `fetch` (Node 18+) and `node:crypto` for the address checksum. Install it by

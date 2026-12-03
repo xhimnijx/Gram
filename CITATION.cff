@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "Research prototype. Not a cryptocurrency; no security claim."
-title: "Radix: a post-quantum privacy-preserving payment protocol (research prototype)"
+title: "Gram: a post-quantum privacy-preserving payment protocol (research prototype)"
 abstract: >-
   A reference implementation in Python of the SMILE lattice ring signature with set
   membership (ePrint 2021/564), a same-witness linkable tag, a local testnet, and a
@@ -13,7 +13,7 @@ date-released: 2026-11-09
 authors:
   - family-names: "Gil"
     given-names: "Maxim"
-repository-code: "https://github.com/xhimnijx/Radix"
+repository-code: "https://github.com/xhimnijx/Gram"
 keywords:
   - post-quantum cryptography
   - lattice cryptography

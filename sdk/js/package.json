@@ -1,7 +1,7 @@
 {
   "name": "radix-sdk",
   "version": "0.1.0",
-  "description": "JavaScript/TypeScript client for the Radix testnet /rpc/v1 contract (signing stays on the node)",
+  "description": "JavaScript/TypeScript client for the Gram testnet /rpc/v1 contract (signing stays on the node)",
   "type": "module",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",

@@ -95,7 +95,7 @@ def start_auto_miner(node, interval: float = 1.0) -> tuple[threading.Thread, thr
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Start a funded, disposable Radix testnet node for local development."
+        description="Start a funded, disposable Gram testnet node for local development."
     )
     parser.add_argument("--data-dir", type=Path, default=Path(".radix-demo"))
     parser.add_argument("--host", default="127.0.0.1")

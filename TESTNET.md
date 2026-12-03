@@ -1,4 +1,4 @@
-# Radix testnet
+# Gram testnet
 
 A local harness for exercising the Candidate-B proof end to end: a wallet that
 signs a real 1024-member ring signature, a node that verifies it with the real

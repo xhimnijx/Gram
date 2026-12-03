@@ -11,7 +11,7 @@ recovery phrase would be handling the spending secret, which is exactly the desi
 the node exists to avoid. So the SDK:
 
 1. reads the receive address the node publishes (``accounts()`` -> ``address``,
-   a ``rtxm1...`` meta-address),
+   a ``gramm1...`` meta-address),
 2. **verifies** it locally (structure + 72-bit checksum) so a copy error is caught
    before it is shown or sent to anyone,
 3. watches the account's balance until a payment lands.
@@ -85,8 +85,8 @@ class Payment:
 def verify_recipient(address: str) -> ValidatedAddress:
     """Verify a payment target locally before spending anything.
 
-    Accepts both formats the node accepts: a ``rtxm1...`` meta-address (the
-    recommended, one-time-addressed form) and a ``rtx1...`` payment address.
+    Accepts both formats the node accepts: a ``gramm1...`` meta-address (the
+    recommended, one-time-addressed form) and a ``gram1...`` payment address.
     """
     return verify_address(address)
 

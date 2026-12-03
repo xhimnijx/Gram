@@ -1,4 +1,4 @@
-"""Client-side verification of Radix payment addresses.
+"""Client-side verification of Gram payment addresses.
 
 The SDK does **not** derive addresses: deriving one needs the lattice keypair and,
 for a meta-address, a freshly generated ML-KEM viewing key. That is the node's
@@ -9,13 +9,13 @@ minute of signing followed by a refusal.
 
 Two address formats exist, and they are not interchangeable:
 
-``rtx1...`` (payment address, 2748 characters)
+``gram1...`` (payment address, 2748 characters)
     <network prefix> "1" <version digit> <payload> <checksum>, where the payload is
     2048 bytes (4 x 128 ring coefficients, 4 bytes each) rendered as 2731
     canonical unpadded base64url characters. Paying it works and is linkable:
     every payment to it is attributable on-chain.
 
-``rtxm1...`` (meta-address, 5010 characters)
+``gramm1...`` (meta-address, 5010 characters)
     The address a wallet publishes. The 3744-byte payload is the spend public key
     (2048 bytes) + the tag image (512 bytes) + an ML-KEM-768 viewing public key
     (1184 bytes). A payer derives a fresh one-time key from it, so two payments to
@@ -66,10 +66,10 @@ NETWORK_PREFIXES = {
 }
 #: Network name -> the four-letter prefix of a meta-address.
 META_PREFIXES = {
-    "testnet": "rtxm",
-    "devnet": "rdvm",
-    "stagenet": "rstm",
-    "mainnet": "rmnm",
+    "testnet": "gramm",
+    "devnet": "grmdm",
+    "stagenet": "grmsm",
+    "mainnet": "grmnm",
 }
 SEPARATOR = "1"
 #: Bytes of key material in a plain payment address: 4 polynomials x 128 x 4.
@@ -100,7 +100,7 @@ class ValidatedAddress:
     """A locally verified address. It is valid *text*, not proof of a well-formed key."""
 
     text: str
-    #: ``"payment"`` for ``rtx1...``, ``"meta"`` for ``rtxm1...``.
+    #: ``"payment"`` for ``gram1...``, ``"meta"`` for ``gramm1...``.
     kind: str
     network: str
     version: int

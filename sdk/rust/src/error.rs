@@ -1,4 +1,4 @@
-//! Typed errors for the Radix `/rpc/v1` client.
+//! Typed errors for the Gram `/rpc/v1` client.
 //!
 //! Every refusal from the node is one JSON envelope (`docs/API-REFERENCE.md`), so
 //! one error type carries the same machine-readable facts everywhere: a kind, the

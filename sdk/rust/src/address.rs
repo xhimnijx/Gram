@@ -1,4 +1,4 @@
-//! Local verification of Radix payment addresses.
+//! Local verification of Gram payment addresses.
 //!
 //! The SDK does not derive addresses -- that needs the wallet seed and lattice
 //! key generation, i.e. the node's wallet. It *verifies* them before they are used:

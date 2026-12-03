@@ -157,7 +157,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            android:text="This app holds no keys. It talks to a Radix node on your network, and that node signs. Anyone else on the same network can spend the same faucet."
+            android:text="This app holds no keys. It talks to a Gram node on your network, and that node signs. Anyone else on the same network can spend the same faucet."
             android:textColor="@color/dim"
             android:textSize="11sp" />
     </LinearLayout>

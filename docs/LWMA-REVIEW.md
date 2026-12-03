@@ -242,7 +242,7 @@ Two things to say precisely:
 
 Post-bootstrap the published rule shows a small easing drift of its own (1.036x → 1.067x over
 200 blocks): that is the `99/100` tuning factor and the harmonic-mean anchor interacting with a
-rising target. It is a property of the published formulation, not of the Radix derivation, and
+rising target. It is a property of the published formulation, not of the Gram derivation, and
 it is why the "reference" should be read as a reference *formulation*, not as a correctness
 oracle.
 
@@ -295,7 +295,7 @@ rule is resistant because the two guards work together: it sanitises timestamps 
 before weighting (each out-of-order low timestamp becomes `previous + 1`, i.e. a ~1 s solve) and
 clamps each solve to `6·T` (so each forward jump contributes at most 720 s). After sanitisation
 the attack pattern becomes one ~720 s solve and five ~1 s solves per six blocks, which averages
-back to the target; the Radix spec has neither guard, so the same pattern reads as ~1,200 s per
+back to the target; the Gram spec has neither guard, so the same pattern reads as ~1,200 s per
 block.
 
 **The previous review's "deviation 2 (immaterial): no per-solve-time clamp" is therefore
@@ -475,7 +475,7 @@ Fixing 1-2 together is a two-part consensus change and must be evaluated as one.
   evidence that the code is the spec's function; it is not a proof, and it cannot detect a
   misreading shared by the spec text and the reference (the spec prose is quoted here so a
   reader can check the transcription by hand). The published-rule comparison is a second,
-  differently-shaped check; it cannot certify the *Radix* rule either.
+  differently-shaped check; it cannot certify the *Gram* rule either.
 * **No second independent implementation exists.** The reference here is one independent
   transcription; a second implementation written from the vectors without reading either would
   be stronger, and is the natural next step if this chain is ever to be reimplemented in Rust
