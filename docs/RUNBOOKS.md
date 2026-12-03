@@ -216,7 +216,7 @@ banner, for scripts):
 
 ```text
 height        0
-tip           f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb
+tip           1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98
 mempool       0
 utxo          1
 ring pool     1025
@@ -900,7 +900,7 @@ Observed result on a wiped rehearsal directory holding the default phrase (value
 ```text
 height        0
 blocks        1
-tip           f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb
+tip           1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98
 wallet.fresh  false        <- the wallet file existed, so it was LOADED
 fingerprint   4c55eb13     <- identical to the lost wallet, because it is the repo default
 balance       0
@@ -1391,7 +1391,7 @@ The full procedure is R14; this is what was actually executed against this tree:
 | Change | What was executed | Result |
 |---|---|---|
 | W-4 tier 1 (DPAPI) | node start with the unattended passphrase → `wallet --keychain-store` → remove `RADIX_TESTNET_UNATTENDED` and `RADIX_WALLET_PASSPHRASE` → `--wallet-passphrase-keychain wallet` and `--wallet-passphrase-keychain node`; `--keychain-status`; `--keychain-remove` | TESTED: `wallet-passphrase.dpapi` (360 B for the rehearsal passphrase), the passphrase appears in no file, `/api/status` reports `passphrase_source: passphrase_os_keystore` and `unattended: false`, and a missing/wrong copy is a refusal rather than a fallback. Tests: `tests/test_wallet_os_keystore.py` (17) |
-| W-4 tier 2 (signing process) | `signer` subprocess started with `--wallet-passphrase-keychain` and **no** passphrase env/file; a node process holding a *different* wallet and a poisoned local prover asked it to sign a real spend; the node verified and mined the block | TESTED: the real 23,040-byte tagged proof was produced by pid ≠ node pid, the node never called a local prover, the recipient scanned the 100 atoms. Tests: `tests/test_wallet_signer.py` (22, two `slow`); measured 1,858 ms to sign with the Rust prover and 59,881 B of public payload |
+| W-4 tier 2 (signing process) | `signer` subprocess started with `--wallet-passphrase-keychain` and **no** passphrase env/file; a node process holding a *different* wallet and a poisoned local prover asked it to sign a real spend; the node verified and mined the block | TESTED: the real 23,808-byte tagged proof was produced by pid ≠ node pid, the node never called a local prover, the recipient scanned the 100 atoms. Tests: `tests/test_wallet_signer.py` (22, two `slow`); measured 1,858 ms to sign with the Rust prover and 59,881 B of public payload |
 | W-4 not done | hardware wallet, macOS/Linux OS keystore, remote/air-gapped signer, signer-side policy, watch-only node mode | recorded in R14.3 and `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §7; the node-integrated `--signer` mode still holds the seed in the node |
 
 ---
@@ -1690,7 +1690,7 @@ the finalized height and hash.
 
 ### 13.6 Paying an amount that spans more than two notes (W-1)
 
-A transaction carries at most **two** inputs, because each input costs one 22,528-byte proof and the
+A transaction carries at most **two** inputs, because each input costs one 23,296-byte proof and the
 per-transaction proof budget is 65,536 bytes (`docs/COIN-SELECTION.md`). The wallet selects
 automatically: one exact note, else the smallest single covering note, else the two-note combination
 with the least change, oldest first on ties. To see the selection without signing anything:

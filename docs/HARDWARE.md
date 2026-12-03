@@ -148,7 +148,7 @@ block — a real `Chain.state_root()` over the final outputs and tags. Startup t
 
 Three things are synthetic or lifted, and they are the honest part of this document:
 
-1. **The proof is a placeholder**: 22,528 zero bytes, the measured tagged-proof size. Proof
+1. **The proof is a placeholder**: 23,296 zero bytes, the measured tagged-proof size. Proof
    bytes are fixed-size, so disk, memory and wire bytes are the real ones. What is missing is
    proof *verification* time — it is stubbed in the replay measurement and quoted separately
    from F-4/C-13 (roughly 323 ms per transaction on the same machine, `docs/LATENCY.md`;

@@ -67,8 +67,8 @@ and the Python reference's set matrix has since been moved to the slot domain (�
 | Rust | release build of `proof_rust` (binary paths, sizes and timestamps are recorded in the result file) |
 | Busy at measurement | `psutil.cpu_percent` was **14.9%** across 12 threads; this harness is one thread (~8%), so other work on the machine was low but non-zero. Timings are medians, and the run-to-run spread of the microbenchmarks is stated in §2.3. |
 | The spend | **real 2-input / 2-output spend** built by the real wallet (`Wallet.build_spend`) over the real deterministic testnet parameters (`P.parameters()`), with the shipped Rust prover. The proving requests were captured by wrapping `rust_backend.build_request`, so they are byte-for-byte the requests the wallet used, not a test rig. |
-| Proof size | **22,528 bytes**, matching the recorded tagged proof; wire envelope **109,022 bytes**, matching D11. |
-| Spend build path | **1.51 s median, 1.25–2.21 s range** over 7 real 2-input spends (`experiments/f1_spend_builds.py`): the whole user-facing operation, including note selection, ring assembly, the fresh stealth output, both `prove_request` subprocesses (0.69 s of it) and wire encoding. Envelope **109,022 B**. |
+| Proof size | **23,296 bytes**, matching the recorded tagged proof; wire envelope **111,070 bytes**, matching D11. |
+| Spend build path | **1.51 s median, 1.25–2.21 s range** over 7 real 2-input spends (`experiments/f1_spend_builds.py`): the whole user-facing operation, including note selection, ring assembly, the fresh stealth output, both `prove_request` subprocesses (0.69 s of it) and wire encoding. Envelope **111,070 B**. |
 
 **A caveat that matters for reproducibility:** the wallet pays a *fresh stealth output
 key* each run, so the signed message differs even with fixed seeds, and the decoy ring
@@ -305,7 +305,7 @@ Measured on the shipped binaries with `PeakWorkingSetSize`, polled every ~2 ms
 | prover allocations, typical (2-attempt) proof | **18,059 calls / 40.3 MiB churn** | peak live unchanged across proofs |
 | Python reference, harness process peak | **161 MiB** | upper bound: the process also holds the wallet, chain and statement |
 | request file read by the prover | **2.98 MB** | serialised keys, matrix, ring and secret |
-| proof | **22,528 B** | wire envelope **109,022 B** (D11) |
+| proof | **23,296 B** | wire envelope **111,070 B** (D11) |
 
 The 24.3 MiB is made of: the **2.8 MB** request file buffer (held for the whole process)
 plus its parsed copy — the 1,024-key ring alone is 5.1 MB as `[u64; 128]` polynomials —
@@ -351,7 +351,7 @@ pessimistic 5x (a 7.6x margin), and even the impossible 64-heavy-attempt bound i
 42x margin.**
 
 **Verification is separate and does not pass on every phone.** For completeness, since
-a "spend" display may include it: 22,528 B proof, 109,022 B envelope, and
+a "spend" display may include it: 23,296 B proof, 111,070 B envelope, and
 `verify_request` at **0.142–0.157 s per input** desktop → 0.21–0.79 s phone at 1.5–5x.
 D11's interim phone-class row is ≤ 400 ms per input, which holds at the low end of the
 multiplier but not at 3–5x. That is F-2's row and its renegotiation, not F-1's; F-1's

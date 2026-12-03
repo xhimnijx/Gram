@@ -78,3 +78,28 @@ See [`SECURITY.md`](SECURITY.md). Please do not open a public issue for a vulner
 ## Licence
 
 By contributing you agree your contribution is licensed under the MIT licence in [`LICENSE`](LICENSE).
+
+## Keeping the documentation true
+
+A number in a document names the command that produced it, or it is a rumour. This project has shipped
+**eight** claims that were true when written and wrong when read -- proof sizes, a protocol version, an
+estimator figure, an anonymity claim, a test that had been deleted, a file that no longer existed. Every one
+was found by a reader, not by the build.
+
+That is now a check:
+
+```bash
+python scripts/check_docs_truth.py
+```
+
+It derives the values documents quote -- proof size, tagged size, protocol and envelope versions, masking
+width, the estimator's B0 figures, the genesis hash -- from the code, and refuses a document that states a
+superseded one. CI runs it via `tests/test_docs_truth.py`.
+
+**If a document describes the past**, say so in its first lines: `Dated record`, `SUPERSEDED`, or a note that
+the figures are the ones in force on that date. A number that was true on a date is a record, not a lie; the
+checker exempts documents that declare it. What it will not accept is a current-sounding document quoting a
+number the code no longer produces.
+
+**If you change a consensus or wire constant**, the checker will tell you which documents disagree. Update them
+in the same commit, or add the dated-record marker where the figure is history. That is the whole rule.

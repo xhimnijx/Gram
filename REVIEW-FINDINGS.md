@@ -1,5 +1,9 @@
 # Review findings, 2026-11-08
 
+> **Dated record.** This is the review as written in November 2026. The proof and wire sizes quoted are the ones
+> in force then; the class-row hard fork (P0-1b) later changed the proof from 22,528 to 23,296 bytes and a
+> 2-in/2-out spend from 109,022 to 111,070. Current values: `STATUS.md`.
+
 Two independent cryptographers reviewed the lattice ring signature against
 `REVIEW-REQUEST.md`. This is the record of what they said, what I reproduced
 myself, what has been changed, and what is now open. Where they disagreed, the

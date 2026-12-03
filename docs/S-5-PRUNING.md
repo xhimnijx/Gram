@@ -423,7 +423,7 @@ python -m pytest tests/test_s5_pruning.py -q           # 27 tests, ~13 s
 
 The measurement uses the real `Chain.submit` / `Chain.mine` / `store.save_chain` / `store.load_chain`
 paths. Two things are synthetic, exactly as in `docs/S-3-INDEXING.md` and `docs/HARDWARE.md`: the
-proof blob is a correctly-sized 22,528-byte placeholder (bytes are real, proving time is not), and
+proof blob is a correctly-sized 23,296-byte placeholder (bytes are real, proving time is not), and
 mining difficulty is lifted to `MAX_TARGET` so block size is measured rather than proof of work. The
 result file records the SHA-256 of `chain.py`, `store.py` and the experiment, the Python version, the
 state and envelope versions, so a number cannot be quoted without its revision.

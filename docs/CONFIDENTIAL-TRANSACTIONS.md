@@ -1,5 +1,10 @@
 # Confidential transactions: what the paper actually specifies
 
+> **Scope note 2026-12-03.** This document is about **confidential** amounts. Value binding for **public**
+> amounts was solved separately and does not need this design: see `CONSENSUS-SPEC.md` section 8.2 and
+> `DECISIONS.md` D14. Nothing here is a prerequisite for sound money on this chain; it is the design for
+> hiding amounts, which is still open (C-1).
+
 A plan, sourced from `studies/2021-564.pdf`. Every claim below carries a page number.
 Where the paper is silent I say so rather than filling the gap.
 

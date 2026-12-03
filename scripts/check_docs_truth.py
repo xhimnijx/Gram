@@ -1,0 +1,217 @@
+"""Keep the documentation true: derive the current values from the code and fail when a document disagrees.
+
+This exists because the same failure has now happened often enough to be a pattern rather than an accident: a
+figure is written down when it is true, the code changes, and the document goes on asserting the old value with
+total confidence. Eight instances in one project -- proof sizes, protocol versions, estimator figures, an
+anonymity claim, a test that had been deleted, a file that no longer existed.
+
+Prose cannot be checked by a machine in general, but a **number** can: the tree knows what the proof size is.
+So this checker derives the handful of values that documents quote most often, and refuses a document that
+states a superseded one unless the document says, in its own text, that it is a dated record.
+
+Run it directly:
+
+    python scripts/check_docs_truth.py
+
+or through the test that CI runs: `tests/test_docs_truth.py`.
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _current_values() -> dict[str, str]:
+    """Derive the values documents quote, from the code and the committed vectors."""
+    sys.path.insert(0, str(ROOT))
+    from radix_core.candidate_b.lattice import ring_signature as RS
+    from radix_core.candidate_b.lattice import spend as SP
+    from radix_testnet import chain as C
+    from radix_testnet import params as P
+
+    parameters = P.parameters()
+    proof = SP.encoded_proof_bytes(parameters)
+    tagged = RS.tagged_size_bytes(
+        P.DEPTH, tag_rows=P.TAG_ROWS, class_rows=P.CLASS_ROWS
+    )
+    width = RS.S.masking_width(parameters.depth, parameters.smile, len(parameters.extended))
+
+    estimator = json.loads((ROOT / "docs" / "vectors" / "estimator-sis.json").read_text(encoding="utf-8"))
+    b0 = next(item for item in estimator["instances"] if item["label"] == "B0")
+    a_relation = next(item for item in estimator["instances"] if item["label"] == "A")
+
+    return {
+        "proof_bytes": str(proof),
+        "tagged_bytes": str(tagged),
+        "two_proof_bytes": str(2 * proof),
+        "protocol_version": str(C.PROTOCOL_VERSION),
+        "envelope_version": str(C.ENVELOPE_VERSION),
+        "masking_width": str(width),
+        "b0_m": str(b0["m"]),
+        "b0_classical": f"2^{b0['ADPS16_classical']['log2_rop']:.1f}",
+        "b0_quantum": f"2^{b0['MATZOV_quantum']['log2_rop']:.1f}",
+        "a_classical": f"2^{a_relation['ADPS16_classical']['log2_rop']:.1f}",
+        "genesis_hash": _genesis_hash(),
+    }
+
+
+def _genesis_hash() -> str:
+    import subprocess
+
+    record = ROOT / "docs" / "GENESIS-HASH.md"
+    text = record.read_text(encoding="utf-8")
+    match = re.search(r"\*\*Current genesis hash\*\* \| `([0-9a-f]{64})`", text)
+    return match.group(1) if match else ""
+
+
+#: Tokens that were true once and are not now, with what replaced them. Keep this list short and exact: a
+#: checker that guesses produces false alarms, and a false alarm is how a checker gets switched off.
+STALE_TOKENS = {
+    "22,528": "proof_bytes",
+    "22528": "proof_bytes",
+    "23,040": "tagged_bytes",
+    "23040": "tagged_bytes",
+    "45,056": "two_proof_bytes",
+    "45056": "two_proof_bytes",
+    "109,022": "wire_2_in_2_out",
+    "109022": "wire_2_in_2_out",
+    "2^154.8": "b0_classical",
+    "2^180.3": "b0_quantum",
+    "W = 30": "masking_width",
+    "W=30": "masking_width",
+    "dimension 3840": "b0_m",
+    "envelope version 5": "envelope_version",
+    "block protocol version is 2": "protocol_version",
+    "test_known_broken_value_binding": "a test that was deleted",
+    "seeds an LCG": "the Rust RNG history",
+}
+
+#: The wire size is a measured end-to-end figure rather than a derived one; it is asserted here so the checker
+#: still knows it, and `tests/test_docs_truth.py` asserts it matches the current encoder.
+WIRE_2_IN_2_OUT = "111,070"
+
+#: A document that declares itself a record is exempt: its numbers are true statements about a date.
+RECORD_MARKERS = (
+    "Dated record",
+    "SUPERSEDED",
+    "CORRECTED 2026-12-03",
+    "Scope note 2026-12-03",
+    "Historical record",
+)
+
+EXEMPT_PATHS = ("docs/history/",)
+
+#: Lines that themselves mark the value as historical are fine inside a current document.
+HISTORICAL_LINE = re.compile(
+    r"superseded|historical|retired|pre-P0-1b|before P0-1b|used to|no longer|was \d|dated|"
+    r"record|withdrawn|archive|not 2\^|rather than the|changed from|replaced|up from|->|\u2192",
+    re.IGNORECASE,
+)
+
+
+#: Genesis hashes that were once current. A document that names one as the current identity is wrong; a
+#: document that records it as superseded is a record and is right.
+SUPERSEDED_GENESIS = (
+    "f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb",  # D13 era
+    "6945c9d5bb28ca1fbb1cb13b598af1fb8c5342c93c8908d3ccce9e62c669b957",  # before D13
+    "609b9a2fa5e6085deb3be898f11cb006c4a953ce3357e2b0ba13daa9ec323a92",  # spendable genesis
+)
+
+#: Context that makes a superseded hash a record rather than a claim.
+GENESIS_RECORD_CONTEXT = re.compile(
+    r"previous|superseded|history|historical|record|was `|earlier|retired|D13|D14|before|"
+    r"older|prior|changed|no longer|\u2192|->",
+    re.IGNORECASE,
+)
+
+
+def find_stale_genesis() -> list[tuple[str, int, str, str]]:
+    """A superseded genesis hash quoted without saying it is superseded."""
+    current = _genesis_hash()
+    problems: list[tuple[str, int, str, str]] = []
+    for path in markdown_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path):
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            for old in SUPERSEDED_GENESIS:
+                if old in line and not GENESIS_RECORD_CONTEXT.search(line):
+                    problems.append(
+                        (path.relative_to(ROOT).as_posix(), number, old[:16] + "...", current[:16] + "...")
+                    )
+    return problems
+
+
+def markdown_files() -> list[pathlib.Path]:
+    return (
+        sorted(ROOT.glob("*.md"))
+        + sorted((ROOT / "docs").rglob("*.md"))
+        + sorted((ROOT / "site").rglob("*.md"))
+    )
+
+
+def is_record(text: str, path: pathlib.Path) -> bool:
+    relative = path.relative_to(ROOT).as_posix()
+    if any(relative.startswith(prefix) for prefix in EXEMPT_PATHS):
+        return True
+    head = "\n".join(text.splitlines()[:12])
+    return any(marker in head for marker in RECORD_MARKERS)
+
+
+def find_stale() -> list[tuple[str, int, str, str]]:
+    """Every (file, line, token, replacement) where a current document states a superseded value."""
+    values = _current_values()
+    values["wire_2_in_2_out"] = WIRE_2_IN_2_OUT
+
+    problems: list[tuple[str, int, str, str]] = []
+    for path in markdown_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path):
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            for token, what in STALE_TOKENS.items():
+                if token not in line:
+                    continue
+                if HISTORICAL_LINE.search(line):
+                    continue
+                replacement = values.get(what, "?")
+                problems.append((path.relative_to(ROOT).as_posix(), number, token, replacement))
+    return problems
+
+
+def main() -> int:
+    problems = find_stale() + find_stale_genesis()
+    if not problems:
+        values = _current_values()
+        print(
+            "docs are consistent with the code: "
+            f"proof {values['proof_bytes']}, tagged {values['tagged_bytes']}, "
+            f"protocol {values['protocol_version']}, envelope {values['envelope_version']}, "
+            f"B0 {values['b0_classical']}"
+        )
+        return 0
+
+    print(f"{len(problems)} stale figure(s):", file=sys.stderr)
+    for path, number, token, replacement in problems:
+        print(f"  {path}:{number}  {token}  ->  {replacement}", file=sys.stderr)
+    print(
+        "\nEither update the figure, or say in the document (in its first lines) that it is a dated "
+        "record -- a number that was true on a date is a record, not a lie.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

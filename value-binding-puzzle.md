@@ -20,7 +20,7 @@ Write your attempts under §8. Do not edit anything else — the repo is frozen 
 | Matrices | `A` is `k × ℓ` = 4 × 13 over `R_q`; `A'` is the tag block (1 row) |
 | What a spend proves | short `s` and index `j` with `A·s = P_j` and `A'·s = T` (the per-key double-spend tag) |
 | Amounts | **public** — `DECISIONS.md` D9. Hiding them was investigated and does not work at these parameters. |
-| Wire budget | ~120 KB per transaction; a 2-in-2-out spend measures 109,022 B |
+| Wire budget | ~120 KB per transaction; a 2-in-2-out spend measures 111,070 B |
 | `MAX_ATOM` | `q/2 = 2,147,483,168`. Inputs in `(0, MAX_ATOM)`, outputs in `[0, MAX_ATOM)`. |
 
 The prover already commits to a one-hot index vector (BDLOP) and proves bit-decomposition relations through a
@@ -98,7 +98,7 @@ not a wasted hour.
    (`docs/C-1-VALUE-BINDING.md`) argues every relation provable in `R_q` is a **product of per-slot constraint sets**,
    because the ring splits into 32 independent slots. Integer relations (carries between slots) are not product sets.
    Locate your relation on that boundary — is it per-slot or does it need carries?
-4. What is the **added proof cost**, in bytes? At the 120 KB budget a 2-in-2-out spend (109,022 B) leaves **13,858 bytes** of headroom.
+4. What is the **added proof cost**, in bytes? At the 120 KB budget a 2-in-2-out spend (111,070 B) leaves **13,858 bytes** of headroom.
 5. Does it still work for **multi-input** spends, where each input has its own ring and secret?
 6. What happens at the **edges**: `V = 0`, `V = MAX_ATOM`, a note paid twice, a note in a reorged branch?
 7. If your design needs a **new modulus or a new proof system**, say so plainly — that is a different, bigger answer,

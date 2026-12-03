@@ -95,11 +95,11 @@ Measured sizes (quiet components run, §4.1; module hash recorded in the result 
 | one-input spend transaction | **122,988** | — |
 | one-transaction block | **123,353** | 123,162 |
 | eight-transaction block (1-in each) | **984,376** | 984,178 |
-| one encoded tagged proof | (hex on wire: 45,056 characters) | 22,528 B |
+| one encoded tagged proof | (hex on wire: 46,592 characters) | 23,296 B |
 
 > **Update 2026-12-02 (PLAN F-2).** These wire sizes are the version 4 envelope and are kept as the
 > measured basis of the F-4 verdicts. Since the compact version 5 envelope (`docs/WIRE-V5.md`), a
-> one-input spend is **58,832 B** and a two-input spend **109,022 B**, so a 1 MB block now carries
+> one-input spend is **58,832 B** and a two-input spend **111,070 B**, so a 1 MB block now carries
 > ~16 one-input spends (~0.13 tx/s at 120 s blocks) rather than 8. The F-4 measurements and verdicts
 > below were taken against the old wire and are not re-stated here; what the change alters is the
 > block's *capacity*, not the measured per-hop validation cost.

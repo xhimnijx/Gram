@@ -121,7 +121,7 @@ the two cannot sample differently. Truncated at 12σ: `2^-107.8` per coefficient
 | | before | after |
 |---|---|---|
 | Untagged proof | 32,512 B | **21,760 B** |
-| Tagged proof + tag | 38,656 B | **23,040 B** |
+| Tagged proof + tag | 38,656 B | **23,808 B** |
 
 Two steps, both soundness-neutral: bounding the responses at `12σ` (a check the paper
 requires and the implementation had omitted) and packing them as 16-bit centred values
@@ -145,7 +145,7 @@ All figures measured on the machine and commit named in the artefacts. No projec
 | Verify | 105.8 ms |
 | Rejection attempts per proof | 9.75 |
 | Proof, untagged | 21,760 B |
-| Proof, tagged + tag | 23,040 B |
+| Proof, tagged + tag | 23,808 B |
 | Parallel verification, 8 cores | 4.22x |
 | Proof decode | 2.7 ms |
 | Range proof, two messages in proof | 22,784 B, accepted by both implementations |

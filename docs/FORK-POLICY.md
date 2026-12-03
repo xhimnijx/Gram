@@ -302,7 +302,7 @@ under time pressure by an agent that had just been shown its previous constructi
 | Step | What happened |
 |---|---|
 | **Trigger** | An independent review (`docs/VALUE-BINDING-REVIEW.md`) demonstrated that P0-1's value shift did not bind value: a planted key let any spend declare any amount. Reproduced independently before it was believed. |
-| **Classify** | **Hard fork.** The fix changes the probed matrix from `[A; A']` to `[A; A'; 0]`, so every spend proof is 23,296 bytes instead of 22,528. The protocol version is header field 0, so **every block hash changed, genesis included**. |
+| **Classify** | **Hard fork.** The fix changes the probed matrix from `[A; A']` to `[A; A'; 0]`, so every spend proof is 23,296 bytes instead of 23,296. The protocol version is header field 0, so **every block hash changed, genesis included**. |
 | **Version bump** | `PROTOCOL_VERSION` 2 → 3, `MIN_PROTOCOL_VERSION` 3, `RETIRED_PROTOCOL_VERSIONS` names **2** with the reason. `ENVELOPE_VERSION` 5 → 6, envelope 5 retired by name. `STATE_VERSION` stays 10: no persisted field changed, only the proof format. |
 | **Vectors** | Regenerated (`experiments/consensus_vectors.py`, 147 vectors); `docs/vectors/consensus-v1.json` committed. |
 | **Genesis publication** | `f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb` → **`1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`**, because the version field is in the header. Both hashes are in [`GENESIS-HASH.md`](GENESIS-HASH.md) with the superseded one kept and dated; `scripts/genesis.py check` and `history` re-derive all five superseded hashes from this tree. |

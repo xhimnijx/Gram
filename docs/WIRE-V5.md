@@ -1,5 +1,12 @@
 # WIRE-V5 — the compact transaction envelope (PLAN F-2)
 
+> **Dated record: v5 is retired.** This document specifies transaction envelope **version 5**, which the
+> class-row hard fork retired (protocol version 3, envelope version 6). Version 6 has the *same* payload fields;
+> the only wire change is that each spend proof grew from 22,528 to 23,296 bytes, so a 2-in/2-out spend is
+> 111,070 bytes rather than the 109,022 measured here. Every number below is a v5 measurement and is true of v5.
+> The current envelope is [`CONSENSUS-SPEC.md`](CONSENSUS-SPEC.md) section 7 and
+> [`WIRE-PROTOCOL.md`](WIRE-PROTOCOL.md).
+
 **Status:** implementation note for PLAN F-2, 2026-12-02. Normative rules are in
 `docs/CONSENSUS-SPEC.md` §7; this documents the measurement, the security argument behind the
 reference truncation, and the budget verdict. Every number below is produced by

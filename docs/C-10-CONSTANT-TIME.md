@@ -79,7 +79,7 @@ timing measurement.
 
 `proof_rust/src/prover.rs`:
 
-- **The RNG is an LCG**: `value.wrapping_mul(6364136223846793005).wrapping_add(...)`. Its output is
+- **The RNG was an LCG when this note was written, and is not now.** It became `xoshiro256++` with a fresh 64-bit seed per proof, and after C-10 finding C1 the seeded constructor is gone entirely: the mask stream is derived inside the child from the proving transcript (`Rng::from_transcript`). The original observation, kept because it is what the review saw: `value.wrapping_mul(6364136223846793005).wrapping_add(...)`. Its output is
   predictable from a few samples, and it is the source of every mask. `A3-C1` recorded this; the Python
   side was fixed by `C-6` and the Rust side was not, because this machine has no `cargo`. **Until the Rust
   prover derives masks from a CSPRNG and binds them to the message, it is not safe to sign with,**
@@ -104,5 +104,21 @@ only secret-dependent branch found is the rejection-sampling loop, and the fix i
 retry that changes the proving-time contract — so it is scheduled rather than done, and C-10 is recorded
 as half done rather than ticked.
 
-The more serious item is not a branch at all: **the Rust prover still seeds an LCG**, which makes the
+The more serious item is not a branch at all: **when this note was written the Rust prover seeded an LCG**, which made the
 question of timing leaks moot until it is fixed.
+
+---
+
+## Update 2026-12-03: the RNG findings are closed, and one of them was worse than this note said
+
+An adversarial review (`docs/REVIEWS-2026-12-03.md` section 1) re-checked this note's findings against the code:
+
+* The LCG was already replaced by `xoshiro256++` with a fresh seed per proof when this note was last read, so
+  the "still an LCG" wording above was stale in the dangerous direction -- it described a defect that no
+  longer existed and drew attention away from one that did.
+* The real defect was worse: the seed travelled on the prover child's **command line**, and a captured seed
+  plus a published proof recovers the spend secret. It was reproduced end to end. **Fixed**: the seed is gone
+  from the process boundary and the mask stream is now keyed by the whole proving request.
+* The rejection-sampling timing channel is **quantitatively negligible** for keys the protocol generates
+  (`delta p1 < 1e-14` between account keys), and the expected attempts are **~6.0**, not the ~3 this note's
+  earlier reading implied.

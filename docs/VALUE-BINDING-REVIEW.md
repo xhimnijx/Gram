@@ -1,5 +1,7 @@
 # Independent review of the value binding (P0-1)
 
+> **Dated record.** Review of record, 2026-12-03. The figures are the ones quoted at review time, before P0-1b replaced the construction it breaks; the current B0 estimate is 2^153.9 / 2^179.5 at m = 3968, W = 31.
+
 > **Dated snapshot.** Every figure in this document is the one quoted at review time
 > (2026-12-03, before P0-1b). The B0 estimate in particular moved when the class row changed
 > the masking width: the current figure is 2^153.9 classical / 2^179.5 MATZOV at

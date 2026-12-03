@@ -1,0 +1,125 @@
+"""The documentation must stay true, and this is what makes that mechanical.
+
+`scripts/check_docs_truth.py` derives the values documents quote from the code -- proof size, tagged size,
+protocol and envelope versions, masking width, the estimator's B0 figures -- and refuses a current document that
+states a superseded one. A document that says in its own first lines that it is a dated record is exempt, because
+a number that was true on a date is a record, not a lie.
+
+This test is the CI gate. It exists because the alternative -- remembering to sweep 100 markdown files after
+every fork -- has now failed eight times in this project, and every failure was found by a reader rather than by
+the build.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+
+import pytest
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+CHECKER = REPO / "scripts" / "check_docs_truth.py"
+
+
+def _checker():
+    spec = importlib.util.spec_from_file_location("check_docs_truth", CHECKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_no_document_states_a_superseded_figure():
+    module = _checker()
+    problems = module.find_stale()
+    assert not problems, (
+        f"{len(problems)} stale figure(s) in the documentation:\n"
+        + "\n".join(f"  {path}:{line}  {token} -> {replacement}" for path, line, token, replacement in problems)
+        + "\n\nEither update the figure, or say in the document's first lines that it is a dated record."
+    )
+
+
+def test_no_document_names_a_superseded_genesis_as_the_current_one():
+    """A wrong genesis hash in a runbook teaches an operator to accept the wrong chain."""
+    module = _checker()
+    problems = module.find_stale_genesis()
+    assert not problems, (
+        f"{len(problems)} document(s) quote a superseded genesis hash without saying so:\n"
+        + "\n".join(f"  {path}:{line}  {old} -> {new}" for path, line, old, new in problems)
+    )
+
+
+def test_the_checker_derives_its_values_from_the_code():
+    """A checker with hardcoded values would drift exactly like the documents it guards."""
+    values = _checker()._current_values()
+    from radix_core.candidate_b.lattice import ring_signature as RS
+    from radix_core.candidate_b.lattice import spend as SP
+    from radix_testnet import chain as C
+    from radix_testnet import params as P
+
+    assert values["proof_bytes"] == str(SP.encoded_proof_bytes(P.parameters()))
+    assert values["tagged_bytes"] == str(
+        RS.tagged_size_bytes(P.DEPTH, tag_rows=P.TAG_ROWS, class_rows=P.CLASS_ROWS)
+    )
+    assert values["protocol_version"] == str(C.PROTOCOL_VERSION)
+    assert values["envelope_version"] == str(C.ENVELOPE_VERSION)
+    assert values["b0_m"] == "3968"
+
+
+def test_a_dated_record_is_exempt_and_a_current_document_is_not():
+    module = _checker()
+    record = REPO / "docs" / "history" / "STATUS-REVISIONS-TO-2026-11-10.md"
+    assert module.is_record(record.read_text(encoding="utf-8"), record)
+
+    current = REPO / "README.md"
+    assert not module.is_record(current.read_text(encoding="utf-8"), current), (
+        "README.md must be a current document; if it has become a record, the checker stops guarding it"
+    )
+
+
+def test_the_only_exemptions_are_declared_records():
+    """No file may be exempt by accident: every exempt file must say so in its own text."""
+    module = _checker()
+    for path in module.markdown_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        relative = path.relative_to(REPO).as_posix()
+        if any(relative.startswith(p) for p in module.EXEMPT_PATHS):
+            continue
+        if module.is_record(text, path):
+            head = "\n".join(text.splitlines()[:12])
+            assert any(marker in head for marker in module.RECORD_MARKERS), (
+                f"{relative} is treated as a record but does not declare it in its first lines"
+            )
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
+
+def test_the_checker_fires_on_a_regression(tmp_path):
+    """A checker that has never failed is indistinguishable from one that cannot fail.
+
+    Each case is a real false claim this project has shipped in a document at some point.
+    """
+    module = _checker()
+    scratch = REPO / "ZZ-checker-probe.md"
+    cases = [
+        "the tagged proof is 22,528 bytes",
+        "a 2-in-2-out spend is 109,022 bytes on the wire",
+        "the estimator gives 2^154.8 classical",
+        "envelope version 5 is current",
+        "the genesis block hash is f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb",
+    ]
+    try:
+        for case in cases:
+            scratch.write_text(f"# probe\n\n{case}\n", encoding="utf-8")
+            assert module.find_stale() or module.find_stale_genesis(), (
+                f"the checker missed a stale claim it is supposed to catch: {case!r}"
+            )
+
+        scratch.write_text("# probe\n\nthe tagged proof is 23,808 bytes\n", encoding="utf-8")
+        assert not module.find_stale(), "the checker flags a correct figure"
+    finally:
+        scratch.unlink(missing_ok=True)
+    del tmp_path

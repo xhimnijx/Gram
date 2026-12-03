@@ -1,5 +1,11 @@
 # Decision record: D1 (architecture) and D2 (privacy claim)
 
+> **Dated record for the measured figures.** Each decision entry quotes the numbers that were in force when it
+> was made, and they are left as written because a decision record that is edited after the fact is not a
+> record. Where a hard fork has superseded a figure, the entry that superseded it says so -- in particular
+> **D14**, which replaced the value-binding construction and with it the proof and wire sizes. Current values:
+> `STATUS.md`.
+
 **Date:** 2026-11-10. These are D1 and D2 of `PLAN.md`, the two decisions that everything
 downstream depends on. They are frozen here so that work can be scheduled against them and so that
 a later change is a visible revision rather than a silent drift.

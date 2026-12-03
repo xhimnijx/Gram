@@ -193,7 +193,7 @@ complexity here. Measured (`test_the_measured_block_size_and_the_compact_block_d
 
 * an **empty block is 349 bytes** of wire JSON;
 * a **one-transaction block is 120,044 bytes**, of which **99.7 %** is the transaction body
-  (1,024 ring-member hashes, one 22,528-byte encoded proof, tags, outputs). With a real proof
+  (1,024 ring-member hashes, one 23,296-byte encoded proof, tags, outputs). With a real proof
   the transaction is ~120 KB on the wire because the payload is hex-encoded JSON;
 * moving that body on the wire path costs **0.62 ms** (AES-GCM seal + open of a 120 KB frame);
 * validating it costs **~110 ms plus ~50 ms of process start** per input with the shipped Rust

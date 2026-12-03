@@ -115,7 +115,7 @@ budget:
 
 1. **The prover is the wallet.** A spend proves a 1,024-member ring statement; the reference
    verification performs 5,830 ring multiplications over a 2-5 MB key stream and the accompanying
-   digit tests, and the tagged proof is **23,040 bytes**. A secure element with hundreds of
+   digit tests, and the tagged proof is **23,808 bytes**. A secure element with hundreds of
    kilobytes of RAM and an APDU-style interface cannot run this prover as-is; the proof would
    have to be generated *somewhere* that is not the token.
 2. **The device would need the ledger view.** Ring decoys and P0-1's value-adjusted statement
@@ -412,7 +412,7 @@ gets "unreachable".
 | **macOS Keychain / Linux Secret Service** | no pinned keyring dependency; neither platform testable here | add `keyring` (or `secretstorage`) to the pinned set, regenerate the SBOM, add a backend profile byte and per-platform tests |
 | **signer on another machine** (W-10's air-gapped / remote-signer variant) | loopback-only by design in v1; a network channel needs encryption, pairing, replay resistance and a considered threat model | a Noise/TLS channel with pinning (C-14's hybrid transport is reusable), a pairing procedure, and a signed-request expiry |
 | **hardware wallet** | §1.4: the prover is the wallet | a changed proof system or an embedded prover, a device protocol for the ring/ledger view, and side-channel work; a research project |
-| **zeroization / constant-time signer** | Python cannot reliably zeroize; the recovery-sampling loop is C-10's open branch; the Rust prover still seeds an LCG (A3-C1) | the C-10 fix and A3-C1, then a measured review of the signer process |
+| **zeroization / constant-time signer** | Python cannot reliably zeroize; the recovery-sampling loop is C-10's open branch; the Rust masks are now keyed by the proving transcript, which closed A3-C1 and C-10 C1 | the C-10 fix and A3-C1, then a measured review of the signer process |
 | **multi-party / threshold custody** | W-7 is undecided | the W-7 decision; and SMILE has no aggregation primitive (W-1), so a threshold design is a construction question |
 
 Reported, not worked around: none of the above is described as finished here, and the two

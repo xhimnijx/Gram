@@ -1,5 +1,7 @@
 # Status revision log, to 2026-11-10
 
+> **Dated record.** Historical record of STATUS.md revisions. The figures are the ones published on each date; current values are in STATUS.md.
+
 **Archived.** This is the append-only revision history that used to be the whole of `STATUS.md`. It is kept because
 the record of what was believed, when, and why it changed is the most useful thing in a project like this -- but it
 is no longer the current status, and reading it as such would mislead.
