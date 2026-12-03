@@ -52,9 +52,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-tk python3-venv
-          python3 -m venv --system-site-packages .venv
-          .venv/bin/python -c "import tkinter; print('tk', tkinter.TkVersion)"
+          sudo apt-get install -y -qq python3-tk python3.12-venv
+          # Explicitly 3.12: the runner's default `python3` is newer than PyInstaller supports, and a build tool
+          # that cannot install is not a build. 3.12 is also the version `python3-tk` here provides Tk for.
+          python3.12 -m venv --system-site-packages .venv
+          .venv/bin/python -c "import tkinter, sys; print(sys.version.split()[0], 'tk', tkinter.TkVersion)"
           # Each `run:` step is a fresh shell, so put the venv on the job's PATH for the steps after this one.
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
@@ -70,14 +72,14 @@ jobs:
           . .venv/bin/activate
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]" -r packaging/requirements/test.lock
-          python -m pip install "pyinstaller==6.11.1"
+          python -m pip install "pyinstaller>=6.10,<7"
 
       - name: Install (Windows and macOS)
         if: runner.os != 'Linux'
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[test]" -r packaging/requirements/test.lock
-          python -m pip install "pyinstaller==6.11.1"
+          python -m pip install "pyinstaller>=6.10,<7"
 
       - name: Test the desktop layer
         run: |

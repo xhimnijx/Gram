@@ -137,13 +137,19 @@ def selftest(report: str | None = None) -> int:
         verified = rust_backend.verify_binary_path()
         if prover.exists():
             say(f"  prover:        {prover}")
+        elif _frozen():
+            # A packaged build must carry the engine: without it the window opens and cannot sign or mine.
+            problems.append(f"the proving engine is missing from the bundle: {prover}")
         else:
-            problems.append(f"the proving engine is missing: {prover}")
+            say("  prover:        not built (expected in a source checkout; "
+                "run `cargo build --release` in proof_rust, or use scripts/build_desktop.py)")
         if verified.exists():
             say(f"  verifier:      {verified}")
+        elif _frozen():
+            problems.append(f"the verifying engine is missing from the bundle: {verified}")
         else:
-            problems.append(f"the verifying engine is missing: {verified}")
-    except Exception as error:  # noqa: BLE001 - any failure here is a packaging problem
+            say("  verifier:      not built (same as above)")
+    except Exception as error:  # noqa: BLE001 - a broken import is a real packaging problem
         problems.append(f"the proving engine could not be located: {error}")
 
     try:
