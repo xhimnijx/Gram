@@ -16,6 +16,7 @@
 use std::sync::OnceLock;
 
 const TABLE_W33: &[u8] = include_bytes!("../../../radix_core/candidate_b/lattice/tables/gaussian_w33.bin");
+const TABLE_W31: &[u8] = include_bytes!("../../../radix_core/candidate_b/lattice/tables/gaussian_w31.bin");
 const TABLE_W30: &[u8] = include_bytes!("../../../radix_core/candidate_b/lattice/tables/gaussian_w30.bin");
 const TABLE_W29: &[u8] = include_bytes!("../../../radix_core/candidate_b/lattice/tables/gaussian_w29.bin");
 const TABLE_W17: &[u8] = include_bytes!("../../../radix_core/candidate_b/lattice/tables/gaussian_w17.bin");
@@ -65,6 +66,10 @@ fn table(width: usize) -> &'static Table {
         33 => {
             static CACHE: OnceLock<Table> = OnceLock::new();
             CACHE.get_or_init(|| parse(TABLE_W33))
+        }
+        31 => {
+            static CACHE: OnceLock<Table> = OnceLock::new();
+            CACHE.get_or_init(|| parse(TABLE_W31))
         }
         30 => {
             static CACHE: OnceLock<Table> = OnceLock::new();

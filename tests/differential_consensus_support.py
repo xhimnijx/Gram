@@ -128,10 +128,11 @@ def mine_valid_header(block: C.Block, limit: int = 1 << 22) -> C.Block:
 def dummy_proof():
     """A structurally valid proof at the testnet statement shape (all zero coefficients).
 
-    Encodes to 22,528 bytes and decodes; it does not verify, which is exactly what the fast
-    envelope round-trip and decoder-refusal tests need. Real proofs are the slow Rust leg.
+    Encodes to 23,296 bytes and decodes; it does not verify, which is exactly what the fast
+    envelope round-trip and decoder-refusal tests need. Real proofs are the slow Rust leg. The
+    height includes the zero class row (P0-1b), so the masking width is 31.
     """
-    rows = len(parameters().matrix) + parameters().tag_rows
+    rows = len(parameters().matrix) + parameters().tag_rows + parameters().class_rows
     width = S.masking_width(P.DEPTH, SMILE, rows)
     commitment_count = SMILE.challenge_dim + rows + 2 * P.DEPTH + 1
     zero = (0,) * SMILE.ring_degree
@@ -623,7 +624,9 @@ RULES: tuple[Rule, ...] = (
         "specification, so the independent spec leg has nothing to reimplement here; Rust's "
         "independently written transcript is the cross-check.",
     ),
-    # --------------------------------------------------- §8.2 value binding (P0-1)
+    # ---------------------------------------- §8.2 value binding (P0-1b, the class row)
+    # The retired P0-1 shift below is kept as a reconstructible rule because the vector file still
+    # carries its section; no consensus path calls it.
     _rule(
         rule_id="§8.2.value-shift",
         section="8.2",
@@ -635,33 +638,36 @@ RULES: tuple[Rule, ...] = (
         "tests/test_testnet_value_binding.py",
     ),
     _rule(
-        rule_id="§8.2.value-adjustment",
+        rule_id="§8.2.class-components",
         section="8.2",
-        requirement="adjusted(key, delta) = key + delta*g coefficient by coefficient in Z_q.",
-        python="radix_core/candidate_b/lattice/value_binding.py::adjusted",
-        spec="independent",
-        existing="tests/test_consensus_vectors.py::test_the_value_adjustment_reproduces",
-    ),
-    _rule(
-        rule_id="§8.2.adjusted-ring-derivation",
-        section="8.2",
-        requirement="For input value V and referenced ring (P_1..P_n): K_j = P_j if the anchor state records "
-        "a note of value V under P_j, else K_j = P_j - g*V; per input, in input order.",
-        python="radix_core/candidate_b/lattice/value_binding.py::adjust_ring, adjust_rings",
+        requirement="For input value V and referenced ring (P_1..P_n), each member carries one component on "
+        "the proved matrix's identically-zero row: b_j = 0 if the anchor state records a note of value V "
+        "under P_j, else b_j = 1. The component is the constant polynomial 0 or 1, not a vector.",
+        python="radix_core/candidate_b/lattice/value_binding.py::class_component, class_components, class_rings",
         rust="partial",
-        rust_where="proof_rust verifies whatever statement it is handed; it cannot derive K_j because it has "
-        "no ledger of note values (radix_testnet/rust_backend.py derives the adjusted ring in Python)",
+        rust_where="proof_rust verifies whatever statement it is handed; it cannot derive b_j because it has "
+        "no ledger of note values (radix_testnet/rust_backend.py derives the components in Python)",
         spec="independent",
         rust_test="test_the_two_verifiers_agree_that_value_is_bound_into_the_statement",
         existing="tests/test_consensus_vectors.py; tests/test_testnet_value_binding.py",
         note="The Rust leg checks enforcement (a wrong statement is refused by both), not derivation.",
     ),
     _rule(
+        rule_id="§8.2.statement-members",
+        section="8.2",
+        requirement="The member the proof is checked against is E_j = (P_j, tag, b_j), in that order, under "
+        "the matrix [A; A'; 0]. The last proved row MUST be identically zero, so a member with b=1 is not "
+        "in the image of the proved matrix at all.",
+        python="radix_core/candidate_b/lattice/ring_signature.py::_members, Parameters.extended",
+        spec="independent",
+        existing="tests/test_differential_consensus.py; tests/test_value_binding_is_fixed.py",
+    ),
+    _rule(
         rule_id="§8.2.verifier-derives-statement",
         section="8.2",
-        requirement="The verifier MUST derive the adjusted statement itself from the raw references and the "
-        "anchor state; it MUST NOT accept a statement, proof_rings field or other derived data from the "
-        "transaction.",
+        requirement="The verifier MUST derive the class components itself from the raw references and the "
+        "anchor state; it MUST NOT accept a statement, a class-component list, a proof_rings field or other "
+        "derived data from the transaction.",
         python="radix_testnet/chain.py::Chain._check_spend; radix_testnet/tagged.py::value_bound",
         rust="partial",
         rust_where="Rust is on the receiving side of the statement, so it enforces nothing about where it "
@@ -1342,12 +1348,24 @@ def spec_adjusted(key, delta: int):
     )
 
 
-def spec_adjust_ring(ring_keys, value: int, note_values):
-    """§8.2: unshifted if the anchor state records a note of `value` under the key, else -g*value."""
+def spec_class_components(ring_keys, value: int, note_values):
+    """§8.2 (P0-1b): 0 where the anchor state records a note of `value` under the key, else 1.
+
+    These are the per-member components on the proved matrix's identically-zero row. The ring keys
+    themselves are returned unchanged by `spec_statement_members` below -- the rule rewrites the
+    statement, not the ring.
+    """
+    zero = (0,) * SMILE.ring_degree
+    one = (1,) + (0,) * (SMILE.ring_degree - 1)
     return tuple(
-        key if value in note_values.get(key, ()) else spec_adjusted(key, -value)
-        for key in ring_keys
+        (zero,) if value in note_values.get(key, ()) else (one,) for key in ring_keys
     )
+
+
+def spec_statement_members(ring_keys, tag, value: int, note_values):
+    """§8.2: E_j = (P_j, tag, b_j) -- the ordered members the proof is checked against."""
+    components = spec_class_components(ring_keys, value, note_values)
+    return tuple(key + tuple(tag) + bits for key, bits in zip(ring_keys, components))
 
 
 def spec_value_classes(notes) -> dict:

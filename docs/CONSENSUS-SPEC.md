@@ -109,7 +109,7 @@ against the `constants` section of the vector file.
 | `k'` (`tag_rows`) | 1 | extra rows for the tag |
 | `PROTOCOL_VERSION` | 3 | newest block protocol version accepted (P0-1b) |
 | `MIN_PROTOCOL_VERSION` | 3 | oldest block protocol version accepted (P0-1b) |
-| `RETIRED_PROTOCOL_VERSIONS` | `1` | refused **by name**: predates the D13 difficulty fix, so its blocks are not reproducible (§11, §15 note W) |
+| `RETIRED_PROTOCOL_VERSIONS` | `1`, `2` | refused **by name**: 1 predates the D13 difficulty fix (its blocks are not reproducible), 2 predates P0-1b (its spend proofs are 22,528 bytes and bind no value class) -- §11, §15 notes W and X |
 | `GENESIS_TARGET` | `2^50` | target of block 0 |
 | `MIN_TARGET` | `2^32` | hardest target the chain will ask for |
 | `MAX_TARGET` | `2^64 − 1` | easiest target, and the width of the field |
@@ -140,12 +140,12 @@ against the `constants` section of the vector file.
 | `GENESIS_TIME` | 1 700 000 000 | block 0 timestamp |
 | `NETWORK_MAGIC` | `b"radix-testnet-v1"` | network identity in the signed message |
 | `ENVELOPE_VERSION` | 6 | current transaction envelope version (P0-1b; the payload fields are §7.1's) |
-| `RETIRED_ENVELOPES` | `1`, `2`, `3`, `4` | refused by name: 1/2 name ring positions, 3 predates value binding, 4 is the hex/decimal encoding (§7.1) |
+| `RETIRED_ENVELOPES` | `1`, `2`, `3`, `4`, `5` | refused by name: 1/2 name ring positions, 3 and 5 predate a value-binding rule (P0-1, P0-1b), 4 is the hex/decimal JSON envelope
 | `RING_KEY_HASH_DOMAIN` | `b"radix/ring-key/v1"` | domain prefix of a ring member's key hash (§7.3) |
 | `RING_REFERENCE_BYTES` | 12 | bytes of the key hash a wire reference carries (§7.3) |
 | `HASH_BYTES` | 32 | length of a full digest (key hash, block hash, transaction id); a *wire* reference is a truncation of it (§7.3) |
 | `MAX_ATOM` | `q // 2` = 2 147 483 168 | largest note value, input value or fee; the bound the value binding is sound below (§8.2) |
-| `VALUE_SHIFT_TAG` | `b"radix/b/value-shift/v1"` | domain prefix of the public value shift `g` (§8.2) |
+| `CLASS_ROWS` | 1 | identically-zero rows appended to the proved matrix (P0-1b, §8.2) |
 
 ## 4. Genesis
 

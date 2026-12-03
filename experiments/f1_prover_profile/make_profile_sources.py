@@ -261,9 +261,12 @@ def build_gaussian() -> str:
     # proof_rust/src (../../radix_core) into experiments/f1_prover_profile/src, so the
     # path gains one `..`. There is one include per Gaussian table.
     include = 'include_bytes!("../../radix_core/'
-    if source.count(include) != 5:
+    # One include per Gaussian table. P0-1b added width 31 (six rows), so this is six; the assertion
+    # exists so a new table cannot be silently left out of the profiled prover.
+    expected_tables = 6
+    if source.count(include) != expected_tables:
         raise SystemExit(
-            f"expected 5 gaussian table includes, found {source.count(include)}; "
+            f"expected {expected_tables} gaussian table includes, found {source.count(include)}; "
             "update make_profile_sources.py and re-measure."
         )
     source = source.replace(include, 'include_bytes!("../../../radix_core/')

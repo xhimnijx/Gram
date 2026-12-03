@@ -188,7 +188,7 @@ def check_parameters():
         "RING_REFERENCE_BYTES": C.RING_REFERENCE_BYTES,
         "HASH_BYTES": C.HASH_BYTES,
         "MAX_ATOM": C.MAX_ATOM,
-        "VALUE_SHIFT_TAG": VB.VALUE_SHIFT_TAG,
+        "CLASS_ROWS": P.CLASS_ROWS,
     }
     for name, actual in expected.items():
         assert name in table, f"the §3 table is missing {name}"
@@ -198,8 +198,10 @@ def check_parameters():
     assert len(table) > 40, "§3 table parsing lost rows"
     # D13's two additions are part of the parameter table a reimplementation reads.
     assert table["SOLVE_CLAMP"] == C.SOLVE_CLAMP, "§3's SOLVE_CLAMP is not the code's"
-    assert table["RETIRED_PROTOCOL_VERSIONS"] == 1, "§3 must name version 1 as retired"
-    assert 1 in C.RETIRED_PROTOCOL_VERSIONS
+    assert table["RETIRED_PROTOCOL_VERSIONS"] == [1, 2], (
+        "§3 must name BOTH retired protocol versions: 1 (D13) and 2 (P0-1b)"
+    )
+    assert {1, 2} == set(C.RETIRED_PROTOCOL_VERSIONS)
 
 
 def check_genesis_burned_key():
@@ -382,8 +384,10 @@ def check_protocol_version():
     for version in (0, C.MIN_PROTOCOL_VERSION - 1):
         message = D.refusal(C.check_version, replace(base, version=version))
         if version in C.RETIRED_PROTOCOL_VERSIONS:
-            # D13: a retired version is refused by name, with the reason, before the range check.
-            assert "retired" in message and "D13" in message
+            # A retired version is refused by NAME, with its own reason, before the range check.
+            # Each retirement must carry the change that caused it, not a generic "old".
+            assert "retired" in message, message
+            assert C.RETIRED_PROTOCOL_VERSIONS[version][:20] in message, message
         else:
             assert "older than the minimum" in message
     for version in (C.PROTOCOL_VERSION + 1, 99):
@@ -444,7 +448,7 @@ def check_block_work():
 
 
 def check_envelope_version():
-    """§7.1: v=5 is the only supported envelope; 1/2/3/4 are retired by name."""
+    """§7.1: v=6 is the only supported envelope; 1/2/3/4/5 are retired by name."""
     chain = D.fresh_chain()
     payload = D.wire_payload(chain)
 
@@ -459,23 +463,28 @@ def check_envelope_version():
     retired_four = D.decode_error({**payload, "v": 4}, chain)
     assert "retired" in retired_four and "compact" in retired_four, retired_four
     assert "F-2" in retired_four
+    # P0-1b: version 5 carried a proof over the retired value shift. It is retired because the
+    # proof length changed, so no version 5 transaction can verify under version 6's statement.
+    retired_five = D.decode_error({**payload, "v": 5}, chain)
+    assert "retired" in retired_five, retired_five
+    assert "23,296" in retired_five, retired_five
     # A number the schema does not list is an UNKNOWN version; a non-integer is a TYPE error. The two are
     # refused for different reasons now, and saying which is more useful than one generic message.
-    message = D.decode_error({**payload, "v": 6}, chain)
+    message = D.decode_error({**payload, "v": 7}, chain)
     assert "unknown transaction envelope version" in message, message
-    for version in ("5", None, 5.0, True):
+    for version in ("6", None, 6.0, True):
         message = D.decode_error({**payload, "v": version}, chain)
         assert "must be a JSON integer" in message, (version, message)
     # FIXED (was F2): a JSON `4.0` compares equal to the integer 4, so the float spelling of a
     # version used to be accepted -- the same one-canonical-encoding problem as the integer
     # fields. The decoder now requires an exact JSON integer, so this is refused for its TYPE.
     assert "must be a JSON integer" in D.decode_error({**payload, "v": 4.0}, chain)
-    # Version 5 gets past the version rule and fails later (on the deliberately fake proof).
+    # Version 6 gets past the version rule and fails later (on the deliberately fake proof).
     assert "proof must be" in D.decode_error(payload, chain)
 
 
 def check_envelope_fields():
-    """§7.1: the exact version-5 fields, canonical JSON and a lossless wire round trip."""
+    """§7.1: the exact version-6 fields, canonical JSON and a lossless wire round trip."""
     chain = D.fresh_chain()
     proof = D.dummy_proof()
     ring_keys = tuple(chain.pool[: C.DECOYS])
@@ -495,7 +504,7 @@ def check_envelope_fields():
         "v", "anchor", "input_values", "ring_key_hashes", "outputs", "fee",
         "signatures", "tags",
     }
-    assert payload["v"] == 5
+    assert payload["v"] == 6
     assert payload["anchor"] == chain.anchor.hex()
     assert payload["input_values"] == [1]
     assert payload["fee"] == 0
@@ -620,7 +629,7 @@ def check_input_limit():
     """§7.1: MAX_INPUTS is derived from the proof budget, not chosen; 3 inputs cannot be mined."""
     parameters = D.parameters()
     encoded = encoded_proof_bytes(parameters)
-    rows = len(parameters.matrix) + parameters.tag_rows
+    rows = len(parameters.matrix) + parameters.tag_rows + parameters.class_rows
     independent_size = (
         (SMILE.challenge_dim + rows + 2 * P.DEPTH + 1 + 2) * SMILE.ring_degree * 4
         + SMILE.matrix_cols * SMILE.ring_degree * 2
@@ -639,7 +648,7 @@ def check_input_limit():
         nonce=0, timestamp=C.GENESIS_TIME + 120, target=C.GENESIS_TARGET,
     )
     message = D.refusal(C.check_limits, over)
-    assert "carries 67584 proof bytes, over the limit of 65536" in message, message
+    assert "carries 69888 proof bytes, over the limit of 65536" in message, message
 
     spend = _spend(
         chain, rings=((), (), ()), input_values=(1, 1, 1),
@@ -877,62 +886,71 @@ def check_value_shift():
     assert all(len(poly) == SMILE.ring_degree for poly in code)
 
 
-def check_value_adjustment():
-    """§8.2: adjusted(key, delta) = key + delta*g coefficient by coefficient in Z_q."""
-    key = D.synthetic_key(3)
-    shift = D.spec_value_shift()
-    for delta in (0, 1, 7, 123_456, -1, D.vectors()["value_binding"]["max_atom"] - 1):
-        expected = tuple(
-            tuple((left + delta * right) % SMILE.modulus for left, right in zip(poly, base))
-            for poly, base in zip(key, shift)
-        )
-        assert VB.adjusted(key, delta) == expected, delta
-    # Inverses cancel in the field: adjusted(-V) then +V is the identity.
-    value = 1234
-    moved = VB.adjusted(key, -value)
-    assert moved != key
-    assert tuple(
-        tuple((left + value * base) % SMILE.modulus for left, base in zip(poly, shift_poly))
-        for poly, shift_poly in zip(moved, shift)
-    ) == key
+def check_class_components():
+    """§8.2: the component is 0 iff the anchor state records a note of the declared value.
 
-    for case in D.vectors()["value_binding"]["cases"]:
-        subject = tuple(tuple(poly) for poly in case["subject"])
-        classes = D.spec_value_classes([(subject, note) for note in case["note_values"]])
-        adjusted = D.spec_adjust_ring((subject,), case["declared"], classes)[0]
-        assert [list(poly) for poly in adjusted] == case["adjusted"]
-        assert (adjusted == subject) is bool(case["matches"])
+    The spec side (`D.spec_class_components`) is an independent reimplementation from the normative
+    text; the code side is `value_binding.class_components`. They must agree on every case, because
+    a shared misunderstanding that passes both is the failure mode this harness exists to catch.
+    """
+    zero = (0,) * SMILE.ring_degree
+    one = (1,) + (0,) * (SMILE.ring_degree - 1)
 
-
-def check_adjusted_ring_derivation():
-    """§8.2: per input, members that hold V are unchanged and the rest shift by -g*V."""
     holder = D.synthetic_key(1)
-    other_holder = D.synthetic_key(2)
+    two_values = D.synthetic_key(2)
     absent = D.synthetic_key(3)
-    note_values = {holder: {5, 10}, other_holder: {7}, absent: {5}}
-    ring_keys = (holder, other_holder, absent)
-    expected = (
-        holder,                       # holds 10: unchanged
-        D.spec_adjusted(other_holder, -10),
-        D.spec_adjusted(absent, -10),  # holds 5, not 10
+    note_values = {holder: {5}, two_values: {5, 10}}
+    ring_keys = (holder, two_values, absent)
+
+    # Declaring 5: both holders get 0, the absent key gets 1.
+    spec = D.spec_class_components(ring_keys, 5, note_values)
+    code = VB.class_components(ring_keys, 5, note_values)
+    assert spec == code
+    assert [bits[0] for bits in spec] == [zero, zero, one]
+
+    # Declaring 10: only the key that holds 10 gets 0.
+    assert D.spec_class_components(ring_keys, 10, note_values) == VB.class_components(
+        ring_keys, 10, note_values
     )
-    assert D.spec_adjust_ring(ring_keys, 10, note_values) == expected
-    assert VB.adjust_ring(ring_keys, 10, note_values) == expected
-    assert expected[1] != other_holder, "a member without the value must move"
+    assert [bits[0] for bits in VB.class_components(ring_keys, 10, note_values)] == [
+        one,
+        zero,
+        one,
+    ]
 
-    # A value nobody holds shifts every member.
-    none_hold = {holder: {5}}
-    shifted = VB.adjust_ring(ring_keys, 9, none_hold)
-    for key, moved in zip(ring_keys, shifted):
-        assert moved == D.spec_adjusted(key, -9)
+    # A value nobody holds stamps every member 1 -- there is no witness anywhere.
+    nobody = VB.class_components(ring_keys, 9, {holder: {5}})
+    assert all(bits[0] == one for bits in nobody)
 
-    for case in D.vectors()["value_binding"]["cases"]:
-        subject = tuple(tuple(poly) for poly in case["subject"])
-        classes = D.spec_value_classes([(subject, note) for note in case["note_values"]])
-        assert VB.adjust_ring((subject,), case["declared"], classes)[0] == D.spec_adjust_ring(
-            (subject,), case["declared"], classes
-        )[0]
+    # The component is the constant polynomial, not an arbitrary vector: a raw key's shape must not
+    # be mistaken for a component, or a member could be stamped 0 by accident.
+    assert all(
+        set(poly) <= {0, 1} for bits in code for poly in bits
+    ), "a class component must be the constant 0 or 1 polynomial"
 
+
+def check_statement_members():
+    """§8.2: E_j = (P_j, tag, b_j); a member with b=1 is outside the image of the zero row."""
+    holder = D.synthetic_key(1)
+    absent = D.synthetic_key(2)
+    note_values = {holder: {5}}
+    ring_keys = (holder, absent)
+    tag = _tag(0)
+
+    members = D.spec_statement_members(ring_keys, tag, 5, note_values)
+    assert len(members) == 2
+    for member, key, bits in zip(members, ring_keys, D.spec_class_components(ring_keys, 5, note_values)):
+        assert member == key + tuple(tag) + bits, "the member is key, tag, then component"
+        matrix = D.parameters()
+        assert len(member) == len(matrix.matrix) + matrix.tag_rows + matrix.class_rows
+
+    # The zero row is zero in the proved matrix, so a member with b = 1 cannot satisfy M w = E_j.
+    zero_row = matrix.extended[-1]
+    assert all(coefficient == 0 for poly in zero_row for coefficient in poly), (
+        "§8.2's last proved row MUST be identically zero; that is what makes the filter exact"
+    )
+    assert members[1][-1] == (1,) + (0,) * (SMILE.ring_degree - 1)
+    assert members[0][-1] == (0,) * SMILE.ring_degree
 
 def check_verifier_derives_statement():
     """§8.2: the verifier derives the statement from the ledger and ignores proof_rings."""
@@ -949,10 +967,14 @@ def check_verifier_derives_statement():
 
     bound = T.value_bound(spend, note_values)
     assert bound.proof_rings is None
-    assert bound.rings == (D.spec_adjust_ring(keys, value, note_values),)
+    assert bound.rings == (keys,), "P0-1b rewrites the statement, never the ring"
     assert bound.rings != (bogus,), "the builder's statement must not be trusted"
-    assert bound.rings[0][0] == keys[0], "the member that holds the value stays unchanged"
-    assert sum(1 for index in range(1, C.DECOYS) if bound.rings[0][index] != keys[index]) == C.DECOYS - 1
+    expected = D.spec_class_components(keys, value, note_values)
+    assert bound.class_bits == (expected,), "the chain must derive the spec's components"
+    assert bound.class_bits[0][0] == ((0,) * 128,), "the member holding the value has component 0"
+    assert all(bits == ((1,) + (0,) * 127,) for bits in bound.class_bits[0][1:]), (
+        "every member that does not hold the value must have component 1"
+    )
 
     captured = {}
 
@@ -963,7 +985,8 @@ def check_verifier_derives_statement():
     chain.verify = spy
     chain._check_spend(spend, note_values=note_values)
     assert "spend" in captured
-    assert captured["spend"].rings == (D.spec_adjust_ring(keys, value, note_values),)
+    assert captured["spend"].rings == (keys,)
+    assert captured["spend"].class_bits == (D.spec_class_components(keys, value, note_values),)
     assert captured["spend"].proof_rings is None
 
 
@@ -985,17 +1008,20 @@ def check_multi_input_binding():
         tags=(_tag(0), _tag(1)),
     )
     bound = T.value_bound(spend, note_values)
-    expected_first = D.spec_adjust_ring(first, 5, note_values)
-    expected_second = D.spec_adjust_ring(second, 7, note_values)
-    assert bound.rings == (expected_first, expected_second)
-    assert bound.rings[0][0] == first[0], "the honest input's member is unchanged"
-    assert bound.rings[1][0] == D.spec_adjusted(second[0], -7), (
-        "the forged input's claimed member must be shifted, which is why no witness exists"
+    empty: dict = {}
+    assert bound.rings == (first, second), "P0-1b rewrites the statement, never the ring"
+    assert bound.class_bits == (
+        D.spec_class_components(first, 5, note_values),
+        D.spec_class_components(second, 7, note_values),
     )
-    assert all(
-        bound.rings[1][index] == D.spec_adjusted(second[index], -7)
-        for index in range(C.DECOYS)
+    # The honest input's claimed member holds 5, so it is openable: component 0.
+    assert bound.class_bits[0][0] == ((0,) * 128,)
+    # The forged input's claimed member holds nothing at all, so every member of its ring is
+    # stamped 1 and no witness exists for that input.
+    assert all(bits == ((1,) + (0,) * 127,) for bits in bound.class_bits[1]), (
+        "the forged input's components must exclude every member"
     )
+    del empty
 
 
 def check_output_id():
@@ -1513,8 +1539,8 @@ SPEC_CHECKS = {
     "§8.hint-committed": check_hint_committed,
     "§8.no-ring-references-in-message": check_no_ring_references_in_message,
     "§8.2.value-shift": check_value_shift,
-    "§8.2.value-adjustment": check_value_adjustment,
-    "§8.2.adjusted-ring-derivation": check_adjusted_ring_derivation,
+    "§8.2.class-components": check_class_components,
+    "§8.2.statement-members": check_statement_members,
     "§8.2.verifier-derives-statement": check_verifier_derives_statement,
     "§8.2.multi-input-binding": check_multi_input_binding,
     "§9.output-id": check_output_id,
