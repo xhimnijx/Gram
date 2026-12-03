@@ -213,8 +213,74 @@ def find_stale(root: pathlib.Path | None = None) -> list[tuple[str, int, str, st
     return problems
 
 
+
+#: The site is the most-read document here, and it quotes figures like every markdown file does.
+SITE = ROOT / "site" / "index.html"
+
+#: Absolute links the site uses to point at repository files.
+REPO_LINK = re.compile(r"https://github\.com/xhimnijx/Gram/(blob|tree)/main/([A-Za-z0-9_./-]+)")
+
+
+def site_text(path: pathlib.Path | None = None) -> str:
+    """The visible text of the site, so the tags do not hide a stale figure."""
+    import html
+
+    path = SITE if path is None else path
+    if not path.exists():
+        return ""
+    raw = path.read_text(encoding="utf-8")
+    raw = re.sub(r"<script.*?</script>", " ", raw, flags=re.S)
+    raw = re.sub(r"<style.*?</style>", " ", raw, flags=re.S)
+    raw = re.sub(r"<[^>]+>", " ", raw)
+    return html.unescape(raw)
+
+
+def find_stale_site(path: pathlib.Path | None = None) -> list[tuple[str, int, str, str]]:
+    """A stale figure quoted on the site."""
+    values = _current_values()
+    values["wire_2_in_2_out"] = WIRE_2_IN_2_OUT
+    problems: list[tuple[str, int, str, str]] = []
+    path = SITE if path is None else path
+    for number, line in enumerate(site_text(path).splitlines(), start=1):
+        for token, what in STALE_TOKENS.items():
+            if token in line and not HISTORICAL_LINE.search(line):
+                problems.append(
+                    (path.name, number, token, values.get(what, "?"))
+                )
+    return problems
+
+
+def find_broken_site_links(path: pathlib.Path | None = None) -> list[tuple[str, str, str]]:
+    """A site link naming a repository path that no longer exists.
+
+    The site links to documents by absolute GitHub URL, so a rename breaks the live page without touching the
+    site. Resolving against the checkout is the same check the markdown link checker does, one level up.
+    """
+    path = SITE if path is None else path
+    if not path.exists():
+        return []
+    problems: list[tuple[str, str, str]] = []
+    for match in REPO_LINK.finditer(path.read_text(encoding="utf-8")):
+        kind, target = match.group(1), match.group(2)
+        if target.endswith("/"):
+            target = target[:-1]
+        local = ROOT / target
+        if kind == "blob" and not local.is_file():
+            problems.append((path.name, target, "file does not exist"))
+        elif kind == "tree" and not local.is_dir():
+            problems.append((path.name, target, "directory does not exist"))
+    return problems
+
+
 def main() -> int:
-    problems = find_stale() + find_stale_genesis()
+    problems = find_stale() + find_stale_genesis() + find_stale_site()
+    broken_links = find_broken_site_links()
+    if broken_links:
+        print(f"{len(broken_links)} broken site link(s):", file=sys.stderr)
+        for name, target, reason in broken_links:
+            print(f"  {name}: {target} ({reason})", file=sys.stderr)
+        return 1
+
     if not problems:
         values = _current_values()
         print(

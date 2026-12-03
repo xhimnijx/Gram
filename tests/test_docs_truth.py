@@ -127,3 +127,37 @@ def test_the_checker_fires_on_a_regression(tmp_path):
         assert not module.find_stale(tmp_path), "the checker flags a correct figure"
     finally:
         scratch.unlink(missing_ok=True)
+
+# ---------------------------------------------------------------- the site
+def test_the_site_is_checked_for_stale_figures(tmp_path):
+    """The front page quotes the proof size, so it must be held to the same rule as the markdown."""
+    module = _checker()
+    probe = tmp_path / "index.html"
+    probe.write_text("<html><body><p>a proof is 22,528 bytes</p></body></html>", encoding="utf-8")
+    assert module.find_stale_site(probe), "the site gate missed a stale proof size"
+
+    probe.write_text("<html><body><p>a proof is 23,296 bytes</p></body></html>", encoding="utf-8")
+    assert not module.find_stale_site(probe), "the site gate flags a correct figure"
+
+
+def test_a_broken_repository_link_on_the_site_is_caught(tmp_path):
+    """The site links to documents by absolute GitHub URL; a rename would break the live page silently."""
+    module = _checker()
+    probe = tmp_path / "index.html"
+    probe.write_text(
+        '<a href="https://github.com/xhimnijx/Gram/blob/main/docs/DOES-NOT-EXIST.md">x</a>',
+        encoding="utf-8",
+    )
+    problems = module.find_broken_site_links(probe)
+    assert problems and "DOES-NOT-EXIST" in problems[0][1]
+
+    probe.write_text(
+        '<a href="https://github.com/xhimnijx/Gram/blob/main/README.md">x</a>', encoding="utf-8"
+    )
+    assert not module.find_broken_site_links(probe)
+
+
+def test_every_link_on_the_real_site_resolves():
+    module = _checker()
+    problems = module.find_broken_site_links()
+    assert not problems, f"the live site links to {problems} -- a reader would hit a 404"
