@@ -6,6 +6,11 @@
 > set-matrix multiplication count of zero, and 0.14 s per proof against a measured ~1.5 s. That is recorded in
 > [`BLOCKED.md`](BLOCKED.md); do not re-derive the phone bound from these figures until the profiler is repaired.
 
+> **In place:** the stage table and multiplication counts in §2 were measured before the slot-domain lever, and the
+> instrumented counter no longer observes the set-matrix stage at all (it counts `mul_crt`; the new path calls
+> `quartic_multiply`). The *whole-spend* numbers in §0 come from the separate `f1_spend_builds.py` harness and are
+> current; treat every profiler-stage number below as historical.
+
 **Status:** measured on the desktop, inferred for a phone, **not done**. PLAN F-1's
 done-when is *"a phone-class device produces a spend inside the declared UX budget."*
 There is no phone on this machine, so that sentence cannot be tested here. What this
@@ -38,7 +43,7 @@ if the shipped sources change; run both commands in §9 to reproduce.
 | Phone memory verdict | **Fits, with a large margin.** 24 MiB against the 1,024 MiB B2 cap is a **42x** margin, and against a 2 GiB phone it is ~1.2% of RAM. Memory does not scale with the phone's slower clock, so the multiplier does not threaten this row. |
 | Desktop-to-phone multiplier | **2x central, range 1.5x–3x, sensitivity to 5x** — derivation in §4: Geekbench 6 single-core ratio 1.41–1.78x (desktop 1,825–2,027 vs Snapdragon 7 Gen 3 1,139–1,294) plus a measured memory-insensitivity of 1.02x and a sustained/thermal allowance. |
 | Phone proving time | median proof **0.38 s** desktop → **0.6–1.1 s** phone; p95 **1.07 s** → **1.6–3.2 s**; worst of 64 fresh proofs **1.59 s** → **2.4–4.8 s**; the absurd 64-heavy-attempt cap is **9.8 s** desktop → **19.6 s at 2x, 49 s at the deliberately pessimistic 5x**. A 2-input spend is roughly twice that. The 60 s bar is still cleared by **at least 7.6x on the observed worst proof even at 5x**, and the absolute cap fits at 5x too. |
-| Whole spend on this machine | **1.51 s median** (1.25–2.21 s over 7 real spends, `experiments/f1-results/spend-builds.json`): wallet selection, ring assembly, both proofs and wire encoding. On a phone, 2.3–7.6 s at 1.5–5x; the 60 s bar is not close. |
+| Whole spend on this machine | **1.58 s median** (1.33–1.93 s over 7 real spends, `experiments/f1-results/spend-builds.json`): wallet selection, ring assembly, both proofs and wire encoding. On a phone, 2.3–7.6 s at 1.5–5x; the 60 s bar is not close. |
 | F-1 done? | **No.** The speed and memory clauses pass with margin, but (a) no phone was measured, (b) there is **no mobile binding** — F-6 (JNI/Swift) does not exist, so no phone can run this prover today, and (c) the aarch64 build is untested and the sustained thermal/battery cost is unmeasured. §8 states what would close it. |
 
 The two numbers in PLAN F-1 itself are reconciled in §3: this machine measures a
@@ -74,7 +79,7 @@ and the Python reference's set matrix has since been moved to the slot domain (�
 | Busy at measurement | `psutil.cpu_percent` was **14.9%** across 12 threads; this harness is one thread (~8%), so other work on the machine was low but non-zero. Timings are medians, and the run-to-run spread of the microbenchmarks is stated in §2.3. |
 | The spend | **real 2-input / 2-output spend** built by the real wallet (`Wallet.build_spend`) over the real deterministic testnet parameters (`P.parameters()`), with the shipped Rust prover. The proving requests were captured by wrapping `rust_backend.build_request`, so they are byte-for-byte the requests the wallet used, not a test rig. |
 | Proof size | **23,296 bytes**, matching the recorded tagged proof; wire envelope **111,070 bytes**, matching D11. |
-| Spend build path | **1.51 s median, 1.25–2.21 s range** over 7 real 2-input spends (`experiments/f1_spend_builds.py`): the whole user-facing operation, including note selection, ring assembly, the fresh stealth output, both `prove_request` subprocesses (0.69 s of it) and wire encoding. Envelope **111,070 B**. |
+| Spend build path | **1.58 s median, 1.33–1.93 s range** over 7 real 2-input spends (`experiments/f1_spend_builds.py`): the whole user-facing operation, including note selection, ring assembly, the fresh stealth output, both `prove_request` subprocesses (0.69 s of it) and wire encoding. Envelope **111,070 B**. |
 
 **A caveat that matters for reproducibility:** the wallet pays a *fresh stealth output
 key* each run, so the signed message differs even with fixed seeds, and the decoy ring
@@ -347,8 +352,8 @@ measured 153 ms each — an impossible run, used as an upper bound.
 | worst of 64 | 1.586 s | 2.38 s | **3.17 s** | 4.76 s | 7.93 s | ≤ 60 s |
 | 2-input spend, worst of 64 x2 | 3.17 s | 4.76 s | **6.34 s** | 9.51 s | 15.86 s | ≤ 60 s |
 | absolute cap: 64 heavy attempts | 9.8 s | 14.7 s | **19.6 s** | 29.5 s | 49.1 s | ≤ 60 s |
-| whole 2-input spend, median | 1.51 s | 2.27 s | **3.02 s** | 4.53 s | 7.55 s | ≤ 60 s |
-| whole 2-input spend, max observed | 2.21 s | 3.31 s | **4.42 s** | 6.63 s | 11.05 s | ≤ 60 s |
+| whole 2-input spend, median | 1.58 s | 2.37 s | **3.16 s** | 4.74 s | 7.90 s | ≤ 60 s |
+| whole 2-input spend, max observed | 1.93 s | 2.90 s | **3.86 s** | 5.79 s | 9.65 s | ≤ 60 s |
 | peak working set | 24.3 MiB | 24.3 | **24.3** | 24.3 | 24.3 MiB | ≤ 1,024 MiB |
 
 **Proving: PASSES.** The *observed* worst proof is 7.93 s at the deliberately
@@ -411,7 +416,7 @@ Stated so the bound can be attacked rather than trusted:
 * **A phone's allocator adds more than expected.** The measured floor is 24.3 MiB; even
   a 4x allocation overhead is 100 MiB against a 1 GiB cap.
 * **The new stealth/ring work adds a per-spend cost not measured here.** The measured
-  spend includes two proofs, wallet scanning and serialisation (1.51 s median desktop),
+  spend includes two proofs, wallet scanning and serialisation (1.58 s median desktop),
   but not a node's block/state work. A full node is not a phone workload (see §5 note).
 
 ---

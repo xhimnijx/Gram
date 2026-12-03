@@ -46,6 +46,7 @@ pub mod codec;
 pub mod sha3;
 #[path = "../../../proof_rust/src/transcript.rs"]
 pub mod transcript;
+pub mod zero;
 
 use std::sync::OnceLock;
 

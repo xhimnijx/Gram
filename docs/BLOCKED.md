@@ -56,7 +56,7 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 | Item | Blocker |
 |---|---|
-| **C-13** | **Reopened 2026-12-03**: the done-when needs a *declared target device* and none exists; every phone number is an inference from a desktop measurement. Also needs a repaired F-1 evidence suite (4 tests red on stale source pins) and, if the device is never named, an **owner-signed** budget renegotiation (D11 is unsigned). |
+| **C-13** | **Reopened 2026-12-03**: the done-when needs a *declared target device* and none exists; every phone number is an inference from a desktop measurement. Its F-1 evidence suite was repaired the same day (green, with the multiplication counter xfailed pending the concrete fix in the F-1 entry) and, if the device is never named, an **owner-signed** budget renegotiation (D11 is unsigned). |
 | **F-1** | A **phone**. Every figure is currently a projection: 24.3 MiB peak proof memory (fits with a 42× margin) and a sourced 2× CPU multiplier giving 0.75 s proofs. One run on real hardware converts it to a measurement. |
 | **W-10** | Offline signing, QR workflows, address validation. QR exists for the **receive** page only, and the signer is driven over loopback HTTP — so an air-gapped sign/verify round trip is **not** possible yet. It needs a file/QR payload path through the signer. |
 | **F-6, W-9, A-4 (mobile)** | A mobile toolchain and a device: a native Rust library with JNI/Swift binding, and a wallet holding keys on-device. |
@@ -194,6 +194,15 @@ Four things would turn most of this list into work:
 
 Everything else on this page is a consequence of those four.
 
+
+**2026-12-03, evidence-suite repair:** the F-1 guard suite is green again (9 passed, 1 xfailed) after the class row
+moved `rows` to 6 and the whole-spend table was corrected to the committed `spend-builds.json` figures (1.58 s
+median, 1.33–1.93 s range). The xfail is the counter defect, and its repair is concrete: `make_profile_sources.py`
+patches `mul_crt` to call `profile::count_mul()`, but the slot-domain set matrix now calls `quartic_multiply`
+directly (`proof_rust/src/proof.rs:151-171`), so the stage reports zero multiplications. Count `quartic_multiply`
+(or add a dedicated counter and a `stage_quartic_muls` array) in the generated crate, re-run
+`experiments/f1_prover_profile.py --rounds 15 --profile-rounds 5 --attempt-sweep 64`, refresh §2 of the document,
+then replace the xfail with the hard pin (`enters * 32 * 6 * 1024`).
 
 **2026-12-03, closed-item audit:** the guard suite is **red** at HEAD -- `tests/test_f1_prover_device.py` gives 4 failed, 6 passed, with stale proof_rust source pins and a missing '1.58 s' expectation. Quarantine is not a licence for its guards to rot: the F-1 runs must be repaired before this evidence is used again.
 
