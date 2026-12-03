@@ -76,6 +76,42 @@ print(deposit.received)                          # 10 atoms landed on account 1
 `examples/quickstart.py` is that session as a runnable script, and
 `tests/test_sdk_python.py` runs it against a real node in-process.
 
+## The generated client
+
+`radix_sdk.generated_client.GeneratedRpcClient` is a second face of the same
+contract, and it is **generated** from the contract's machine-readable schema
+([`docs/rpc/v1.openapi.json`](../../docs/rpc/v1.openapi.json), OpenAPI 3.1.0) by
+[`scripts/generate_rpc_sdk.py`](../../scripts/generate_rpc_sdk.py). It has one
+method per route/method pair, named from the schema's `operationId`, and it
+subclasses the same `RadixClient`, so the token handling, TLS rules, typed errors
+and retries above apply unchanged. Use it when you want the contract literal rather
+than the typed models:
+
+```python
+from radix_sdk import GeneratedRpcClient
+
+client = GeneratedRpcClient.from_token_file(
+    ".radix-demo/rpc-token", "http://127.0.0.1:8642"
+)
+print(client.get_status()["height"])
+page = client.get_blocks(limit=2)
+print(page["page"]["has_more"], page["page"]["next_cursor"])
+```
+
+Its POST methods take the JSON object documented in `docs/RPC.md` section 8 as a
+mapping, and `get_metrics()` returns the Prometheus text as `str`. The schema is
+descriptive for response bodies and typed precisely only where the node validates
+(the `limit`/`cursor` parameters), so no field is claimed that the node does not
+enforce. Regenerate and check both artifacts with:
+
+```bash
+python scripts/generate_rpc_spec.py && python scripts/generate_rpc_sdk.py
+python scripts/generate_rpc_sdk.py --check
+```
+
+The drift gate is `tests/test_rpc_codegen.py`; the full story is in
+[`docs/RPC.md`](../../docs/RPC.md) section 13.
+
 ## Operations
 
 | Method | Route | Notes |
@@ -180,6 +216,8 @@ because the node may have executed it. `client.last_rate_limit` exposes the
 python -m pytest -q -o addopts="" tests/test_sdk_python.py
 # offline unit tests (address verification, error mapping, pagination contract)
 python -m pytest -q -o addopts="" sdk/python/tests
+# the schema/SDK drift gates (these also start a node and drive the generated client)
+python -m pytest -q -o addopts="" tests/test_rpc_codegen.py
 ```
 
 `tests/test_sdk_python.py` starts the node with `tests/rpc_support.py`, funds it with

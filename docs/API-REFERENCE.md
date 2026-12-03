@@ -11,6 +11,12 @@ built beside.
 
 * The frozen contract, including the security model and deployment guidance, is
   [`docs/RPC.md`](RPC.md). This document agrees with it; it does not replace it.
+* The contract is also machine-readable: [`rpc/v1.openapi.json`](rpc/v1.openapi.json)
+  (OpenAPI 3.1.0) is generated from `RPC_V1_ROUTES` by
+  `scripts/generate_rpc_spec.py`, and the Python SDK's
+  `sdk/python/radix_sdk/generated_client.py` is generated from it by
+  `scripts/generate_rpc_sdk.py`. The schema marks which parts the node validates and
+  which are descriptive; see `docs/RPC.md` section 13.
 * The node's route table is `radix_testnet/node.py::RPC_V1_ROUTES` (and
   `RPC_ENDPOINTS` for `/api`). A test,
   `tests/test_sdk_api_reference.py`, fails if any route here is missing from

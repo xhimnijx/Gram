@@ -445,6 +445,14 @@ def generate() -> tuple[str, int]:
     return rendered, len(found)
 
 
+def display_path(path: Path) -> str:
+    """A path relative to the repository when possible, for readable messages."""
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -466,29 +474,32 @@ def main(argv: list[str] | None = None) -> int:
     if not args.check:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered, encoding="utf-8", newline="\n")
-        print(f"[rpc-sdk] wrote {target}")
+        print(f"[rpc-sdk] wrote {display_path(target)}")
         print(
             f"[rpc-sdk] {operation_count} generated methods from "
-            f"{SPEC_PATH.relative_to(REPO_ROOT) if SPEC_PATH.is_relative_to(REPO_ROOT) else SPEC_PATH}"
+            f"{display_path(SPEC_PATH)}"
         )
         return 0
 
     if not target.is_file():
         print(
-            f"[rpc-sdk] FAIL: missing {target}; run `python {GENERATED_BY}`",
+            f"[rpc-sdk] FAIL: missing {display_path(target)}; run `python {GENERATED_BY}`",
             file=sys.stderr,
         )
         return 1
     committed = target.read_text(encoding="utf-8")
     if committed != rendered:
         print(
-            f"[rpc-sdk] FAIL: {target} is stale or was edited by hand; run "
+            f"[rpc-sdk] FAIL: {display_path(target)} is stale or was edited by hand; run "
             f"`python {GENERATED_BY}` (and `python {SPEC_GENERATOR}` if the spec "
             "changed) and commit the result",
             file=sys.stderr,
         )
         return 1
-    print(f"[rpc-sdk] OK: {target} is current ({operation_count} generated methods)")
+    print(
+        f"[rpc-sdk] OK: {display_path(target)} is current "
+        f"({operation_count} generated methods)"
+    )
     return 0
 
 

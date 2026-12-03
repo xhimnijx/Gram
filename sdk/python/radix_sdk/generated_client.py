@@ -33,7 +33,7 @@ GENERATED_BY = "scripts/generate_rpc_sdk.py"
 OPENAPI_SPEC = "docs/rpc/v1.openapi.json"
 #: SHA-256 of the exact bytes of ``docs/rpc/v1.openapi.json`` this module was generated
 #: from; a stale pair is refused by ``scripts/generate_rpc_sdk.py --check``.
-SPEC_SHA256 = "8fbea36817c70cabe319459707e6494436c62b74332edac8e4c733a37c14b41b"
+SPEC_SHA256 = "9509d23dacf5f9a3d09b25b34232f6777b62c4b2b5c48ac8067f1c93bda776be"
 #: The integer contract version (``node.py::RPC_VERSION``) the schema describes.
 CONTRACT_VERSION = 1
 

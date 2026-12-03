@@ -335,7 +335,7 @@ def build_component_responses() -> dict:
         ),
         "RateLimited": _error_response(
             (
-                "429. One of the two per-node budget is exhausted: the per-IP budget "
+                "429. One of the node's two budgets is exhausted: the per-IP budget "
                 "(every request, including unauthenticated ones) or the per-token budget "
                 f"({N.RPC_TOKEN_PER_MINUTE} requests/minute, burst {N.RPC_TOKEN_BURST}; "
                 f"the per-IP budget is {N.RPC_IP_PER_MINUTE}/minute, burst {N.RPC_IP_BURST}). "
@@ -442,11 +442,15 @@ def operation_description(route: dict, method: str, path: str) -> str:
             f"envelope. See {CONTRACT_DOCUMENT} section 8."
         )
     elif method == "POST":
+        section = (
+            "section 8 (section 8.1 for `POST /rpc/v1/replace`)"
+            if path.endswith("/replace")
+            else "section 8"
+        )
         paragraphs.append(
             "The body must be a JSON object sent with `Content-Type: application/json`. "
             "The fields the handler reads and the node's refusal rules are documented, not "
-            f"schema-validated here; see {CONTRACT_DOCUMENT} section 8 (section 8.1 for "
-            "`POST /rpc/v1/replace`)."
+            f"schema-validated here; see {CONTRACT_DOCUMENT} {section}."
         )
     paragraphs.append(
         "The 200 response schema below is **descriptive**, not a schema the node "
@@ -493,12 +497,17 @@ def success_response(route: dict, method: str, path: str) -> dict:
                 "object. The schema is descriptive; see docs/RPC.md section 7."
             )
         else:
+            section = (
+                "section 8 (section 8.3 for `/status`)"
+                if path.endswith("/status")
+                else "section 8"
+            )
             schema = {
                 "type": "object",
                 "additionalProperties": True,
                 "description": (
                     "Descriptive, not validated. The documented shape and field meanings "
-                    f"are in {CONTRACT_DOCUMENT} section 8 (section 8.3 for `/status`). "
+                    f"are in {CONTRACT_DOCUMENT} {section}. "
                     "Fields may be added without a version bump; a client must ignore "
                     "fields it does not know."
                 ),
@@ -531,15 +540,19 @@ def request_body(route: dict, method: str, path: str) -> dict | None:
     """The request body for one operation: a JSON object, described rather than constrained."""
     if method != "POST":
         return None
+    section = (
+        "section 8 (section 8.1 for this route)"
+        if path.endswith("/replace")
+        else "section 8"
+    )
     return {
         "required": False,
         "description": (
             "A JSON object. The node requires `Content-Type: application/json`, rejects a "
             "non-object body with 400 `bad_request`, and validates the fields it reads "
-            f"against its own rules (docs/RPC.md section 8; section 8.1 for "
-            "`POST /rpc/v1/replace`). The schema here is deliberately loose: the field "
-            "shapes are documented by the frozen contract, and this generator does not "
-            "invent constraints the code does not enforce."
+            f"against its own rules (docs/RPC.md {section}). The schema here is "
+            "deliberately loose: the field shapes are documented by the frozen contract, "
+            "and this generator does not invent constraints the code does not enforce."
         ),
         "content": {
             JSON: {
@@ -840,6 +853,14 @@ def render(document: dict) -> str:
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
+def display_path(path: Path) -> str:
+    """A path relative to the repository when possible, for readable messages."""
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -867,7 +888,7 @@ def main(argv: list[str] | None = None) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(rendered, encoding="utf-8", newline="\n")
         extension = document["x-gram-spec"]
-        print(f"[rpc-spec] wrote {target}")
+        print(f"[rpc-spec] wrote {display_path(target)}")
         print(
             f"[rpc-spec] {extension['route_count']} routes, "
             f"{extension['operation_count']} route-method operations, "
@@ -877,19 +898,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if not target.is_file():
         print(
-            f"[rpc-spec] FAIL: missing {target}; run `python scripts/generate_rpc_spec.py`",
+            f"[rpc-spec] FAIL: missing {display_path(target)}; run "
+            "`python scripts/generate_rpc_spec.py`",
             file=sys.stderr,
         )
         return 1
     committed = target.read_text(encoding="utf-8")
     if committed != rendered:
         print(
-            f"[rpc-spec] FAIL: {target} is stale or was edited by hand; run "
+            f"[rpc-spec] FAIL: {display_path(target)} is stale or was edited by hand; run "
             "`python scripts/generate_rpc_spec.py` and commit the result",
             file=sys.stderr,
         )
         return 1
-    print(f"[rpc-spec] OK: {target} is current")
+    print(f"[rpc-spec] OK: {display_path(target)} is current")
     return 0
 
 

@@ -221,7 +221,7 @@
             }
           }
         },
-        "description": "429. One of the two per-node budget is exhausted: the per-IP budget (every request, including unauthenticated ones) or the per-token budget (120 requests/minute, burst 20; the per-IP budget is 240/minute, burst 40). `Retry-After` is a whole number of seconds derived from the bucket state, so a client sleeps and retries. A request refused here was not executed. See docs/RPC.md section 6.",
+        "description": "429. One of the node's two budgets is exhausted: the per-IP budget (every request, including unauthenticated ones) or the per-token budget (120 requests/minute, burst 20; the per-IP budget is 240/minute, burst 40). `Retry-After` is a whole number of seconds derived from the bucket state, so a client sleeps and retries. A request refused here was not executed. See docs/RPC.md section 6.",
         "headers": {
           "RateLimit-Limit": {
             "$ref": "#/components/headers/RateLimit-Limit"
@@ -551,7 +551,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -613,7 +613,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -685,7 +685,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -746,7 +746,7 @@
         "x-gram-purpose": "saved contacts: list, or save (replace) one"
       },
       "post": {
-        "description": "`POST /rpc/v1/addressbook` -- saved contacts: list, or save (replace) one.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8 (section 8.1 for `POST /rpc/v1/replace`).\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "description": "`POST /rpc/v1/addressbook` -- saved contacts: list, or save (replace) one.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
         "operationId": "post_addressbook",
         "parameters": [],
         "requestBody": {
@@ -760,7 +760,7 @@
               }
             }
           },
-          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8; section 8.1 for `POST /rpc/v1/replace`). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
           "required": false
         },
         "responses": {
@@ -769,7 +769,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -1230,7 +1230,7 @@
     },
     "/rpc/v1/mine": {
       "post": {
-        "description": "`POST /rpc/v1/mine` -- mine the mempool into a block.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8 (section 8.1 for `POST /rpc/v1/replace`).\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "description": "`POST /rpc/v1/mine` -- mine the mempool into a block.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
         "operationId": "post_mine",
         "parameters": [],
         "requestBody": {
@@ -1244,7 +1244,7 @@
               }
             }
           },
-          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8; section 8.1 for `POST /rpc/v1/replace`). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
           "required": false
         },
         "responses": {
@@ -1253,7 +1253,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -1336,7 +1336,7 @@
               }
             }
           },
-          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8; section 8.1 for `POST /rpc/v1/replace`). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8 (section 8.1 for this route)). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
           "required": false
         },
         "responses": {
@@ -1345,7 +1345,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -1414,7 +1414,7 @@
     },
     "/rpc/v1/send": {
       "post": {
-        "description": "`POST /rpc/v1/send` -- build and sign a spend from this node's wallet.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8 (section 8.1 for `POST /rpc/v1/replace`).\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "description": "`POST /rpc/v1/send` -- build and sign a spend from this node's wallet.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
         "operationId": "post_send",
         "parameters": [],
         "requestBody": {
@@ -1428,7 +1428,7 @@
               }
             }
           },
-          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8; section 8.1 for `POST /rpc/v1/replace`). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
           "required": false
         },
         "responses": {
@@ -1437,7 +1437,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -1516,7 +1516,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -1577,7 +1577,7 @@
         "x-gram-purpose": "saved settings: show, or merge values"
       },
       "post": {
-        "description": "`POST /rpc/v1/settings` -- saved settings: show, or merge values.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8 (section 8.1 for `POST /rpc/v1/replace`).\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "description": "`POST /rpc/v1/settings` -- saved settings: show, or merge values.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
         "operationId": "post_settings",
         "parameters": [],
         "requestBody": {
@@ -1591,7 +1591,7 @@
               }
             }
           },
-          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8; section 8.1 for `POST /rpc/v1/replace`). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
           "required": false
         },
         "responses": {
@@ -1600,7 +1600,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }
@@ -1741,7 +1741,7 @@
     },
     "/rpc/v1/tx": {
       "post": {
-        "description": "`POST /rpc/v1/tx` -- submit an already-built wire transaction.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8 (section 8.1 for `POST /rpc/v1/replace`).\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
+        "description": "`POST /rpc/v1/tx` -- submit an already-built wire transaction.\n\nRequires `Authorization: Bearer <token>`. One shared token authorises every authenticated route on this node, including spending from its wallet; there is no read-only token. With no token configured the node answers `503 auth_not_configured` and serves only the descriptor. See docs/RPC.md section 3.\n\nThe body must be a JSON object sent with `Content-Type: application/json`. The fields the handler reads and the node's refusal rules are documented, not schema-validated here; see docs/RPC.md section 8.\n\nThe 200 response schema below is **descriptive**, not a schema the node validates its output against: the real shape and field meanings are in docs/RPC.md.",
         "operationId": "post_tx",
         "parameters": [],
         "requestBody": {
@@ -1755,7 +1755,7 @@
               }
             }
           },
-          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8; section 8.1 for `POST /rpc/v1/replace`). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
+          "description": "A JSON object. The node requires `Content-Type: application/json`, rejects a non-object body with 400 `bad_request`, and validates the fields it reads against its own rules (docs/RPC.md section 8). The schema here is deliberately loose: the field shapes are documented by the frozen contract, and this generator does not invent constraints the code does not enforce.",
           "required": false
         },
         "responses": {
@@ -1764,7 +1764,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8 (section 8.3 for `/status`). Fields may be added without a version bump; a client must ignore fields it does not know.",
+                  "description": "Descriptive, not validated. The documented shape and field meanings are in docs/RPC.md section 8. Fields may be added without a version bump; a client must ignore fields it does not know.",
                   "type": "object",
                   "x-gram-schema-coverage": "descriptive"
                 }

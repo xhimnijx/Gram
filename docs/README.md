@@ -100,8 +100,9 @@ binding, which is original and unreviewed.
 | Document | What it covers |
 |---|---|
 | [`CLI.md`](CLI.md) | Every command |
-| [`RPC.md`](RPC.md) | The HTTP API |
+| [`RPC.md`](RPC.md) | The HTTP API contract — and the generated OpenAPI schema and generated Python client (section 13) |
 | [`API-REFERENCE.md`](API-REFERENCE.md) | Endpoint reference |
+| [`rpc/v1.openapi.json`](rpc/v1.openapi.json) | **The machine-readable contract.** Generated from `RPC_V1_ROUTES`; the Python SDK is generated from it, and drift in either direction fails a test |
 | [`QUICKSTART.md`](QUICKSTART.md) | The shortest path to a running node |
 | [`W-4-OS-KEYSTORE-AND-SIGNER.md`](W-4-OS-KEYSTORE-AND-SIGNER.md) | OS keystore, and signing outside the node process |
 | [`W-5-VIEW-KEYS.md`](W-5-VIEW-KEYS.md) | Watch keys and viewing capability |

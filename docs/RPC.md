@@ -20,6 +20,12 @@ disagree. The numbers (limits, page sizes, status codes) are likewise checked ag
 constants in `node.py`, so the document cannot drift away from the build without the suite
 turning red.
 
+The contract has a **machine-readable form** as well:
+[`rpc/v1.openapi.json`](rpc/v1.openapi.json), an OpenAPI 3.1.0 document generated from
+`RPC_V1_ROUTES` by `scripts/generate_rpc_spec.py`, and the Python SDK is generated from it by
+`scripts/generate_rpc_sdk.py`. Section 13 describes the schema, what in it is validated versus
+descriptive, the generated SDK, and the drift gates that keep all three in step.
+
 ---
 
 ## 1. Two surfaces, and why the versioned one was added rather than replacing the old one
@@ -684,3 +690,101 @@ command from the legacy `/api` paths to `/rpc/v1`, adds the header, and passes `
   a token over cleartext HTTP to a non-loopback host.
 - `tests/test_testnet_rpc_hardening.py` and `tests/test_testnet_rpc_send_binding.py` — the A-2
   guarantees, unchanged and still passing.
+- `tests/test_rpc_codegen.py` — the machine-readable schema: it covers exactly
+  `RPC_V1_ROUTES`, the generated SDK has a method for every route/method pair, both generators
+  pass `--check` byte-for-byte, and a real node is driven through the generated client
+  (section 13).
+
+---
+
+## 13. The machine-readable schema and the generated SDK
+
+The contract above now has a machine-readable form, and the Python SDK is **generated** from it
+rather than hand-written. This is what closes PLAN A-1's last clause; the contract itself (the
+routes, codes, limits and deployment rules) did not change to make it possible.
+
+### 13.1 The schema
+
+[`rpc/v1.openapi.json`](rpc/v1.openapi.json) is an OpenAPI 3.1.0 document covering every route
+in `radix_testnet/node.py::RPC_V1_ROUTES`. It is generated, not maintained by hand:
+
+```bash
+python scripts/generate_rpc_spec.py           # write docs/rpc/v1.openapi.json
+python scripts/generate_rpc_spec.py --check   # fail if the committed file is stale
+```
+
+The generator imports `RPC_V1_ROUTES` — the same table that drives dispatch, the descriptor and
+the documentation test — so a route cannot exist in the code and not in the schema, or the other
+way round. Two optional metadata keys in that table carry the facts the schema needs and cannot
+derive: `list_key` is the response key of a paginated route's list, and `content_type` marks the
+one route whose 200 body is not JSON (`/metrics` answers Prometheus text). The descriptor does
+not emit them; they describe the route table, not a client-visible wrapper.
+
+**What is validated and what is descriptive.** The schema does not claim more than the code
+enforces:
+
+| Part of the schema | Status |
+|---|---|
+| route/method set, per-route bearer requirement, pagination flags, purpose | **validated**: imported from `RPC_V1_ROUTES` |
+| `limit` (integer 1–200, default 50) and `cursor` (opaque, at most 512 bytes) on the three paginated routes | **validated**: `rpc_page_params` refuses anything else with `400`, never clamps |
+| the 200 media type | **validated**: `application/json` everywhere except `/rpc/v1/metrics` |
+| shared error responses: `401`, `429` (+ `Retry-After`), `503 auth_not_configured`/`auth_unavailable`, `400`, `413`, `415`, `500` | **validated**: these are the dispatch's own refusals |
+| 200 response bodies | **descriptive**: documented in this file; the node does not validate its output against a JSON Schema. Marked `x-gram-schema-coverage: descriptive` |
+| POST request-body field shapes | **descriptive**: the handler reads the fields documented in section 8, but there is no server-side body schema; `POST /replace` is genuinely polymorphic and is described loosely on purpose |
+
+Response shapes are deliberately not tightened into schemas the code does not enforce: the
+contract allows additive fields without a version bump, and a schema that claimed more than the
+node checks would be a worse lie than a loose one. A tool that reads only the JSON sees the same
+statement in the document's `x-gram-spec.coverage` section. In particular the Prometheus text
+body and the two `/replace` request forms are not modelled as precise JSON — they genuinely are
+not JSON-shaped contracts the node validates.
+
+### 13.2 The generated SDK
+
+[`sdk/python/radix_sdk/generated_client.py`](../sdk/python/radix_sdk/generated_client.py) is
+generated from the OpenAPI document:
+
+```bash
+python scripts/generate_rpc_sdk.py           # write the generated client
+python scripts/generate_rpc_sdk.py --check   # fail if the committed module is stale
+```
+
+It contains **one method per route/method pair**, named from the document's `operationId`
+(`get_status`, `get_blocks`, `post_send`, …). `limit` and `cursor` are typed keyword parameters
+on the three paginated GETs; `GET /rpc/v1/metrics` returns `str` because its body is Prometheus
+text; POST methods take the documented JSON object as a `Mapping`, because the schema does not
+invent typed request fields the node does not enforce. The class subclasses the existing
+`RadixClient`: the bearer token handling (including a callable token for rotation), the
+cleartext-token refusal, TLS verification, typed errors, 429 retry with `Retry-After` and the
+pagination plumbing are the hand-written transport the rest of the SDK already tests. Only the
+route methods are generated, and the module adds no dependency.
+
+```python
+from radix_sdk import GeneratedRpcClient
+
+client = GeneratedRpcClient("http://127.0.0.1:8642", token="...")
+print(client.get_status()["height"])
+page = client.get_blocks(limit=50)
+while page["page"]["has_more"]:
+    page = client.get_blocks(limit=50, cursor=page["page"]["next_cursor"])
+```
+
+The hand-written `RadixClient` remains the ergonomic client (parsed models and flow helpers);
+`GeneratedRpcClient` is the contract-literal one, generated from the schema. Both speak this
+`/rpc/v1` contract, and both use the same transport and token rules.
+
+### 13.3 The drift gate
+
+`tests/test_rpc_codegen.py` fails if any of the following becomes false:
+
+1. the OpenAPI document covers every `(method, path)` pair in `RPC_V1_ROUTES` and no pair that
+   is not in it, with the route table's auth, pagination, purpose and 200 media type matching;
+2. the generated SDK has a method for every route/method pair, and its `GENERATED_METHODS`
+   mapping equals the document's operations exactly;
+3. regenerating either artifact is **byte-identical** — the test runs both generators with
+   `--check`, and again with `--output` to a temporary file so it does not merely trust the
+   scripts' own comparison.
+
+The same module starts a real node and drives `/rpc/v1/status`, `/rpc/v1/blocks` with cursors,
+the unauthenticated descriptor, a POST and the Prometheus route **through the generated
+client**, so the generated SDK is proven to work rather than merely to exist.
