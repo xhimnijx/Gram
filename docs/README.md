@@ -112,6 +112,8 @@ binding, which is original and unreviewed.
 | [`EXPLORER.md`](EXPLORER.md) | The block explorer |
 | [`UNITS.md`](UNITS.md) | The unit and decimals standard: what an atom is, how an amount is rendered and parsed, and which surfaces agree (E-8) |
 
+| [`BLOCKED.md`](BLOCKED.md) | **Every open item and exactly what would unblock it** -- the request list rather than a silence |
+
 ## 8. Operations
 
 | Document | What it covers |
