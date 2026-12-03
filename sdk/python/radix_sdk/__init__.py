@@ -70,6 +70,7 @@ from .flows import (
     wait_for_confirmation,
     wait_for_deposit,
 )
+from .generated_client import GENERATED_METHODS, GeneratedRpcClient
 from .models import (
     Account,
     Block,
@@ -108,6 +109,8 @@ __all__ = [
     "DepositTimeout",
     "Descriptor",
     "FaucetStatus",
+    "GENERATED_METHODS",
+    "GeneratedRpcClient",
     "HistoryEntry",
     "InsecureTransportError",
     "META_PAYLOAD_BYTES",

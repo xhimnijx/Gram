@@ -6880,8 +6880,15 @@ RPC_MAX_LIMIT = 200
 RPC_MAX_CURSOR = 512
 
 #: Every route on the versioned surface. `suffix` is the path under `/rpc/v1`; `""` is the
-#: descriptor itself. This table is the single source of truth for dispatch, the descriptor
-#: and the documentation test, so no route can exist in one place and not the others.
+#: descriptor itself. This table is the single source of truth for dispatch, the descriptor,
+#: the documentation test and the generated OpenAPI document
+#: (`scripts/generate_rpc_spec.py` -> `docs/rpc/v1.openapi.json`), so no route can exist in
+#: one place and not the others. Two optional keys carry the machine-readable facts the
+#: schema needs and the code cannot infer: `list_key` is the response key of a paginated
+#: route's list (the `page` envelope documented in docs/RPC.md section 7), and
+#: `content_type` overrides the default `application/json` for a route whose 200 body is not
+#: JSON (`/metrics` is Prometheus text, docs/RPC.md section 8). The descriptor does not emit
+#: them: they describe the route table, not a client-visible wrapper.
 RPC_V1_ROUTES = {
     "": {
         "methods": ("GET",),
@@ -6899,18 +6906,21 @@ RPC_V1_ROUTES = {
         "methods": ("GET",),
         "auth": True,
         "paginated": True,
+        "list_key": "blocks",
         "purpose": "blocks from the tip down",
     },
     "/mempool": {
         "methods": ("GET",),
         "auth": True,
         "paginated": True,
+        "list_key": "mempool",
         "purpose": "transactions waiting for a block",
     },
     "/history": {
         "methods": ("GET",),
         "auth": True,
         "paginated": True,
+        "list_key": "history",
         "purpose": "confirmed transactions from blocks, then pending ones from the mempool",
     },
     "/accounts": {
@@ -6963,6 +6973,7 @@ RPC_V1_ROUTES = {
         "methods": ("GET",),
         "auth": True,
         "paginated": False,
+        "content_type": MON.METRICS_CONTENT_TYPE,
         "purpose": (
             "Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure "
             "and node health (O-4)"

@@ -553,6 +553,13 @@ def test_one_network_prefix_cannot_take_every_inbound_slot(tmp_path):
             held.append(p2p.Peer.parse(address).session())
         with pytest.raises(p2p.PeerError):
             p2p.Peer.parse(address, timeout=10.0).session()
+        # The client's handshake returns before the server thread has necessarily counted it, so
+        # wait for the counters rather than reading them in the same instant. A real limit failure
+        # never reaches these values and still fails below.
+        assert wait_until(
+            lambda: server.stats()["counters"]["accepted"] == 8
+            and server.stats()["counters"]["refused_prefix"] == 1
+        ) is not None, server.stats()["counters"]
         stats = server.stats()
         assert stats["limits"]["max_per_prefix"] == 8
         assert stats["counters"]["refused_prefix"] == 1
