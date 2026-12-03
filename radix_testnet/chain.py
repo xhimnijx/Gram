@@ -832,7 +832,17 @@ WORK_UNIT = 1 << 256
 
 
 def block_work(target: int) -> int:
-    """Expected hashes a block at `target` represents.
+    """A block's weight on a RELATIVE scale, `2**256 / target`. **Not a hash count.**
+
+    Fork choice sums this, and ratios and ordering are exactly right because it is monotone in
+    `1 / target`. But the value is not "expected hashes": `Block.meets_power` compares only the
+    first **8 bytes** of the hash against the target, so the expected number of hashes for a
+    block is `2**64 / target`, not `2**256 / target`. At the genesis target (2**50) this function
+    returns 2**206 while the real figure is 2**14.
+
+    The discrepancy is harmless for consensus and load-bearing for anything that reasons about
+    MONEY OR ATTACK COST. Use `expected_hashes_per_block()` for those -- a security-budget model
+    built on this number would be wrong by 2**192.
 
     A guard rather than an exception for a non-positive target: a block decoded from a peer
     with a zero target should be rejected by `append`'s validation, and this function should
@@ -841,6 +851,22 @@ def block_work(target: int) -> int:
     if target <= 0:
         return 0
     return WORK_UNIT // target
+
+
+#: `Block.meets_power` compares this many bytes of the block hash against the target.
+POW_COMPARE_BITS = 64
+
+
+def expected_hashes_per_block(target: int) -> int:
+    """Expected hashes a miner must try to find a block at `target` -- the real number.
+
+    This is the quantity a security-budget or attack-cost calculation must use. It is
+    `2**64 / target` because the proof-of-work check compares an 8-byte prefix, NOT the whole
+    256-bit hash. `block_work` is a different (relative) scale; see its docstring.
+    """
+    if target <= 0:
+        return 0
+    return (1 << POW_COMPARE_BITS) // target
 
 
 #: The height at which the tail stops, chosen so the cumulative emission lands exactly on
