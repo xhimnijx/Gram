@@ -43,8 +43,10 @@ The paper claims only these. Anything not on this list is not a claim.
 **Not claimed:** a security level *against structure*. The estimator run bounds **generic** attacks
 on the M-SIS lattice treated as unstructured, and this scheme's lattice is a module lattice with
 algebraic structure that the estimator does not model (C-17). Beyond that: the
-extraction argument is the paper's, with a restatement signed by an external reviewer but not
-independently proved here; and the implementation has not been audited.
+extraction argument is the paper's, and this project's restatement of it was checked and **corrected** by an
+independent adversarial review on 2026-12-03 (the extractor yields a relaxed relation, so the argument is
+conditional on SMILE knowledge soundness rather than assumption-free); no external cryptographer has signed it,
+it is not proved here, and the implementation has not been audited.
 
 ---
 
@@ -238,8 +240,9 @@ Stated plainly, because a paper that hides these is not credible.
   statement about the scheme.
 - **The noise-aware statement is wired but not proved sound.** The extraction argument for
   `[A | I_k]` is unwritten; the statement shape works, which is not the same thing.
-- **No audit.** The extraction argument is the paper's; the restatement is signed by a
-  reviewer but not proved here.
+- **No audit.** The extraction argument is the paper's. This project's restatement of it was corrected by
+  the 2026-12-03 review (it is relaxed, and conditional on knowledge soundness) and is not proved here; no
+  external cryptographer has signed it. `docs/SOUNDNESS-PROOFS.md` is the current written argument.
 - **The sampler's accept/reject test is still floating point.**
 - **The network is authenticated and encrypted, at frame level.** A peer proves its Ed25519
   identity in a signed handshake, the session key is a hybrid X25519 + ML-KEM-768 exchange, and

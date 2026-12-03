@@ -62,6 +62,10 @@
           verify each other's proofs.</li>
         <li><strong>Chain, node, sync, storage.</strong> Blocks, finality, difficulty, checkpoints, a
           pruned storage mode, and a 100-node test.</li>
+        <li><strong>Three desktop applications.</strong> A wallet, a node and a miner for Windows, macOS
+          and Linux, as three separate programs with their own data directories — none starts or controls
+          another. CI builds an installer for each platform and <em>runs it</em>, so a package that cannot
+          start fails the build. They are unsigned prototypes, not releases.</li>
       </ul>
     </article>
 
@@ -71,8 +75,13 @@
         <li><strong>Anonymity is much smaller than it looks.</strong> The ring is 1,024 keys, but the
           effective set is the ring members whose note holds the declared value — and that is public.
           For an unusual amount it is <strong>1</strong>.</li>
-        <li><strong>Amounts are visible.</strong> Hiding them does not work at these parameters; the
-          reason is documented rather than hand-waved.</li>
+        <li><strong>Amounts are visible, and hiding them is blocked.</strong> The proof is
+          witness-hiding; the amounts are not hidden, and they cannot be in this proof system: every check
+          it can make on a committed message is diagonal in the 32 slots of the ring, while range and
+          balance are not. <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">The
+          attack brief</a> states the obstruction, the missing primitive, and what would overturn it. The
+          <em>balance</em> half turns out to be nearly free — it can be a public check on the homomorphic
+          commitments; the <em>range</em> half is the wall.</li>
         <li><strong>No audit.</strong> Two informal reviews found real defects. That is not an audit.</li>
         <li><strong>The value binding is new.</strong> It is exact algebra, but the construction has
           never been reviewed by a cryptographer.</li>
@@ -157,6 +166,8 @@
       <tr><td>Proving time</td><td>227.8 ms in Rust; ~28 s in the Python reference</td></tr>
       <tr><td>Verification</td><td>60.4 ms in Rust</td></tr>
       <tr><td>Estimator</td><td>2<sup>153.9</sup> classical for the binding relation (generic attacks only)</td></tr>
+      <tr><td><strong>Confidential amounts</strong></td><td>blocked by an algebraic obstruction in this proof system; balance can be a public check, range cannot — <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">brief</a></td></tr>
+      <tr><td>Desktop applications</td><td>wallet, node and miner for Windows, macOS and Linux; separate programs, unsigned, no auto-update; installers are CI artifacts, not releases</td></tr>
       <tr><td>Audit</td><td>none</td></tr>
     </tbody>
   </table>
@@ -168,8 +179,9 @@
 
 <section id="build" class="build">
   <h2>Run it</h2>
-  <p>No prebuilt downloads at the moment: the earlier release predates a consensus hard fork, so those
-  binaries are refused by a current node. Source is one command.</p>
+  <p>No prebuilt downloads: the earlier release predates a consensus hard fork, so those binaries are
+  refused by a current node, and the release gate is closed until the cryptography is audited. Source is
+  one command.</p>
   <pre><code>git clone https://github.com/xhimnijx/Gram.git
 cd Gram
 python -m pip install -e .
@@ -178,6 +190,12 @@ python -m radix_testnet</code></pre>
     Python 3.12+. That starts a node on your machine and opens the wallet in a standalone window with its
     own profile — not in your browser session. The first send takes a minute or two with the reference
     prover; the Rust backend brings it to about two seconds.
+  </p>
+  <p class="fine">
+    For the desktop applications, CI builds a <code>.zip</code> for Windows, a <code>.dmg</code> for macOS
+    and a <code>.deb</code> for Linux, then installs each one and runs its self-test. They are on the
+    Actions page as build artifacts, deliberately not attached to a release: an installer for an unaudited
+    consensus system is the most misleading thing this project could publish.
   </p>
   <div class="cta">
     <a class="button primary" href="https://github.com/xhimnijx/Gram">Repository</a>

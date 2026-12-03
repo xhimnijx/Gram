@@ -98,7 +98,10 @@ def test_secret_envelope_refuses_an_unsupported_kdf_profile(tmp_path):
     envelope = bytearray(
         seal_secret_v1(b"a wallet secret", b"passphrase", nonce_registry=registry)
     )
-    envelope[-1] = 2  # the one-byte KDF profile
+    # The one-byte KDF profile. 2 is the CURRENT profile since C-10 M4, so a file that claims it is
+    # opened with the current parameters and fails authentication; this test is about a profile the
+    # build does not know at all.
+    envelope[-1] = 3
     with pytest.raises(WalletStoreError, match="unsupported key-derivation profile"):
         open_secret_v1(bytes(envelope), b"passphrase")
 

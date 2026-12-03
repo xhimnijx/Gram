@@ -386,19 +386,34 @@ def measure_profile(captured: list[dict], work: Path, rounds: int) -> dict:
 
 
 def measure_attempt_distribution(captured: dict, work: Path, count: int) -> dict:
-    """Run the shipped prover `count` times with fresh seeds and record attempt counts.
+    """Run the shipped prover `count` times over DISTINCT requests and record attempt counts.
 
-    Rejection sampling is stochastic, so a per-proof timing without its attempt count is
-    not a measurement of this prover. The distribution is what turns "about 0.5 s" into
-    a number with a tail. No seed is passed any more: the masks are keyed by the proving
-    request inside the child (C-10 C1), so every run still has its own stream.
+    Rejection sampling is stochastic, so a per-proof timing without its attempt count is not a
+    measurement of this prover. But since C-10 C1 the mask stream is keyed by the proving request,
+    which makes the prover deterministic per request: reusing one captured request for every
+    sample produces a "distribution" that is a single point (measured: 16 runs of one request,
+    exactly 3 attempts each). A distribution therefore needs distinct requests.
+
+    Each sample is a fresh spend, built the same way the wallet builds one, and the request is
+    captured from `build_request` -- the function that really serialises it. That costs a spend
+    build per sample (~1.2 s), which is why this is a profiling tool and not a test.
     """
     attempts: list[int] = []
     seconds: list[float] = []
+    requests: list[bytes] = []
     for run in range(count):
+        # A distinct spend per sample, with distinct secrets and statement.
+        _summary, sample_captured, _build_seconds, _spend, _chain = build_real_spend()
+        request = sample_captured[0]["request"]
+        if requests and request == requests[-1]:
+            raise RuntimeError(
+                "the profiler produced two identical requests; the attempt distribution would be a "
+                "repeated measurement of one proof, which is the defect this sampling exists to avoid"
+            )
+        requests.append(request)
         proof_path = work / f"proof_dist_{run % 4}.bin"
         measured = run_measured(
-            [str(PROVE_BIN), str(proof_path)], stdin_bytes=captured["request"]
+            [str(PROVE_BIN), str(proof_path)], stdin_bytes=request
         )
         if measured["returncode"] != 0:
             raise RuntimeError(
@@ -410,6 +425,7 @@ def measure_attempt_distribution(captured: dict, work: Path, count: int) -> dict
     ordered_seconds = sorted(seconds)
     return {
         "proofs": count,
+        "distinct_requests": len({request for request in requests}),
         "attempts": attempts,
         "attempts_mean": round(statistics.mean(attempts), 2),
         "attempts_median": statistics.median(attempts),

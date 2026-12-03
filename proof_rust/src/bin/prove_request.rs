@@ -157,6 +157,11 @@ fn main() {
     };
 
     std::fs::write(&output_path, proof.encode()).expect("write proof");
+    // C-10 M7: the request buffer holds the spend secret in the clear, and `secret` is that secret parsed. Neither
+    // has any use after the proof is written, so both are wiped rather than left for the allocator to reuse.
+    radix_lattice::zero::wipe(&mut data);
+    let mut secret = secret;
+    radix_lattice::zero::wipe_polys(&mut secret);
     eprintln!(
         "proved in {} attempts, {} bytes -> {output_path}",
         Attempts::get(),

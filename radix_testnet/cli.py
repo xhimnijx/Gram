@@ -493,6 +493,16 @@ def command_signer(args: argparse.Namespace) -> int:
     secret. The service listens on an ephemeral loopback port and publishes an endpoint + a
     per-run token in a 0600 descriptor beside the keystore (`signer.json`).
     """
+    # C-10 M7: the signer holds the unlocked wallet for the life of the process.
+    from . import hardening
+
+    # The report is kept for a future startup log; the call is what matters here.
+    _hardening_report = None
+    try:
+        hardening_report = hardening.harden_process()
+    except Exception as error:  # noqa: BLE001 - never refuse to start the signer over hardening
+        _hardening_report = {"applied": False, "limitations": [str(error)]}
+
     from . import params as P
     from . import store
     from .node import StateError, resolve_wallet_passphrase

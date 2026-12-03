@@ -192,7 +192,7 @@ WARNING: the wallet passphrase was read from the environment variable RADIX_WALL
 ```
 
 First start took about 4 seconds from process launch to a serving node (genesis construction
-and wallet derivation dominate; scrypt + AES-GCM keystore creation adds ~0.2 s). Files created
+and wallet derivation dominate; scrypt + AES-GCM keystore creation adds ~0.3 s with the current KDF profile). Files created
 (observed sizes; on Windows the directory ACL applies instead of POSIX mode 0600):
 
 ```text
@@ -1407,8 +1407,11 @@ place of the two environment variables.
 
 `wallet.keystore` is an encrypted envelope produced by `radix_core/wallet_keystore.py`:
 
-- **KDF:** scrypt, N = 2^15, r = 8, p = 1, 32-byte key, fresh 16-byte salt per write.
-  This is ~32 MiB and ~0.1-0.3 s per open on the reference machine; a passphrase guess pays that.
+- **KDF:** scrypt, r = 8, p = 1, 32-byte key, fresh 16-byte salt per write. New files use
+  **profile 2** (`N = 2^17`, 128 MiB, ~0.3 s per open on the reference machine); files written
+  before the profile change use **profile 1** (`N = 2^15`, 32 MiB), still open, and migrate with
+  `migrate_wallet_file_v1` / `migrate_secret_file_v1`. A passphrase guess pays the cost of whichever
+  profile the file carries.
 - **Cipher:** AES-256-GCM with a fresh 96-bit nonce. The nonce is reserved in
   `wallet-nonces.sqlite3` (durable SQLite, `synchronous=FULL`) **before** the ciphertext is
   produced, so a repeated entropy source is refused rather than silently emitting a
@@ -1986,3 +1989,16 @@ change it). Useful log queries once aggregated:
   refused (allowlist, caps, scoring).
 - `{job="radix-node"} | json | event="chain.sync_diverged"` -- syncs measuring from genesis
   because a peer did not extend our tip.
+
+### 12.2 If you launch the node outside the systemd unit
+
+The packaged unit sets `LimitCORE=0`. A hand-started node now does the equivalent itself: `serve()` calls
+`radix_testnet/hardening.py`, which sets `RLIMIT_CORE` to 0 and (on Linux) clears the dumpable flag before the
+process holds a wallet secret, so a crash writes no core dump into whatever directory you started from -- one of
+which is the repository. That does not cover a swap file, a kernel dump, or a Windows Error Reporting dump; the
+module's return value lists exactly what it could not do, and `python -c "from radix_testnet import hardening;
+print(hardening.harden_process())"` shows it on your machine.
+
+The Rust prover child also wipes its copy of the request, the parsed secret and the mask-stream key before it exits
+(`proof_rust/src/zero.rs`). The Python process cannot lock its own heap; that limitation is stated rather than
+papered over.

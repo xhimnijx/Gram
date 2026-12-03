@@ -213,8 +213,127 @@ def find_stale(root: pathlib.Path | None = None) -> list[tuple[str, int, str, st
     return problems
 
 
+
+#: The site is the most-read document here, and it quotes figures like every markdown file does.
+SITE = ROOT / "site" / "index.html"
+
+#: Absolute links the site uses to point at repository files.
+REPO_LINK = re.compile(r"https://github\.com/xhimnijx/Gram/(blob|tree)/main/([A-Za-z0-9_./-]+)")
+
+
+def site_text(path: pathlib.Path | None = None) -> str:
+    """The visible text of the site, so the tags do not hide a stale figure.
+
+    `html.parser` rather than a regex: two rounds of regex fixes were attempts to satisfy a query that keeps being
+    right -- a pattern that strips `<script>` is a pattern that eventually meets `<SCRIPT >` or `</script >`. The
+    parser handles every spelling by construction, and the text it returns is what a reader would see.
+    """
+    import html.parser
+
+    class _Text(html.parser.HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.parts: list[str] = []
+            self._skip = 0
+
+        def handle_starttag(self, tag, attrs):  # noqa: ARG002 - signature is the stdlib's
+            if tag in ("script", "style"):
+                self._skip += 1
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style") and self._skip:
+                self._skip -= 1
+
+        def handle_data(self, data):
+            if not self._skip:
+                self.parts.append(data)
+
+    path = SITE if path is None else path
+    if not path.exists():
+        return ""
+    parser = _Text()
+    parser.feed(path.read_text(encoding="utf-8"))
+    parser.close()
+    return "\n".join(parser.parts)
+
+
+def find_stale_site(path: pathlib.Path | None = None) -> list[tuple[str, int, str, str]]:
+    """A stale figure quoted on the site."""
+    values = _current_values()
+    values["wire_2_in_2_out"] = WIRE_2_IN_2_OUT
+    problems: list[tuple[str, int, str, str]] = []
+    path = SITE if path is None else path
+    for number, line in enumerate(site_text(path).splitlines(), start=1):
+        for token, what in STALE_TOKENS.items():
+            if token in line and not HISTORICAL_LINE.search(line):
+                problems.append(
+                    (path.name, number, token, values.get(what, "?"))
+                )
+    return problems
+
+
+def find_broken_site_links(path: pathlib.Path | None = None) -> list[tuple[str, str, str]]:
+    """A site link naming a repository path that no longer exists.
+
+    The site links to documents by absolute GitHub URL, so a rename breaks the live page without touching the
+    site. Resolving against the checkout is the same check the markdown link checker does, one level up.
+    """
+    path = SITE if path is None else path
+    if not path.exists():
+        return []
+    problems: list[tuple[str, str, str]] = []
+    for match in REPO_LINK.finditer(path.read_text(encoding="utf-8")):
+        kind, target = match.group(1), match.group(2)
+        if target.endswith("/"):
+            target = target[:-1]
+        local = ROOT / target
+        if kind == "blob" and not local.is_file():
+            problems.append((path.name, target, "file does not exist"))
+        elif kind == "tree" and not local.is_dir():
+            problems.append((path.name, target, "directory does not exist"))
+    return problems
+
+
+
+#: Test files cited as evidence in prose. A document that says "pinned by `tests/test_x.py`" and names a file that does
+#: not exist is citing a rumour -- and the markdown link checker cannot see it, because it is a code span.
+TEST_PATH = re.compile(r"`(tests/[A-Za-z0-9_.-]+\.py)`")
+
+
+def find_missing_test_paths() -> list[tuple[str, int, str]]:
+    """A rejected code span that names a test file which does not exist."""
+    problems: list[tuple[str, int, str]] = []
+    for path in markdown_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path):
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            for match in TEST_PATH.finditer(line):
+                target = ROOT / match.group(1)
+                if not target.is_file():
+                    problems.append((_relative(path, ROOT), number, match.group(1)))
+    return problems
+
+
 def main() -> int:
-    problems = find_stale() + find_stale_genesis()
+    problems = find_stale() + find_stale_genesis() + find_stale_site()
+    broken_links = find_broken_site_links()
+    missing_tests = find_missing_test_paths()
+    if missing_tests:
+        print(f"{len(missing_tests)} document(s) cite a test file that does not exist:", file=sys.stderr)
+        for path, number, cited in missing_tests:
+            print(f"  {path}:{number}  {cited}", file=sys.stderr)
+        return 1
+
+    if broken_links:
+        print(f"{len(broken_links)} broken site link(s):", file=sys.stderr)
+        for name, target, reason in broken_links:
+            print(f"  {name}: {target} ({reason})", file=sys.stderr)
+        return 1
+
     if not problems:
         values = _current_values()
         print(

@@ -96,6 +96,10 @@ It derives the values documents quote -- proof size, tagged size, protocol and e
 width, the estimator's B0 figures, the genesis hash -- from the code, and refuses a document that states a
 superseded one. CI runs it via `tests/test_docs_truth.py`.
 
+**The site counts as documentation.** `site/index.html` is checked for the same figures, and every absolute
+GitHub link on it is resolved against the checkout, because a document rename breaks the live front page
+without touching the site.
+
 **If a document describes the past**, say so in its first lines: `Dated record`, `SUPERSEDED`, or a note that
 the figures are the ones in force on that date. A number that was true on a date is a record, not a lie; the
 checker exempts documents that declare it. What it will not accept is a current-sounding document quoting a

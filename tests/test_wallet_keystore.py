@@ -43,10 +43,20 @@ def test_wallet_envelope_roundtrip_wrong_password_and_tampering(tmp_path):
     with pytest.raises(WalletStoreError, match="password is incorrect"):
         open_wallet_keys_v1(envelope, b"wrong password", kem_provider=provider)
 
+    # The last byte is the KDF profile (C-10 M4). Changing it must be refused as unsupported BEFORE
+    # any key derivation -- never "derived anyway and maybe decrypted".
     altered = bytearray(envelope)
     altered[-1] ^= 1
-    with pytest.raises(WalletStoreError, match="malformed|authentication"):
+    with pytest.raises(WalletStoreError, match="unsupported key-derivation profile"):
         open_wallet_keys_v1(bytes(altered), b"a sufficiently long test passphrase", kem_provider=provider)
+
+    # A byte in the middle is ciphertext or nonce; that fails authentication.
+    altered_ciphertext = bytearray(envelope)
+    altered_ciphertext[len(envelope) // 2] ^= 1
+    with pytest.raises(WalletStoreError, match="malformed|authentication|incorrect"):
+        open_wallet_keys_v1(
+            bytes(altered_ciphertext), b"a sufficiently long test passphrase", kem_provider=provider
+        )
     with pytest.raises(WalletStoreError, match="malformed"):
         open_wallet_keys_v1(envelope + b"trailing", b"a sufficiently long test passphrase", kem_provider=provider)
 

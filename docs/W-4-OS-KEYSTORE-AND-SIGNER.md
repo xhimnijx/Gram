@@ -22,7 +22,7 @@ If only one paragraph is read, it should be §1.3.
 
 ### 1.1 Tier 1 — the OS keystore holds the passphrase: **delivered on Windows**
 
-The wallet file is still the W-3 envelope (scrypt N=2¹⁵ → AES-256-GCM). What changed is where
+The wallet file is still the W-3 envelope (scrypt; profile 1 at N=2¹⁵, profile 2 at N=2¹⁷ since C-10 M4 → AES-256-GCM). What changed is where
 the **passphrase that opens it** can live. Instead of an environment variable or a 0600 file it
 can be protected by **Windows DPAPI** — current-user scope, `CryptProtectData` /
 `CryptUnprotectData`, a domain-separated entropy value and `CRYPTPROTECT_UI_FORBIDDEN` — and
@@ -40,7 +40,7 @@ stored beside the keystore as `wallet-passphrase.dpapi`.
   backend raises `OsKeystoreUnavailable` and says so. There is no plaintext fallback.
 
 Measured on this machine: DPAPI protect **0.27 ms**, unprotect **0.23 ms** per call (mean of the
-best 20-call run of 5). The keystore scrypt cost is unchanged (W-3: ~0.1-0.3 s).
+best 20-call run of 5). The keystore scrypt cost rose with C-10 M4 (profile 2: ~0.3 s; profile-1 files are unchanged).
 
 ### 1.2 Tier 2 — a separate signing process: **delivered**
 

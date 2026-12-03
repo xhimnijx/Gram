@@ -87,6 +87,42 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 ---
 
+### A-4 client-side signing and mobile need a decision (recorded 2026-12-03)
+
+**What is delivered:** three client SDKs -- Python (stdlib only), JS/TS (zero-dependency ESM) and Rust (ureq + rustls,
+`forbid(unsafe_code)`) -- each tested against a live node, with a test that keeps `docs/API-REFERENCE.md` equal to the
+node's route table. As of 2026-12-03 all three are exercised in CI (an `sdk` job with both toolchains; before it, the
+Rust SDK's tests skipped on every run because the python job has no `cargo`).
+
+**What A-4's wording asks for and the architecture forbids:** *"each SDK builds a transaction, signs it and submits
+it"*. A spend is a SMILE tagged ring signature over the lattice parameters plus the wallet secret, and in this design
+the secret stays inside the node, or inside the `signer` service (W-4) that a node delegates to. An SDK that signs is
+a **light wallet**: the keystore lives on the client and the SDK proves locally. That is a legitimate product and a
+different threat model (client compromise, key storage, no view-key separation), so it is an owner decision rather
+than an SDK feature to slip in.
+
+**Mobile:** not delivered. The Android app is a thin RPC client; on-device keys are PLAN W-9, and the native library
+they need is F-6.
+
+### W-2 mining rewards need a fork decision (recorded 2026-12-03)
+
+**What is blocked:** the last clause of W-2 -- one-time addressing for **mining rewards**. Payments are fixed (C-8: a
+meta-address payment derives a fresh key, and two notes are spent with distinct tags).
+
+**Why it cannot be done wallet-side:** the reward note is built from `block.coinbase`, which is exactly one encoded
+key, and the tag is per-key. Two rewards paid to one key therefore share a tag, and only one of them can ever be
+spent -- a solo miner's other rewards are permanently unspendable. Making them one-time needs either a fresh key per
+block *plus* a way for the wallet to recognize its own rewards, or a hint carried with the reward.
+
+**The two options, both hard forks:**
+
+| option | change | cost |
+|---|---|---|
+| **Fresh reward key per block** | none to the wire format: the miner writes a derived key into the coinbase it already writes | recognition: the wallet must derive `A*shift` per height (~135 ms in Python) to test ownership, so a restore over a long chain is O(blocks) matrix products; no privacy gain, since rewards are public |
+| **Stealth hint on the reward** | the coinbase field (or the reward output) must carry a hint -- a wire-format change | a new envelope/protocol version and genesis, the usual hard-fork machinery, but the privacy story then matches payments |
+
+**What unblocks it:** an owner decision to spend a hard fork on it. This is why it is here and not in a branch.
+
 ## 6. Needs legal, corporate and commercial work
 
 | Item | Blocker |
@@ -135,8 +171,8 @@ and the environment-chosen prover binary. What is left is smaller, specific, and
 |---|---|---|---|
 | **M2** | On Windows the prover's request file held the spend secret in the clear, protected only by whatever DACL `%TEMP%` inherited; `TEMP`/`TMP` could redirect it | pipe the request on the child's **stdin** | **Fixed 2026-12-03.** The request is piped; the child takes one argument (the proof path). Pinned by `tests/test_c10_prover_seed_argv.py` |
 | **M3** | A hard kill during proving left `radix-prove-*/request.bin` with the secret; the sweep was lazy and age-gated | same stdin fix | **Fixed 2026-12-03**, with M2: there is no request file to leave behind, and the sweeper is retained for the (now secret-free) work directories |
-| **M4** | Keystore scrypt is `N = 2^15` (32 MiB), about 4x below current guidance; the KDF review covers the mnemonic PBKDF2 but not the keystore | a new KDF profile (`N = 2^17` or Argon2id) with a migration path -- the profile byte and AAD already support one | it changes the on-disk format and needs a migration, which is a release-level decision, not a patch |
-| **M7** | No zeroisation and no core-dump/swap protection outside the packaged systemd unit (`LimitCORE=0`) | zeroise the request/secret/masks in the Rust child; `VirtualLock`/`mlock` where available; document and verify `LimitCORE=0` for non-systemd launches | Python cannot zeroise its own heap, so this is partly a documentation task and partly a Rust child change |
+| **M4** | Keystore scrypt was `N = 2^15` (32 MiB), about 4x below current guidance | a second KDF profile with a migration path | **Fixed 2026-12-03.** Profile 2 is scrypt `N = 2^17` (128 MiB, ~305 ms measured); new envelopes are written with it, profile-1 files still open, and `migrate_wallet_file_v1` / `migrate_secret_file_v1` rewrite them atomically. Pinned by `tests/test_c10_m4_kdf_profiles.py`. |
+| **M7** | No zeroisation and no core-dump/swap protection outside the packaged systemd unit | wipe the child's copies; drop the core limit and the dumpable flag | **Fixed 2026-12-03.** `proof_rust/src/zero.rs` wipes the request, the parsed secret and the mask stream's key (the key is dropped with the `Rng`); `radix_testnet/hardening.py` sets `RLIMIT_CORE` to 0 and `PR_SET_DUMPABLE` to 0 before a secret is held, and is called by `serve()` and the signer. **Stated limits:** Python cannot lock its own heap, and WER dumps on Windows cannot be disabled portably -- both are in the report the module returns rather than hidden. Pinned by `tests/test_c10_m7_process_hardening.py` and `cargo test`. |
 | **L-series** | Three documents described the Rust prover's RNG as an LCG and said it was "not safe to sign with". **Partially fixed 2026-12-03:** `C-10-CONSTANT-TIME` and `AUDIT-REMEDIATION` now describe the xoshiro-seeded history and the C1 fix. | the remaining comment/docstring references (`W-4`, the `rust_backend` docstring) | the **dangerous** kind of stale: it directs attention away from the defect that was actually there (C1) |
 
 **Two measurement corrections from the same review**, recorded because the documents overstate the leak: the
@@ -167,11 +203,13 @@ Everything else on this page is a consequence of those four.
 1. The harness could not run at all: it invoked the prover with the pre-C1 interface (request path plus the mask
    seed), so against the current binary every run failed or timed out. It now speaks the current protocol --
    request on stdin, no seed -- and produces a **23,296-byte** proof, the shipped size. That part is fixed.
-2. **The attempt distribution it reports is still not a distribution.** Since C-10 C1 the mask stream is derived
-   from the whole request, so the prover is **deterministic per request**; the measurement reuses ONE captured
-   request for every run. Verified directly: sixteen runs of the same request reported exactly **3 attempts each**,
-   so mean, median and p95 are all the same number by construction. A distribution needs many *different*
-   requests, which means re-seeding the ledger or varying the secret per sample.
+2. **The attempt distribution reused one request -- fixed 2026-12-03.** Since C-10 C1 the mask stream is derived
+   from the whole request, so the prover is **deterministic per request**; the measurement reused ONE captured
+   request for every run (sixteen runs of one request reported exactly **3 attempts each**, so mean, median and p95
+   were the same number by construction). The profiler now builds a **distinct spend per sample** and refuses to run
+   if two requests come out identical. Measured on 16 distinct requests: **mean 4.25, median 3, max 16, p95 16**
+   (n=16, so p95 is the max; the tail is real -- one proof needed 16 attempts). That is the distribution the project
+   previously quoted from a different harness (~6 expected), and it is now reproducible from this tool.
 3. The set-matrix multiplication counter reads **zero** after the slot-domain rework, because the counted
    primitive is no longer called.
 
@@ -184,8 +222,8 @@ happening were not.
 
 **What unblocks it:**
 
-* make the attempt-distribution sample **distinct requests** (vary the secret, or re-seed the ledger between
-  samples) so it measures a distribution rather than re-timing one proof;
+* ~~make the attempt-distribution sample distinct requests~~ -- **done 2026-12-03**: a fresh spend per sample, and
+  a guard that refuses identical requests. The measured distribution is in item 2 above;
 * count what the slot-domain path actually executes instead of the retired `mul_crt` call, so the "83% of a
   proof is one operation" claim can be re-derived or withdrawn;
 * then re-measure and update the pins and `docs/F1-PROVER-DEVICE-FIT.md` together. The phone-bound arithmetic
