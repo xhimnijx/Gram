@@ -1,0 +1,270 @@
+{
+ "aggregate_inbound": {
+  "control_no_budget": {
+   "admitted": 64,
+   "bound_bytes": 201326592,
+   "budget_refusals": 0,
+   "charged_bytes_after_close": 0,
+   "charged_inflight_bytes": 1073741824,
+   "charged_peak_bytes": 1073741824,
+   "child_rss_peak_delta_bytes": 325693440,
+   "child_rss_peak_delta_mib": 310.61,
+   "connections_attempted": 64,
+   "declared_bytes_per_frame": 16777216,
+   "guarded": false,
+   "inbound_bytes": {
+    "capacity_bytes": 1099511627776,
+    "identities": 64,
+    "memory_bound_bytes": 201326592,
+    "peak_bytes": 1073741824,
+    "per_identity_bytes": 1099511627776,
+    "refused": 0,
+    "used_bytes": 1073741824
+   },
+   "inflight_budget_bytes": 67108864,
+   "listener_counters": {
+    "accepted": 64,
+    "handshakes": 64,
+    "refused_banned": 0,
+    "refused_identity": 0,
+    "refused_prefix": 0,
+    "refused_total": 0,
+    "violations": 0
+   },
+   "partial_bytes_sent_per_connection": 4194304,
+   "partial_bytes_sent_total": 268435456,
+   "recovered_after_attack": true,
+   "refused_at_budget": 0,
+   "scenario": "64 connections, each declares a 16 MiB frame and sends part of it",
+   "within_bound": false
+  },
+  "guarded": {
+   "admitted": 4,
+   "bound_bytes": 201326592,
+   "budget_refusals": 60,
+   "charged_bytes_after_close": 0,
+   "charged_inflight_bytes": 67108864,
+   "charged_peak_bytes": 67108864,
+   "child_rss_peak_delta_bytes": 70197248,
+   "child_rss_peak_delta_mib": 66.95,
+   "connections_attempted": 64,
+   "declared_bytes_per_frame": 16777216,
+   "guarded": true,
+   "inbound_bytes": {
+    "capacity_bytes": 67108864,
+    "identities": 4,
+    "memory_bound_bytes": 201326592,
+    "peak_bytes": 67108864,
+    "per_identity_bytes": 16777216,
+    "refused": 60,
+    "used_bytes": 67108864
+   },
+   "inflight_budget_bytes": 67108864,
+   "listener_counters": {
+    "accepted": 64,
+    "handshakes": 64,
+    "refused_banned": 0,
+    "refused_identity": 0,
+    "refused_prefix": 0,
+    "refused_total": 0,
+    "violations": 0
+   },
+   "partial_bytes_sent_per_connection": 15728640,
+   "partial_bytes_sent_total": 62914560,
+   "recovered_after_attack": true,
+   "refused_at_budget": 60,
+   "scenario": "64 connections, each declares a 16 MiB frame and sends part of it",
+   "within_bound": true
+  },
+  "unbounded_theoretical_bytes": 1073741824
+ },
+ "ban_lifecycle": {
+  "ban": {
+   "ban_record": {
+    "banned_at": 1796257041,
+    "identity": "28cc37405d400c4f35ed48fbe603e23c11aff092b46843731d92a6371bc097fd",
+    "reason": "message x11: unknown message type 'nonsense'",
+    "score": 109.99839999999968,
+    "until": 1796260641
+   },
+   "banned": true,
+   "bans_file_written": true,
+   "events_sent": 11,
+   "next_handshake": "refused: the peer refused the handshake: this node has banned node key 28cc37405d400c4f35ed48fbe603e23c11aff092b46843731d92a6371bc097fd for 3599s more: message x11: unknown message type 'nonsense'. A ban is pe",
+   "refusal": "the peer refused the message: this node has banned node key 28cc37405d400c4f35ed48fbe603e23c11aff092b46843731d92a6371bc097fd for 3599s more (message x11: unknown message type 'nonsense'); closing the connection",
+   "score_after_ban": 0.0
+  },
+  "ban_seconds": 3600.0,
+  "decay_per_second": 0.1,
+  "honest_control": {
+   "banned": false,
+   "hello": "hello"
+  },
+  "restart": {
+   "active_bans": 1,
+   "banned_after_restart": true,
+   "duration_seconds": 3600.0
+  },
+  "single_frame": {
+   "banned": false,
+   "events_to_ban": null,
+   "reply": {
+    "reason": "unknown message type 'nonsense'",
+    "type": "error"
+   },
+   "score": 10.0
+  },
+  "status": {
+   "bans": {
+    "active": 1,
+    "bans": [
+     {
+      "banned_at": 1796257041,
+      "identity": "28cc37405d400c4f35ed48fbe603e23c11aff092b46843731d92a6371bc097fd",
+      "reason": "message x11: unknown message type 'nonsense'",
+      "remaining_seconds": 3599,
+      "score": 110.0,
+      "until": 1796260641
+     }
+    ],
+    "capacity": 1024,
+    "duration_seconds": 3600.0,
+    "evicted": 0,
+    "file": "bans.json",
+    "persisted": true
+   },
+   "limits": {
+    "inbound_inflight_bytes": 67108864,
+    "inbound_inflight_bytes_per_identity": 16777216,
+    "inbound_memory_bound": 201326592,
+    "max_inbound_connections": 64,
+    "max_inbound_per_identity": 4,
+    "max_inbound_per_prefix": 8
+   },
+   "scoring": {
+    "banned_total": 1,
+    "decay_per_second": 0.1,
+    "scores": [
+     {
+      "events": 1,
+      "identity": "968ee9f34d4cdebb00140533e50c24749e3add30b4e8bb7e93d9f1f74d4918a1",
+      "last_kind": "message",
+      "score": 10.0
+     }
+    ],
+    "threshold": 100.0,
+    "tracked": 1,
+    "weights": {
+     "budget": 2.0,
+     "frame": 20.0,
+     "message": 10.0
+    }
+   }
+  },
+  "threshold": 100.0,
+  "weights": {
+   "budget": 2.0,
+   "frame": 20.0,
+   "message": 10.0
+  }
+ },
+ "bounds": {
+  "aggregate_inflight_bytes": 67108864,
+  "aggregate_inflight_bytes_per_identity": 16777216,
+  "aggregate_memory_bound": 201326592,
+  "ban_decay_per_second": 0.1,
+  "ban_seconds": 3600.0,
+  "ban_store_capacity": 1024,
+  "ban_threshold": 100.0,
+  "ban_weights": {
+   "budget": 2.0,
+   "frame": 20.0,
+   "message": 10.0
+  },
+  "max_inbound_connections": 64,
+  "max_inbound_per_identity": 4,
+  "max_inbound_per_prefix": 8,
+  "per_message_memory_bound": 67108864,
+  "protocol_version": 5
+ },
+ "connection_limits": {
+  "attempts": 64,
+  "per_identity_cap": 4,
+  "per_prefix_cap": 8,
+  "results": {
+   "no_prefix_cap": {
+    "accepted_handshakes": 64,
+    "active_connections_after_release": {
+     "identities": 0,
+     "identity_connections": 0,
+     "prefixes": 0
+    },
+    "expected_accept": 64,
+    "honest_hello_after_release": true,
+    "honest_hello_when_full": "refused: the peer connection failed: [WinError 10053] An established connection was abort",
+    "listener_counters": {
+     "accepted": 64,
+     "handshakes": 64,
+     "refused_banned": 0,
+     "refused_identity": 0,
+     "refused_prefix": 0,
+     "refused_total": 0,
+     "violations": 0
+    },
+    "maximum_connections": 64,
+    "refused_or_closed": 0
+   },
+   "shipped_caps": {
+    "accepted_handshakes": 8,
+    "active_connections_after_release": {
+     "identities": 0,
+     "identity_connections": 0,
+     "prefixes": 0
+    },
+    "expected_accept": 8,
+    "honest_hello_after_release": true,
+    "honest_hello_when_full": "refused: the peer connection failed: [WinError 10053] An established connection was abort",
+    "listener_counters": {
+     "accepted": 8,
+     "handshakes": 8,
+     "refused_banned": 0,
+     "refused_identity": 0,
+     "refused_prefix": 56,
+     "refused_total": 56,
+     "violations": 0
+    },
+    "maximum_connections": 64,
+    "refused_or_closed": 56
+   }
+  },
+  "total_cap": 64
+ },
+ "duration_seconds": 10.5,
+ "generated_at": "2026-12-03T00:17:12Z",
+ "item": "N-7",
+ "machine": {
+  "cpu_count": 12,
+  "machine": "the shared Windows/CPython reference desktop used by F-5 and S-1",
+  "note": "memory is read from the OS API directly; no measurement-only dependency is used",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "ram_available_gib": 4.25,
+  "ram_total_gib": 15.87
+ },
+ "modules": {
+  "experiments/n7_adversarial.py": "958504c10f770d32d86aee211e6a783258535f5b47331a74ee07ecbba3c21110",
+  "radix_testnet/node.py": "403b1dbdb81b85e136b1e95f307c6e97320ce9975bd4d698124a7b427339b2d1",
+  "radix_testnet/p2p.py": "70416fa6a6aad6edd8d915d26f7f0f2eec7bb5330a68b1e8f40dec72f107544e",
+  "tests/test_testnet_peer_scoring.py": "f0116236bc4c8f2b103e3ee6fe8f6ea25a5280e1aaba5626d929e5a6b05ad774"
+ },
+ "score_decay": {
+  "decay_per_second": 0.1,
+  "five_frames_banned": true,
+  "single_frame_banned": false,
+  "single_frame_points": 20.0,
+  "single_frame_score_after_200s": 0.0,
+  "single_frame_score_immediately": 20.0,
+  "threshold": 100.0
+ },
+ "title": "peer scoring, bans, connection limits and the aggregate inbound bound"
+}

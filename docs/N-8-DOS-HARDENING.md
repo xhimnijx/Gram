@@ -205,6 +205,10 @@ eviction), so the defence cannot be turned into a memory leak.
 (N-11 owns the 64 MiB single-message path and the whole-chain-in-memory serialisation), and
 there is no per-identity *connection* cap — `MAX_PEER_CONNECTIONS` is listener-wide (N-7 owns
 connection limits and peer scoring). Both are recorded in §7 rather than claimed here.
+**Closed by N-7** (`docs/N-7-PEER-SCORING.md`): inbound connections are now also capped per
+node key (4) and per network prefix (8), the aggregate in-flight inbound bytes are capped
+node-wide (64 MiB) and per identity (16 MiB), and a misbehaving identity accumulates a decaying
+score and is banned (1 hour, persisted) at the threshold — its next handshake is refused.
 
 ---
 
@@ -458,10 +462,12 @@ Stated plainly, because a hardening item that only lists wins is not a measureme
 * **The pure-Python verifier remains below T-2** (0.095 tx/s): it is a reference/oracle backend,
   a node must not run on it, and that is unchanged from F-4.
 * **Still unbounded, owned by other items:** `getchain` serialises the chain behind only the
-  message-rate limit (N-11), there is no per-identity inbound connection cap (N-7), there is no
-  orphan pool so a permanently missed parent still needs a sync (N-5's stated gap; the relay retry
-  removes the common transient cause), and relay is not re-announced on a timer for a peer that
-  was down.
+  message-rate limit (N-11), there is no orphan pool so a permanently missed parent still needs
+  a sync (N-5's stated gap; the relay retry removes the common transient cause), and relay is
+  not re-announced on a timer for a peer that was down.
+  (The per-identity connection cap is **closed by N-7**, `docs/N-7-PEER-SCORING.md`: total 64 /
+  per-identity 4 / per-prefix 8 connections, a 64 MiB node-wide in-flight inbound byte budget,
+  and a decaying peer score that bans at 100 points for one hour, persisted across restarts.)
 * **Inbound block decode happens on the socket thread** before queueing (shape/hash checks), so a
   peer can spend the node's JSON-decode CPU with an oversized-but-legal block body up to the
   `MAX_MESSAGE` cap. The queue bounds what reaches *verification*; N-11 owns the single-message

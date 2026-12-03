@@ -558,6 +558,109 @@ _STRUCTURAL_BYTES = (b",", b":", b"[", b"{")
 #: allocator changes.
 MAX_MESSAGE_MEMORY_BOUND = 64 * 1024 * 1024
 
+# ------------------------------------- peer scoring, bans and limits (PLAN N-7)
+#
+# N-8 bounded what ONE message costs and how much WORK one peer may ask for; N-11 bounded what
+# one message makes the node ALLOCATE. Two holes were left open, and both are named in the N-8
+# and N-11 documents: (a) the aggregate across concurrent connections -- 64 connections x one
+# 64 MiB per-message bound is unbounded in aggregate -- and (b) identity-based consequences: a
+# peer that misbehaves is refused per message but is not remembered as bad.
+#
+# This section closes both. The numbers, and what each prevents, are stated here rather than
+# only in the doc:
+#
+# * `NODE_INBOUND_INFLIGHT_BYTES` -- the node-wide cap on inbound bytes a peer has DECLARED and
+#   the node has charged before reading them. Sum over every live connection of "frame size
+#   already announced" <= this. A connection may not read a frame unless it can reserve the
+#   whole declared size, and the reservation is held until the reply to that message has been
+#   sent (the decode graph and the handler's view of it live inside the charge). 64 MiB is one
+#   `MAX_MESSAGE_MEMORY_BOUND`, so the guaranteed aggregate is "the node never holds more
+#   declared inbound bytes than the stated per-message bound" -- N-11's 64 x 64 MiB gap, closed.
+# * `PEER_INBOUND_INFLIGHT_BYTES` -- one identity's share: a single key (or a single compromised
+#   key, or one buggy peer) cannot reserve the node-wide budget and starve every other peer.
+#   16 MiB is one maximum frame, so an honest peer can still send the largest legal message.
+# * `NODE_INBOUND_MEMORY_BOUND` -- the stated RSS bound the test asserts against. The measured
+#   per-message cost of an ACCEPTED message was 2.05x its frame (N-11: 32.87 MiB for 16 MiB),
+#   and the inbound charge is the declared frame, so 3x the byte budget is above any measured
+#   peak; it is a bound with margin, not a regression pin (same convention as N-11's 64 MiB).
+# * `INBOUND_MAX_PER_IDENTITY` / `INBOUND_MAX_PER_PREFIX` -- the per-identity and per-prefix
+#   slices of the listener's total connection cap (`node.MAX_PEER_CONNECTIONS`). Per identity
+#   prevents "one attacker key takes every slot"; per prefix uses the N-6 `address_bucket`
+#   (/16 for IPv4, /32 for IPv6) so a single hosting prefix cannot either. The prefix rule can
+#   deny an honest peer that shares a prefix with an attacker -- that is the cost, stated in
+#   the doc -- but it cannot deny peers OUTSIDE that prefix, which is the property that matters.
+#
+# The scoring rules live at the bottom of this file (`PeerScoring` / `BanStore`); `docs/N-7-
+# PEER-SCORING.md` states, for every rule, WHO controls its evidence.
+
+#: Inbound frames in flight (declared bytes, summed over all connections). N-11's §7 gap.
+NODE_INBOUND_INFLIGHT_BYTES = MAX_MESSAGE_MEMORY_BOUND
+
+#: One identity's share of the inbound in-flight budget (one maximum session frame).
+PEER_INBOUND_INFLIGHT_BYTES = MAX_SESSION_MESSAGE
+
+#: The stated aggregate RSS bound for the inbound path, asserted by an RSS measurement in
+#: `tests/test_testnet_peer_scoring.py` and produced by `experiments/n7_adversarial.py`.
+NODE_INBOUND_MEMORY_BOUND = 3 * NODE_INBOUND_INFLIGHT_BYTES
+
+#: Concurrent inbound connections from ONE node key. 4 of the listener's 64 slots: an attacker
+#: that owns one key can hold at most 1/16 of the connection table, so it cannot deny service
+#: merely by reconnecting. An honest node makes short request/response connections; a handful
+#: covers a relay acting on several items at once.
+INBOUND_MAX_PER_IDENTITY = 4
+
+#: Concurrent inbound connections from ONE network prefix (`address_bucket`: /16 IPv4, /32
+#: IPv6). 8 of 64 slots. The N-6 eclipse work measured that few-prefix adversaries are the
+#: realistic shape; this is the inbound version of the same bound.
+INBOUND_MAX_PER_PREFIX = 8
+
+#: Peer misbehaviour score at which the peer is banned (PLAN N-7). The units are "points", the
+#: weights below are points per event, and the score decays linearly so a single glitch cannot
+#: accumulate into a ban -- see `PeerScoring`.
+PEER_SCORE_BAN_THRESHOLD = 100.0
+
+#: Score points lost per second of good behaviour. A single 20-point frame violation is gone in
+#: 200 s; a peer that sends one malformed frame after a network glitch is never close to a ban,
+#: while a peer that keeps doing it reaches the threshold at a rate the doc states.
+PEER_SCORE_DECAY_PER_SECOND = 0.1
+
+#: Points per misbehaviour event. The categories are deliberately narrow, and the doc states
+#: who controls the evidence for each:
+#:
+#: * ``frame`` -- a frame the peer itself sealed that violates the transport (bad AEAD tag,
+#:   replay/reorder, over-limit declared length, unparseable JSON, decode-token flood, a
+#:   handshake frame on a session). Evidence: bytes only that peer's session key can produce.
+#: * ``message`` -- a well-sealed message whose own FIELDS violate the protocol (over-limit
+#:   inventory list, non-hex hash, hash/body mismatch, unknown message type, ...). Evidence:
+#:   the message's own contents; a third party cannot put them in the peer's sealed frame.
+#: * ``budget`` -- the peer exhausted its OWN per-peer rate/work budget. Evidence: only that
+#:   peer's own messages consume its own share; node-wide and queue-full refusals are NOT
+#:   scored because other peers influence those (see `docs/N-7-PEER-SCORING.md`).
+#:
+#: Consensus/policy refusals (a block that does not extend our tip, a transaction the mempool
+#: rejects, a proof that does not verify) are deliberately NOT scored: an honest peer on a
+#: fork or with a different mempool view produces exactly those, so scoring them would let an
+#: attacker who controls our view get honest peers banned.
+PEER_SCORE_WEIGHTS = {
+    "frame": 20.0,
+    "message": 10.0,
+    "budget": 2.0,
+}
+
+#: Bounded score table. Like every other per-peer table (N-6/N-8), an identity-keyed dict would
+#: be a memory leak without a cap; oldest-updated entries are evicted first.
+PEER_SCORES_MAX = 1024
+
+#: How long a ban lasts. 1 hour, stated rather than "forever": a buggy or briefly hostile peer
+#: recovers without operator action, and the ban survives a restart (see `BanStore`).
+PEER_BAN_SECONDS = 3600.0
+
+#: The persisted ban list: bounded, versioned, atomically written. It contains node public keys
+#: and ban metadata only -- no address, no consensus state, no secret.
+BAN_STORE_FILE = "bans.json"
+BAN_STORE_VERSION = 1
+BAN_STORE_CAPACITY = 1024
+
 #: How long the client side waits on one *inventory* request (announce, mempool ids, body
 #: fetch) before treating the peer as gone. The replies are cheap -- id lists and serialised
 #: bodies -- so a peer that does not answer within this is not slow, it is broken. Deliberately
@@ -651,6 +754,31 @@ class PeerAbuse(PeerError):
     sent). It is deliberately an exception the *node* raises from `handle_p2p`, because the
     node is what knows the budget history; the transport only knows how to close.
     """
+
+
+class PeerViolation(PeerError):
+    """The peer's own bytes violated the transport protocol (PLAN N-7).
+
+    A subclass rather than a plain `PeerError` because the transport now keeps a SCORE, and a
+    score must only be charged for evidence that is intrinsic to the peer. This exception is
+    raised for exactly the class of event where that is true: a **successfully authenticated**
+    plaintext frame whose contents violate the protocol -- unparseable JSON, invalid UTF-8, a
+    decode-token flood, a message with no type, a handshake frame on an established session.
+
+    Everything detected BEFORE the AEAD tag verifies stays a plain `PeerError` and is NOT
+    scored, even though it is refused and disconnects: the length prefix, the cleartext
+    sequence number and the ciphertext itself are bytes a third party on the path (or a
+    corrupted TCP stream) can produce without the peer's session key, so they are not this
+    peer's own evidence.
+
+    It is still a `PeerError`, so every existing caller keeps working; `p2p.Server` catches it
+    separately and reports it to the node's scoreboard. `kind` names the scoring category
+    (``frame`` today; the attribute exists so a later transport rule can name its own).
+    """
+
+    def __init__(self, message: str, *, kind: str = "frame") -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 # --------------------------------------------------------------------------- keys
@@ -905,7 +1033,7 @@ def _check_decode_budget(payload) -> None:
     """
     tokens = _structural_tokens(payload)
     if tokens > MAX_DECODE_TOKENS:
-        raise PeerError(
+        raise PeerViolation(
             f"peer sent a JSON message with {tokens} structural tokens, over this node's "
             f"maximum of {MAX_DECODE_TOKENS} per message. A message is bounded by what it "
             "decodes to, not only by its byte length; send it in more messages"
@@ -917,20 +1045,20 @@ def _parse_json_body(text: str) -> dict:
     try:
         message = json.loads(text)
     except json.JSONDecodeError as error:
-        raise PeerError(f"peer sent malformed JSON: {error}") from None
+        raise PeerViolation(f"peer sent malformed JSON: {error}") from None
     except RecursionError:
         # Shape-valid but deeply nested. `json.loads` recurses, so this is peer input reaching the
         # interpreter's stack limit. It must become a PeerError like every other bad frame, because
         # the CLIENT-side callers (sync_from, broadcast_block, relay_tx) catch only
         # (PeerError, OSError) -- a RecursionError escaping here reaches them as a crash. The
         # server's broad handler contains it, so only the client paths were exposed. Found by T-3.
-        raise PeerError("peer sent JSON nested too deeply to decode") from None
+        raise PeerViolation("peer sent JSON nested too deeply to decode") from None
     except ValueError as error:
         # `json.loads` raises plain ValueError -- NOT JSONDecodeError -- for an integer over
         # CPython's 4300-digit limit and a few other shapes. Found by T-3.
-        raise PeerError(f"peer sent malformed JSON: {error}") from None
+        raise PeerViolation(f"peer sent malformed JSON: {error}") from None
     if not isinstance(message, dict) or not isinstance(message.get("type"), str):
-        raise PeerError("peer sent a message with no type")
+        raise PeerViolation("peer sent a message with no type")
     return message
 
 
@@ -949,7 +1077,7 @@ def _decode_body(payload) -> dict:
     try:
         text = payload.decode("utf-8")
     except UnicodeDecodeError as error:
-        raise PeerError(f"peer sent malformed JSON: {error}") from None
+        raise PeerViolation(f"peer sent malformed JSON: {error}") from None
     return _parse_json_body(text)
 
 
@@ -1244,20 +1372,37 @@ def encode_frame(message: dict, limit: int = MAX_MESSAGE) -> bytes:
     return HEADER.pack(len(payload)) + payload
 
 
-def _read_payload(connection: socket.socket, limit: int) -> bytearray:
-    """Read the length prefix and exactly that many payload bytes, refusing an absurd claim.
+def read_frame_length(connection: socket.socket, limit: int) -> int:
+    """Read and validate the 4-byte length prefix; return the declared payload length.
 
     The limit is checked on the **declared** length, so a claim above it costs one 4-byte
-    header read and no payload allocation at all. That is what makes the old 64 MiB single
-    message path free to refuse (PLAN N-11).
+    header read and no payload allocation at all (PLAN N-11). It is refused, but it is NOT
+    scored against the peer (PLAN N-7): the length prefix is cleartext and comes before the
+    AEAD tag, so a third party on the path can produce an over-limit claim without the peer's
+    session key. Only violations found in *authenticated* plaintext are ban evidence.
     """
     header = _read_exactly(connection, HEADER.size)
     (length,) = HEADER.unpack(header)
     if length > limit:
+        # A plain PeerError, deliberately NOT a PeerViolation (PLAN N-7): the length prefix is
+        # cleartext and unauthenticated, so an on-path attacker (or a corrupted stream) can
+        # produce this without the peer's session key. It is refused and disconnected, but it
+        # is not ban evidence against the identity.
         raise PeerError(
             f"peer announced an absurd message: {length} bytes, over this node's limit of "
             f"{limit} bytes per message"
         )
+    return length
+
+
+def _read_payload(connection: socket.socket, limit: int) -> bytearray:
+    """Read the length prefix and exactly that many payload bytes, refusing an absurd claim.
+
+    Kept as the handshake/cleartext-frame path. The post-handshake path (`Session.receive`)
+    uses `read_frame_length` directly so it can charge the node-wide in-flight byte budget on
+    the DECLARED size BEFORE reading it (PLAN N-7).
+    """
+    length = read_frame_length(connection, limit)
     return _read_exactly(connection, length)
 
 
@@ -1591,6 +1736,7 @@ class Session:
         send_key: bytes,
         receive_key: bytes,
         transcript: bytes,
+        inbound_budget: "InboundByteBudget | None" = None,
     ) -> None:
         self._connection = connection
         self.local_identity = local_identity
@@ -1601,6 +1747,13 @@ class Session:
         self._receive_key = receive_key
         self._send_seq = 0
         self._receive_seq = 0
+        #: PLAN N-7: the node-wide inbound in-flight byte budget, when this session belongs to
+        #: an inbound listener (the client side passes None: it charges nobody else's memory).
+        #: `_inbound_reserved` is the DECLARED size of the frame this session is currently
+        #: holding: reserved before the first payload byte is read and released only after the
+        #: caller has finished with the message (`release_received`).
+        self._inbound_budget = inbound_budget
+        self._inbound_reserved = 0
 
     # ------------------------------------------------------------------- outgoing
 
@@ -1639,64 +1792,110 @@ class Session:
     # ------------------------------------------------------------------- incoming
 
     def receive(self) -> dict:
-        payload = _read_payload(self._connection, MAX_SESSION_MESSAGE)
-        if len(payload) < FRAME_OVERHEAD:
-            raise PeerError(
-                f"the peer sent a {len(payload)}-byte frame: a protocol v5 session frame "
-                f"needs at least {FRAME_OVERHEAD} bytes (an 8-byte sequence number and a "
-                "16-byte AEAD tag), so a cleartext v3 frame or any unauthenticated frame "
-                "is refused"
-            )
-        if payload[:1] == b"{":
-            # A v3 session frame was cleartext JSON, which always starts with '{'. A v5
-            # sequence number is never that large, so this is a certain protocol mismatch,
-            # not a guess -- and the version bump is supposed to fail loudly, not feed
-            # v3 bytes to the AES-GCM verifier and report a generic tag failure.
-            raise PeerError(
-                "the peer sent a cleartext JSON frame: protocol v3 session frames are "
-                "unencrypted and refused by a v5 node. Both nodes must be upgraded "
-                "together; a v5 session frame is AES-256-GCM encrypted and starts with an "
-                "8-byte sequence number, never with '{'"
-            )
-        (sequence,) = SEQUENCE.unpack(payload[:SEQUENCE_BYTES])
-        expected = self._receive_seq + 1
-        if sequence != expected:
-            raise PeerError(
-                f"refusing a replayed or reordered frame: sequence {sequence} arrived "
-                f"where {expected} was expected"
-            )
-        # PLAN N-11: the memory order below is deliberate. Decrypt from a memoryview of the
-        # received buffer (no second copy of the ciphertext), then drop the received frame
-        # before the UTF-8 text exists, and drop the plaintext before `json.loads` builds the
-        # object graph. Peak memory is therefore one copy of the frame plus the graph, not
-        # the frame, a ciphertext slice, a plaintext, a text and the graph at once.
-        plaintext = _decrypt_frame(
-            self._receive_key,
-            self._transcript,
-            sequence,
-            memoryview(payload)[SEQUENCE_BYTES:],
-        )
-        del payload
+        """Read, authenticate and decode exactly one session frame.
+
+        PLAN N-7: the frame is charged to the node's inbound in-flight byte budget on its
+        **declared** length, BEFORE any payload byte is read, and the charge is held until the
+        caller calls `release_received()` -- which the server does after it has replied. The
+        reservation covers the bytes, the decrypted copy and the decoded graph, so a peer that
+        opens many connections and announces a large frame on each cannot multiply the memory
+        bound by the number of connections; the aggregate is `NODE_INBOUND_INFLIGHT_BYTES`.
+        A budget refusal is a plain `PeerError` (retryable backpressure), not a
+        `PeerViolation`: the node-wide budget can be exhausted by other peers, so it is not
+        evidence against this one.
+        """
+        # Defensive: a caller that forgot `release_received` must not leak the budget.
+        self._release_inbound()
+        length = read_frame_length(self._connection, MAX_SESSION_MESSAGE)
+        if self._inbound_budget is not None:
+            # Reserving the DECLARED length is deliberate: the peer chose it, and it bounds the
+            # buffer this read will allocate. If the peer then sends less and stalls, the held
+            # charge is released when the connection dies (the socket timeout bounds that).
+            self._inbound_budget.reserve(self.peer_identity, length)
+            self._inbound_reserved = length
         try:
-            text = plaintext.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise PeerError(f"peer sent malformed JSON: {error}") from None
-        del plaintext
-        frame = _decode_body(text)
-        # The decode budget and `json.loads` both ran on `text`; the frame owns its own
-        # strings now, so the text buffer can go before the caller uses the message.
-        del text
-        kind = frame["type"]
-        if kind == "p2p.refused":
-            # A refusal is a transport-level answer. It is raised, never returned to
-            # business code as if it were the peer's authentic reply (H-1 item 4).
-            raise PeerError(
-                f"the peer refused the message: {frame.get('reason', 'no reason given')}"
+            payload = _read_exactly(self._connection, length)
+            if len(payload) < FRAME_OVERHEAD:
+                # Pre-authentication, so refused but NOT scored (see `read_frame_length`).
+                # The (tiny) body is read first so the socket has no unread data when the
+                # refusal is sent and the connection closes: closing with unread bytes makes
+                # the platform send RST, which can discard the refusal before the peer reads it.
+                raise PeerError(
+                    f"the peer sent a {len(payload)}-byte frame: a protocol v5 session frame "
+                    f"needs at least {FRAME_OVERHEAD} bytes (an 8-byte sequence number and a "
+                    "16-byte AEAD tag), so a cleartext v3 frame or any unauthenticated frame "
+                    "is refused"
+                )
+            if payload[:1] == b"{":
+                # A v3 session frame was cleartext JSON, which always starts with '{'. A v5
+                # sequence number is never that large, so this is a certain protocol mismatch,
+                # not a guess -- and the version bump is supposed to fail loudly, not feed
+                # v3 bytes to the AES-GCM verifier and report a generic tag failure.
+                # Pre-authentication: refused, not scored (see `read_frame_length`).
+                raise PeerError(
+                    "the peer sent a cleartext JSON frame: protocol v3 session frames are "
+                    "unencrypted and refused by a v5 node. Both nodes must be upgraded "
+                    "together; a v5 session frame is AES-256-GCM encrypted and starts with an "
+                    "8-byte sequence number, never with '{'"
+                )
+            (sequence,) = SEQUENCE.unpack(payload[:SEQUENCE_BYTES])
+            expected = self._receive_seq + 1
+            if sequence != expected:
+                # The cleartext sequence is checked before the tag, so a third party on the
+                # path could alter it: refused and disconnected, but not scored.
+                raise PeerError(
+                    f"refusing a replayed or reordered frame: sequence {sequence} arrived "
+                    f"where {expected} was expected"
+                )
+            # PLAN N-11: the memory order below is deliberate. Decrypt from a memoryview of the
+            # received buffer (no second copy of the ciphertext), then drop the received frame
+            # before the UTF-8 text exists, and drop the plaintext before `json.loads` builds the
+            # object graph. Peak memory is therefore one copy of the frame plus the graph, not
+            # the frame, a ciphertext slice, a plaintext, a text and the graph at once.
+            plaintext = _decrypt_frame(
+                self._receive_key,
+                self._transcript,
+                sequence,
+                memoryview(payload)[SEQUENCE_BYTES:],
             )
-        if kind in ("p2p.client", "p2p.server", "p2p.finish"):
-            raise PeerError("the peer sent a handshake frame on an established session")
-        self._receive_seq = sequence
-        return frame
+            del payload
+            try:
+                text = plaintext.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise PeerViolation(f"peer sent malformed JSON: {error}") from None
+            del plaintext
+            frame = _decode_body(text)
+            # The decode budget and `json.loads` both ran on `text`; the frame owns its own
+            # strings now, so the text buffer can go before the caller uses the message.
+            del text
+            kind = frame["type"]
+            if kind == "p2p.refused":
+                # A refusal is a transport-level answer. It is raised, never returned to
+                # business code as if it were the peer's authentic reply (H-1 item 4).
+                raise PeerError(
+                    f"the peer refused the message: {frame.get('reason', 'no reason given')}"
+                )
+            if kind in ("p2p.client", "p2p.server", "p2p.finish"):
+                raise PeerViolation("the peer sent a handshake frame on an established session")
+            self._receive_seq = sequence
+            return frame
+        except BaseException:
+            self._release_inbound()
+            raise
+
+    def release_received(self) -> None:
+        """Release this session's inbound in-flight charge for the message just received.
+
+        Called by `p2p.Server` AFTER it has replied to the message, because the decoded message
+        (and whatever the handler built from it) is what the charge covers. Harmless when the
+        session has no budget (the client side) or when nothing is outstanding.
+        """
+        self._release_inbound()
+
+    def _release_inbound(self) -> None:
+        reserved, self._inbound_reserved = self._inbound_reserved, 0
+        if reserved and self._inbound_budget is not None:
+            self._inbound_budget.release(self.peer_identity, reserved)
 
     def request(self, message: dict) -> dict:
         self.send(message)
@@ -1831,12 +2030,29 @@ def handshake_client(
 
 
 def handshake_server(
-    connection: socket.socket, key: NodeKey, trust: TrustPolicy | None = None
+    connection: socket.socket,
+    key: NodeKey,
+    trust: TrustPolicy | None = None,
+    *,
+    allow_identity=None,
+    inbound_budget: "InboundByteBudget | None" = None,
 ) -> Session:
     """Verify the client's key against our allowlist and its possession proof; return session.
 
     The refusal checks run **before** this node signs anything, so an unknown peer cannot
     make this node a signing oracle (H-1 item 4).
+
+    PLAN N-7 adds one more refusal at the same point, ``allow_identity``: a callable taking the
+    client's 32-byte node key and returning a reason string to refuse (or None to admit). The
+    listener uses it for the ban list and for the per-identity connection cap. It runs after
+    the identity has been parsed and BEFORE this node encapsulates, signs or generates an
+    ephemeral -- so a banned key costs this node one 8 KiB frame read plus a dictionary lookup,
+    and a refused identity learns why in the same unsigned `p2p.refused` frame an allowlist
+    refusal has always used. It is a policy hook, not a wire change: the handshake bytes are
+    identical, so the protocol version does not move (see `docs/N-7-PEER-SCORING.md`).
+
+    ``inbound_budget`` is the node-wide in-flight inbound byte budget (PLAN N-7); when given,
+    the returned session charges it for every frame it receives.
     """
     trust = trust or OPEN
     hello = read_frame(connection, HANDSHAKE_MAX)
@@ -1863,6 +2079,14 @@ def handshake_server(
     client_nonce = _handshake_field(hello, "nonce", NONCE_BYTES)
     client_kem_public = _handshake_field(hello, "mlkem", MLKEM_PUBLIC_BYTES)
     _check_identity(client_identity, trust, "a handshake", "request")
+    # PLAN N-7: ban / connection-cap policy, before any signing or expensive KEM work. The
+    # identity is proven only later (the p2p.finish signature), which is why this hook may
+    # REFUSE but must never add score: an attacker could otherwise claim a victim's key and
+    # get it banned. Score is charged only by `p2p.Server` after the handshake completed.
+    if allow_identity is not None:
+        refusal = allow_identity(client_identity)
+        if refusal:
+            raise PeerError(str(refusal))
 
     server_ephemeral = new_ephemeral()
     server_nonce = secrets.token_bytes(NONCE_BYTES)
@@ -1917,6 +2141,7 @@ def handshake_server(
         send_key=server_to_client,
         receive_key=client_to_server,
         transcript=transcript,
+        inbound_budget=inbound_budget,
     )
 
 
@@ -3152,6 +3377,625 @@ def decode_peer_reply(reply) -> list[dict]:
     return records
 
 
+# ============================================================================
+# Peer scoring, bans and the aggregate inbound byte budget (PLAN N-7)
+# ============================================================================
+#
+# READ THIS BEFORE ADDING A SCORING RULE. The trap is a scoring system that can be used
+# AGAINST an honest peer: an adversary who can get a victim banned has a censorship primitive
+# that is worse than no scoring at all. Every rule in `PeerScoring` therefore answers ONE
+# question: **who controls the evidence?**
+#
+#   * `frame`  -- bytes the peer itself sealed under a session key only it holds. A third
+#                 party cannot inject a bad AEAD tag, a replay or unparseable JSON into
+#                 someone else's session, so the evidence is the peer's own. A *single* bad
+#                 frame can be a network glitch or a bug, which is why the rule is
+#                 threshold + decay and not "one strike".
+#   * `message` -- a well-sealed message whose own fields are malformed (an over-limit list,
+#                 a non-hex hash, a hash that does not match the body it arrived with, an
+#                 unknown message type). Same argument: the frame is authenticated, so the
+#                 content is the sender's.
+#   * `budget` -- the peer exhausted its OWN per-peer rate/work share. Only that peer's
+#                 messages consume that share.
+#
+# DELIBERATELY NOT SCORED, and each would be an attack if it were:
+#
+#   * **Consensus / policy refusals.** "block does not follow our tip", "invalid proof",
+#     "double spend", "already in the mempool", "spend is anchored to a different block" --
+#     an honest peer on a competing fork, a partitioned view, or with a different mempool
+#     policy produces exactly those. An attacker who can feed us a fork or flood the node
+#     could otherwise get honest peers banned, and a partition would become self-amplifying.
+#   * **Node-wide budget and full-queue refusals.** Those are caused by OTHER peers' load as
+#     much as by this one's. N-8 still disconnects a peer on a 16-refusal streak (a liveness
+#     choice), but that streak is not ban evidence.
+#   * **Anything before identity possession is proven.** A peer claims an identity in the
+#     handshake hello; it proves possession only in the `p2p.finish` signature. Banning on
+#     the claimed key would let anyone claim a victim's key and get the victim banned.
+#
+# The two consequences together are what make the ban "real" without making it a weapon:
+# by the time a score can be charged the evidence is this peer's own authenticated output,
+# the threshold is reachable only by repeated behaviour, and the score decays so one glitch
+# is forgotten.
+
+#: The longest ban reason stored/logged. A reason string is peer-influenced text, so it is
+#: bounded like every other peer-influenced string in this module.
+BAN_REASON_MAX = 200
+
+
+def _identity_key(identity) -> str | None:
+    """Normalise a node identity to lowercase hex, or None if it is not a 32-byte node key.
+
+    The scoreboard and ban list are keyed by the raw Ed25519 public key -- the same identity
+    the handshake proves -- so a peer cannot change its identity by reconnecting. Anything
+    that is not exactly 32 bytes (a connection label, ``None``, ``"unknown"``) is not an
+    authenticated identity and is never scored or banned.
+    """
+    if isinstance(identity, (bytes, bytearray)):
+        raw = bytes(identity)
+        return raw.hex() if len(raw) == ED25519_PUBLIC_BYTES else None
+    if isinstance(identity, str):
+        text = identity.strip().lower()
+        if len(text) == 2 * ED25519_PUBLIC_BYTES and all(
+            character in "0123456789abcdef" for character in text
+        ):
+            return text
+    return None
+
+
+class InboundByteBudget:
+    """A node-wide reservation on inbound bytes that peers have DECLARED (PLAN N-7).
+
+    N-11 bounded one message per connection. It stated the aggregate gap explicitly: the
+    listener caps connections at `MAX_PEER_CONNECTIONS` (64) and a message at
+    `MAX_SESSION_MESSAGE` (16 MiB), so 64 connections could theoretically hold 64 x 64 MiB.
+    This class closes that gap with a reservation on the *declared* frame size, made BEFORE
+    the payload is read:
+
+    * a session may read a frame only after `reserve()` succeeded for its declared length;
+    * `capacity` bounds the SUM over all connections (`NODE_INBOUND_INFLIGHT_BYTES` = 64 MiB,
+      one `MAX_MESSAGE_MEMORY_BOUND`);
+    * `per_identity` bounds one node key's sum (`PEER_INBOUND_INFLIGHT_BYTES` = one maximum
+      frame), so one key cannot reserve the whole budget and starve every other peer;
+    * the reservation is held until the caller has replied to the message, so it covers the
+      frame, the decrypted copy and the decoded object graph -- the three stages N-11
+      measured -- and is released exactly once (`InboundByteBudget.release`).
+
+    Thread-safe: dozens of server threads reserve and release concurrently.
+    """
+
+    def __init__(
+        self,
+        capacity: int = NODE_INBOUND_INFLIGHT_BYTES,
+        per_identity: int = PEER_INBOUND_INFLIGHT_BYTES,
+        *,
+        log=None,
+    ) -> None:
+        self.capacity = max(1, int(capacity))
+        self.per_identity = max(1, int(per_identity))
+        self._log = log
+        self._lock = threading.Lock()
+        self._total = 0
+        self._by_identity: dict[str, int] = {}
+        self._refused = 0
+        self._peak = 0
+
+    def reserve(self, identity, size: int) -> None:
+        """Reserve `size` bytes for one frame; raise `PeerError` (retryable) when over budget.
+
+        The reservation is all-or-nothing and per-identity: a refusal here is deliberately a
+        plain `PeerError`, NOT a `PeerViolation`, because the node-wide budget can be full
+        because of other peers. It must never become ban evidence.
+        """
+        size = max(0, int(size))
+        key = _identity_key(identity) or "unauthenticated"
+        with self._lock:
+            used = self._by_identity.get(key, 0)
+            if self._total + size > self.capacity or used + size > self.per_identity:
+                self._refused += 1
+                reason = (
+                    "this node is already holding as many inbound bytes as it will hold; "
+                    "retry shortly"
+                )
+                self._log_event("p2p.inbound_budget_refused", identity=key, size=size,
+                                held=self._total)
+                raise PeerError(reason)
+            self._total += size
+            self._by_identity[key] = used + size
+            self._peak = max(self._peak, self._total)
+
+    def release(self, identity, size: int) -> None:
+        """Release a reservation made by `reserve` (idempotent per reservation, not global)."""
+        size = max(0, int(size))
+        key = _identity_key(identity) or "unauthenticated"
+        with self._lock:
+            used = self._by_identity.get(key, 0)
+            self._total = max(0, self._total - size)
+            remaining = used - size
+            if remaining > 0:
+                self._by_identity[key] = remaining
+            else:
+                self._by_identity.pop(key, None)
+
+    def describe(self) -> dict:
+        with self._lock:
+            return {
+                "capacity_bytes": self.capacity,
+                "per_identity_bytes": self.per_identity,
+                "used_bytes": self._total,
+                "peak_bytes": self._peak,
+                "identities": len(self._by_identity),
+                "refused": self._refused,
+                "memory_bound_bytes": NODE_INBOUND_MEMORY_BOUND,
+            }
+
+    def _log_event(self, event: str, **fields) -> None:
+        log = self._log
+        if log is None:
+            return
+        try:
+            log.event(event, level="warn", **fields)
+        except Exception:  # noqa: BLE001 - accounting must never break the node
+            pass
+
+
+class BanStore:
+    """Persisted, bounded, time-limited bans keyed by node identity (PLAN N-7).
+
+    A ban is a fact about an IDENTITY (the proved Ed25519 node key), not about an address: an
+    attacker reconnecting from another port, another address or another ISP is still banned.
+    It is persisted to ``<data-dir>/bans.json`` (versioned, atomically written) so a restart
+    does not lift it, and it has a fixed duration (`PEER_BAN_SECONDS` = 1 hour) so a buggy
+    peer or a bad network day is not a permanent exclusion. The list is bounded and expired
+    entries are dropped; a burst of distinct identities cannot grow it without limit.
+
+    **The file is a cache of decisions, not consensus state.** A corrupt or unreadable
+    `bans.json` is logged and ignored and replaced on the next save (same policy as N-6's
+    `peers.json`): a node whose ban list is damaged must still start, and the only thing lost
+    is accumulated evidence -- the peer has to misbehave again to be banned again. Nothing a
+    REMOTE peer can send can corrupt it; only local disk access can.
+    """
+
+    def __init__(
+        self,
+        path=None,
+        *,
+        persist: bool = True,
+        capacity: int = BAN_STORE_CAPACITY,
+        log=None,
+    ) -> None:
+        self.path = Path(path) if path is not None else None
+        self.persist = bool(persist and self.path is not None)
+        self.capacity = max(1, int(capacity))
+        self._log = log
+        self._lock = threading.Lock()
+        self._entries: dict[str, dict] = {}
+        self._invalid_on_load = 0
+        self._evicted = 0
+
+    # ------------------------------------------------------------------ loading
+    @classmethod
+    def load(
+        cls,
+        data_dir=None,
+        *,
+        persist: bool = True,
+        capacity: int = BAN_STORE_CAPACITY,
+        log=None,
+    ) -> "BanStore":
+        path = Path(data_dir) / BAN_STORE_FILE if (persist and data_dir is not None) else None
+        store = cls(path, persist=persist, capacity=capacity, log=log)
+        store._load_from_disk()
+        return store
+
+    def _log_event(self, event: str, level: str = "info", **fields) -> None:
+        log = self._log
+        if log is None:
+            return
+        try:
+            log.event(event, level=level, **fields)
+        except Exception:  # noqa: BLE001 - a cache must never break the node
+            pass
+
+    @staticmethod
+    def _record(identity, record: dict) -> dict | None:
+        try:
+            key = _identity_key(identity)
+            if key is None:
+                return None
+            until = int(float(record.get("until", 0)))
+            banned_at = int(float(record.get("banned_at", 0)))
+            score = float(record.get("score", 0.0))
+            reason = str(record.get("reason") or "")[:BAN_REASON_MAX]
+        except (TypeError, ValueError):
+            return None
+        if until <= 0:
+            return None
+        return {
+            "identity": key,
+            "banned_at": max(0, banned_at),
+            "until": max(0, until),
+            "score": max(0.0, min(score, 1e9)),
+            "reason": reason or "misbehaviour threshold reached",
+        }
+
+    def _load_from_disk(self) -> None:
+        if not self.persist or self.path is None or not self.path.exists():
+            return
+        try:
+            payload = json.loads(self.path.read_text(encoding="utf-8-sig"))
+            if not isinstance(payload, dict):
+                raise ValueError(f"top-level value is {type(payload).__name__}, not an object")
+            version = payload.get("version")
+            if version != BAN_STORE_VERSION:
+                raise ValueError(f"version {version!r} is not {BAN_STORE_VERSION}")
+            records = payload.get("bans")
+            if not isinstance(records, list):
+                raise ValueError("`bans` is not a list")
+        except (OSError, ValueError) as error:
+            self._log_event(
+                "peers.bans_unreadable", level="warn", path=str(self.path), reason=str(error)
+            )
+            return
+        now = time.time()
+        loaded = 0
+        for raw in records[: self.capacity]:
+            if not isinstance(raw, dict):
+                self._invalid_on_load += 1
+                continue
+            entry = self._record(raw.get("identity"), raw)
+            if entry is None:
+                self._invalid_on_load += 1
+                continue
+            if entry["until"] <= now:
+                continue  # expired while the node was down
+            self._entries[entry["identity"]] = entry
+            loaded += 1
+        if self._invalid_on_load:
+            self._log_event("peers.bans_partial", level="warn", invalid=self._invalid_on_load)
+        self._log_event("peers.bans_loaded", count=loaded, file=str(self.path))
+
+    # ------------------------------------------------------------------ writing
+    def save(self) -> None:
+        """Atomically persist the active bans. A failure is raised for the caller to report."""
+        if not self.persist or self.path is None:
+            return
+        with self._lock:
+            self._write_locked()
+
+    def _write_locked(self) -> None:
+        if not self.persist or self.path is None:
+            return
+        records = [dict(entry) for entry in self._entries.values()]
+        records.sort(key=lambda entry: (entry["until"], entry["identity"]))
+        payload = {
+            "version": BAN_STORE_VERSION,
+            "updated_at": int(time.time()),
+            "bans": records,
+        }
+        try:
+            _atomic_write_text(
+                self.path, json.dumps(payload, indent=1, sort_keys=True)
+            )
+        except OSError as error:
+            self._log_event(
+                "peers.bans_save_failed", level="warn", path=str(self.path), reason=str(error)
+            )
+
+    # ------------------------------------------------------------------ queries
+    def is_banned(self, identity, *, now: float | None = None) -> dict | None:
+        key = _identity_key(identity)
+        if key is None:
+            return None
+        moment = _now_value(now)
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            if entry["until"] <= moment:
+                # An injected clock is for tests/reporting and must not mutate the table (a
+                # future instant would otherwise delete a live ban); against the real clock
+                # the expired entry is dropped here.
+                if now is None:
+                    del self._entries[key]
+                return None
+            return dict(entry)
+
+    def __len__(self) -> int:
+        moment = time.time()
+        with self._lock:
+            return sum(1 for entry in self._entries.values() if entry["until"] > moment)
+
+    # ------------------------------------------------------------------ mutation
+    def ban(
+        self,
+        identity,
+        *,
+        reason: str = "",
+        duration: float = PEER_BAN_SECONDS,
+        score: float = 0.0,
+        now: float | None = None,
+    ) -> dict | None:
+        """Ban (or extend the ban on) one identity; returns the stored record.
+
+        Extending never shortens: a second offence while an earlier ban is still active moves
+        the end out to ``now + duration`` if that is later. The record is saved before it is
+        returned, so a ban that is reported to a caller survives a restart.
+        """
+        key = _identity_key(identity)
+        if key is None:
+            return None
+        moment = _now_value(now)
+        until = int(moment + max(1.0, float(duration)))
+        entry = {
+            "identity": key,
+            "banned_at": int(moment),
+            "until": until,
+            "score": max(0.0, float(score)),
+            "reason": (str(reason) or "misbehaviour threshold reached")[:BAN_REASON_MAX],
+        }
+        with self._lock:
+            existing = self._entries.get(key)
+            if existing is not None:
+                entry["banned_at"] = existing.get("banned_at", entry["banned_at"])
+                entry["until"] = max(int(existing.get("until", 0)), entry["until"])
+            else:
+                self._make_room_locked(moment)
+            self._entries[key] = entry
+            self._write_locked()
+        self._log_event(
+            "peers.banned",
+            level="warn",
+            identity=key,
+            until=entry["until"],
+            seconds=int(entry["until"] - moment),
+            reason=entry["reason"],
+        )
+        return dict(entry)
+
+    def _make_room_locked(self, moment: float) -> None:
+        expired = [key for key, entry in self._entries.items() if entry["until"] <= moment]
+        for key in expired:
+            del self._entries[key]
+        if len(self._entries) < self.capacity:
+            return
+        # The table is full of live bans: evict the one that expires soonest, then the oldest.
+        victim = min(
+            self._entries, key=lambda key: (self._entries[key]["until"],
+                                            self._entries[key]["banned_at"], key)
+        )
+        del self._entries[victim]
+        self._evicted += 1
+        self._log_event("peers.ban_evicted", level="warn", identity=victim, capacity=self.capacity)
+
+    def lift(self, identity) -> bool:
+        """Remove a ban (the operator's override). Returns whether one was removed."""
+        key = _identity_key(identity)
+        if key is None:
+            return False
+        with self._lock:
+            removed = self._entries.pop(key, None) is not None
+            if removed:
+                self._write_locked()
+        if removed:
+            self._log_event("peers.ban_lifted", level="warn", identity=key)
+        return removed
+
+    def expire(self, *, now: float | None = None) -> int:
+        """Drop expired bans; returns how many were removed."""
+        moment = _now_value(now)
+        with self._lock:
+            expired = [key for key, entry in self._entries.items() if entry["until"] <= moment]
+            for key in expired:
+                del self._entries[key]
+            if expired:
+                self._write_locked()
+        return len(expired)
+
+    def report(self, limit: int = 8) -> dict:
+        moment = time.time()
+        with self._lock:
+            active = [
+                dict(entry) for entry in self._entries.values() if entry["until"] > moment
+            ]
+        active.sort(key=lambda entry: (-entry["until"], entry["identity"]))
+        return {
+            "file": self.path.name if self.path is not None else None,
+            "persisted": self.persist,
+            "active": len(active),
+            "capacity": self.capacity,
+            "duration_seconds": PEER_BAN_SECONDS,
+            "evicted": self._evicted,
+            "bans": [
+                {
+                    "identity": entry["identity"],
+                    "banned_at": entry["banned_at"],
+                    "until": entry["until"],
+                    "remaining_seconds": int(max(0.0, entry["until"] - moment)),
+                    "score": round(entry["score"], 1),
+                    "reason": entry["reason"],
+                }
+                for entry in active[:limit]
+            ],
+        }
+
+
+class PeerScoring:
+    """Per-identity misbehaviour score with a ban threshold and time decay (PLAN N-7).
+
+    The score is in points (`PEER_SCORE_WEIGHTS`), decays linearly at
+    `PEER_SCORE_DECAY_PER_SECOND`, and the peer is banned -- via the `BanStore` -- when it
+    reaches `PEER_SCORE_BAN_THRESHOLD`. The shape is chosen for the "broken peer, not hostile
+    peer" requirement: one malformed frame after a network glitch scores 20 and is gone in
+    200 s of good behaviour, while repeated misbehaviour within that window accumulates to a
+    ban. Who controls the evidence for each kind is stated at the top of this section and in
+    `docs/N-7-PEER-SCORING.md`; the rules that would let an attacker ban an honest peer are
+    not implemented, and are listed there.
+
+    The table is bounded (`PEER_SCORES_MAX`, oldest-updated evicted first): an attacker that
+    presents many identities cannot turn the scoreboard into a memory leak. Identities are
+    keys of 32-byte public keys, so a fresh identity needs a real key -- which is itself the
+    cost of evading a ban (reconnecting with a new key is possible, but every key starts at
+    zero and must misbehave again to be banned).
+    """
+
+    def __init__(
+        self,
+        ban_store: BanStore | None = None,
+        *,
+        threshold: float = PEER_SCORE_BAN_THRESHOLD,
+        decay_per_second: float = PEER_SCORE_DECAY_PER_SECOND,
+        weights: dict | None = None,
+        maximum: int = PEER_SCORES_MAX,
+        ban_seconds: float = PEER_BAN_SECONDS,
+        log=None,
+    ) -> None:
+        self.ban_store = ban_store if ban_store is not None else BanStore(None, persist=False)
+        self.threshold = max(1.0, float(threshold))
+        self.decay_per_second = max(0.0, float(decay_per_second))
+        self.weights = dict(PEER_SCORE_WEIGHTS if weights is None else weights)
+        self.maximum = max(1, int(maximum))
+        self.ban_seconds = max(1.0, float(ban_seconds))
+        self._log = log
+        self._lock = threading.Lock()
+        self._scores: collections.OrderedDict = collections.OrderedDict()
+        self._bans = 0
+
+    # ------------------------------------------------------------------ scoring
+    def _decayed_locked(self, entry: dict, moment: float) -> float:
+        elapsed = max(0.0, moment - float(entry["updated"]))
+        return max(0.0, float(entry["score"]) - elapsed * self.decay_per_second)
+
+    def score(self, identity, *, now: float | None = None) -> float:
+        """The identity's current (decayed) score; 0 for an unknown or invalid identity."""
+        key = _identity_key(identity)
+        if key is None:
+            return 0.0
+        moment = time.monotonic() if now is None else float(now)
+        with self._lock:
+            entry = self._scores.get(key)
+            if entry is None:
+                return 0.0
+            return self._decayed_locked(entry, moment)
+
+    def record(
+        self, identity, kind: str, *, detail: str = "", now: float | None = None
+    ) -> dict | None:
+        """Charge one misbehaviour event; return the ban record if it crossed the threshold.
+
+        Returns None for a non-event: an invalid identity (not an authenticated 32-byte key),
+        an unknown ``kind`` (only the documented evidence-controlled kinds score), or a score
+        still under the threshold. A returned dict means the peer IS banned, persisted before
+        this call returns.
+        """
+        key = _identity_key(identity)
+        if key is None:
+            return None
+        weight = self.weights.get(kind)
+        if weight is None:
+            return None
+        moment = time.monotonic() if now is None else float(now)
+        with self._lock:
+            entry = self._scores.get(key)
+            if entry is None:
+                entry = {"score": 0.0, "updated": moment, "events": 0, "last_kind": kind}
+                self._scores[key] = entry
+            else:
+                self._scores.move_to_end(key)
+            entry["score"] = self._decayed_locked(entry, moment) + float(weight)
+            entry["updated"] = moment
+            entry["events"] = int(entry.get("events", 0)) + 1
+            entry["last_kind"] = kind
+            while len(self._scores) > self.maximum:
+                self._scores.popitem(last=False)
+            if entry["score"] < self.threshold:
+                self._log_event(
+                    "p2p.peer_scored",
+                    level="warn",
+                    identity=key,
+                    kind=kind,
+                    points=round(float(weight), 1),
+                    score=round(entry["score"], 1),
+                    threshold=self.threshold,
+                )
+                return None
+            score = entry["score"]
+            events = entry["events"]
+            del self._scores[key]
+        reason = f"{kind} x{events}: {str(detail)[:BAN_REASON_MAX - 32]}"
+        record = self.ban_store.ban(
+            key, reason=reason, duration=self.ban_seconds, score=score
+        )
+        self._bans += 1
+        self._log_event(
+            "p2p.peer_banned",
+            level="warn",
+            identity=key,
+            score=round(score, 1),
+            threshold=self.threshold,
+            reason=reason,
+            seconds=int(self.ban_seconds),
+        )
+        return record if record is not None else {
+            "identity": key, "score": score, "reason": reason,
+            "until": int(time.time() + self.ban_seconds),
+        }
+
+    # ------------------------------------------------------------------ bans
+    def is_banned(self, identity, *, now: float | None = None) -> dict | None:
+        return self.ban_store.is_banned(identity, now=now)
+
+    def refusal_reason(self, identity, *, now: float | None = None) -> str | None:
+        """The `p2p.refused` reason for a banned identity, or None when it may connect."""
+        record = self.ban_store.is_banned(identity, now=now)
+        if record is None:
+            return None
+        moment = _now_value(now)
+        remaining = max(0, int(record["until"] - moment))
+        return (
+            f"this node has banned node key {record['identity']} for {remaining}s more: "
+            f"{record['reason']}. A ban is per identity and lasts "
+            f"{int(PEER_BAN_SECONDS / 60)} minutes; fix the behaviour or use another key"
+        )
+
+    def lift(self, identity) -> bool:
+        return self.ban_store.lift(identity)
+
+    # ------------------------------------------------------------------ reporting
+    def report(self, limit: int = 8) -> dict:
+        moment = time.monotonic()
+        with self._lock:
+            rows = [
+                (key, self._decayed_locked(entry, moment), entry)
+                for key, entry in self._scores.items()
+            ]
+        rows.sort(key=lambda row: -row[1])
+        return {
+            "threshold": self.threshold,
+            "decay_per_second": self.decay_per_second,
+            "weights": dict(self.weights),
+            "tracked": len(rows),
+            "banned_total": self._bans,
+            "scores": [
+                {
+                    "identity": key,
+                    "score": round(score, 1),
+                    "events": int(entry.get("events", 0)),
+                    "last_kind": entry.get("last_kind"),
+                }
+                for key, score, entry in rows[:limit]
+            ],
+        }
+
+    def _log_event(self, event: str, level: str = "warn", **fields) -> None:
+        log = self._log
+        if log is None:
+            return
+        try:
+            log.event(event, level=level, **fields)
+        except Exception:  # noqa: BLE001 - scoring must never break the node
+            pass
+
+
 # ----------------------------------------------------------------------- client side
 
 
@@ -3638,6 +4482,22 @@ class Server:
     concession to the identity model is that a connection may carry more than one request
     after its handshake -- that is what gives the per-direction sequence counter something
     to count, and therefore replay protection something to enforce.
+
+    PLAN N-7 adds three bounds at this layer, each stated where it is enforced:
+
+    * the **total** concurrent-connection cap (`max_connections`, unchanged);
+    * a **per-identity** cap and a **per-prefix** cap, slices of the total: one key (or one
+      hosting prefix) cannot take every slot. The identity cap is checked during the
+      handshake, once the identity is known and before this node signs anything; the prefix
+      cap is checked at accept time, before a byte is read;
+    * the node-wide **in-flight inbound byte budget** (`InboundByteBudget`), charged on every
+      received frame and held until its reply is sent. N-11's "64 connections x 64 MiB"
+      aggregate gap is closed here, not by the per-message bound.
+
+    It also reports the peer's own transport violations to the node's scoreboard (`frame`
+    events), which is the only place a sealed-frame violation can be observed. Everything
+    else that can be scored (malformed message fields, per-peer budget abuse) is observed by
+    the node, where the evidence is available; see `docs/N-7-PEER-SCORING.md`.
     """
 
     def __init__(
@@ -3648,6 +4508,9 @@ class Server:
         key: NodeKey | None = None,
         trust: TrustPolicy | None = None,
         max_connections: int | None = None,
+        max_per_identity: int | None = None,
+        max_per_prefix: int | None = None,
+        inbound_budget: "InboundByteBudget | None" = None,
     ) -> None:
         self.node = node
         self.host = host
@@ -3663,10 +4526,38 @@ class Server:
         #: the handshake, which is deliberate -- unauthenticated resource use is what is
         #: being bounded.
         self.max_connections = max_connections if max_connections else None
+        #: PLAN N-7: the per-identity and per-prefix slices of that total. ``None`` means "use
+        #: the shipped default if a total cap is configured, else no cap"; an explicit ``0``
+        #: disables the dimension (tests and the worst-case experiment do that on purpose).
+        self.max_per_identity = _positive_cap(max_per_identity)
+        self.max_per_prefix = _positive_cap(max_per_prefix)
+        if self.max_connections is not None:
+            if max_per_identity is None:
+                self.max_per_identity = INBOUND_MAX_PER_IDENTITY
+            if max_per_prefix is None:
+                self.max_per_prefix = INBOUND_MAX_PER_PREFIX
+        #: PLAN N-7: the node-wide inbound in-flight byte budget. Taken from the node by
+        #: default (the node owns the number and reports it in `status()`); a caller may pass
+        #: one explicitly, which is how the experiment measures the unguarded control.
+        self.inbound_budget = (
+            inbound_budget
+            if inbound_budget is not None
+            else getattr(node, "inbound_budget", None)
+        )
+        self._limits_lock = threading.Lock()
+        self._identity_counts: dict[str, int] = {}
+        self._prefix_counts: dict[str, int] = {}
+        self._stats = {
+            "accepted": 0,
+            "handshakes": 0,
+            "violations": 0,
+            "refused_total": 0,
+            "refused_identity": 0,
+            "refused_prefix": 0,
+            "refused_banned": 0,
+        }
         self._slots = None
         if self.max_connections is not None:
-            import threading
-
             self._slots = threading.BoundedSemaphore(self.max_connections)
         self._socket: socket.socket | None = None
         self._thread = None
@@ -3691,10 +4582,12 @@ class Server:
         if log is not None:
             log.event(event, level=level, **fields)
 
+    def _count(self, field: str, amount: int = 1) -> None:
+        with self._limits_lock:
+            self._stats[field] = self._stats.get(field, 0) + amount
+
     def start(self) -> int:
         """Bind and listen, returning the port (useful when 0 was requested)."""
-        import threading
-
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         # `self.host` defaults to 127.0.0.1. Binding all interfaces is an EXPLICIT operator choice
@@ -3719,9 +4612,138 @@ class Server:
                 pass
             self._socket = None
 
-    def _serve(self) -> None:
-        import threading
+    # ------------------------------------------------- per-connection limit bookkeeping
 
+    def _prefix_key(self, address) -> str:
+        """The `address_bucket` of a socket peer address, for the per-prefix connection cap.
+
+        /16 for IPv4 and /32 for IPv6 (PLAN N-6's bucket, reused deliberately so inbound and
+        outbound agree on what "one network prefix" means). A malformed address (possible
+        only on a platform that reports something odd) falls back to its own string, which
+        is still a bounded key and can only over-restrict one connection, never admit one.
+        """
+        try:
+            host = str(address[0])
+            port = int(address[1])
+            return address_bucket(_format_host_port(host, port))
+        except (IndexError, TypeError, ValueError, PeerError):
+            return "raw:" + str(address)[:60]
+
+    def _reserve_prefix(self, key: str) -> bool:
+        if self.max_per_prefix is None:
+            return True
+        with self._limits_lock:
+            used = self._prefix_counts.get(key, 0)
+            if used >= self.max_per_prefix:
+                self._stats["refused_total"] += 1
+                self._stats["refused_prefix"] += 1
+                return False
+            self._prefix_counts[key] = used + 1
+            return True
+
+    def _release_prefix(self, key) -> None:
+        if key is None or self.max_per_prefix is None:
+            return
+        with self._limits_lock:
+            used = self._prefix_counts.get(key, 0)
+            if used <= 1:
+                self._prefix_counts.pop(key, None)
+            else:
+                self._prefix_counts[key] = used - 1
+
+    def _admit_identity(self, identity: bytes, holder: dict) -> str | None:
+        """The handshake hook: refuse a banned key or one that is over its connection share.
+
+        Called from `handshake_server` after the hello's identity is parsed and BEFORE this
+        node signs or encapsulates anything. It may REFUSE but it never adds score: the
+        `p2p.finish` signature has not verified yet, so an attacker could otherwise claim a
+        victim's key to get it banned. A non-None return is the refusal reason the peer sees.
+        """
+        key = _identity_key(identity)
+        if key is None:  # pragma: no cover - handshake_server validates the length already
+            return "the handshake did not carry a 32-byte node key"
+        checker = getattr(self.node, "peer_identity_allowed", None)
+        if checker is not None:
+            try:
+                reason = checker(identity)
+            except Exception:  # noqa: BLE001 - a broken policy must not admit a banned peer
+                reason = "this node's peer policy could not decide; refusing the connection"
+            if reason:
+                self._count("refused_total")
+                self._count("refused_banned")
+                self._log(
+                    "p2p.connection_refused",
+                    level="warn",
+                    identity=key,
+                    reason=str(reason),
+                )
+                return str(reason)
+        with self._limits_lock:
+            if self.max_per_identity is not None:
+                used = self._identity_counts.get(key, 0)
+                if used >= self.max_per_identity:
+                    self._stats["refused_total"] += 1
+                    self._stats["refused_identity"] += 1
+                    self._log(
+                        "p2p.connection_refused",
+                        level="warn",
+                        identity=key,
+                        reason=(
+                            f"concurrent inbound connection cap of "
+                            f"{self.max_per_identity} for this node key reached"
+                        ),
+                    )
+                    return (
+                        f"this node already has {self.max_per_identity} inbound connections "
+                        f"from node key {key}; close one and retry"
+                    )
+            self._identity_counts[key] = self._identity_counts.get(key, 0) + 1
+            holder["identity"] = key
+        return None
+
+    def _release_identity(self, key) -> None:
+        if key is None:
+            return
+        with self._limits_lock:
+            used = self._identity_counts.get(key, 0)
+            if used <= 1:
+                self._identity_counts.pop(key, None)
+            else:
+                self._identity_counts[key] = used - 1
+
+    def stats(self) -> dict:
+        """Live listener limits and counters, for `status()` and measurements."""
+        with self._limits_lock:
+            active_identities = len(self._identity_counts)
+            active_identity_connections = sum(self._identity_counts.values())
+            active_prefixes = len(self._prefix_counts)
+            stats = dict(self._stats)
+        return {
+            "limits": {
+                "max_connections": self.max_connections,
+                "max_per_identity": self.max_per_identity,
+                "max_per_prefix": self.max_per_prefix,
+                "inbound_inflight_bytes": (
+                    self.inbound_budget.capacity if self.inbound_budget is not None else None
+                ),
+                "inbound_inflight_per_identity": (
+                    self.inbound_budget.per_identity
+                    if self.inbound_budget is not None
+                    else None
+                ),
+            },
+            "counters": stats,
+            "active_identities": active_identities,
+            "active_identity_connections": active_identity_connections,
+            "active_prefixes": active_prefixes,
+            "inbound_bytes": (
+                self.inbound_budget.describe() if self.inbound_budget is not None else None
+            ),
+        }
+
+    # ------------------------------------------------------------------ serving
+
+    def _serve(self) -> None:
         while self._socket is not None:
             try:
                 connection, address = self._socket.accept()
@@ -3731,6 +4753,7 @@ class Server:
             if self._slots is not None and not self._slots.acquire(blocking=False):
                 # Refuse by closing: the peer is not authenticated and has sent nothing,
                 # so there is no unsigned-frame conversation worth starting with it.
+                self._count("refused_total")
                 self._log(
                     "p2p.connection_refused",
                     level="warn",
@@ -3742,101 +4765,201 @@ class Server:
                 except OSError:
                     pass
                 continue
+            prefix_key = self._prefix_key(address)
+            if not self._reserve_prefix(prefix_key):
+                self._log(
+                    "p2p.connection_refused",
+                    level="warn",
+                    peer=remote,
+                    reason=(
+                        f"concurrent inbound connection cap of {self.max_per_prefix} for "
+                        f"prefix {prefix_key} reached"
+                    ),
+                )
+                try:
+                    connection.close()
+                except OSError:
+                    pass
+                if self._slots is not None:
+                    self._slots.release()
+                continue
             threading.Thread(
-                target=self._handle_in_slot, args=(connection, address), daemon=True
+                target=self._handle_in_slot,
+                args=(connection, address, prefix_key),
+                daemon=True,
             ).start()
 
-    def _handle_in_slot(self, connection: socket.socket, address=None) -> None:
+    def _handle_in_slot(self, connection: socket.socket, address=None, prefix_key: str | None = None) -> None:
         try:
             self._handle(connection, address)
         finally:
+            self._release_prefix(prefix_key)
             if self._slots is not None:
                 self._slots.release()
 
     # ------------------------------------------------------------------ per connection
 
+    def _note_peer_violation(
+        self, identity: bytes, kind: str, remote: str, detail: str
+    ) -> dict | None:
+        """Report a sealed-frame violation to the node's scoreboard; return a ban if crossed.
+
+        Only `p2p.Session` raises `PeerViolation`, and only for bytes this peer sealed, so
+        this is evidence-controlled scoring (the doc's `frame` rule). The node owns the score
+        and the ban store; the transport only observes.
+        """
+        self._count("violations")
+        detail = str(detail)[:BAN_REASON_MAX]
+        recorder = getattr(self.node, "note_peer_violation", None)
+        record = None
+        if recorder is not None:
+            try:
+                record = recorder(identity, kind, detail=detail)
+            except Exception:  # noqa: BLE001 - a broken scoreboard must not kill the server
+                record = None
+        self._log(
+            "p2p.peer_violation",
+            level="warn",
+            peer=remote,
+            identity=bytes(identity).hex() if identity else None,
+            kind=kind,
+            reason=detail,
+            banned=record is not None,
+        )
+        return record
+
     def _handle(self, connection: socket.socket, address=None) -> None:
         remote = f"{address[0]}:{address[1]}" if address else "unknown"
-        with connection:
-            connection.settimeout(120.0)
-            try:
-                session = handshake_server(connection, self._identity(), self._trust())
-            except PeerGone:
-                return
-            except PeerError as error:
-                # Unsigned, and sent only after the handshake layer already said no.
-                self._log("p2p.refused", level="warn", peer=remote, reason=str(error))
-                send_refusal(connection, str(error))
-                return
-            except Exception as error:  # noqa: BLE001 - a peer must not kill the server
-                self._log("p2p.refused", level="warn", peer=remote,
-                          reason=f"{type(error).__name__}: {error}")
-                send_refusal(connection, f"{type(error).__name__}: {error}")
-                return
-
-            identity = session.peer_identity.hex()
-            self._log("p2p.handshake", level="debug", peer=remote, identity=identity)
-            while True:
+        holder: dict = {"identity": None}
+        try:
+            with connection:
+                connection.settimeout(120.0)
                 try:
-                    message = session.receive()
+                    session = handshake_server(
+                        connection,
+                        self._identity(),
+                        self._trust(),
+                        allow_identity=lambda identity: self._admit_identity(
+                            identity, holder
+                        ),
+                        inbound_budget=self.inbound_budget,
+                    )
                 except PeerGone:
                     return
                 except PeerError as error:
-                    # The frame failed authentication, or was a replay. The refusal is
-                    # encrypted under the established session like every other frame: a
-                    # cleartext one would be readable, forgeable, and framed like ciphertext.
-                    self._log("p2p.refused", level="warn", peer=remote,
-                              identity=identity, reason=str(error))
-                    session.send_refusal(str(error))
+                    # Unsigned, and sent only after the handshake layer already said no.
+                    self._log("p2p.refused", level="warn", peer=remote, reason=str(error))
+                    send_refusal(connection, str(error))
                     return
-                except Exception as error:  # noqa: BLE001
+                except Exception as error:  # noqa: BLE001 - a peer must not kill the server
                     self._log("p2p.refused", level="warn", peer=remote,
                               reason=f"{type(error).__name__}: {error}")
-                    session.send_refusal(f"{type(error).__name__}: {error}")
+                    send_refusal(connection, f"{type(error).__name__}: {error}")
                     return
-                # PLAN N-8: the transport enforces the per-peer MESSAGE-COUNT bound the node
-                # computes, so even a flood of cheap messages cannot be free. It is checked
-                # before the handler, not inside it: an over-rate peer is refused and the
-                # connection is closed, because a peer the node has stopped listening to
-                # cannot be helped by keeping the socket open. (PLAN N-10's sync is many small
-                # requests by design; it fits inside this budget -- the bound that limits a
-                # large catch-up is the byte budget on the bodies, not the message count.)
-                admitted = getattr(self.node, "allow_peer_message", None)
-                if admitted is not None:
-                    problem = admitted(session.peer_identity)
-                    if problem:
-                        self._log(
-                            "p2p.message_throttled",
-                            level="warn",
-                            peer=remote,
-                            identity=identity,
-                            reason=problem,
-                        )
-                        session.send_refusal(problem)
+
+                identity = session.peer_identity.hex()
+                self._count("handshakes")
+                self._count("accepted")
+                self._log(
+                    "p2p.handshake", level="debug", peer=remote, identity=identity
+                )
+                while True:
+                    try:
+                        message = session.receive()
+                    except PeerGone:
                         return
-                try:
-                    reply = self.node.handle_p2p(
-                        message, peer=session.peer_identity
-                    )
-                except PeerAbuse as error:
-                    # A repeated bound violation is a flood, not backpressure: say why and
-                    # close. The refusal is encrypted under the session like any other frame.
-                    self._log(
-                        "p2p.abuse",
-                        level="warn",
-                        peer=remote,
-                        identity=identity,
-                        reason=str(error),
-                    )
-                    session.send_refusal(str(error))
-                    return
-                except PeerError as error:
-                    reply = {"type": "error", "reason": str(error)}
-                except Exception as error:  # noqa: BLE001
-                    reply = {"type": "error", "reason": f"{type(error).__name__}: {error}"}
-                try:
-                    session.send(reply)
-                except (OSError, PeerError) as error:
-                    self._log("p2p.send_failed", level="warn", peer=remote,
-                              identity=identity, reason=str(error))
-                    return
+                    except PeerViolation as error:
+                        # PLAN N-7: a frame the peer itself sealed and that violates the
+                        # transport is scored against ITS identity. It is still a PeerError
+                        # for every caller; this branch exists only to record evidence.
+                        self._note_peer_violation(
+                            session.peer_identity, error.kind, remote, str(error)
+                        )
+                        self._log(
+                            "p2p.refused", level="warn", peer=remote,
+                            identity=identity, reason=str(error),
+                        )
+                        session.send_refusal(str(error))
+                        return
+                    except PeerError as error:
+                        # The frame failed authentication, or was a replay. The refusal is
+                        # encrypted under the established session like every other frame: a
+                        # cleartext one would be readable, forgeable, and framed like ciphertext.
+                        self._log("p2p.refused", level="warn", peer=remote,
+                                  identity=identity, reason=str(error))
+                        session.send_refusal(str(error))
+                        return
+                    except Exception as error:  # noqa: BLE001
+                        self._log("p2p.refused", level="warn", peer=remote,
+                                  reason=f"{type(error).__name__}: {error}")
+                        session.send_refusal(f"{type(error).__name__}: {error}")
+                        return
+                    try:
+                        # PLAN N-8: the transport enforces the per-peer MESSAGE-COUNT bound the
+                        # node computes, so even a flood of cheap messages cannot be free. It is
+                        # checked before the handler, not inside it: an over-rate peer is refused
+                        # and the connection is closed, because a peer the node has stopped
+                        # listening to cannot be helped by keeping the socket open. (PLAN N-10's
+                        # sync is many small requests by design; it fits inside this budget --
+                        # the bound that limits a large catch-up is the byte budget on the
+                        # bodies, not the message count.)
+                        admitted = getattr(self.node, "allow_peer_message", None)
+                        if admitted is not None:
+                            problem = admitted(session.peer_identity)
+                            if problem:
+                                self._log(
+                                    "p2p.message_throttled",
+                                    level="warn",
+                                    peer=remote,
+                                    identity=identity,
+                                    reason=problem,
+                                )
+                                session.send_refusal(problem)
+                                return
+                        try:
+                            reply = self.node.handle_p2p(
+                                message, peer=session.peer_identity
+                            )
+                        except PeerAbuse as error:
+                            # A repeated bound violation is a flood, not backpressure: say why
+                            # and close. The refusal is encrypted under the session like every
+                            # other frame.
+                            self._log(
+                                "p2p.abuse",
+                                level="warn",
+                                peer=remote,
+                                identity=identity,
+                                reason=str(error),
+                            )
+                            session.send_refusal(str(error))
+                            return
+                        except PeerError as error:
+                            reply = {"type": "error", "reason": str(error)}
+                        except Exception as error:  # noqa: BLE001
+                            reply = {
+                                "type": "error",
+                                "reason": f"{type(error).__name__}: {error}",
+                            }
+                        try:
+                            session.send(reply)
+                        except (OSError, PeerError) as error:
+                            self._log("p2p.send_failed", level="warn", peer=remote,
+                                      identity=identity, reason=str(error))
+                            return
+                    finally:
+                        # PLAN N-7: release the inbound in-flight charge only after the reply,
+                        # so the charge covers the decoded message the handler just used.
+                        session.release_received()
+        finally:
+            self._release_identity(holder.get("identity"))
+
+
+def _positive_cap(value) -> int | None:
+    """Normalise a connection-cap parameter: a positive int, or None for "no cap"."""
+    if value is None:
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None

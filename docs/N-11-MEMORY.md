@@ -320,6 +320,11 @@ No message needed chunking, so no framing change and no version bump.
    enrollment permits one identity to hold them; there is no per-identity connection cap). A
    node-wide in-flight **inbound-byte budget** is the fix; it belongs with the connection and
    identity limits (PLAN N-7) and the N-8 budget family, and it is not built here.
+   **Closed by N-7** (`docs/N-7-PEER-SCORING.md` §1): `p2p.InboundByteBudget` bounds the
+   aggregate declared inbound bytes at `p2p.NODE_INBOUND_INFLIGHT_BYTES` (64 MiB) node-wide and
+   `p2p.PEER_INBOUND_INFLIGHT_BYTES` (16 MiB) per identity, held from the length prefix until
+   the reply; the measured 64-connection attack peaks at ~70 MiB RSS against the stated
+   `p2p.NODE_INBOUND_MEMORY_BOUND` of 192 MiB, versus ~305 MiB with the budget disabled.
 2. **The in-memory chain on load/startup.** Measured 2.74–3.71x the file for the load and
    3.68–6.54x for a whole `Node` startup; linear in chain size. Streaming needs the in-memory
    model/incremental-state work (S-1 §7.1), not a transport change.

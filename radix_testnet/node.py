@@ -1253,6 +1253,23 @@ class Node:
         #: Per-peer budgets and accounting (verification units, inventory bytes, message count,
         #: CPU ms, refusal streak). Bounded: one entry per peer key, oldest-first eviction.
         self.peer_budgets = _PeerBudgets()
+        #: PLAN N-7: identity-based consequences, the half N-8 deliberately did not have.
+        #:
+        #: `peer_scoring` accumulates misbehaviour points against an authenticated node key and
+        #: bans at `p2p.PEER_SCORE_BAN_THRESHOLD`; `ban_store` is the persisted list of bans
+        #: (bounded, versioned, atomically written, fixed duration) so a restart does not lift
+        #: one; `inbound_budget` is the node-wide in-flight inbound byte reservation that closes
+        #: N-11's stated "64 connections x 64 MiB aggregate" gap. The scoring rules and who
+        #: controls the evidence for each are in `p2p` next to the weights and in
+        #: `docs/N-7-PEER-SCORING.md`.
+        self.ban_store = p2p.BanStore.load(
+            self.data_dir, persist=self.persist, log=self.log
+        )
+        self.peer_scoring = p2p.PeerScoring(self.ban_store, log=self.log)
+        self.inbound_budget = p2p.InboundByteBudget(log=self.log)
+        #: The listener, when `serve()`/`app.py` starts one. `status()` reports its live limits
+        #: and counters when it exists; `None` simply means this process is not listening.
+        self.p2p_server = None
         #: The pending maps close the race between "not seen yet" and "queued": two peers
         #: offering the same block/transaction at the same time share ONE queued job instead of
         #: queueing it twice, and the duplicate is answered from the job's result.
@@ -1929,15 +1946,19 @@ class Node:
 
     def _charge_verification(
         self, peer_label: str, units: float, *, per_peer: bool = True
-    ) -> dict | None:
+    ) -> tuple[dict | None, bool]:
         """Charge the node-wide and (optionally) per-peer budgets before queueing work.
 
-        Returns None when the work may proceed, or the error reply when it may not. The unit is
-        one transaction-equivalent proof; a block costs one unit per transaction because F-4
-        measured append cost as linear in proofs. The node-wide bucket is the CPU cap; the
-        per-peer bucket is fairness, so one peer cannot consume all of it. `per_peer=False` is
-        for work this node asked for itself (`sync_mempool`), where the one-peer share would
-        throttle a legitimate resync without protecting anything.
+        Returns ``(None, per_peer)`` when the work may proceed, or ``(error_reply, per_peer)``
+        when it may not. The unit is one transaction-equivalent proof; a block costs one unit
+        per transaction because F-4 measured append cost as linear in proofs. The node-wide
+        bucket is the CPU cap; the per-peer bucket is fairness, so one peer cannot consume all
+        of it. `per_peer=False` is for work this node asked for itself (`sync_mempool`), where
+        the one-peer share would throttle a legitimate resync without protecting anything.
+
+        PLAN N-7: the boolean says whether the refusal is attributable to the peer's OWN
+        per-peer share. Only that case may be scored toward a ban (`_note_budget_refusal`);
+        a node-wide refusal can be caused by other peers' load and is never ban evidence.
         """
         ledger = self.peer_budgets.get(peer_label)
         # Charge per peer first: a refusal must not burn the node-wide budget that an honest
@@ -1954,7 +1975,7 @@ class Node:
                     "this peer is already having as much verified as one peer is allowed; "
                     "retry shortly"
                 ),
-            }
+            }, bool(per_peer)
         # Node-wide: consume in single-unit `take()` calls so a monkeypatched bucket (tests and
         # F-3's counterfactual) that replaces `take` keeps working, and so a block's charge is
         # all-or-nothing only up to what remains (conservative on refusal).
@@ -1974,9 +1995,9 @@ class Node:
                         "this node is already verifying as many relayed transactions as it "
                         "will; retry shortly"
                     ),
-                }
+                }, False
             charged += 1
-        return None
+        return None, bool(per_peer)
 
     def _run_verification(self, job) -> dict:
         """The verification queue's worker: the only thread that applies peer state.
@@ -2086,6 +2107,73 @@ class Node:
         """Wait until the verification queue is empty (tests and orderly shutdown)."""
         return self.verify_queue.wait_idle(max(0.0, timeout))
 
+    # ---------------------------------------- peer scoring and bans (PLAN N-7)
+    def note_peer_violation(self, identity, kind: str, *, detail: str = "") -> dict | None:
+        """Record one misbehaviour event against an authenticated peer.
+
+        Returns the ban record when this event crossed the ban threshold (the peer is now
+        banned and the ban is persisted), else None. `p2p.Server` calls this for a sealed-frame
+        violation it observed; `handle_p2p` calls it for malformed message FIELDS and for a
+        peer exhausting its own budget share. Only an authenticated 32-byte node key is ever
+        scored -- `p2p.PeerScoring.record` ignores anything else, so an unauthenticated caller
+        or a direct in-process `handle_p2p(message)` cannot ban an identity.
+
+        What is deliberately NOT routed here is as important as what is: consensus and
+        mempool refusals (a block that does not follow our tip, a proof that fails, a
+        double spend) are never scored, because an honest peer on a fork produces exactly
+        those. See `docs/N-7-PEER-SCORING.md`.
+        """
+        return self.peer_scoring.record(identity, kind, detail=detail)
+
+    def peer_identity_allowed(self, identity) -> str | None:
+        """The handshake refusal for a banned node key; None when it may connect.
+
+        Called by `p2p.Server` from `handshake_server` after the hello's identity is parsed
+        and BEFORE this node signs anything, so a banned key costs one 8 KiB frame read.
+        """
+        return self.peer_scoring.refusal_reason(identity)
+
+    def clear_peer_ban(self, identity) -> bool:
+        """Operator override (PLAN N-7): lift a ban and persist the ban list. True if lifted."""
+        return self.peer_scoring.lift(identity)
+
+    def _ban_abuse(self, record) -> "p2p.PeerAbuse":
+        """Build the transport-closing exception for a ban that just crossed the threshold."""
+        from . import p2p
+
+        remaining = max(0, int(record.get("until", 0) - time.time()))
+        return p2p.PeerAbuse(
+            f"this node has banned node key {record.get('identity')} for {remaining}s more "
+            f"({record.get('reason')}); closing the connection"
+        )
+
+    def _note_shape_violation(self, peer_label: str, detail: str) -> None:
+        """Score a malformed-message-field violation; raise `PeerAbuse` when it bans.
+
+        The evidence is the message's own fields inside a frame the peer sealed, so a third
+        party cannot plant it. Called only for protocol-shape problems, never for consensus
+        or policy refusals.
+        """
+        record = self.peer_scoring.record(peer_label, "message", detail=detail)
+        if record is not None:
+            raise self._ban_abuse(record)
+
+    def _note_budget_refusal(self, peer_label: str, detail: str) -> None:
+        """Score a peer exhausting its OWN per-peer budget share; raise `PeerAbuse` on a ban.
+
+        Deliberately narrower than N-8's refusal streak: node-wide budget exhaustion and a
+        globally full queue are caused by other peers too, so those refusals are NOT evidence
+        against this peer and are never scored. Only the per-peer share is charged here.
+        """
+        record = self.peer_scoring.record(peer_label, "budget", detail=detail)
+        if record is not None:
+            raise self._ban_abuse(record)
+
+    def _shape_error(self, peer_label: str, reason: str) -> dict:
+        """Score a malformed-message refusal and return the ordinary error reply."""
+        self._note_shape_violation(peer_label, reason)
+        return {"type": "error", "reason": reason}
+
     def allow_peer_message(self, peer) -> str | None:
         """The transport's per-peer MESSAGE-COUNT check (PLAN N-8): None means allowed.
 
@@ -2095,7 +2183,14 @@ class Node:
         limit is the backstop for many peers at once. Reaching EITHER limit closes the
         connection: a message-rate violation has no useful partial answer, and keeping the
         socket open would just invite more of the same.
+
+        PLAN N-7 adds the ban check first: a session that was established before the ban
+        crossed (or that reconnected while the ban was in force on another connection) is
+        closed at the next frame rather than served.
         """
+        banned = self.peer_scoring.refusal_reason(peer)
+        if banned:
+            return banned + "; closing the connection"
         ledger = self.peer_budgets.get(peer)
         if not ledger.messages.take():
             return (
@@ -2148,9 +2243,13 @@ class Node:
             job = self._pending_blocks.get(block_hash_hex)
             if job is None:
                 units = max(1, len(block.transactions))
-                refusal = self._charge_verification(peer_label, units)
+                refusal, per_peer_refusal = self._charge_verification(peer_label, units)
                 if refusal is not None:
                     self._peer_refusal(peer_label, "block verification budget exhausted")
+                    if per_peer_refusal:
+                        self._note_budget_refusal(
+                            peer_label, "block verification budget exhausted"
+                        )
                     return refusal
                 job = p2p.Job(
                     "block",
@@ -2285,7 +2384,13 @@ class Node:
             # PLAN N-10 headers-first sync: a bounded slice of headers, no bodies. Serialising
             # the slice happens outside the lock; the slice itself is copied under it so a
             # miner appending mid-walk cannot produce a torn view.
-            start, count = p2p.decode_getheaders(message)
+            try:
+                start, count = p2p.decode_getheaders(message)
+            except p2p.PeerError as error:
+                # PLAN N-7: an over-limit or malformed request is a message-FIELD violation,
+                # whose evidence is the peer's own sealed message.
+                self._note_shape_violation(peer_label, f"getheaders: {error}")
+                raise
             start = max(1, start)
             with self.lock:
                 height = self.chain.height
@@ -2377,8 +2482,14 @@ class Node:
             # against the bounded seen-sets and answer with a getdata naming only what this
             # node lacks. Nothing is remembered about the announcement: if the announcer never
             # sends a body there is nothing to wait for and nothing to leak.
-            block_hashes = p2p.decode_inventory(message, "blocks", p2p.INV_MAX_BLOCKS)
-            txids = p2p.decode_inventory(message, "txs", p2p.INV_MAX_TXS)
+            try:
+                block_hashes = p2p.decode_inventory(message, "blocks", p2p.INV_MAX_BLOCKS)
+                txids = p2p.decode_inventory(message, "txs", p2p.INV_MAX_TXS)
+            except p2p.PeerError as error:
+                # PLAN N-7: over-limit or non-hex entries are malformed message fields; the
+                # evidence is the peer's own frame, so it is scored (never a consensus refusal).
+                self._note_shape_violation(peer_label, f"inv: {error}")
+                raise
             wanted_blocks, wanted_txs = self._wanted_inventory(block_hashes, txids)
             if wanted_blocks or wanted_txs:
                 self.log.event(
@@ -2408,9 +2519,16 @@ class Node:
             # unbounded index) and the requester checks each body's hash against its header.
             # The relay's `inv` reply still names hashes -- those bodies are PUSHED by the
             # announcer after the reply, so the two shapes never mix on one message.
-            block_heights = p2p.decode_block_pull(message)
-            txids = p2p.decode_inventory(message, "txs", p2p.GETDATA_MAX_TXS)
+            try:
+                block_heights = p2p.decode_block_pull(message)
+                txids = p2p.decode_inventory(message, "txs", p2p.GETDATA_MAX_TXS)
+            except p2p.PeerError as error:
+                self._note_shape_violation(peer_label, f"getdata: {error}")
+                raise
             if block_heights and txids:
+                self._note_shape_violation(
+                    peer_label, "getdata asked for block and transaction bodies together"
+                )
                 raise p2p.PeerError(
                     "one getdata asks for block bodies or transaction bodies, not both; send "
                     "two requests"
@@ -2422,7 +2540,7 @@ class Node:
         if kind == "tx":
             payload = message.get("payload")
             if not isinstance(payload, dict):
-                return {"type": "error", "reason": "tx has no payload"}
+                return self._shape_error(peer_label, "tx has no payload")
             return self._accept_relayed_transaction(payload, peer_label)
 
         if kind == "block":
@@ -2435,43 +2553,43 @@ class Node:
                 try:
                     claimed_hash = bytes.fromhex(claimed).hex()
                 except (TypeError, ValueError):
-                    return {"type": "error", "reason": "block hash is not hex"}
+                    return self._shape_error(peer_label, "block hash is not hex")
                 if len(claimed_hash) != 2 * p2p.INVENTORY_HASH_BYTES:
-                    return {
-                        "type": "error",
-                        "reason": "block hash is not a 32-byte hash",
-                    }
+                    return self._shape_error(
+                        peer_label, "block hash is not a 32-byte hash"
+                    )
                 if self._knows_block(claimed_hash):
                     return {"type": "ok", "height": self.chain.height, "known": True}
             wire_block = message.get("block")
             if not isinstance(wire_block, dict):
-                return {"type": "error", "reason": "block has no block body"}
+                return self._shape_error(peer_label, "block has no block body")
             # Cheap shape bound BEFORE hashing: `block_hash()` serialises every transaction
             # payload (the merkle root), so a peer-chosen transaction count must be refused
             # before it can be paid for. `Chain.append` repeats this check; doing it here can
             # only make a bad message cheaper to refuse.
             incoming = wire_block.get("transactions")
             if isinstance(incoming, (list, tuple)) and len(incoming) > C.MAX_TRANSACTIONS:
-                return {
-                    "type": "error",
-                    "reason": (
-                        f"block carries {len(incoming)} transactions, over the limit of "
-                        f"{C.MAX_TRANSACTIONS}"
-                    ),
-                }
+                return self._shape_error(
+                    peer_label,
+                    f"block carries {len(incoming)} transactions, over the limit of "
+                    f"{C.MAX_TRANSACTIONS}",
+                )
             try:
                 block = C.Block.from_wire(wire_block)
                 block_hash_hex = block.block_hash().hex()
             except (C.ChainError, KeyError, TypeError, ValueError) as error:
+                # A block that does not even decode violates the wire SHAPE, not a consensus
+                # rule: scoreble as a message-field violation (PLAN N-7).
+                self._note_shape_violation(
+                    peer_label, f"block does not decode: {error}"
+                )
                 self.log.event("block.rejected", reason=str(error), peer=peer_label)
                 return {"type": "error", "reason": str(error)}
             if claimed is not None and block_hash_hex != claimed_hash:
-                return {
-                    "type": "error",
-                    "reason": (
-                        "the block hash the peer announced does not match the block it sent"
-                    ),
-                }
+                return self._shape_error(
+                    peer_label,
+                    "the block hash the peer announced does not match the block it sent",
+                )
             if self._knows_block(block_hash_hex):
                 return {"type": "ok", "height": self.chain.height, "known": True}
             # PLAN N-8: the expensive decision runs on the node's verification worker, in
@@ -2480,7 +2598,12 @@ class Node:
             # block is verified, appended and only then announced to this node's peers.
             return self._accept_peer_block(block, block_hash_hex, peer_label)
 
-        raise p2p.PeerError(f"unknown message type {kind!r}")
+        # PLAN N-7: an unknown type is a malformed message, not a consensus refusal; score it
+        # and raise the named refusal. The peer controls the type string, so it is truncated
+        # into the message: an unbounded type would otherwise be copied into the refusal.
+        kind_text = str(kind)[:80]
+        self._note_shape_violation(peer_label, f"unknown message type {kind_text!r}")
+        raise p2p.PeerError(f"unknown message type {kind_text!r}")
 
     # --------------------------------------------------- address discovery (PLAN N-6)
     def _adopt_configured_peers(self) -> int:
@@ -4650,6 +4773,26 @@ class Node:
                     "peers_accounted": len(self.peer_budgets),
                     "top_peers_by_cpu": self.peer_budgets.report(),
                 },
+                # PLAN N-7: identity-based consequences, the limits that bound a connection
+                # flood, and the aggregate in-flight byte bound -- all visible live. `limits`
+                # states what each number prevents (the doc has the full argument); `scoring`
+                # is the accumulating evidence and the rule weights; `bans` is what has been
+                # remembered, persisted and for how long; `inbound_bytes` is the node-wide
+                # reservation that closes N-11's per-message aggregate gap.
+                "limits": {
+                    "max_inbound_connections": MAX_PEER_CONNECTIONS,
+                    "max_inbound_per_identity": p2p.INBOUND_MAX_PER_IDENTITY,
+                    "max_inbound_per_prefix": p2p.INBOUND_MAX_PER_PREFIX,
+                    "inbound_inflight_bytes": p2p.NODE_INBOUND_INFLIGHT_BYTES,
+                    "inbound_inflight_bytes_per_identity": p2p.PEER_INBOUND_INFLIGHT_BYTES,
+                    "inbound_memory_bound": p2p.NODE_INBOUND_MEMORY_BOUND,
+                },
+                "inbound_bytes": self.inbound_budget.describe(),
+                "listener": (
+                    self.p2p_server.stats() if self.p2p_server is not None else None
+                ),
+                "scoring": self.peer_scoring.report(),
+                "bans": self.ban_store.report(),
             },
             "wallet": {
                 "fingerprint": self.faucet.fingerprint,
@@ -5100,11 +5243,15 @@ class Node:
                 return {"type": "ok", "known": True}
             job = self._pending_txs.get(key)
             if job is None:
-                refusal = self._charge_verification(
+                refusal, per_peer_refusal = self._charge_verification(
                     peer_label, 1.0, per_peer=peer_budget
                 )
                 if refusal is not None:
                     self._peer_refusal(peer_label, "transaction verification budget exhausted")
+                    if per_peer_refusal:
+                        self._note_budget_refusal(
+                            peer_label, "transaction verification budget exhausted"
+                        )
                     return refusal
                 # PLAN N-11: charge the queue by the size of what the job actually RETAINS, not
                 # by a constant. The payload is a decoded Python graph, held by the job (and by
@@ -6008,12 +6155,27 @@ def serve(
     peer_server = None
     if p2p_port:
         peer_server = p2p.Server(
-            node, host=p2p_host or host, port=p2p_port,
+            node,
+            host=p2p_host or host,
+            port=p2p_port,
+            # PLAN N-7: the total cap alone let one key (or one hosting prefix) take every
+            # slot; the per-identity and per-prefix slices are what make the total a
+            # fairness bound rather than a race. The inbound byte budget comes from the
+            # node (it owns the number and reports it in status()).
             max_connections=MAX_PEER_CONNECTIONS,
+            max_per_identity=p2p.INBOUND_MAX_PER_IDENTITY,
+            max_per_prefix=p2p.INBOUND_MAX_PER_PREFIX,
         )
         bound = peer_server.start()
         node.address = f"{p2p_host or host}:{bound}"
-        print(f"peer listener on {node.address}")
+        node.p2p_server = peer_server
+        print(
+            f"peer listener on {node.address} "
+            f"(max {MAX_PEER_CONNECTIONS} connections, "
+            f"{p2p.INBOUND_MAX_PER_IDENTITY} per node key, "
+            f"{p2p.INBOUND_MAX_PER_PREFIX} per network prefix, "
+            f"{p2p.NODE_INBOUND_INFLIGHT_BYTES // (1024 * 1024)} MiB inbound in flight)"
+        )
     # PLAN N-6: join the network before answering HTTP. This is outside the listener block
     # on purpose: a node behind NAT or with `--p2p-port -1` still needs to dial out.
     seeds = node.seed_config
