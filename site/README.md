@@ -4,6 +4,24 @@
 `style.css`, served as-is. That is deliberate: a project about not trusting third-party infrastructure
 should not load its own homepage from a CDN.
 
+## Current state (2026-12-03)
+
+**Done in the repository and on GitHub:**
+
+* Pages is **enabled** for `xhimnijx/Gram` with `build_type: workflow`, and the custom domain is set to
+  `gram.maximgil.com`;
+* `.github/workflows/pages.yml` deploys on every push to `main` that touches `site/`, and a manual
+  `workflow_dispatch` works too (a green 23-second run);
+* the deployed site is currently reachable only after DNS resolves, because GitHub redirects the
+  `xhimnijx.github.io/Gram/` URL to the custom domain as soon as one is configured.
+
+**Outstanding, and it is DNS — an account action, not code:** the CNAME record below. Until it exists,
+`gram.maximgil.com` does not resolve and the `github.io` URL redirects to it, so the site is published but
+not yet readable at either address.
+
+**Then, after DNS resolves:** GitHub issues a certificate; tick *Enforce HTTPS* in Settings → Pages
+(`https_enforced` is currently `false`).
+
 ## What an operator must do once
 
 These are account and DNS actions, not code, so they cannot be done from this repository:
