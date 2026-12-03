@@ -521,6 +521,20 @@ BLOCK_RELAY_WORKERS = 3
 TX_RELAY_QUEUE_MAX = 128
 TX_RELAY_WORKERS = 4
 
+#: PLAN N-5: announce a peer block to our peers **before** its transactions are verified.
+#:
+#: F-4 measured why: relay-after-verify makes a 50-node line take ~13.7 s for a one-transaction block against a 6 s
+#: target, because each hop serialises a ~270 ms append. Header/target/PoW/parent checks are cheap and stay in front
+#: of the announcement; the expensive part (proof verification) runs in parallel. The safety property this trades
+#: away is stated in docs/GOSSIP.md: a block with invalid transactions can cross the network before every node
+#: rejects it, bounded by the block-size and per-peer rate limits, and the sender is penalised when verification
+#: fails. Invalid headers or work are still never relayed.
+OPTIMISTIC_BLOCK_RELAY = True
+
+#: How many block hashes to remember as "already announced before verification". Bounded like every other relay
+#: dedup set: the window only has to cover blocks still in flight.
+OPTIMISTIC_RELAY_MAX = 1024
+
 #: How long `broadcast_block(..., wait=True)` / `relay_tx(..., wait=True)` will wait for the
 #: whole downstream flood before reporting a timeout. The shipped paths do NOT wait (that is
 #: the point of N-8); this bound exists for tests and tooling that explicitly ask to.
@@ -1389,6 +1403,10 @@ class Node:
         #: once (PLAN N-5). Seeded below from this chain's own tip region, so a restarted or
         #: chain-synced node does not re-fetch blocks it already has.
         self.seen_blocks: _BoundedSet = _BoundedSet(SEEN_BLOCKS_MAX)
+        #: Block hashes already announced before verification (PLAN N-5, `OPTIMISTIC_BLOCK_RELAY`), so the
+        #: verification worker does not announce the same block a second time and a failed verification can
+        #: find out whether it had already been relayed.
+        self.optimistically_relayed: _BoundedSet = _BoundedSet(OPTIMISTIC_RELAY_MAX)
         #: PLAN N-11: `hello` reports the chain's cumulative work, and `Chain.cumulative_work`
         #: walks (and slices) every block. That was O(chain) CPU **and an O(chain) list
         #: allocation per peer message** -- a peer could ask `hello` at the message-rate limit
@@ -2433,6 +2451,35 @@ class Node:
             if table.get(key) is job:
                 table.pop(key, None)
 
+    def _block_is_worth_relaying_before_verification(self, block, block_hash_hex: str) -> bool:
+        """PLAN N-5: the cheap half of block validation, used to decide whether to announce early.
+
+        This is deliberately the part that does **not** need the transaction bodies: the hash agrees with the
+        announcement, the header links to our current tip, the target is the one the chain requires, the work meets
+        it, and the version is one this node knows. Everything expensive (proofs, tags, value classes) happens on the
+        verification worker afterwards.
+        """
+        if not OPTIMISTIC_BLOCK_RELAY:
+            return False
+        if not self.peers:
+            return False
+        try:
+            from . import chain as C
+
+            C.check_version(block)
+            if block.height != self.chain.height + 1:
+                return False
+            if block.previous != self.chain.anchor:
+                return False
+            if block.target != self.chain.next_target():
+                return False
+            if not block.meets_power():
+                return False
+        except (C.ChainError, AttributeError, TypeError, ValueError):
+            # A malformed header is not worth an announcement; the verification path will refuse it by name.
+            return False
+        return True
+
     def _accept_peer_block(self, block, block_hash_hex: str, peer_label: str) -> dict:
         """Queue one peer block for verification and wait for the decision (PLAN N-8).
 
@@ -2501,6 +2548,19 @@ class Node:
                         ),
                     }
                 created = True
+        # PLAN N-5: announce before the answer is known. The cheap checks above are what the announcement is
+        # conditioned on; verification decides whether this node keeps the block, not whether its peers hear of it.
+        if (
+            created
+            and self._block_is_worth_relaying_before_verification(block, block_hash_hex)
+            and self.optimistically_relayed.add(block_hash_hex)
+        ):
+            self.log.event(
+                "block.relayed_before_verification",
+                height=getattr(block, "height", None),
+                peer=peer_label,
+            )
+            self.broadcast_block(block)
         try:
             outcome = job.wait(VERIFY_WAIT_TIMEOUT)
         except p2p.QueueTimeout as error:
