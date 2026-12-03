@@ -313,7 +313,12 @@ def prove(
 
         try:
             result = subprocess.run(
-                [str(binary), str(request_path), str(proof_path), str(_prover_seed(seed))],
+                # C-10 C1: no seed argument. The child derives its mask stream from the request
+                # itself (proof_rust/src/prover.rs `Rng::from_transcript`), so nothing secret or
+                # secret-equivalent crosses the process boundary on argv. That also closes M1: the
+                # Rust masks are now bound to the message and the statement, as the Python signer was.
+                [str(binary), str(request_path), str(proof_path)],
+                
                 capture_output=True,
                 timeout=600,
                 check=False,

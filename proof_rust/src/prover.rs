@@ -45,36 +45,71 @@ impl Attempts {
     }
 }
 
-/// xoshiro256++: a small deterministic generator. The Python prover uses Mersenne
-/// Twister; proofs do not need to match bit for bit, only to verify.
+/// The prover's mask stream: SHAKE256 in counter mode, keyed by the proving transcript.
+///
+/// **There is deliberately no seed parameter.** Before this type the stream came from a 64-bit value
+/// the parent passed on the child's command line, and a captured seed plus a published proof recovers
+/// the spend secret (C-10 finding C1). The key is derived here from the whole request -- which
+/// contains the secret, the message, the matrix and the ring -- so (a) there is nothing to capture and
+/// (b) two different spends can never share a mask, which is the property the Python signer was fixed
+/// for (AUDIT-1 F2) and the Rust path was missing (C-10 finding M1).
 pub struct Rng {
-    state: [u64; 4],
+    key: [u8; 32],
+    counter: u64,
+    block: [u8; 32],
+    offset: usize,
 }
 
 impl Rng {
-    pub fn new(seed: u64) -> Rng {
-        let mut state = [0u64; 4];
-        let mut value = seed | 1;
-        for slot in state.iter_mut() {
-            value = value.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            *slot = value;
+    /// Derive the mask stream from the proving transcript.
+    ///
+    /// `parts` are absorbed in order by SHAKE256; the first 32 bytes are the key, and each block of the
+    /// stream is `SHAKE256(key || counter)` so the stream is a PRF of the transcript, not a raw PRNG
+    /// whose state could in principle be recovered from its outputs.
+    pub fn from_transcript(parts: &[&[u8]]) -> Rng {
+        let mut sponge_input = Vec::new();
+        for part in parts {
+            sponge_input.extend_from_slice(&(part.len() as u64).to_le_bytes());
+            sponge_input.extend_from_slice(part);
         }
-        Rng { state }
+        let mut key = [0u8; 32];
+        crate::sha3::shake256(&sponge_input, &mut key);
+        Rng {
+            key,
+            counter: 0,
+            block: [0u8; 32],
+            offset: 32, // force a refill on the first draw
+        }
+    }
+
+    /// A deterministic stream for TESTS AND BENCH TOOLS ONLY.
+    ///
+    /// **Never use this for a real proof.** A fixed seed means a fixed mask stream, and a mask an
+    /// attacker can compute recovers the witness from a published proof (`s = c'^-1 (z' - y')`). This
+    /// exists so a unit test or a benchmark can reproduce its own input; the prover binary has no way
+    /// to reach it, and `Rng::from_transcript` is the only constructor on the production path.
+    #[doc(hidden)]
+    pub fn from_seed_for_tests(seed: u64) -> Rng {
+        Rng::from_transcript(&[b"radix/prover/test-stream", &seed.to_le_bytes()])
+    }
+
+    fn refill(&mut self) {
+        let mut material = [0u8; 40];
+        material[..32].copy_from_slice(&self.key);
+        material[32..].copy_from_slice(&self.counter.to_le_bytes());
+        crate::sha3::shake256(&material, &mut self.block);
+        self.counter = self.counter.wrapping_add(1);
+        self.offset = 0;
     }
 
     pub(crate) fn next_u64(&mut self) -> u64 {
-        let result = self.state[0]
-            .wrapping_add(self.state[3])
-            .rotate_left(23)
-            .wrapping_add(self.state[0]);
-        let t = self.state[1] << 17;
-        self.state[2] ^= self.state[0];
-        self.state[3] ^= self.state[1];
-        self.state[1] ^= self.state[2];
-        self.state[0] ^= self.state[3];
-        self.state[2] ^= t;
-        self.state[3] = self.state[3].rotate_left(45);
-        result
+        if self.offset + 8 > self.block.len() {
+            self.refill();
+        }
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&self.block[self.offset..self.offset + 8]);
+        self.offset += 8;
+        u64::from_le_bytes(bytes)
     }
 
     /// Uniform in [0, 1).
@@ -426,12 +461,12 @@ mod tests {
 
     #[test]
     fn the_rng_is_deterministic_and_in_range() {
-        let mut one = Rng::new(42);
-        let mut two = Rng::new(42);
+        let mut one = Rng::from_seed_for_tests(42);
+        let mut two = Rng::from_seed_for_tests(42);
         for _ in 0..10 {
             assert_eq!(one.next_u64(), two.next_u64());
         }
-        let mut rng = Rng::new(7);
+        let mut rng = Rng::from_seed_for_tests(7);
         for _ in 0..100 {
             assert!(rng.next_f64() < 1.0);
             assert!(rng.small(5) < Q);
@@ -443,7 +478,7 @@ mod tests {
         // A sampler with the wrong sigma would still be centred, so check both. The
         // tolerance on the mean is four standard errors; the one on the deviation is
         // about three.
-        let mut rng = Rng::new(9);
+        let mut rng = Rng::from_seed_for_tests(9);
         let count = 4000;
         let sigma = crate::gaussian::sigma(33);
         let samples: Vec<f64> = (0..count)

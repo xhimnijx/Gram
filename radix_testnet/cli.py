@@ -34,6 +34,7 @@ thing this must never be mistaken for is a currency.
 from __future__ import annotations
 
 import argparse
+import pathlib
 import json
 import os
 import sys
@@ -41,7 +42,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
@@ -1413,9 +1413,28 @@ def command_wallet(args: argparse.Namespace) -> int:
 
 
 def command_gui(args: argparse.Namespace) -> int:
+    """Open the wallet in a standalone window with its own profile, not the user's browser session.
+
+    A wallet URL handed to the default browser is a wallet in a shared session: history, extensions,
+    other tabs, a syncing profile. The app window is isolated. `--window browser` and
+    `--window none` remain available for a user who wants them.
+    """
     url = args.url + "/"
     print(f"opening {url}")
-    webbrowser.open(url)
+    from . import desktop, store
+
+    data_dir = getattr(args, "data_dir", None) or store.default_data_dir()
+    used = desktop.open_local_wallet(
+        url,
+        profile_dir=pathlib.Path(data_dir) / "wallet-window",
+        mode=getattr(args, "window", None) or "app",
+    )
+    if used == "app":
+        print("window   standalone app window (own profile, no tabs)")
+    elif used == "browser":
+        print("window   default browser (shared session; prefer --window app)")
+    else:
+        print(f"the wallet is at {url}")
     return 0
 
 

@@ -12,7 +12,6 @@ import socket
 import sys
 import threading
 import time
-import webbrowser
 from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
@@ -74,7 +73,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--data-dir", type=Path, default=None)
-    parser.add_argument("--no-browser", action="store_true", help="do not open a window")
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="do not open any window (same as --window none)",
+    )
+    parser.add_argument(
+        "--window",
+        choices=["app", "browser", "none"],
+        default=None,
+        help=(
+            "how to show the wallet: 'app' (default) opens a standalone window with its own "
+            "profile, 'browser' opens the default browser, 'none' opens nothing and just prints "
+            "the URL"
+        ),
+    )
     parser.add_argument(
         "--wallet-passphrase-file",
         type=Path,
@@ -158,8 +171,26 @@ def main(argv: list[str] | None = None) -> int:
     if config.get("auto_mine"):
         start_auto_miner(node, float(config.get("auto_mine_interval", 3.0)))
         print("auto-miner  on")
-    if not args.no_browser and config.get("auto_open_browser", True):
-        webbrowser.open(url)
+    window_mode = args.window or config.get("window_mode") or "app"
+    if args.no_browser:
+        window_mode = "none"
+    elif not config.get("auto_open_browser", True) and args.window is None:
+        # The old switch still means what it said: no automatic window. An explicit --window wins.
+        window_mode = "none"
+    if window_mode != "none":
+        from .desktop import open_local_wallet
+
+        used = open_local_wallet(
+            url,
+            profile_dir=data_dir / "wallet-window",
+            mode=window_mode,
+        )
+        if used == "app":
+            print("window   standalone app window (own profile, no tabs)")
+        elif used == "browser":
+            print("window   default browser (shared session; prefer --window app)")
+        else:
+            print(f"window   none opened; the wallet is at {url}")
     try:
         while True:
             time.sleep(1)

@@ -75,7 +75,7 @@ fn rig() -> Rig {
 #[test]
 fn a_rust_proof_verifies_in_rust() {
     let rig = rig();
-    let mut rng = Rng::new(1);
+    let mut rng = Rng::from_seed_for_tests(1);
     let proof = prove(&rig.keys, &rig.statement, &rig.secret, HONEST, MESSAGE, &mut rng)
         .expect("prove");
     assert_eq!(
@@ -92,7 +92,7 @@ fn a_rust_proof_verifies_in_rust() {
 #[test]
 fn a_tampered_rust_proof_is_rejected() {
     let rig = rig();
-    let mut rng = Rng::new(2);
+    let mut rng = Rng::from_seed_for_tests(2);
     let mut proof = prove(&rig.keys, &rig.statement, &rig.secret, HONEST, MESSAGE, &mut rng)
         .expect("prove");
 
@@ -101,7 +101,7 @@ fn a_tampered_rust_proof_is_rejected() {
     assert!(!verify(&rig.keys, &rig.statement, &proof, MESSAGE).expect("verify"));
 
     // And a different message must not verify against the same proof.
-    let mut rng = Rng::new(3);
+    let mut rng = Rng::from_seed_for_tests(3);
     let fresh = prove(&rig.keys, &rig.statement, &rig.secret, HONEST, MESSAGE, &mut rng)
         .expect("prove");
     assert!(verify(&rig.keys, &rig.statement, &fresh, b"another message").is_ok());
@@ -111,7 +111,7 @@ fn a_tampered_rust_proof_is_rejected() {
 #[test]
 fn the_wire_round_trip_preserves_a_proof() {
     let rig = rig();
-    let mut rng = Rng::new(4);
+    let mut rng = Rng::from_seed_for_tests(4);
     let proof = prove(&rig.keys, &rig.statement, &rig.secret, HONEST, MESSAGE, &mut rng)
         .expect("prove");
     let bytes = proof.encode();

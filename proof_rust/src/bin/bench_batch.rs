@@ -90,7 +90,7 @@ fn main() {
     let start = Instant::now();
     let mut proofs: Vec<ProofWire> = Vec::with_capacity(PROOFS);
     for round in 0..PROOFS {
-        let mut rng = Rng::new(7000 + round as u64);
+        let mut rng = Rng::from_seed_for_tests(7000 + round as u64);
         proofs.push(prove(&keys, &statement, &secret, 3, message, &mut rng).expect("prove"));
     }
     println!(

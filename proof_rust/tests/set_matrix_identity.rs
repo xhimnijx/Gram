@@ -247,7 +247,7 @@ fn proof_rig() -> (Keys, Statement, Vec<Poly>) {
 #[test]
 fn a_fixed_seed_proof_is_byte_identical_to_the_pre_optimisation_build() {
     let (keys, statement, secret) = proof_rig();
-    let mut rng = Rng::new(1);
+    let mut rng = Rng::from_seed_for_tests(1);
     let proof = prove(&keys, &statement, &secret, HONEST, MESSAGE, &mut rng).expect("prove");
     let bytes = proof.encode();
     // Pinned on the coefficient-domain implementation BEFORE the slot-domain port; the

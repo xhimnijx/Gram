@@ -64,14 +64,9 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let request_path = args.next().expect("request path");
     let output_path = args.next().expect("output path");
-    // No default. This used to fall back to the constant 2026, which meant every proof produced
-    // without an explicit seed drew its masks from the same LCG stream -- the ECDSA nonce-reuse
-    // failure, one stream for all proofs. A missing seed is now an error rather than a quietly
-    // weak proof.
-    let seed: u64 = args
-        .next()
-        .and_then(|value| value.parse().ok())
-        .expect("a prover seed is required; 2026 is not a default any more");
+    // There is no third argument, and that is the fix. The mask stream used to be seeded by a 64-bit
+    // value passed here; a captured seed plus a published proof recovers the spend secret (C-10 C1).
+    // `Rng::from_transcript` below derives the stream from the request itself instead.
 
     let data = std::fs::read(&request_path).expect("read request");
     let mut reader = Reader {
@@ -129,7 +124,10 @@ fn main() {
     let statement = Statement::new(matrix, ring, depth).expect("statement");
 
     Attempts::reset();
-    let mut rng = Rng::new(seed);
+    // The whole request keys the stream: the secret, the message, the matrix and the ring are all in
+    // `data`, so no two different spends share a mask and nothing secret has to cross the process
+    // boundary except the request file itself.
+    let mut rng = Rng::from_transcript(&[b"radix/domain/tagged-signature", &data]);
     let proof = match prove(&keys, &statement, &secret, index, &message, &mut rng) {
         Ok(proof) => proof,
         Err(error) => {

@@ -610,7 +610,7 @@ mod tests {
 
         let mut proofs = Vec::new();
         for seed in 0..3u64 {
-            let mut rng = Rng::new(90 + seed);
+            let mut rng = Rng::from_seed_for_tests(90 + seed);
             proofs.push(prove(&keys, &statement, &secret, 3, b"parallel", &mut rng).unwrap());
         }
 
@@ -689,7 +689,7 @@ mod tests {
         let messages: [&[u8]; 3] = [b"alpha", b"beta", b"gamma"];
         let mut proofs = Vec::new();
         for (index, statement) in statements.iter().enumerate() {
-            let mut rng = Rng::new(9000 + index as u64);
+            let mut rng = Rng::from_seed_for_tests(9000 + index as u64);
             let honest = [3usize, 700, 1023][index];
             proofs.push(prove(&keys, statement, &secret, honest, messages[index], &mut rng).unwrap());
         }
@@ -777,7 +777,7 @@ mod tests {
 
         let (keys, matrix, secret) = batch_rig(4);
         let statement = Statement::new(matrix.clone(), batch_ring(&matrix, &secret, 9), 2).unwrap();
-        let mut rng = Rng::new(41);
+        let mut rng = Rng::from_seed_for_tests(41);
         let proof = prove(&keys, &statement, &secret, 9, b"observed", &mut rng).unwrap();
 
         let (ok, traced) = verify_traced(&keys, &statement, &proof, b"observed").unwrap();
