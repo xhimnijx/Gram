@@ -80,8 +80,10 @@ Python reference's slot-domain construction to Rust (the Python side already had
 
 The `mul_crt` hot control measured **0.999x** across the same runs, so that is the change and not machine drift. The
 output is **byte-identical**: the old implementation is kept as a differential oracle in
-`proof_rust/tests/set_matrix_identity.rs` and compared entry-for-entry over seven adversarial inputs, a whole-proof
-digest recorded from the pre-optimisation build still matches, and a real 22,528-byte proof's SHA-256 is unchanged.
+`proof_rust/tests/set_matrix_identity.rs` and compared entry-for-entry over seven adversarial inputs, and a real
+23,296-byte proof's SHA-256 is pinned by that test. The optimisation itself is byte-identical; the digest *baseline*
+was re-pinned later, on purpose, when the prover's mask stream stopped coming from a caller-supplied seed
+(C-10 finding C1) -- the proof bytes changed because the masks changed, not because this optimisation did.
 
 **Why not the 5.5x the operation count predicted:** the new path still pays one key-slot transform per entry, so the
 stage cannot fall below about 3x without caching statement key slots.

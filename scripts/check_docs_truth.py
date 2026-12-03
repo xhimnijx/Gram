@@ -83,6 +83,7 @@ STALE_TOKENS = {
     "109,022": "wire_2_in_2_out",
     "109022": "wire_2_in_2_out",
     "2^154.8": "b0_classical",
+    "2^167": "b0_classical",
     "2^180.3": "b0_quantum",
     "W = 30": "masking_width",
     "W=30": "masking_width",
@@ -111,7 +112,7 @@ EXEMPT_PATHS = ("docs/history/",)
 #: Lines that themselves mark the value as historical are fine inside a current document.
 HISTORICAL_LINE = re.compile(
     r"superseded|historical|retired|pre-P0-1b|before P0-1b|used to|no longer|was \d|dated|"
-    r"record|withdrawn|archive|not 2\^|rather than the|changed from|replaced|up from|->|\u2192",
+    r"record|withdrawn|archive|not 2\^|below the 2\^|rather than the|changed from|replaced|up from|->|\u2192|delta model|delta-model",
     re.IGNORECASE,
 )
 
