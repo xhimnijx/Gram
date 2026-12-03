@@ -32,6 +32,8 @@ it.
 
 ---
 
+> **Attack brief.** [`ZK-CONSTRAINTS.md`](ZK-CONSTRAINTS.md) restates this document's obstruction for someone who has not read the repository: what "zero knowledge" means in five different senses here, the five constraints that block confidential amounts, the five routes that could overturn them, and ten falsifiable questions. This document remains the argument; that one is the briefing.
+
 ## 1. What the records say, and what they get right
 
 Five documents state the obstacle consistently, and the reader should not have to
