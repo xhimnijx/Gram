@@ -193,7 +193,7 @@ statistical, because the mapping is a pure function of integers in both.
 
 The B0 figure above is quoted at the current parameters, where `k' = 1`. It was 2^175 when
 `k' = 4`. The width is `W = kappa + lambda + rows + 2m + 1` with `rows = k + k'`, so the
-tag row count moves B0's lattice dimension — 4224 at `k' = 4`, 3840 at `k' = 1` — and with
+tag row count moves B0's lattice dimension — 4224 at `k' = 4`, 3840 at `k' = 1`, 3968 with the P0-1b class row — and with
 it the estimate. Reducing `k'` saved 2 KB per proof and cost 8 bits on B0. Both ends of
 that trade are now written down rather than one of them.
 

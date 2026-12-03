@@ -1,5 +1,11 @@
 # Independent review of the value binding (P0-1)
 
+> **Dated snapshot.** Every figure in this document is the one quoted at review time
+> (2026-12-03, before P0-1b). The B0 estimate in particular moved when the class row changed
+> the masking width: the current figure is 2^153.9 classical / 2^179.5 MATZOV at
+> `m = 3968, W = 31` (`docs/ESTIMATOR.md`). The review's argument and its reproduction are
+> unchanged; only the quoted security number is superseded. Records are not rewritten.
+
 **Review of record — the answer to `cryptographer.md`.**
 
 **Reviewed commit:** `c2fb5aacc113fb28e8052927878443cf7c551b48` (branch `agent/d10-treasury`,

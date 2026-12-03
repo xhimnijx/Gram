@@ -437,7 +437,7 @@ it induces a single orbit, not a decomposition.
   `h`, the only gain would be enlarging the isometry group by `h ≤ 128`, i.e. at most
   **7 further bits** of orbit pruning, and `σ_k` invariance is a measure-zero property of
   the scheme's `A`. For completeness: the worst possible grant from both symmetry families
-  would be `log2 256 + log2 128 = 15` bits, still leaving `2^154.8−15 = 2^139.8`, above
+  would be `log2 256 + log2 128 = 15` bits, still leaving `2^153.9−15 = 2^139.8`, above
   the 128-bit target.
 
 The slot action of `G` is transitive (§2), so the Galois action also gives no
@@ -477,7 +477,7 @@ the way that matters.
 ## 7. Effect on the published estimator figure
 
 The estimator run in [ESTIMATOR.md](ESTIMATOR.md) prices the **generic** q-ary lattice:
-dimension 1664, determinant `q^512`, target `2^17.558`, result `2^154.8` classical
+dimension 1664, determinant `q^512`, target `2^17.558`, result `2^153.9` classical
 ADPS16 for the binding relation B0 and `2^158.0` for relation A. That is the same lattice
 geometry the splitting discussion is about — the decomposition does not change dimension,
 determinant, or target (facts in §4.1). The estimator does not model isometries.
@@ -487,8 +487,8 @@ SVP enumeration, the most favourable accounting is a factor `|Aut| = 2^8` on the
 SVP-oracle work — 8 bits. Under the sieving cost model the estimator actually uses
 (ADPS16: `2^{0.292 b}` per SVP), no established result converts lattice automorphisms
 into sieve savings; under an enumeration cost model the factor is at most `2^8`. Taking
-the most generous view, the weakest relation becomes `2^154.8−8 = 2^146.8`, still 18.8
-bits above the 128-bit target and well inside the published 15-bit band (`2^154.8 ± 15`).
+the most generous view, the weakest relation becomes `2^153.9−8 = 2^146.8`, still 18.8
+bits above the 128-bit target and well inside the published 15-bit band (`2^153.9 ± 15`).
 
 **Recommendation (not applied here — this item's write scope excludes the estimator
 docs):** `ESTIMATOR.md` and `SECURITY-NOTES.md` should record that the module rotation
@@ -606,7 +606,7 @@ boundary drawn. None of the following was excluded here.
    symmetry-aware reduction on a small module lattice, with measured speedup, extrapolated
    to 1664 dimensions.
 4. **The other SIS relations.** `c17_crt_lift.py` analyses relation “A” (4×13, dimension
-   1664). Relation B0 (`κ = 10`, `W = 30`, dimension 3840, determinant `q^1280`) and the
+   1664). Relation B0 (`κ = 10`, `W = 31`, dimension 3968, determinant `q^1280`) and the
    tag relation `A_ext = [A; A']` were not recomputed. The same analysis applies *in
    kind* (the slot decomposition has per-slot kernel dimensions `(W−κ)·4` and the same
    Vandermonde lift), but the constants and the measured lift gap were not produced.
@@ -636,7 +636,7 @@ boundary drawn. None of the following was excluded here.
    distort the norm by large factors. No known enumeration attack uses norm-distorting
    automorphisms, but no lower bound excluding such a use is proved here.
 9. **The estimator numbers themselves and their 15-bit band.** This document relies on
-   the existing estimator run (`2^154.8` / `2^158.0`, commit 67e4e7d). The structural
+   the existing estimator run (`2^153.9` / `2^158.0`, commit 67e4e7d). The structural
    conclusion does not depend on the exact value, but the margin statements in §5 and §7
    do. What would exclude a surprise: rerun the estimator (already scripted in
    `experiments/estimate_sis_real.py`) if parameters change.

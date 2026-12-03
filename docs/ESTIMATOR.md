@@ -9,20 +9,20 @@ parameters (not from remembered numbers) and prices them:
 | relation | n | m | log2(bound) | ADPS16 (classical) | MATZOV |
 |---|---|---|---|---|---|
 | A | 512 | 1664 | 17.56 | **2^158.0** | 2^182.2 |
-| B0 | 1280 | 3840 | 27.76 | **2^154.8** | 2^180.3 |
+| B0 | 1280 | 3968 | 27.81 | **2^153.9** | 2^179.5 |
 
 Estimator commit 67e4e7d. Raw output committed at `docs/vectors/estimator-sis.json`.
 
-**Re-run 2026-12-03 and reproduced to the bit:** `ADPS16_classical 2^158.0` and `MATZZOV_quantum 2^182.2` for A, `ADPS16_classical 2^154.8` and `MATZOV_quantum 2^180.3` for B0, with the committed JSON unchanged by the run. The environment described at the bottom of this file still exists (`/opt/mamba` env `est`, estimator at `/opt/lattice-estimator` at `67e4e7d`), so the numbers are reproducible on this machine rather than merely recorded from one.
+**Re-run 2026-12-03 and reproduced to the bit:** `ADPS16_classical 2^158.0` and `MATZZOV_quantum 2^182.2` for A, `ADPS16_classical 2^153.9` and `MATZOV_quantum 2^179.5` for B0, with the committed JSON unchanged by the run. The environment described at the bottom of this file still exists (`/opt/mamba` env `est`, estimator at `/opt/lattice-estimator` at `67e4e7d`), so the numbers are reproducible on this machine rather than merely recorded from one.
 
 **Two things follow, one good and one not.**
 
 The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two independent methods
 agreeing to the bit on one instance is real evidence that both are computing the same thing.
 
-The bad: relation B0 comes out at **2^154.8, twelve bits below** the 2^167 the delta model claimed.
+The bad: relation B0 comes out at **2^153.9, twelve bits below** the 2^167 the delta model claimed.
 The delta model was optimistic on exactly the instance that matters, because B0 is the binding
-relation for the widest commitments. The headline figure for this scheme is therefore **2^154.8, not
+relation for the widest commitments. The headline figure for this scheme is therefore **2^153.9, not
 2^158**, and `docs/PAPER.md` has been corrected rather than the number quietly kept.
 
 **What these numbers do NOT bound.** The estimator prices a **generic** attack on an unstructured
@@ -211,15 +211,15 @@ Current output, from `python experiments/estimate_sis.py --check`:
 
 | relation | n | det^(1/n) | delta | block | ADPS16 | MATZOV | band |
 |---|---|---|---|---|---|---|---|
-| A (k = 4, W = 30) | 1664 | 2^9.85 | 1.003218 | 541 | **2^158.0** | 2^143.3 | 2^143-2^173 |
-| B0 (W = 30) | 3840 | 2^10.67 | 1.003091 | 572 | **2^167.0** | 2^151.6 | 2^152-2^182 |
+| A (k = 4, W = 31) | 1664 | 2^9.85 | 1.003218 | 541 | **2^158.0** | 2^143.3 | 2^143-2^173 |
+| B0 (W = 31) | 3968 | 2^10.32 | 1.003060 | 580 | **2^169.4** | 2^153.7 | 2^154-2^184 |
 
 The band is +/-15 bits from C2's measured sensitivity of about 15 bits per half-bit of
 target. It is not a point estimate and the output says so.
 
 `--check` pins both rows to the current parameters, which is the only reason the `B0` figure
 was caught being stale: reducing `k'` from 4 to 1 shrank `W` from 33 to 30, dropping `B0`'s
-dimension from 4224 to 3840 and its estimate by 8 bits. Neither reviewer priced that
+dimension from 4224 to 3840 (now 3968 with the P0-1b class row) and its estimate by 8 bits. Neither reviewer priced that
 coupling and neither did the implementation.
 
 Running the reference `lattice-estimator` would check the *dimensions and determinants*

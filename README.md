@@ -15,7 +15,7 @@ Most private cryptocurrencies (Monero, for example) hide who sent what. They rel
 and a large enough quantum computer would break that — not in a decade of guessing, but quickly.
 
 Gram is the same idea built on **lattice cryptography** instead, which has no known fast quantum attack. When you
-spend, your transaction proves *"I own one of 1,024 keys"* without revealing **which** one.
+spend, your transaction proves *"I own one of 1,024 keys"* without revealing **which** one in the signature itself.
 
 > [!CAUTION]
 > **The anti-inflation part is currently broken.** The mechanism that was meant to bind a spend to the value of the
@@ -31,7 +31,7 @@ The hard part is not the privacy. The hard part is making that proof small and f
 
 | | |
 |---|---|
-| **Private spends** | Yes — ring signature over 1,024 members, recipient addresses fully unlinkable |
+| **Private spends** | Partly — ring size is 1,024 and recipients are unlinkable, but **the effective anonymity set is the number of ring members whose note holds the declared value**, which is public. For an amount only one key holds, that is 1. See [Anonymity](docs/ANONYMITY.md) |
 | **Cannot be forged** | **NO — this is broken.** A spend can declare any value against a key the attacker plants in the ring pool, with a genuine proof the real verifier and chain accept. See [`docs/VALUE-BINDING-REVIEW.md`](docs/VALUE-BINDING-REVIEW.md) and [`tests/test_known_broken_value_binding.py`](tests/test_known_broken_value_binding.py) |
 | **Quantum-safe** | Yes — module-SIS/module-LWE lattices; no elliptic curves anywhere in the proof |
 | **Speed** | **228 ms to prove, 60 ms to verify** (Rust, measured); ~2 s total for a 2-input spend |
@@ -67,7 +67,7 @@ Being precise about this is most of the point of the project, so it is not burie
 - **Amounts are public.** Hiding the *value* of a transaction does not work at these parameters — it was
   investigated and the reason is in [`docs/DECISIONS.md`](docs/DECISIONS.md) D9. Hiding who paid whom does work.
 - **No security level may be claimed — but the estimator HAS been run.** The binding relation prices at
-  **2^154.8** under the classical ADPS16 cost model (2^180.3 under MATZOV), reproduced to the bit and committed in
+  **2^153.9** under the classical ADPS16 cost model (2^179.5 under MATZOV), reproduced to the bit and committed in
   [`docs/vectors/estimator-sis.json`](docs/vectors/estimator-sis.json); see [`docs/ESTIMATOR.md`](docs/ESTIMATOR.md).
   What that does **not** give is a security level: the estimator prices a **generic** attack on an unstructured
   lattice, and this scheme is a *module* lattice over a deliberately partially-split ring, which carries more

@@ -125,7 +125,7 @@ def instances() -> list[dict]:
 
     rows_k = len(parameters.matrix)
     columns = len(parameters.matrix[0])
-    width = S.masking_width(parameters.depth, sm, rows_k + parameters.tag_rows)
+    width = S.masking_width(parameters.depth, sm, rows_k + parameters.tag_rows + parameters.class_rows)
     # Two different response bounds, and mixing them is what this script exists to
     # catch: relation A extracts against 2*beta' (the z' mask over MATRIX_COLS), while
     # B0 is bounded by 8*d*beta (the main mask over the full width).
@@ -185,12 +185,14 @@ def check(rows: list[dict]) -> None:
     by_name = {row["label"].split(" (")[0]: row for row in rows}
     # W = kappa + lambda + rows + 2m + 1 with rows = k + k', so k' moves the width and
     # therefore B0's lattice dimension. At k' = 4 the width was 33 and B0 sat at 2^175;
-    # at k' = 1 it is 30, the dimension is 3840 rather than 4224, and B0 is 2^167.
+    # at k' = 1 and one class row it is 31, the dimension is 3968 rather than 4224, and B0 is 2^169.4.
+# (P0-1b added the class row: W 30 -> 31, dimension 3840 -> 3968. The class row itself adds no
+# SIS instance -- it is identically zero -- but the commitment it rides in is one message wider.)
     # C2 priced the tag's collision instance but not this coupling, which is why the
     # check is pinned to the current parameters rather than to a remembered number.
     expectations = [
         ("A", 1664, 158.0, 0.5),
-        ("B0", 3840, 167.0, 0.5),
+        ("B0", 3968, 169.4, 0.5),
     ]
     failures = []
     for name, dimension, classical_bits, tolerance in expectations:
@@ -207,7 +209,7 @@ def check(rows: list[dict]) -> None:
     if failures:
         raise SystemExit("estimates disagree with REVIEW-FINDINGS.md:\n  " + "\n  ".join(failures))
     print()
-    print("check: both instances reproduce the published figures (2^158 and 2^167 at k'=1).")
+    print("check: both instances reproduce the published figures (2^158.0 for A and 2^169.4 for B0 at the shipped width).")
 
 
 def homework() -> None:

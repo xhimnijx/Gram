@@ -49,7 +49,7 @@ ledger, as implemented in `radix_core/candidate_b/lattice/` (Python, the specifi
 **The normative sentence.** Amended 2026-12-02 by D9: the "will become confidential" half is withdrawn,
 because C-1 proved it unreachable in this proof system rather than merely unfinished.
 
-> Gram provides **sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
+> Gram provides **signature-level sender anonymity within a ring of 1,024 keys** using a post-quantum SMILE ring
 > signature, and **binds every spend's declared value to a real note** so a spend cannot claim value it
 > does not hold. **Transaction amounts are public in this revision.** Confidential amounts are **not
 > reachable in this proof system** (D9, `docs/C-1-VALUE-BINDING.md`); reaching them would require a
@@ -69,7 +69,7 @@ it, the field is where the change shows up.
 
 **What is claimed now, exactly.**
 
-- An observer cannot tell *which* of 1,024 ring members signed a spend, beyond the anonymity the
+- An observer cannot tell *which* of 1,024 ring members signed a spend **from the signature**, beyond the anonymity the
   ring size and the decoy distribution give.
 - An observer **can** see every input value, every output value, and the fee.
 - The ring is built from the note pool by the chain, not by the sender, so a sender cannot choose a
@@ -107,6 +107,9 @@ amounts as private, whatever a document says.
 
 
 ---
+
+
+> **Correction, 2026-12-03 (P0-1b review).** The ring size is 1,024; the **effective anonymity set was never 1,024.** A verifier derives, from public data, which ring members the anchor ledger records at the declared value, and only those can be opened. For an amount one key holds, the effective set is **1** and the signature names the spender. This is a consequence of public amounts (D9), not of the value-binding construction: the retired shift leaked the same way. Quantified in [`ANONYMITY.md`](ANONYMITY.md). The owner's requirement stands as written, but the honest description of what ships is 'signature-level 1-in-1,024, effective 1-in-holders'.
 
 ## D3 — Consensus is PoW as designed, with the security budget stated
 

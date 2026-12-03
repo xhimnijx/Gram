@@ -22,7 +22,7 @@ construction, and nobody outside this session has examined it.
 | **T-10, W-11** | Pen tests of the RPC/API, desktop and Android apps, and the wallet. |
 | **C-10** | The side-channel review is written (`docs/C-10-CONSTANT-TIME.md`); the **fixes for secret-dependent branches** would change the proving path and should follow a review, not precede one. |
 | **C-15** | A third implementation or a mechanised spec. Python and Rust share one author and one mental model; a third would be the real differential. |
-| **C-2** | The estimator has **run** and reproduces to the bit (`2^154.8` on the binding relation, `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
+| **C-2** | The estimator has **run** and reproduces to the bit (`2^153.9` on the binding relation, `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
 | **G-2, G-3** | Gates on C-5 and on two closed audits. |
 
 **What would unblock them:** one cryptographer for the value binding and the soundness proofs; budget and

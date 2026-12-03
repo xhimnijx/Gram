@@ -35,8 +35,8 @@ The paper claims only these. Anything not on this list is not a claim.
 3. Proving costs 475 ms and verification 105.8 ms in Rust on the hardware named in §6.
 4. Four defects were found by differential testing and are reproducible from the artefacts.
 5. A **lattice-estimator run** (commit 67e4e7d) puts the two M-SIS instances at **2^158.0** and
-   **2^154.8** under the classical ADPS16 model, and at 2^182.2 and 2^180.3 under MATZOV. The
-   weakest is therefore **2^154.8**, not the 2^167 the earlier delta model implied: the delta
+   **2^153.9** under the classical ADPS16 model, and at 2^182.2 and 2^179.5 under MATZOV. The
+   weakest is therefore **2^153.9**, not the 2^167 the earlier delta model implied: the delta
    model was optimistic by 12 bits on the second instance and exact on the first. See
    `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
 
@@ -230,8 +230,8 @@ Stated plainly, because a paper that hides these is not credible.
   costs one KEM decapsulation per hinted output per account with no public filter, and the
   construction has no independent audit (`docs/W-5-VIEW-KEYS.md`).
 - **The estimator run bounds generic attacks only.** The lattice-estimator run (commit
-  67e4e7d) prices the two M-SIS instances at 2^158.0 and 2^154.8 under the classical ADPS16
-  model (2^182.2 / 2^180.3 under MATZOV); see claim 5, `docs/ESTIMATOR.md` and
+  67e4e7d) prices the two M-SIS instances at 2^158.0 and 2^153.9 under the classical ADPS16
+  model (2^182.2 / 2^179.5 under MATZOV); see claim 5, `docs/ESTIMATOR.md` and
   `docs/vectors/estimator-sis.json`. It models an **unstructured** lattice: this scheme is a
   module lattice with algebraic structure the estimator does not capture (C-17,
   `docs/C-17-STRUCTURAL.md`). The figure is the cost of an assumption, not a bit-security

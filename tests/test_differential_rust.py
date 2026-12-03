@@ -114,9 +114,10 @@ def rust_verify_raw(keys, statement, proof_bytes: bytes, message: bytes) -> str:
 def rig():
     """One real consensus-shaped spend, built by the Rust prover through the node's seam.
 
-    The value classes model the anchor state's ledger: the honest key holds a note of
-    HONEST_VALUE, so the value-adjusted statement leaves that member unchanged and shifts the
-    1023 decoys by -g*V. That is the exact statement a node derives before verifying a spend.
+    The value classes model the anchor state's ledger: the honest key holds a note of HONEST_VALUE, so
+    its class component is 0 and every decoy's is 1. That is the exact statement a node derives before
+    verifying a spend (P0-1b: the ring is never rewritten; the filter is one component per member on the
+    proved matrix's zero row).
     """
     if not rust_backend.available():
         reason = rust_backend.stale()
@@ -130,14 +131,17 @@ def rig():
     ring_keys[HONEST_INDEX] = public
     ring_keys = tuple(ring_keys)
     note_values = VB.value_classes([(public, HONEST_VALUE)])
-    statement_ring = VB.adjust_rings((ring_keys,), (HONEST_VALUE,), note_values)[0]
-    assert statement_ring[HONEST_INDEX] == public, "the honest member must be unshifted"
-    assert statement_ring[0] != ring_keys[0], "a decoy must be shifted"
+    class_bits = VB.class_rings((ring_keys,), (HONEST_VALUE,), note_values)[0]
+    zero, one = (0,) * SMILE.ring_degree, (1,) + (0,) * (SMILE.ring_degree - 1)
+    assert class_bits[HONEST_INDEX][0] == zero, "the honest member must carry component 0"
+    # Exactly one member of the 1,024 is in the value class: the honest key. If a random decoy happened
+    # to be recorded at this value the fixture would be measuring something else, so say so loudly.
+    assert sum(1 for bits in class_bits if bits[0] == zero) == 1, "exactly one member holds the value"
 
     output = Output(key=ring_keys[0], value=HONEST_VALUE)
     message = SP._message(MESSAGE_ANCHOR, (HONEST_VALUE,), (output,), 0, SMILE)
     proof, tag = rust_backend.prove_tagged(
-        PARAMETERS, secret, public, statement_ring, message
+        PARAMETERS, secret, public, ring_keys, message, class_bits=class_bits
     )
     spend = T.TaggedSpend(
         anchor=MESSAGE_ANCHOR,
@@ -148,14 +152,15 @@ def rig():
         signatures=(proof,),
         tags=(tag,),
     )
-    # The pre-P0-1 forgery: the prover signs the RAW rings over a message that declares
-    # 1,000,000,000 atoms (so the forged transaction is internally balanced), and the verifier
-    # is expected to derive the value-adjusted statement and refuse it.
+    # The attacker's best move: build a GENUINE proof over a statement that lies about the ledger --
+    # every member stamped 0, so the attacker's own key looks openable at 10^9 atoms. The verifier
+    # derives the real components and the two statements differ, so the proof cannot verify.
     forged_value = 1_000_000_000
     forged_output = Output(key=ring_keys[0], value=forged_value)
     forged_message = SP._message(MESSAGE_ANCHOR, (forged_value,), (forged_output,), 0, SMILE)
+    lying_bits = tuple((zero,) for _ in ring_keys)
     forged_proof, forged_tag = rust_backend.prove_tagged(
-        PARAMETERS, secret, public, ring_keys, forged_message
+        PARAMETERS, secret, public, ring_keys, forged_message, class_bits=lying_bits
     )
     forged_spend = T.TaggedSpend(
         anchor=MESSAGE_ANCHOR,
@@ -169,7 +174,7 @@ def rig():
     keys = PARAMETERS.keys
     statement = S.Statement(
         matrix=PARAMETERS.extended,
-        keys=tuple(key + tag for key in statement_ring),
+        keys=tuple(key + tag + tuple(bits) for key, bits in zip(ring_keys, class_bits)),
         depth=P.DEPTH,
     )
     return {
@@ -178,7 +183,8 @@ def rig():
         "public": public,
         "ring_keys": ring_keys,
         "note_values": note_values,
-        "statement_ring": statement_ring,
+        "class_bits": class_bits,
+        "statement_ring": ring_keys,
         "statement": statement,
         "keys": keys,
         "message": message,
@@ -186,6 +192,9 @@ def rig():
         "tag": tag,
         "spend": spend,
         "forged_spend": forged_spend,
+        "lying_bits": lying_bits,
+        "zero": zero,
+        "one": one,
     }
 
 
@@ -210,59 +219,67 @@ def test_the_two_verifiers_agree_on_a_valid_tagged_proof(rig):
 
 
 def test_the_two_verifiers_agree_that_value_is_bound_into_the_statement(rig):
-    """P0-1: the honest statement verifies, and the unadjusted / wrong-value ones do not.
+    """P0-1b: the component is what binds, and both verifiers enforce it identically.
 
-    This is the Rust cross-check for Â§8.2 that is available: Rust does not derive the adjusted
-    ring (it has no ledger), but it must refuse every statement the binding is supposed to
-    forbid. The cases are the classic P0-1 attacks run through the real verifier:
-
-    * the *unadjusted* ring -- the pre-P0-1 statement a version-3 signature was made over;
-    * a statement adjusted for a different declared value;
-    * the statement with the honest member's value class removed (so it gets shifted).
+    The ring is never rewritten, so the cases are about the class components the verifier derives from
+    the ledger. Each case is a different way of lying about them, and both implementations must refuse.
     """
     parameters = rig["parameters"]
     proof = rig["proof"]
     tag = rig["tag"]
-    statement_ring = rig["statement_ring"]
+    ring_keys = rig["ring_keys"]
     message = rig["message"]
     keys = rig["keys"]
-    honest = rig["public"]
+    honest_bits = rig["class_bits"]
 
-    def statement_for(subject):
+    def statement_for(bits):
         return S.Statement(
             matrix=parameters.extended,
-            keys=tuple(key + tag for key in subject),
+            keys=tuple(key + tag + tuple(member) for key, member in zip(ring_keys, bits)),
             depth=P.DEPTH,
         )
 
+    def python_accepts(bits):
+        return RS.verify_tagged(
+            parameters, ring_keys, tag, message, proof, class_bits=bits
+        )
+
     # The honest statement: both verifiers accept.
-    honest_statement = statement_for(statement_ring)
-    assert RS.verify_tagged(parameters, statement_ring, tag, message, proof) is True
-    assert rust_verify_raw(keys, honest_statement, proof.encode(), message) == "accepted"
+    assert python_accepts(honest_bits) is True
+    assert rust_verify_raw(keys, statement_for(honest_bits), proof.encode(), message) == "accepted"
 
-    # Unadjusted ring (what a pre-P0-1 signature was checked against): both reject.
-    unadjusted = rig["ring_keys"]
-    assert ring_keys_shifted(unadjusted, honest) is True
-    assert RS.verify_tagged(parameters, unadjusted, tag, message, proof) is False
-    assert rust_verify_raw(keys, statement_for(unadjusted), proof.encode(), message) == "invalid"
+    honest_index_ = honest_index(rig)
 
-    # Statement adjusted for a different value (V=HONEST_VALUE-1): the honest member moves.
-    wrong_value_ring = VB.adjust_rings(
-        (unadjusted,), (HONEST_VALUE - 1,), rig["note_values"]
-    )[0]
-    assert wrong_value_ring[honest_index(rig)] != honest
-    assert RS.verify_tagged(parameters, wrong_value_ring, tag, message, proof) is False
-    assert rust_verify_raw(keys, statement_for(wrong_value_ring), proof.encode(), message) == "invalid"
+    # The spender's component flipped to 1: its own member becomes unopenable, so both refuse.
+    stamped_out = list(honest_bits)
+    stamped_out[honest_index_] = (rig["one"],)
+    assert python_accepts(tuple(stamped_out)) is False
+    assert (
+        rust_verify_raw(keys, statement_for(tuple(stamped_out)), proof.encode(), message)
+        == "invalid"
+    )
+
+    # A decoy's component flipped to 0: the statement the proof was made over has changed, so both
+    # refuse. (The decoy still has no witness; this is the ring-digest binding catching the edit.)
+    opened_decoy = list(honest_bits)
+    decoy = next(index for index, bits in enumerate(honest_bits) if bits[0] != rig["zero"])
+    opened_decoy[decoy] = (rig["zero"],)
+    assert python_accepts(tuple(opened_decoy)) is False
+    assert (
+        rust_verify_raw(keys, statement_for(tuple(opened_decoy)), proof.encode(), message) == "invalid"
+    )
+
+    # The attacker's lie -- every member stamped 0 -- is a different statement from the one the chain
+    # derives, so the honest proof does not verify against it either.
+    assert python_accepts(rig["lying_bits"]) is False
 
 
 def test_the_two_verifiers_agree_that_a_forged_input_value_is_refused(rig):
-    """P0-1's soundness case at the verifier seam: a forged declared value is refused by both.
+    """The soundness case at the verifier seam: a lie about the value is refused by both.
 
-    The fixture's `forged_spend` is the pre-P0-1 construction: a real Rust proof over the RAW
-    rings for a message declaring 1,000,000,000 atoms against a key that holds 1,000, so the
-    transaction is internally balanced and only the value-adjusted statement can refuse it.
-    Both verifiers derive that statement from the same ledger classes, and must both say no,
-    in the same reason class.
+    `forged_spend` carries a GENUINE proof made over the attacker's own statement, in which every member
+    is stamped 0 so their key looks openable at 1,000,000,000 atoms. Both verifiers derive the real
+    components from the anchor ledger, get 1 for the spender, and refuse -- in the same reason class.
     """
     forged = rig["forged_spend"]
     assert forged.balanced
@@ -331,19 +348,30 @@ def test_the_two_verifiers_agree_that_the_statement_binds_the_ring(rig):
     message = rig["message"]
     keys = rig["keys"]
 
+    bits = rig["class_bits"]
     reordered = tuple(reversed(statement_ring))
-    substituted = (rig["ring_keys"][0],) + statement_ring[1:]
+    # A key that is definitely NOT in the ring. Substituting one of the ring's own members is a no-op
+    # now that P0-1b leaves the ring references untouched, and a no-op would assert nothing.
+    outsider = tuple(ring.sample_uniform(random.Random(999_983), SMILE) for _ in range(4))
+    assert outsider not in statement_ring, "the substitute must be outside the ring"
+    substituted = (outsider,) + statement_ring[1:]
     other_tag = tuple(tuple((value + 1) % SMILE.modulus for value in poly) for poly in tag)
+    reordered_bits = tuple(reversed(bits))
     cases = {
-        "reordered ring": (reordered, tag),
-        "substituted decoy": (substituted, tag),
-        "different tag": (statement_ring, other_tag),
+        "reordered ring": (reordered, tag, reordered_bits),
+        "substituted decoy": (substituted, tag, bits),
+        "different tag": (statement_ring, other_tag, bits),
     }
-    for name, (subject, published_tag) in cases.items():
-        python_result = RS.verify_tagged(parameters, subject, published_tag, message, proof)
+    for name, (subject, published_tag, subject_bits) in cases.items():
+        python_result = RS.verify_tagged(
+            parameters, subject, published_tag, message, proof, class_bits=subject_bits
+        )
         statement = S.Statement(
             matrix=parameters.extended,
-            keys=tuple(key + published_tag for key in subject),
+            keys=tuple(
+                key + published_tag + tuple(member)
+                for key, member in zip(subject, subject_bits)
+            ),
             depth=P.DEPTH,
         )
         rust_result = rust_verify_raw(keys, statement, proof.encode(), message)
@@ -432,14 +460,15 @@ def test_a_python_proof_is_accepted_by_the_rust_verifier(rig):
     """
     parameters = rig["parameters"]
     message = rig["message"]
+    bits = rig["class_bits"]
     proof, tag = RS.sign_tagged(
         parameters, rig["secret"], rig["public"], rig["statement_ring"], message,
-        random.Random(707),
+        random.Random(707), class_bits=bits,
     )
     assert proof.size_bytes == 23_296
     statement = S.Statement(
         matrix=parameters.extended,
-        keys=tuple(key + tag for key in rig["statement_ring"]),
+        keys=tuple(key + tag + tuple(member) for key, member in zip(rig["statement_ring"], bits)),
         depth=P.DEPTH,
     )
     assert rust_verify_raw(rig["keys"], statement, proof.encode(), message) == "accepted"
