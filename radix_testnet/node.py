@@ -1649,7 +1649,12 @@ class Node:
             )
 
     def _wallet_password(self, *, confirm: bool, action: str) -> bytes:
-        """Resolve the wallet passphrase for one create/unlock/migrate operation (PLAN W-3)."""
+        """Resolve the wallet passphrase for one create/unlock/migrate operation (PLAN W-3).
+
+        C-10 M5: whatever came from the constructor is **consumed**, not retained. The node needs the
+        passphrase once, at unlock; holding it for the process lifetime puts it in every crash dump and
+        debugger attach for no benefit. The file path is kept (it is not secret), the value is not.
+        """
         passphrase, source = resolve_wallet_passphrase(
             provided=self._wallet_passphrase,
             passphrase_file=self._wallet_passphrase_file,
@@ -1658,6 +1663,7 @@ class Node:
             log=self.log,
         )
         self.wallet_passphrase_source = source
+        self._wallet_passphrase = None
         return passphrase
 
     def _load_or_create_wallet(self) -> tuple[Wallet, bool]:

@@ -1115,6 +1115,39 @@ def _wallet_keychain_action(args, data_dir, keystore, legacy, password) -> int:
     return 0
 
 
+def _restore_phrase(args: argparse.Namespace) -> str | None:
+    """The recovery phrase from `--restore`, `--restore-file` or stdin, with a warning on the argument form.
+
+    C-10 H1: the phrase reconstructs the wallet. On argv it is readable by any local process and kept in
+    shell history; from a file or stdin it is not. The argument form still works -- removing it would
+    break the documented recovery path at the worst possible moment -- but it says what it costs.
+    """
+    phrase = getattr(args, "restore", None)
+    path = getattr(args, "restore_file", None)
+    if phrase and path:
+        raise SystemExit("use either --restore or --restore-file, not both")
+    if path:
+        if path == "-":
+            import sys
+
+            phrase = sys.stdin.read()
+        else:
+            import pathlib as _pathlib
+
+            phrase = _pathlib.Path(path).read_text(encoding="utf-8")
+        return " ".join(phrase.split())
+    if phrase:
+        import sys
+
+        print(
+            "warning: --restore puts the recovery phrase on the command line, where another local "
+            "user can read it from the process list and your shell keeps it in history. Use "
+            "--restore-file PATH, or --restore-file - to read it from stdin.",
+            file=sys.stderr,
+        )
+    return phrase
+
+
 def command_wallet(args: argparse.Namespace) -> int:
     """Inspect, migrate or restore the wallet stored beside the chain.
 
@@ -1125,6 +1158,10 @@ def command_wallet(args: argparse.Namespace) -> int:
     A pre-W-3 plaintext `wallet.mnemonic` is still readable by this command (with a warning) and
     can be converted with `--encrypt`; the node also converts it automatically on its next start.
     """
+    # C-10 H1: resolve `--restore` / `--restore-file` before any action check, so the file form
+    # triggers the restore path and every downstream use reads the resolved phrase rather than argv.
+    args.restore = _restore_phrase(args)
+
     from . import mnemonic as M
     from . import params as P
     from . import store
@@ -1711,7 +1748,23 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="confirm where the wallet is stored (the phrase is deliberately never printed)",
     )
-    wallet.add_argument("--restore", metavar="PHRASE", help="install a recovery phrase")
+    wallet.add_argument(
+        "--restore",
+        metavar="PHRASE",
+        help=(
+            "install a recovery phrase. LESS SAFE: the phrase becomes a command-line argument, "
+            "readable from /proc/<pid>/cmdline and kept in shell history (C-10 H1). Prefer "
+            "--restore-file"
+        ),
+    )
+    wallet.add_argument(
+        "--restore-file",
+        metavar="PATH",
+        help=(
+            "install a recovery phrase read from a file, or from stdin with '-' (preferred over "
+            "--restore, whose argument is world-readable on a shared host)"
+        ),
+    )
     wallet.add_argument(
         "--force", action="store_true", help="replace an existing wallet"
     )

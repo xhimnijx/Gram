@@ -312,13 +312,15 @@ class Account:
     """One keypair: a meta-address, a viewing key, and the notes it can spend."""
 
     index: int
-    secret: tuple
+    #: C-10 M6: never in a repr. A debug print or a crash report must not be able to write a spend
+    #: secret into a log, and `OwnedNote.secret`/`_Detected.secret` already carry `repr=False`.
+    secret: tuple = field(repr=False)
     public: tuple
     parameters: RS.Parameters
     #: The FIPS 203 seed of the viewing keypair. Scanning needs it; it is derived from the wallet
     #: seed (see `stealth.derive_view_secret`) so a wallet restored from its phrase still finds
-    #: its notes. The viewing key cannot spend anything on its own.
-    view_secret: bytes = b""
+    #: its notes. The viewing key cannot spend anything on its own. `repr=False` for the same reason.
+    view_secret: bytes = field(default=b"", repr=False)
     notes: list[OwnedNote] = field(default_factory=list)
     _view_public: bytes | None = field(default=None, repr=False, compare=False)
     _meta: ST.MetaAddress | None = field(default=None, repr=False, compare=False)
@@ -526,13 +528,15 @@ class Wallet:
     portable: the same twelve words rebuild the same four accounts on any device.
     """
 
-    seed: bytes
+    #: C-10 M6: never in a repr -- the seed reconstructs every account key.
+    seed: bytes = field(repr=False)
     parameters: RS.Parameters
     accounts: list[Account] = field(default_factory=list)
     #: The phrase this wallet came from, when it came from one. The bare BIP-39 words: the
     #: derivation version is `version`, because the phrase alone cannot say which derivation
     #: produced the seed (`mnemonic.format_wallet_file` records the pair in a file).
-    phrase: str | None = None
+    #: C-10 M6: the recovery phrase is the wallet, so it is never in a repr.
+    phrase: str | None = field(default=None, repr=False)
     #: Which derivation produced the seed; bumping it keeps old phrases working.
     version: str = "v1"
     #: Hints already resolved, keyed by output id: the `_Detected` record, or None for a hint that
