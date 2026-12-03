@@ -52,9 +52,27 @@ from .wallet import WalletKeysV1
 MAX_WALLET_PASSWORD_BYTES = 4_096
 SALT_BYTES = 16
 KEY_BYTES = AES256_KEY_BYTES
+#: Profile 1: the original parameters. Kept so existing files stay readable; it is no longer what new
+#: envelopes are written with.
 SCRYPT_N = 1 << 15
 SCRYPT_R = 8
 SCRYPT_P = 1
+#: Profile 2 (C-10 M4): 128 MiB of memory, which is the current guidance for scrypt and four times the
+#: original cost. Measured ~305 ms per derivation on the development machine; an unlock is a rare
+#: operation, so the cost is paid where it belongs.
+SCRYPT_V2_N = 1 << 17
+
+_KDF_PROFILE_SCRYPT_V1 = 1
+_KDF_PROFILE_SCRYPT_V2 = 2
+#: The profile new envelopes are sealed with.
+CURRENT_KDF_PROFILE = _KDF_PROFILE_SCRYPT_V2
+#: Profiles this build can read. Adding one is a new constant and a branch in `_derive_key`; the
+#: envelope carries the byte, so an old build says "unsupported" instead of deriving the wrong key.
+SUPPORTED_KDF_PROFILES = (_KDF_PROFILE_SCRYPT_V1, _KDF_PROFILE_SCRYPT_V2)
+_SCRYPT_N_BY_PROFILE = {
+    _KDF_PROFILE_SCRYPT_V1: SCRYPT_N,
+    _KDF_PROFILE_SCRYPT_V2: SCRYPT_V2_N,
+}
 
 #: Largest file accepted as a wallet envelope, checked from the file's metadata before it is
 #: read. The key envelope is ~1.4 KiB and the phrase envelope a few hundred bytes; 2048 leaves
@@ -75,8 +93,8 @@ _SECRET_AAD_TAG = "radix/wallet-secret-file-aad/v1"
 #: KDF profile recorded in a secret envelope and bound as AAD. Profile 1 is exactly the scrypt
 #: parameters above. A future parameter change must add a profile (and keep the old one
 #: readable) instead of changing these constants under existing files.
-KDF_PROFILE_SCRYPT_V1 = 1
-SUPPORTED_KDF_PROFILES = (KDF_PROFILE_SCRYPT_V1,)
+#: Kept name for callers that used it before the profile change; the profile list is above.
+KDF_PROFILE_SCRYPT_V1 = _KDF_PROFILE_SCRYPT_V1
 
 
 def _secret_frame(spend_secret: bytes, viewing_public_key: bytes, decapsulation_key: bytes) -> bytes:
@@ -103,9 +121,21 @@ def _password_bytes(password: bytes) -> None:
         )
 
 
-def _derive_key(password: bytes, salt: bytes) -> bytes:
+def _derive_key(password: bytes, salt: bytes, profile: int | None = None) -> bytes:
+    """Derive the envelope key under `profile` (default: the current one).
+
+    The profile is part of the file and part of the AAD, so it is authenticated: an envelope whose
+    profile byte was changed fails authentication rather than deriving a different key that
+    happens to decrypt.
+    """
+    profile = CURRENT_KDF_PROFILE if profile is None else profile
+    n = _SCRYPT_N_BY_PROFILE.get(profile)
+    if n is None:
+        raise WalletStoreError(
+            "wallet file uses an unsupported key-derivation profile; this build cannot open it"
+        )
     try:
-        return Scrypt(salt=salt, length=KEY_BYTES, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P).derive(password)
+        return Scrypt(salt=salt, length=KEY_BYTES, n=n, r=SCRYPT_R, p=SCRYPT_P).derive(password)
     except (ValueError, UnsupportedAlgorithm) as exc:
         raise WalletStoreError("wallet password KDF failed") from exc
 
@@ -140,6 +170,7 @@ def _seal_plaintext(
     extra_fields: tuple[bytes, ...] = (),
     nonce_registry: AeadNonceRegistry,
     entropy_source: EntropySource = SYSTEM_ENTROPY,
+    kdf_profile: int | None = None,
 ) -> bytes:
     """The one sealing construction: persistent nonce burn, scrypt, AES-256-GCM, frame."""
     _password_bytes(password)
@@ -151,7 +182,7 @@ def _seal_plaintext(
 
     salt = draw_random_bytes(SALT_BYTES, entropy_source)
     nonce = draw_aead_nonce_v1(entropy_source)
-    key = _derive_key(password, salt)
+    key = _derive_key(password, salt, CURRENT_KDF_PROFILE if kdf_profile is None else kdf_profile)
     AeadNonceRegistry.reserve(nonce_registry, key, nonce)
     aad = aad_builder(salt, extra_fields)
     try:
@@ -168,15 +199,30 @@ def _open_plaintext(
     envelope_tag: str,
     field_lengths: tuple,
     aad_builder: Callable[[bytes, tuple[bytes, ...]], bytes],
+    kdf_profile: int | None = None,
+    profile_from_extra: bool = False,
 ) -> tuple[bytes, tuple[bytes, ...]]:
-    """Authenticate/decrypt one envelope and return (plaintext, trailing extra fields)."""
+    """Authenticate/decrypt one envelope and return (plaintext, trailing extra fields).
+
+    `profile_from_extra` reads the one-byte KDF profile out of the envelope (the layout every
+    envelope written since C-10 M4 uses). Otherwise `kdf_profile` applies -- the legacy layout
+    carries no byte, and those files were written under profile 1.
+    """
     _password_bytes(password)
     try:
         fields = decode_frame(envelope, envelope_tag, field_lengths)
     except ValueError as exc:
         raise WalletStoreError("wallet envelope is malformed or noncanonical") from exc
     salt, nonce, ciphertext, *extra = fields
-    key = _derive_key(password, salt)
+    if profile_from_extra:
+        profile = extra[0][0]
+        if profile not in SUPPORTED_KDF_PROFILES:
+            raise WalletStoreError(
+                "wallet file uses an unsupported key-derivation profile; this build cannot open it"
+            )
+    else:
+        profile = CURRENT_KDF_PROFILE if kdf_profile is None else kdf_profile
+    key = _derive_key(password, salt, profile)
     try:
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad_builder(salt, tuple(extra)))
     except InvalidTag as exc:
@@ -217,7 +263,14 @@ def seal_wallet_keys_v1(
         plaintext,
         password,
         envelope_tag=_KEY_ENVELOPE_TAG,
+        # The AAD deliberately stays `_aad(salt)` rather than growing a profile field: a changed
+        # profile byte derives a different key, so the GCM tag already fails before any plaintext
+        # is released. Keeping the AAD stable is what lets a three-field legacy envelope be read
+        # with the same builder.
         aad_builder=lambda salt, extra: _aad(salt),
+        # C-10 M4: the profile byte is part of the envelope, so an old build refuses it as
+        # "unsupported" instead of deriving the wrong key.
+        extra_fields=(bytes((CURRENT_KDF_PROFILE,)),),
         nonce_registry=nonce_registry,
         entropy_source=entropy_source,
     )
@@ -231,13 +284,32 @@ def open_wallet_keys_v1(
 ) -> WalletKeysV1:
     """Authenticate/decrypt an envelope and revalidate its KEM pair."""
     plaintext_length = len(_secret_frame(b"s" * 64, b"p" * 1184, b"d" * 64))
-    plaintext, _extra = _open_plaintext(
-        envelope,
-        password,
-        envelope_tag=_KEY_ENVELOPE_TAG,
-        field_lengths=(SALT_BYTES, 12, plaintext_length + 16),
-        aad_builder=lambda salt, extra: _aad(salt),
-    )
+    # The current layout carries the KDF profile as a fourth field; files written before C-10 M4
+    # have three. Try the current layout first and fall back, so the upgrade does not strand a
+    # single existing wallet.
+    try:
+        plaintext, _extra = _open_plaintext(
+            envelope,
+            password,
+            envelope_tag=_KEY_ENVELOPE_TAG,
+            field_lengths=(SALT_BYTES, 12, plaintext_length + 16, 1),
+            aad_builder=lambda salt, extra: _aad(salt),
+            profile_from_extra=True,
+        )
+    except WalletStoreError as current_layout_error:
+        try:
+            plaintext, _extra = _open_plaintext(
+                envelope,
+                password,
+                envelope_tag=_KEY_ENVELOPE_TAG,
+                field_lengths=(SALT_BYTES, 12, plaintext_length + 16),
+                aad_builder=lambda salt, extra: _aad(salt),
+                kdf_profile=_KDF_PROFILE_SCRYPT_V1,
+            )
+        except WalletStoreError:
+            # Report the reason from the current-layout attempt: for a four-field envelope a bad
+            # password is the likely cause, and "not the legacy layout" would be misleading.
+            raise current_layout_error from None
     if len(plaintext) != plaintext_length:  # pragma: no cover - decode_frame enforces the size
         raise WalletStoreError("wallet envelope is malformed or noncanonical")
     try:
@@ -277,7 +349,9 @@ def seal_secret_v1(
         password,
         envelope_tag=SECRET_ENVELOPE_TAG,
         aad_builder=lambda salt, extra: _secret_aad(salt, extra[0]),
-        extra_fields=(bytes((KDF_PROFILE_SCRYPT_V1,)),),
+        # C-10 M4: new files get the stronger profile; the byte keeps old and new distinguishable and is
+        # authenticated through the AAD.
+        extra_fields=(bytes((CURRENT_KDF_PROFILE,)),),
         nonce_registry=nonce_registry,
         entropy_source=entropy_source,
     )
@@ -303,7 +377,7 @@ def open_secret_v1(envelope: bytes, password: bytes) -> bytes:
         raise WalletStoreError(
             "wallet file uses an unsupported key-derivation profile; this build cannot open it"
         )
-    key = _derive_key(password, salt)
+    key = _derive_key(password, salt, profile[0])
     try:
         plaintext = AESGCM(key).decrypt(nonce, ciphertext, _secret_aad(salt, profile))
     except InvalidTag as exc:
@@ -441,6 +515,78 @@ def load_wallet_file_v1(
         password,
         kem_provider=kem_provider,
     )
+
+
+def _wallet_envelope_profile(envelope: bytes) -> int:
+    """The KDF profile a wallet-keys envelope was written with, without deriving a key.
+
+    A three-field envelope predates the profile byte and was written under profile 1.
+    """
+    plaintext_length = len(_secret_frame(b"s" * 64, b"p" * 1184, b"d" * 64))
+    try:
+        fields = decode_frame(
+            envelope, _KEY_ENVELOPE_TAG, (SALT_BYTES, 12, plaintext_length + 16, 1)
+        )
+    except ValueError:
+        return _KDF_PROFILE_SCRYPT_V1
+    return fields[3][0]
+
+
+def migrate_wallet_file_v1(
+    path: str | PathLike[str],
+    password: bytes,
+    *,
+    kem_provider: CryptographyMlKem768Provider,
+    nonce_registry: AeadNonceRegistry,
+    entropy_source: EntropySource = SYSTEM_ENTROPY,
+) -> bool:
+    """Rewrite a wallet file under the current KDF profile. True when the file changed.
+
+    Open with the profile it already names, re-seal under the current one, replace atomically. The
+    file is never left half-written, and a wrong password changes nothing. Idempotent: a file
+    already on the current profile is not touched.
+    """
+    envelope = _read_envelope_file(path)
+    if _wallet_envelope_profile(envelope) == CURRENT_KDF_PROFILE:
+        return False
+    keys = open_wallet_keys_v1(envelope, password, kem_provider=kem_provider)
+    upgraded = seal_wallet_keys_v1(
+        keys,
+        password,
+        kem_provider=kem_provider,
+        nonce_registry=nonce_registry,
+        entropy_source=entropy_source,
+    )
+    _replace_envelope_file(path, upgraded)
+    return True
+
+
+def migrate_secret_file_v1(
+    path: str | PathLike[str],
+    password: bytes,
+    *,
+    nonce_registry: AeadNonceRegistry,
+    entropy_source: EntropySource = SYSTEM_ENTROPY,
+) -> bool:
+    """Rewrite a secret file under the current KDF profile. True when the file changed."""
+    envelope = _read_envelope_file(path)
+    try:
+        fields = decode_frame(
+            envelope, SECRET_ENVELOPE_TAG, (SALT_BYTES, 12, (16, 16 + _MAX_SECRET_PLAINTEXT_BYTES), 1)
+        )
+    except ValueError as exc:
+        raise WalletStoreError("wallet envelope is malformed or noncanonical") from exc
+    if fields[3][0] == CURRENT_KDF_PROFILE:
+        return False
+    secret = open_secret_v1(envelope, password)
+    upgraded = seal_secret_v1(
+        secret,
+        password,
+        nonce_registry=nonce_registry,
+        entropy_source=entropy_source,
+    )
+    _replace_envelope_file(path, upgraded)
+    return True
 
 
 def save_secret_file_v1(

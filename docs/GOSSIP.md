@@ -269,3 +269,19 @@ PLAN N-8's queue/budget/safety/flood properties; see `docs/N-8-DOS-HARDENING.md`
 Also updated: `tests/test_chaos.py::test_a_replayed_block_is_acknowledged_but_never_reapplied`
 (the old test asserted a duplicate push was refused; N-5 makes it an idempotent acknowledgement
 and the test now asserts the stronger property -- nothing reaches `Chain.append` again).
+
+## Re-measurement, 2026-12-03
+
+The propagation numbers in this document were taken before the class-row proof-size change and before the
+relay became asynchronous. A re-run of `experiments/f4_latency.py` on the current tree, 20-node line, quiet
+machine:
+
+| block | wire bytes | last arrival (19 edges) | per-hop append |
+|---|---|---|---|
+| empty | 352 | **102 ms** | 0.8 ms |
+| one transaction | 55,969 | **5,327.8 ms** | 269 ms (p95 303 ms) |
+
+Extrapolated to F-4's 50-node line: ~13.7 s against the 6 s target -- **2.3x over**, improved from 35.1 s but
+still a miss. The cost is per-hop re-verification, not transfer: the empty block crosses the same 19 hops in
+0.1 s. `PLAN.md` N-5 records the two candidate fixes (mempool fast path; relay-before-validate with its own
+review) and neither is implemented yet.
