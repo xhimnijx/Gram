@@ -68,20 +68,22 @@ a syncing profile. It now opens a **standalone app window with its own throwaway
 browser only if no Chromium-family engine exists, and `--window none` / `--window browser` remain available.
 The HTTP API was already loopback-only and refuses a non-loopback bind.
 
-### 5. The site
+### 5. The site, self-hosted
 
-`gram.maximgil.com` is built: one static page, no build step, no JavaScript, no third-party origins, leading
-with the limitations rather than burying them. Pages is **enabled** for the repository with workflows, the
-custom domain is set, and the deploy runs green.
+`gram.maximgil.com` is a static page — no build step, no JavaScript, no third-party origins — that leads
+with the limitations rather than burying them.
 
-**One thing is left and it is yours:** the DNS record.
+It is **not** hosted by GitHub. `host-site.sh` in the repository root does the whole setup on an Ubuntu
+machine: installs nginx, publishes `site/` to `/var/www/gram`, writes the server block, enables nginx at
+boot, optionally obtains a Let's Encrypt certificate, and prints the DNS and port-forwarding steps. Re-run it
+to update; `--uninstall` to stop.
 
-| Type | Name | Value |
-|---|---|---|
-| CNAME | `gram` | `xhimnijx.github.io` |
+The script was validated end to end in a real Ubuntu with systemd: config accepted by `nginx -t`, page served
+200 with the right title, stylesheet served as `text/css`, missing paths 404, and `nginx` reported **enabled
+and active** — so it survives a reboot.
 
-Until it exists `gram.maximgil.com` does not resolve — and GitHub redirects the `github.io` URL to the
-unverified domain, so neither address works. After DNS propagates, tick *Enforce HTTPS* in Settings → Pages.
+**What you still have to do:** the DNS record (`gram.maximgil.com` → this machine's public IP), the router
+forward for TCP 80/443 (or a tunnel if the machine is behind CGNAT), and `--tls` once DNS resolves.
 
 ---
 
