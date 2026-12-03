@@ -147,7 +147,9 @@ jobs:
           arch="$(dpkg --print-architecture)"
           root="pkg/gram-desktop_${arch}"
           mkdir -p "$root/DEBIAN" "$root/usr/local/bin" "$root/usr/share/doc/gram-desktop"
-          install -m 0755 staging/* "$root/usr/local/bin/"
+          for app in wallet node miner; do
+            install -m 0755 "staging/gram-$app" "$root/usr/local/bin/"
+          done
           cp staging/README.txt "$root/usr/share/doc/gram-desktop/README.txt"
           cat > "$root/DEBIAN/control" <<EOF
           Package: gram-desktop
