@@ -34,7 +34,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: python -m pip install -e . --quiet
+        # The runtime alone is not enough: three of the four checks below ARE pytest tests. The toolchain is
+        # pinned by the same lock the heavy job uses, so a pytest-xdist upgrade cannot change how a document
+        # is judged any more than it can change how a tag is.
+        run: python -m pip install -e . -r packaging/requirements/test.lock --quiet
 
       # A front page that promises a document that is not there is a claim the tree does not support.
       - name: Every relative markdown link resolves
