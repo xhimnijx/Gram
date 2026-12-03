@@ -24,7 +24,7 @@ PLAN W-4 adds the OS-keystore and signing-service commands:
     python -m radix_testnet.cli wallet --keychain-store      # DPAPI-protect the passphrase
     python -m radix_testnet.cli --wallet-passphrase-keychain node
     python -m radix_testnet.cli signer                        # the signing process
-    python -m radix_testnet.cli sign --to rtx... --amount 100 # ask it to sign, then submit
+    python -m radix_testnet.cli sign --to gram... --amount 100 # ask it to sign, then submit
 
 Every RPC action has a command here; `docs/CLI.md` is the mapping and the `--json` flag
 prints the raw reply for scripts. Everything prints the TESTNET banner, because the one

@@ -40,8 +40,8 @@ for an exchange's view).
 address (step 3), and ask the operator's faucet for coins:
 
 ```bash
-python -m radix_testnet.cli --url http://127.0.0.1:8642 faucet --to rtxm1...
-# paid 1000 atoms (fee 1) to rtxm1...
+python -m radix_testnet.cli --url http://127.0.0.1:8642 faucet --to gramm1...
+# paid 1000 atoms (fee 1) to gramm1...
 # confirmed   block 12 (1 confirmation(s))
 ```
 
@@ -131,12 +131,12 @@ You already have coins after step 1: either the faucet paid your wallet, or the
 disposable launcher's genesis paid account 0 (`4000` atoms). "Funding a wallet" in
 this prototype means exactly an incoming payment -- a faucet payout on a testnet, a
 genesis allocation for a disposable chain. The API route is the faucet:
-`POST /api/faucet` / `cli faucet --to rtxm1...` (see [`FAUCET.md`](FAUCET.md));
+`POST /api/faucet` / `cli faucet --to gramm1...` (see [`FAUCET.md`](FAUCET.md));
 the `/rpc/v1` contract itself has no funding route, and a stock fresh node has no
 coins to send.
 
 Read the wallet accounts. **`address` is the deposit address to publish**; it is a
-`rtxm1...` meta-address (5010 characters -- long, and that is expected):
+`gramm1...` meta-address (5010 characters -- long, and that is expected):
 
 ```bash
 curl -s -H "Authorization: Bearer $(cat .radix-demo/rpc-token)" \
@@ -147,8 +147,8 @@ Each account looks like:
 
 ```json
 {"index": 0, "name": "Account 1",
- "short": "rtx18e69fc339405fbe3",
- "address": "rtxm11el...RLU-4u1idNAPsKZW",
+ "short": "gram18e69fc339405fbe3",
+ "address": "gramm11el...RLU-4u1idNAPsKZW",
  "balance": 4000, "notes": 4, "spent": false}
 ```
 
@@ -195,7 +195,7 @@ Expected output (abridged, same story in every language):
 2. height 0, mempool 0, backend rust
    wallet balance 4000 atoms over 4 notes
 3. receive address verified locally: meta, 5010 chars
-4. sending 10 atoms to account 1: rtxm1...
+4. sending 10 atoms to account 1: gramm1...
    confirmed in block 1: 9a2e...  (confirmations: 1)
 5. deposit seen on account 1: balance 10 atoms (+10)
 done: ...
@@ -265,7 +265,7 @@ invalid_cursor`: restart from the first page rather than guessing. `limit` is
 | Step | Who does it | How you see it |
 |---|---|---|
 | token | operator writes `rpc.json` + a 0600 token file | `GET /rpc/v1` reports `auth.configured: true` |
-| fund | a **testnet faucet** payout (`cli faucet --to rtxm1...`), a genesis allocation on the dev launcher's disposable chain, or an incoming payment | `GET /rpc/v1/accounts` -> `balance` |
+| fund | a **testnet faucet** payout (`cli faucet --to gramm1...`), a genesis allocation on the dev launcher's disposable chain, or an incoming payment | `GET /rpc/v1/accounts` -> `balance` |
 | deposit address | the node's wallet derives a meta-address | `GET /rpc/v1/accounts` -> `address`; verify locally with the SDK's `verify_address` |
 | send | **the node** selects notes, signs, submits | `POST /rpc/v1/send`; the SDKs only request it |
 | mine | the operator or the dev launcher's auto-miner | `POST /rpc/v1/mine`; `status.mempool` drops |
@@ -372,7 +372,7 @@ developer trips over, kept here instead of in a private note):
 3. **A deposit address is 5010 characters.** Copy/paste is error-prone, and a
    single typo is only caught if the client verifies the checksum -- which is why
    all three SDKs expose `verify_address` before spending.
-4. **`short` looks like an address but is not.** `rtx18e69...` starts with the
+4. **`short` looks like an address but is not.** `gram18e69...` starts with the
    address prefix, so a developer can paste it into `send` and get a length error.
    The SDKs give a pointed message; the node's message is also specific.
 5. **Amounts are atoms, and amounts are public.** `10` is 0.1 of a display unit;

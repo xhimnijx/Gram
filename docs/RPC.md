@@ -537,7 +537,7 @@ document; the contract is:
 ```
 
 ```json
-{"id": "<txid>", "to": "rtxm1...", "amount": 90, "fee": 25}
+{"id": "<txid>", "to": "gramm1...", "amount": 90, "fee": 25}
 ```
 
 ```json
@@ -626,7 +626,7 @@ curl -s -H "Authorization: Bearer $(cat /var/lib/radix/rpc-token)" \
 # 4. Spend from the node's wallet (the token authorises this)
 curl -s -X POST -H "Authorization: Bearer $(cat /var/lib/radix/rpc-token)" \
      -H "Content-Type: application/json" \
-     -d '{"to": "rtxm1...", "amount": 100, "fee": 10}' \
+     -d '{"to": "gramm1...", "amount": 100, "fee": 10}' \
      http://127.0.0.1:8642/rpc/v1/send
 ```
 

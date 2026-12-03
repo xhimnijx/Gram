@@ -16,13 +16,14 @@ construction, and nobody outside this session has examined it.
 | Item | Blocker |
 |---|---|
 | **C-5** | Written soundness proofs reviewed by an **external cryptographer**. The value binding (`docs/VALUE-BINDING.md`) is original to this project and unreviewed. **Two days of a cryptographer is the single highest-value input available.** |
+| **C-14** | **Reopened 2026-12-03**: specified, implemented, tested and vectorised (15 transport tests pass), but the done-when's *audited* conjunct has not happened and the item's own note says so. Needs T-9/T-10 or a formal amendment of the done-when. |
 | **C-3** | Independent audit #1 of the protocol and proof system. Needs an audit firm and a budget. |
 | **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
 | **T-9** | Independent security audit of node, network, storage and wallet. A second firm. |
 | **T-10, W-11** | Pen tests of the RPC/API, desktop and Android apps, and the wallet. |
 | **C-10** | The review is written and its findings are fixed (M1-M8: transcript-bound masks, stdin proof requests, keystore KDF profile, secret handling, zeroisation and core-dump protection). What is left is the **padding decision**: the rejection loop's attempt count is the one secret-dependent timing branch, and hiding it costs proving time (K=8: ~1.9x, K=16: ~3.8x; measured distribution mean 4.25, max 16). The channel is measured negligible for honest keys, so this is a cost decision rather than a defect. |
 | **C-15** | **A third implementation exists for the consensus hashing layer** (`tools/spec/hash_vectors.mjs`, independent JavaScript; 15/15 vectors agree, with a negative test). It deliberately does not cover the lattice proof or the wire codec -- those still rest on the Python/Rust differential suite, which is the part C-15 was worried about. The remaining clause is that proof/wire layer, and the audit. |
-| **C-2** | The estimator has **run** and reproduces to the bit (`2^153.9` on the binding relation, `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
+| **C-2** | The estimator has **run** and reproduces to the bit (`2^153.9` on the binding relation, +/-15-bit band, generic attacks only; `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
 | **G-2, G-3** | Gates on C-5 and on two closed audits. |
 
 **What would unblock them:** one cryptographer for the value binding and the soundness proofs; budget and
@@ -55,6 +56,7 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 | Item | Blocker |
 |---|---|
+| **C-13** | **Reopened 2026-12-03**: the done-when needs a *declared target device* and none exists; every phone number is an inference from a desktop measurement. Also needs a repaired F-1 evidence suite (4 tests red on stale source pins) and, if the device is never named, an **owner-signed** budget renegotiation (D11 is unsigned). |
 | **F-1** | A **phone**. Every figure is currently a projection: 24.3 MiB peak proof memory (fits with a 42× margin) and a sourced 2× CPU multiplier giving 0.75 s proofs. One run on real hardware converts it to a measurement. |
 | **W-10** | Offline signing, QR workflows, address validation. QR exists for the **receive** page only, and the signer is driven over loopback HTTP — so an air-gapped sign/verify round trip is **not** possible yet. It needs a file/QR payload path through the signer. |
 | **F-6, W-9, A-4 (mobile)** | A mobile toolchain and a device: a native Rust library with JNI/Swift binding, and a wallet holding keys on-device. |
@@ -192,6 +194,8 @@ Four things would turn most of this list into work:
 
 Everything else on this page is a consequence of those four.
 
+
+**2026-12-03, closed-item audit:** the guard suite is **red** at HEAD -- `tests/test_f1_prover_device.py` gives 4 failed, 6 passed, with stale proof_rust source pins and a missing '1.58 s' expectation. Quarantine is not a licence for its guards to rot: the F-1 runs must be repaired before this evidence is used again.
 
 ## F-1 profile evidence is quarantined (recorded 2026-12-03)
 

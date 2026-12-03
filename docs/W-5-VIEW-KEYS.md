@@ -58,7 +58,7 @@ Creation paths:
 * `wallet.export_watch_only(indices=(...))` — a `WatchOnlyWallet` over the chosen accounts
   (default: all of them), preserving the account indices so reports line up with the full
   wallet;
-* `WatchKey.encode(parameters)` — a single text string (`rtxw1…`, 5,098 characters at the default
+* `WatchKey.encode(parameters)` — a single text string (`gramw1…`, 5,099 characters at the default
   parameters) so a view key can be handed to another device or an accountant;
 * `ST.WatchKey.parse(text)` / `WatchOnlyWallet.from_watch_keys(keys, parameters)` — the import
   side. A `WatchKey` whose viewing secret does not open its meta-address's viewing public key is
@@ -69,7 +69,7 @@ The account set is fixed at export time. That is a consequence, not a limitation
 around later: deriving account 7 needs the seed, and holding the view key is exactly not holding
 the seed.
 
-The text format is **new and versioned separately** from the meta-address (`rtxw1…`, its own
+The text format is **new and versioned separately** from the meta-address (`gramw1…`, its own
 prefix, version byte and checksum domain). Bumping it invalidates watch-key texts of that format
 and nothing else. **No persisted wallet format changed**: `wallet.keystore`, `wallet.mnemonic`,
 `chain.json`, and the meta-address format are byte-identical to before W-5, so nothing already on
@@ -310,7 +310,7 @@ shortcut in the current scheme:
 2. **A server-side view.** Hand the view key to a scanning service and it returns "your outputs".
    This is the only *cheap* answer, and it is a privacy break of the kind the model already names:
    a view key identifies and links every payment the wallet has ever received or will receive
-   (`PRIVACY-MODEL.md` G3). The service sees the wallet's whole history, and the user's `rtxw1…`
+   (`PRIVACY-MODEL.md` G3). The service sees the wallet's whole history, and the user's `gramw1…`
    capability lives on someone else's disk. It would make the watch-only wallet's boundary
    irrelevant — the view key *is* the scanning capability — so it is not the watch-only feature
    this document describes.
@@ -333,12 +333,12 @@ document will not call it one.
 
 | item | why not | what it needs |
 |---|---|---|
-| CLI commands | `cli.py` is outside this task's write scope (another agent holds it) | `wallet --export-watch-key [--account N]` printing the `rtxw1…` text; `wallet watch` (or `--watch-only <key-or-file>`) unlocking a watch-only view with `status`/`balance`/`notes`; the same teardown for the keystore-bound passphrase path |
+| CLI commands | `cli.py` is outside this task's write scope (another agent holds it) | `wallet --export-watch-key [--account N]` printing the `gramw1…` text; `wallet watch` (or `--watch-only <key-or-file>`) unlocking a watch-only view with `status`/`balance`/`notes`; the same teardown for the keystore-bound passphrase path |
 | node integration | `node.py` is outside this task's write scope | a node option to run a watch-only view alongside (or instead of) its spend-capable wallet, or a loopback RPC that reports the watch-only wallet's own view; note the explorer/A-2 policy deliberately refuses to serve notes and hints over RPC, so this is the node's own view, not a public endpoint |
 | persistence of a watch-only wallet | the keystore's opaque-secret envelope is bounded at 1 KiB; a 4-account watch package is ~20 KiB of text, and storing the view secret in plaintext would repeat the W-3 mistake | raise the envelope's opaque-secret bound (or add a new KDF-profile payload type) and seal the same JSON a `WatchKey.encode` round trip produces; nothing on disk is invalidated in the meantime because nothing was written |
 | a scan cursor | safety on reorg and on account addition is a separate correctness question (see §5.4) | a cursor anchored at a finalised height, invalidated by tip-hash change, with the memory numbers above re-measured |
 | per-account view keys | each account has its own view key, so the filter is `accounts` decapsulations per hinted output. One wallet-wide view key would cut it to 1 | an address-scheme change: the meta-address would carry a wallet-wide viewing key. Not done; the cost is measured rather than hidden (divide §5.5 by the number of accounts) |
-| encrypted watch-key text | the `rtxw1…` string *is* the capability | an operator-facing way to store it under the keystore (same item as persistence) |
+| encrypted watch-key text | the `gramw1…` string *is* the capability | an operator-facing way to store it under the keystore (same item as persistence) |
 | a real light client | §6 | a public filter in the address scheme, or PIR/notification, plus a serving path |
 
 Reported, not worked around: none of the above required a change to `node.py`/`cli.py` to make the

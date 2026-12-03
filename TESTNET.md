@@ -70,7 +70,7 @@ real wallet gives every output its own key through one-time addressing; that is 
 work and is not built here.
 
 **Addresses.** A lattice public key is 4 x 512 = 2048 bytes, so an address is
-`rtx1` followed by base64url of the key: 2,735 characters. Hex would be 4,096 and
+`gram1` followed by base64url of the key: 2,749 characters. Hex would be 4,096 and
 would **not fit in a QR code** (byte mode tops out at 2,953), which is why the
 encoding is base64url and the QR uses error-correction level L. The UI shows a
 truncated address with Copy and Show full rather than a wall of text.
@@ -132,7 +132,7 @@ to read, so the file is the record.
 ```powershell
 python -m radix_testnet.cli status
 python -m radix_testnet.cli address
-python -m radix_testnet.cli send --to rtx1... --amount 100 --fee 10
+python -m radix_testnet.cli send --to gram1... --amount 100 --fee 10
 python -m radix_testnet.cli mine
 python -m radix_testnet.cli gui
 ```

@@ -309,6 +309,69 @@ FALSE_NEGATIONS = re.compile(
 )
 
 
+#: The estimator figures that may only appear with their caveats. `2^153.9` is the headline (the binding relation);
+#: `2^158.0` is relation A. Quoting either without "generic" and a band reads as a security level, which it is not.
+FIGURE_TOKENS = ("2^153.9", "2^158.0")
+CAVEATS = (
+    ("generic-attack caveat", re.compile(r"generic", re.IGNORECASE)),
+    ("band caveat", re.compile(r"band|\u00b115|\+/-15|15-bit", re.IGNORECASE)),
+)
+
+
+#: `rtx`/`rdv`/`rst`/`rmn` were the public identity before the 2026-12-03 rename to Gram. A current document that
+#: shows one teaches a reader an address that does not validate; dated records may keep them.
+RETIRED_PREFIX = re.compile(r"\br(?:tx|dv|st|mn)")
+
+
+def find_retired_prefix(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
+    """Every current document (or the site) that still shows a retired address prefix."""
+    root = ROOT if root is None else root
+    problems: list[tuple[str, int, str]] = []
+
+    def inspect(name: str, text: str) -> None:
+        for number, line in enumerate(text.splitlines(), start=1):
+            match = RETIRED_PREFIX.search(line)
+            if match is not None:
+                problems.append((name, number, match.group(0)))
+
+    for path in markdown_files(root):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path, root):
+            continue
+        inspect(_relative(path, root), text)
+    inspect("site/index.html", site_text())
+    return problems
+
+
+def find_figure_without_caveat(root: pathlib.Path | None = None) -> list[tuple[str, str]]:
+    """Every current document (or the site) that cites an estimator figure without saying what it bounds."""
+    root = ROOT if root is None else root
+    problems: list[tuple[str, str]] = []
+
+    def inspect(name: str, text: str) -> None:
+        if not any(token in text for token in FIGURE_TOKENS):
+            return
+        for label, pattern in CAVEATS:
+            if not pattern.search(text):
+                problems.append((name, label))
+
+    for path in markdown_files(root):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path, root):
+            continue
+        inspect(_relative(path, root), text)
+
+    # The site is people's first view and the place a bare number does the most damage.
+    inspect("site/index.html", site_text())
+    return problems
+
+
 def find_false_negations(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
     """Every current document that still says the estimator has not been run."""
     root = ROOT if root is None else root
@@ -350,6 +413,23 @@ def main() -> int:
     broken_links = find_broken_site_links()
     missing_tests = find_missing_test_paths()
     false_negations = find_false_negations()
+    uncaveated = find_figure_without_caveat()
+    retired = find_retired_prefix()
+    if retired:
+        print(f"{len(retired)} current document line(s) show a retired address prefix:", file=sys.stderr)
+        for path, number, token in retired:
+            print(f"  {path}:{number}  {token}", file=sys.stderr)
+        return 1
+
+    if uncaveated:
+        print(
+            f"{len(uncaveated)} estimator figure(s) quoted without their caveat:",
+            file=sys.stderr,
+        )
+        for path, label in uncaveated:
+            print(f"  {path}: {label} is missing next to 2^153.9/2^158.0", file=sys.stderr)
+        return 1
+
     if false_negations:
         print(
             f"{len(false_negations)} document line(s) still claim the estimator has not been run:",

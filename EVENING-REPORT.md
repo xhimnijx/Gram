@@ -1,5 +1,8 @@
 # Evening report — 2026-12-03
 
+> **Dated record.** The numbers below are true statements about the date named above, not current claims; where they differ from today's figures, the current values are in `docs/ESTIMATOR.md`.
+
+
 **The one line:** the value-binding construction that was broken this morning is replaced, the forgery is
 dead three ways, three adversarial reviews found one critical defect and fixed several more, and the site is
 built and one DNS record away from live. `main` is green: full suite **2,352 passed**, slow suite **134

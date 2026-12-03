@@ -240,7 +240,7 @@ python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --cancel --fee 25
 
 # Replace a payment: same note, corrected recipient/amount, higher fee.
 python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 \
-    --to rtxm1... --amount 90 --fee 25
+    --to gramm1... --amount 90 --fee 25
 
 # Submit an externally signed replacement (wire object from spend_to_wire).
 python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --tx replacement.json

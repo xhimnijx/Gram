@@ -289,7 +289,7 @@ state. Top-level keys (all present):
 | `fees` | the fee policy: `{atoms_per_unit, decimals, minimum_fee_atoms, recommended_fee_atoms, market: false, inclusion, ordering, mempool: {...}, replacement: {...}}`. A client that renders an amount for a human must use `atoms_per_unit` and `decimals` from here rather than a hard-coded 100/2; see [`UNITS.md`](UNITS.md) |
 | `p2p` | `{protocol, identity, policy, allowed_keys, identity_file, gossip, queues, budgets}`. `gossip` is N-5's bounded dedup window; `queues` is N-8's live verification/relay accounting (`depth`, `peak_depth`, `refused`, `cpu_ms_total`, `top_peers_by_cpu`); `budgets` is the remaining work allowance (verify units node-wide and per peer, inventory bytes, inbound message count) plus `top_peers_by_cpu`. See [`N-8-DOS-HARDENING.md`](N-8-DOS-HARDENING.md) |
 | `wallet` | `{fingerprint, fresh, keystore_file, encrypted, legacy_phrase_file, passphrase_source, unattended}` |
-| `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `rtxm1...` meta-address. **This is the node's wallet under a historical name, not a disbursement service.** |
+| `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `gramm1...` meta-address. **This is the node's wallet under a historical name, not a disbursement service.** |
 | `testnet_faucet` | `{enabled, route, ...}`: the PLAN A-6 faucet. When enabled: `testnet_only`, `network`, `policy`, `source`, `budget`, `what_limits_this`, `what_this_does_not_stop`. When not: `{enabled: false, route: "/api/faucet", why}`. See [`FAUCET.md`](FAUCET.md) |
 | `webhooks` | `{enabled, ...}`: the PLAN A-7 merchant indexer. When enabled: `network`, `event` (`version`, `kinds`, `delivery`), `policy` (consumer host only, `signed`, watch counts -- never the secret or the full URL), `watched`, `index` (indexed tip, tracked payments, `finality_breach`), `delivery` (`pending`, `outbox_max`, `delivered`, `dropped`, `failed_attempts`, `last_error`), `what_this_is_not`. When not: `{enabled: false, why}`. See [`WEBHOOKS.md`](WEBHOOKS.md) |
 | `backend` | `"python"` or `"rust"` |
@@ -404,12 +404,12 @@ it (four accounts in the shipped testnet).
 ```json
 {
   "accounts": [
-    {"index": 0, "name": "Account 1", "short": "rtx18e69fc339405fbe3", "address": "rtxm1...", "balance": 4000, "notes": 4, "spent": false}
+    {"index": 0, "name": "Account 1", "short": "gram18e69fc339405fbe3", "address": "gramm1...", "balance": 4000, "notes": 4, "spent": false}
   ]
 }
 ```
 
-* `address` is the published receive address: a `rtxm1...` **meta-address**
+* `address` is the published receive address: a `gramm1...` **meta-address**
   (5010 characters). A payer derives a fresh one-time key from it, so payments to
   it are not linkable on-chain. This is the address to give to a depositor.
 * `short` is a 16-hex display id derived from the address. It is **not** a payment
@@ -427,7 +427,7 @@ it (four accounts in the shipped testnet).
 **Auth:** bearer. **Parameters:** none.
 
 ```json
-{"addressbook": [{"name": "Alice", "address": "rtxm1..."}]}
+{"addressbook": [{"name": "Alice", "address": "gramm1..."}]}
 ```
 
 The node stores the address verbatim; it does not verify it on save. A client
@@ -443,14 +443,14 @@ it.
 **Auth:** bearer. **Body:**
 
 ```json
-{"name": "Alice", "address": "rtxm1..."}
+{"name": "Alice", "address": "gramm1..."}
 ```
 
 `name` is truncated to 40 characters; an entry with the same `address` is replaced.
 The whole address book is returned:
 
 ```json
-{"addressbook": [{"name": "Alice", "address": "rtxm1..."}]}
+{"addressbook": [{"name": "Alice", "address": "gramm1..."}]}
 ```
 
 **Errors:** `400 rejected` (missing/empty `name` or `address`), `400 bad_request`,
@@ -493,12 +493,12 @@ Response: the merged settings, as in `GET /rpc/v1/settings`.
 **Auth:** bearer. **Body:**
 
 ```json
-{"to": "rtxm1...", "amount": 100, "fee": 10}
+{"to": "gramm1...", "amount": 100, "fee": 10}
 ```
 
 | Field | Type | Meaning |
 |---|---|---|
-| `to` | string | a testnet address: a `rtxm1...` meta-address (recommended, one-time addressing) or an `rtx1...` payment address. The node validates the key material, not just the checksum |
+| `to` | string | a testnet address: a `gramm1...` meta-address (recommended, one-time addressing) or an `gram1...` payment address. The node validates the key material, not just the checksum |
 | `amount` | integer | atoms to send; must be positive |
 | `fee` | integer | atoms; at least the chain minimum of **1**; the node pays the miner |
 
@@ -574,7 +574,7 @@ bad_request`, `415`, `401`, `429`, `503`.
 {"id": "1f3c0b2a4d5e6f70", "tx": {"v": 3, "...": "..."}}
 ```
 ```json
-{"id": "1f3c0b2a4d5e6f70", "to": "rtxm1...", "amount": 90, "fee": 25}
+{"id": "1f3c0b2a4d5e6f70", "to": "gramm1...", "amount": 90, "fee": 25}
 ```
 ```json
 {"id": "1f3c0b2a4d5e6f70", "cancel": true, "fee": 25}

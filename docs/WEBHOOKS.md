@@ -295,8 +295,8 @@ changes** for A-7 (like `faucet.json`), and no new HTTP route.
   "secret_file": "webhook-secret.txt",
   "wallet_accounts": [0, 1],
   "watch_keys": [
-    {"key": "rtxw1…", "label": "customer-42"},
-    "rtxw1…"
+    {"key": "gramw1…", "label": "customer-42"},
+    "gramw1…"
   ],
   "timeout_seconds": 5,
   "initial_backoff_seconds": 1,
@@ -310,7 +310,7 @@ changes** for A-7 (like `faucet.json`), and no new HTTP route.
 | `url` | — (required when enabled) | Where events are POSTed. `http` is allowed only to a loopback host unless `allow_insecure_http` is `true`; `https` verifies the platform trust store. No credentials in the URL, no fragment. |
 | `secret` / `secret_file` | — (exactly one when enabled) | The HMAC key. `secret` is at least 32 characters; `secret_file` is a path relative to the data directory or absolute, read bounded, and refused on POSIX if group/world-readable. There is deliberately no unsigned mode. |
 | `wallet_accounts` | all accounts | Which accounts of the node's own wallet to watch. Indices must exist (this build derives four); `[]` means none. |
-| `watch_keys` | `[]` | Addresses the node does not own, supplied as W-5 **watch keys** (`rtxw1…`), each a string or `{"key": "...", "label": "..."}`. A plain address or a meta-address cannot be watched -- detection needs a viewing capability. At most 32. |
+| `watch_keys` | `[]` | Addresses the node does not own, supplied as W-5 **watch keys** (`gramw1…`), each a string or `{"key": "...", "label": "..."}`. A plain address or a meta-address cannot be watched -- detection needs a viewing capability. At most 32. |
 | `timeout_seconds` | `5` | Per-delivery HTTP timeout, `0.1`–`30`. This is what bounds a hung consumer's cost. |
 | `initial_backoff_seconds` | `1` | First retry delay, `0.1`–`3600`. |
 | `max_backoff_seconds` | `60` | Backoff cap and steady retry interval, at least the initial and at most `86400`. |
@@ -356,7 +356,7 @@ route is unauthenticated on the local API. The secret never appears in status or
   meta-address plus the ML-KEM viewing secret: enough to identify and recognise payments to that
   address, and it cannot spend. One watch key per customer gives one event stream with a per
   customer `label`. This is the smallest correct way to attribute many addresses to one node.
-* **Not a bare address.** A plain `rtx1…` address or a meta-address (`rtxm1…`) carries no viewing
+* **Not a bare address.** A plain `gram1…` address or a meta-address (`gramm1…`) carries no viewing
   key, so the node cannot recognise the one-time keys paid to it; configuring one is a startup
   refusal that says so. (A plain, pre-C-8 *output key* can be watched by an account that owns it,
   which is the wallet-account case above.)

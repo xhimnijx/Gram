@@ -118,7 +118,7 @@ publicly rather than reframe it.
   `tests/test_ledger_properties.py::test_the_accounting_identity_alone_cannot_catch_a_forged_input` — which is why
   the binding exists.
 - **The binding relation has been priced with a lattice estimator** (`malb/lattice-estimator`, commit `67e4e7d`,
-  classical ADPS16): **2^153.9**. That prices **generic** attacks on an unstructured lattice; it does not model this
+  classical ADPS16): **2^153.9** (+/-15-bit band). That prices **generic** attacks on an unstructured lattice; it does not model this
   ring's module structure, and it says nothing about assumption 2 specifically.
 
 **None of that is a review.** It is evidence the code does what its author intended, which is a different claim.

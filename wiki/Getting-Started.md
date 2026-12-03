@@ -41,7 +41,7 @@ runs. Mine the mempool from the wallet or with `python -m radix_testnet.cli mine
 cd proof_rust
 cargo build --release --bin prove_request
 cd ..
-python -m radix_testnet.cli --backend rust send --to rtx1... --amount 100 --fee 10
+python -m radix_testnet.cli --backend rust send --to gram1... --amount 100 --fee 10
 ```
 
 Proving drops from minutes to about half a second. If the binary is missing the backend

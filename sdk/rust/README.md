@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{}", client.status()?.faucet.balance);         // 4000 atoms
 
     let receiving = receive_address(&client, 0)?;            // verifies the meta-address
-    println!("{}", receiving.address);                       // rtxm1... (5010 chars)
+    println!("{}", receiving.address);                       // gramm1... (5011 chars)
 
     // The payee is account 1 here so the deposit watch below has something to see.
     let payee = receive_address(&client, 1)?;
@@ -105,9 +105,9 @@ exposes headers and the `RateLimit-Info` budget of the last reply via `request()
 
 `verify_address()` accepts both formats the node accepts:
 
-* `rtxm1...` **meta-address**, 5010 characters — the one to publish. A payer
+* `gramm1...` **meta-address**, 5011 characters — the one to publish. A payer
   derives a fresh one-time key, so payments to it are not linkable on-chain.
-* `rtx1...` **payment address**, 2748 characters — the pre-C-8 form, linkable by
+* `gram1...` **payment address**, 2749 characters — the pre-C-8 form, linkable by
   design.
 
 It checks the closed network set, exact length, version digit, canonical unpadded

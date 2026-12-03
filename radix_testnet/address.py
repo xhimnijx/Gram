@@ -10,13 +10,13 @@ low two bits are base64 padding bits -- decoded to the *same* key while looking 
 An address is now::
 
     <network prefix> 1 <version> <payload> <checksum>
-          rtx         1     1      AAAA...     XXXX
+         gram         1     1      AAAA...     XXXX
 
 Fields, in order:
 
 ``<network prefix>``
-    Three lowercase ASCII letters naming the network: ``rtx`` (testnet), ``rdv``
-    (devnet), ``rst`` (stagenet), ``rmn`` (mainnet). The separator ``1`` follows. The
+    Four lowercase ASCII letters naming the network: ``gram`` (testnet), ``grmd``
+    (devnet), ``grms`` (stagenet), ``grmn`` (mainnet). The separator ``1`` follows. The
     set is closed: an unknown prefix is an error that lists the known networks, and a
     *known* but wrong prefix is an error that names both networks, so an address from
     another network is never a decode error.

@@ -1,5 +1,8 @@
 # Security notes — audit remediation (2026-11-08)
 
+> **Dated record.** The numbers below are true statements about the date named above, not current claims; where they differ from today's figures, the current values are in `docs/ESTIMATOR.md`.
+
+
 Each entry records a defect found in the 2026-11-08 workspace audit, its impact,
 the fix, and the regression test that now covers it. Severities are pragmatic,
 not CVSS scores.
