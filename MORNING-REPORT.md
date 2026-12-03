@@ -1,4 +1,4 @@
-# Morning report — 2026-12-03, 05:30
+# Morning report — 2026-12-03 (final, 06:15)
 
 You went to bed at **58 of 160**. It is now **102 of 160**, and the first milestone — **M0 "Safe to demo"** — is
 signed off with evidence rather than assertion.
@@ -9,14 +9,14 @@ signed off with evidence rather than assertion.
 | Half done | 6 | 26 |
 | Milestones | 0 | **1 (M0)** |
 | Test suite | ~1,530 | **2,356 passing, 0 failing** |
-| Commits pushed | — | **~45** |
+| Commits pushed | — | **105** |
 | Project name | Radix | **Gram** |
 
 Everything is on `agent/d10-treasury`, PR #11, at `xhimnijx/Gram`.
 
 ---
 
-## The five things that matter
+## The six things that matter
 
 ### 1. A consensus vulnerability was found and fixed before launch — in the SPEC, not the code
 
