@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gram — a private, post-quantum payment network (research prototype)</title>
+<meta name="description" content="Gram is a research prototype for a post-quantum private payment network: lattice ring signatures, no elliptic curves, no trusted setup. No audit, no value, no security claim.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⬢</text></svg>">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="/">⬢ Gram</a>
+  <nav>
+    <a href="#status">Status</a>
+    <a href="#how">How it works</a>
+    <a href="#limits">Limits</a>
+    <a href="#build">Build it</a>
+    <a href="https://github.com/xhimnijx/Gram">GitHub</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="hero">
+  <p class="kicker">Research prototype · no value · no audit</p>
+  <h1>A payment network with <em>no elliptic curves</em> and a ring that hides who paid.</h1>
+  <p class="lede">
+    Gram is an attempt at the properties people want from a private currency — unlinkable recipients,
+    signer anonymity, quantum resistance — built on lattice ring signatures instead of the
+    discrete-logarithm assumptions every deployed chain still relies on.
+  </p>
+  <div class="cta">
+    <a class="button primary" href="https://github.com/xhimnijx/Gram">Read the source</a>
+    <a class="button" href="#status">What actually works</a>
+  </div>
+  <p class="fine">
+    This is not a cryptocurrency. There is no launched network, no token, no sale, and no security claim.
+    It is a working prototype whose code, tests and failures are all public.
+  </p>
+</section>
+
+<section id="status" class="status">
+  <h2>Status, stated plainly</h2>
+  <p class="section-lede">
+    Most project pages put the limitations at the bottom. This one puts them first, because the honest
+    state of the system is the most useful thing on the page.
+  </p>
+
+  <div class="cards">
+    <article class="card good">
+      <h3>Working</h3>
+      <ul>
+        <li><strong>Post-quantum proofs.</strong> Module-SIS/module-LWE lattices; the ring signature is a
+          careful transcription of SMILE (ePrint 2021/564).</li>
+        <li><strong>Private spends at the signature level.</strong> 1,024-member ring; the proof does not
+          reveal which member signed.</li>
+        <li><strong>One-time recipient addresses.</strong> A scanner cannot link two payments to the
+          same person.</li>
+        <li><strong>Two implementations.</strong> A readable Python reference and a fast Rust port that
+          verify each other's proofs.</li>
+        <li><strong>Chain, node, sync, storage.</strong> Blocks, finality, difficulty, checkpoints, a
+          pruned storage mode, and a 100-node test.</li>
+      </ul>
+    </article>
+
+    <article class="card bad">
+      <h3>Not working, or not proven</h3>
+      <ul>
+        <li><strong>Anonymity is much smaller than it looks.</strong> The ring is 1,024 keys, but the
+          effective set is the ring members whose note holds the declared value — and that is public.
+          For an unusual amount it is <strong>1</strong>.</li>
+        <li><strong>Amounts are visible.</strong> Hiding them does not work at these parameters; the
+          reason is documented rather than hand-waved.</li>
+        <li><strong>No audit.</strong> Two informal reviews found real defects. That is not an audit.</li>
+        <li><strong>The value binding is new.</strong> It is exact algebra, but the construction has
+          never been reviewed by a cryptographer.</li>
+        <li><strong>No security level is claimed.</strong> The estimator prices a generic attack at
+          about 2<sup>154</sup>, which is not the same as a proven level.</li>
+      </ul>
+    </article>
+  </div>
+
+  <div class="note">
+    <strong>Recent: the money was forgeable, and we said so.</strong>
+    An independent review broke the first value-binding construction: a planted key let a spend declare
+    any amount, with a genuine proof the real verifier and the real chain accepted. It was reproduced —
+    999,999,999 atoms minted from a 1-atom note, with the supply still reporting “consistent”. It is
+    fixed by the <a href="https://github.com/xhimnijx/Gram/blob/main/docs/VALUE-BINDING.md">class-row
+    construction</a>, which needs no hardness assumption: a member the ledger does not record at the
+    declared value is not in the image of the proved matrix at all. The review, the reproduction and the
+    fix are all in the repository.
+  </div>
+</section>
+
+<section id="how" class="how">
+  <h2>How it works</h2>
+
+  <div class="steps">
+    <div class="step">
+      <span class="num">01</span>
+      <h3>A ring, not a signature from “you”</h3>
+      <p>
+        A spend proves knowledge of one secret among 1,024 public keys, without revealing which. The
+        proof is a SMILE ring signature over <code>R<sub>q</sub> = Z<sub>q</sub>[X]/(X<sup>128</sup>+1)</code>,
+        chosen so the polynomial splits into 32 independent slots — which is what makes the challenge
+        differences invertible and the extracted index one-hot.
+      </p>
+    </div>
+
+    <div class="step">
+      <span class="num">02</span>
+      <h3>A value the proof must open, not merely claim</h3>
+      <p>
+        An input declares its value in the clear. The proved matrix has an extra, identically zero row,
+        and every ring member carries a component on it: <code>0</code> if the ledger records a note of
+        that value under the key, <code>1</code> otherwise. Since the row is zero, any witness produces
+        <code>0</code> there — so a member stamped <code>1</code> has no witness at all, short or long.
+        The declared value becomes part of what the proof opens.
+      </p>
+    </div>
+
+    <div class="step">
+      <span class="num">03</span>
+      <h3>One key, one spend</h3>
+      <p>
+        Each key publishes a tag <code>T = A′·s</code>. Spend it twice and the tag is already recorded,
+        so the second spend is refused before any proof is consulted. The tag is part of the same
+        relation, so a forger cannot choose it independently of the secret they opened.
+      </p>
+    </div>
+
+    <div class="step">
+      <span class="num">04</span>
+      <h3>Two implementations that check each other</h3>
+      <p>
+        The Python reference is slow and readable; the Rust port is the fast one. They cross-verify:
+        the Python verifier accepts Rust proofs and the Rust verifier accepts Python proofs, over the
+        same statements and the same bytes. That cross-check has caught bugs neither side's own tests
+        found.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section id="limits" class="limits">
+  <h2>The limits, with numbers</h2>
+  <table>
+    <thead><tr><th>Property</th><th>Where it stands</th></tr></thead>
+    <tbody>
+      <tr><td>Ring size</td><td>1,024 keys</td></tr>
+      <tr><td><strong>Effective anonymity set</strong></td><td><strong>the number of ring members whose note holds the declared value</strong> — public, and 1 for an amount only one key holds. Bounded by <code>supply / value</code>.</td></tr>
+      <tr><td>Recipient unlinkability</td><td>yes, and separate from the above</td></tr>
+      <tr><td>Amounts</td><td>visible</td></tr>
+      <tr><td>Proof size</td><td>23,296 bytes per input; a 2-in/2-out spend is ~111 KB</td></tr>
+      <tr><td>Proving time</td><td>227.8 ms in Rust; ~28 s in the Python reference</td></tr>
+      <tr><td>Verification</td><td>60.4 ms in Rust</td></tr>
+      <tr><td>Estimator</td><td>2<sup>153.9</sup> classical for the binding relation (generic attacks only)</td></tr>
+      <tr><td>Audit</td><td>none</td></tr>
+    </tbody>
+  </table>
+  <p class="fine">
+    A number that does not name the command that produced it is a rumour. Every figure above is in the
+    repository with the measurement that produced it.
+  </p>
+</section>
+
+<section id="build" class="build">
+  <h2>Run it</h2>
+  <p>No prebuilt downloads at the moment: the earlier release predates a consensus hard fork, so those
+  binaries are refused by a current node. Source is one command.</p>
+  <pre><code>git clone https://github.com/xhimnijx/Gram.git
+cd Gram
+python -m pip install -e .
+python -m radix_testnet</code></pre>
+  <p class="fine">
+    Python 3.12+. That starts a node on your machine and opens the wallet in a standalone window with its
+    own profile — not in your browser session. The first send takes a minute or two with the reference
+    prover; the Rust backend brings it to about two seconds.
+  </p>
+  <div class="cta">
+    <a class="button primary" href="https://github.com/xhimnijx/Gram">Repository</a>
+    <a class="button" href="https://github.com/xhimnijx/Gram/blob/main/docs/README.md">All documentation</a>
+  </div>
+</section>
+
+<section class="start">
+  <h2>Where to start reading</h2>
+  <div class="links">
+    <a href="https://github.com/xhimnijx/Gram/blob/main/README.md">README — the plain-language version</a>
+    <a href="https://github.com/xhimnijx/Gram/blob/main/STATUS.md">STATUS — dated, honest, what broke</a>
+    <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ANONYMITY.md">Anonymity — what 1,024 means and what it doesn't</a>
+    <a href="https://github.com/xhimnijx/Gram/blob/main/docs/VALUE-BINDING-REVIEW.md">The review that broke the money</a>
+    <a href="https://github.com/xhimnijx/Gram/blob/main/docs/CONSENSUS-SPEC.md">Consensus specification</a>
+    <a href="https://github.com/xhimnijx/Gram/blob/main/PLAN.md">PLAN — every item, done or blocked on what</a>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p>
+    <strong>Gram</strong> · MIT licence · research prototype, no warranty, not fit for any purpose,
+    do not use it to move money.
+  </p>
+  <p class="fine">
+    The most valuable thing anyone could do for this project is look hard at the value-binding
+    construction — <a href="https://github.com/xhimnijx/Gram/blob/main/cryptographer.md">here is the
+    two-page brief</a>.
+  </p>
+</footer>
+
+</body>
+</html>

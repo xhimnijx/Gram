@@ -210,12 +210,13 @@ def value_classes(notes) -> dict:
 # and the verifier's own derivation hands them A s back (docs/VALUE-BINDING-REVIEW.md). It is
 # kept below only as the historical record, and nothing in the consensus path calls it.
 #
-# P0-1b needs no shift and no hardness assumption. The proved matrix gains one identically zero
+# P0-1b needs no shift and adds no new assumption. The proved matrix gains one identically zero
 # row, and each ring member carries a component on that row: zero if the anchor ledger records a
-# note of the declared value under it, one otherwise. A witness w satisfies (M w)_last = 0 for
-# every w, so a member stamped 1 is not in the image of M at all -- no witness exists, short or
-# long. Binding is then exact algebra: the opened member must be one the ledger funded with
-# exactly the declared value.
+# note of the declared value under it, one otherwise. The zero row makes `0 = c* * b_iota` for the
+# extracted challenge difference c*, and because b_iota is a CONSTANT 0 or 1, b_iota = 1 forces
+# c* = 0 -- which the extractor excludes. So the filter is exact GIVEN SMILE's extraction theorem,
+# which the scheme already assumes: no new assumption, but not assumption-free. Components must be
+# constants; `ring_signature._members` refuses anything else.
 # ---------------------------------------------------------------------------------------------
 
 

@@ -510,9 +510,14 @@ the `b_j` itself from the raw references and the anchor state; it MUST NOT accep
 class-component list, a `proof_rings` field or any other derived data from the transaction.
 
 **Why this binds the value.** The last row of `M` is zero, so `(M w)_last = 0` for **every** vector
-`w`, short or long. An accepting proof therefore forces `b_iota = 0` for the opened index `iota`: a
-member the ledger did not record at the declared value is not in the image of `M` at all, so no
-witness exists for it -- this is exact algebra, not a hardness assumption. The opened member is thus
+`w`. The extractor that turns an accepting proof into a witness is SMILE's knowledge-soundness
+argument, and it yields the **relaxed** relation `M·s* = c*·E_iota` with `c* = c' - c~'` -- not
+`M·w = E_iota`. The zero row then gives `0 = c* · b_iota`, and because `b_iota` is the **constant**
+`0` or `1`, `b_iota = 1` forces `c* = 0`: two identical `c'` draws, which the extractor excludes.
+So the filter is exact **given the extraction theorem the scheme already relies on**; it adds no
+new assumption, but it is not assumption-free, and a verifier MUST reject a class component that is
+not the constant `0` or `1` -- a non-constant component could satisfy the equation under a
+zero-divisor `c*` without forcing `b_iota = 0`. The opened member is thus
 one the ledger funded with exactly `V`. Because a key can be spent only once (the tag is per key), a
 fresh tag means every note ever paid to it is unspent, so the declared value is the value of a real
 unspent note. **A spend is not merely a claim about a value; the value is part of what the proof

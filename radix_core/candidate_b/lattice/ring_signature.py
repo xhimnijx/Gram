@@ -342,11 +342,23 @@ def _members(
         raise RingSignatureError("this statement has class rows; one component per member is required")
     if len(class_bits) != len(ring_keys):
         raise RingSignatureError("one class component per ring member is required")
+    # A class component MUST be the constant 0 or 1. The chain derives constants from the ledger, but this
+    # function is the API, and with a non-constant component the zero row would only force `c*·b = 0` --
+    # satisfiable by a zero-divisor challenge difference without forcing `b = 0` (C-5 extraction review).
+    # The check is cheap relative to a proof: one tuple comparison per member.
+    zero = (0,) * parameters.smile.ring_degree
+    one = (1,) + (0,) * (parameters.smile.ring_degree - 1)
     members = []
     for key, bits in zip(ring_keys, class_bits):
         bits = tuple(bits)
         if len(bits) != parameters.class_rows:
             raise RingSignatureError("a class component must have one polynomial per class row")
+        for component in bits:
+            if component != zero and component != one:
+                raise RingSignatureError(
+                    "a class component must be the constant 0 or 1; the value filter is only sound for "
+                    "constants (docs/CONSENSUS-SPEC.md §8.2)"
+                )
         members.append(key + tag + bits)
     return tuple(members)
 
