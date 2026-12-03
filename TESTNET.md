@@ -79,8 +79,8 @@ truncated address with Copy and Show full rather than a wall of text.
 
 | backend | prove | verify |
 |---|---|---|
-| python (reference) | ~1–2 min | ~20–38 s |
-| **rust** | **0.5–0.9 s** | ~110 ms |
+| python (reference) | ~30 s (measured) | ~20-38 s (last documented) |
+| **rust** | **0.23 s** | **0.06 s** |
 
 The Rust backend is the same protocol, ported and cross-checked: a Rust proof is
 accepted by the Python verifier and vice versa. Build it with
