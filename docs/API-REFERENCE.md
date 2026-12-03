@@ -744,6 +744,13 @@ action (`node-only` means the route has no command and a reason, see `docs/CLI.m
 | GET | `/api/faucet` | `faucet` | testnet-only faucet: report its policy and budget, or request one fixed payout to an address (enabled by faucet.json; no value, no security claim) |
 | POST | `/api/faucet` | `faucet` | testnet-only faucet: report its policy and budget, or request one fixed payout to an address (enabled by faucet.json; no value, no security claim) |
 
+`/api/qr.png` and `/api/qr` answer `200` with the image for a `text` that fits a QR code,
+`400` when `text` is missing, and `400` with the encoder's own reason when the text is too large
+to encode (2,953 bytes is the encoder's ceiling, so a 5,010-character meta-address gets a
+refusal rather than a broken image). A value the caller chose is a bad request, not a `500`:
+`docs/RPC.md` defines `500` as this node having a bug. T-3's RPC fuzz pinned the old `500` and
+the route now answers the documented `400`; `tests/test_io_fuzz.py` asserts it.
+
 Two write routes are loopback-only by the A-2 rule: `/api/send` and
 `/api/replace`. They are refused with `403` on any listener that is not bound to a
 loopback address, because they sign from the node's wallet without authentication.

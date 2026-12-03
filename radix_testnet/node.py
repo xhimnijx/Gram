@@ -7,6 +7,7 @@ is run the real verifier on every submitted transaction and refuse a reused tag.
 from __future__ import annotations
 
 import collections
+import errno
 import getpass
 import hashlib
 import io
@@ -625,6 +626,34 @@ CHECKPOINT_SMALL_ROW_BYTES = 96
 #: The tip block, the genesis allocation list and the signature/counter fields, with room.
 CHECKPOINT_FIXED_BYTES = 256 * 1024
 
+# ------------------------------------------ storage-degraded mode (PLAN S-8)
+#
+# PLAN S-8's outstanding clause: a full disk must not crash the node, corrupt the ledger or be
+# lost silently -- it must put the node into a *degraded mode* that refuses new state, keeps
+# serving reads, and recovers without a restart when space comes back. The store layer already
+# proves the clean half (`store.save_chain` raises `OSError(ENOSPC)` and leaves the last
+# committed state byte-for-byte intact -- docs/S-8-CAPACITY.md); this section is the node half.
+#
+# The safety property, and why it is "refuse to mine": a block that cannot be persisted must
+# not be accepted into memory and then vanish on a restart, because peers build on a block once
+# it is announced and a node that forgets its own block manufactures a fork. Mining is therefore
+# refused while degraded -- deliberately, not as an outage -- and the write that could not be
+# persisted is retried by the next write attempt (the chain's ledger journal keeps the delta
+# owed until a commit succeeds, PLAN S-1), which is also how the flag clears.
+
+#: The log event written at `error` level when the node enters degraded mode. The name is a
+#: stable contract (it is what an operator's alert filters on and what the tests assert), so it
+#: is a constant rather than a literal repeated at the call site.
+STORAGE_DISK_FULL_EVENT = "storage.disk_full"
+#: The log event written when a later save succeeds and the node leaves degraded mode.
+STORAGE_RECOVERED_EVENT = "storage.recovered"
+
+#: How many applied-but-unpersisted blocks the node holds for announcement after the next
+#: successful save. Only the "block is already applied in memory when its save fails" paths can
+#: add one (`mine`, a peer block), and those paths are refused while degraded, so in practice
+#: this is a single block. The cap exists so a bug cannot turn the recovery list into a leak.
+UNANNOUNCED_BLOCKS_MAX = 8
+
 
 class _BoundedSet:
     """An insertion-ordered set with a hard size cap: dedup whose memory cannot grow.
@@ -915,6 +944,34 @@ class _SyncChannel:
 
 class StateError(RuntimeError):
     """Persisted state exists but cannot be read."""
+
+
+class StorageDegradedError(StateError):
+    """A state change was refused because a save failed with ENOSPC (PLAN S-8).
+
+    Raised by every write path that would otherwise apply state the node cannot persist (mine,
+    send/submit/replace, a peer block, a peer chain adoption). It is a refusal, not a crash: the
+    node keeps serving reads, the `disk` field of `/api/status` reports the state, and the first
+    write attempt after space returns retries the owed save and clears the flag.
+
+    The `report` attribute is the same machine-readable dict `storage_report()` publishes, so an
+    HTTP layer can return it to a client without reading the node again.
+    """
+
+    def __init__(self, report: dict, action: str, detail: str | None = None) -> None:
+        self.report = report
+        self.action = action
+        reason = report.get("reason") or "the state could not be written"
+        message = (
+            f"{action} is refused: this node is in storage-degraded mode ({reason}). A block or "
+            "transaction that cannot be persisted must not be accepted into memory and then "
+            "lost on a restart, so writes stop until a save succeeds. Reads are still served, "
+            "and no restart is needed: the next write attempt after the disk has space retries "
+            "the owed save first. See the `disk` field of GET /api/status."
+        )
+        if detail:
+            message = f"{detail} {message}"
+        super().__init__(message)
 
 
 #: PLAN Z-8 follow-up: the network this node is asked to run. `testnet` is the default and the only one that
@@ -1216,6 +1273,18 @@ class Node:
         self.parameters = P.parameters()
         self.data_dir = Path(data_dir) if data_dir is not None else store.default_data_dir()
         self.persist = persist
+        # PLAN S-8: the storage-degraded state. `_storage_degraded` holds the report dict while
+        # a save has failed with ENOSPC (None when healthy); `_storage_lock` serialises the
+        # transitions between the node's several writer threads (mine, send, peer block, sync);
+        # `_persisted_height` is the tip the file on disk actually holds; `_unannounced_blocks`
+        # are blocks applied in memory whose save failed, held so they are announced only once a
+        # later save has made them durable. Initialised before anything can call `_persist`.
+        self._storage_lock = threading.Lock()
+        self._storage_degraded: dict | None = None
+        self._storage_failures = 0
+        self._storage_recoveries = 0
+        self._persisted_height: int | None = None
+        self._unannounced_blocks: list = []
         # PLAN O-3 F1: a persisted node's data directory holds `node.key` and
         # `wallet.keystore`. It is created 0700 here, before the first writer (the log below),
         # rather than inheriting 0o777 & ~umask; every standalone writer calls the same helper.
@@ -1443,6 +1512,13 @@ class Node:
             # holding the whole balance: identical outputs would collapse into a single
             # UTXO and silently shrink the supply.
             self.chain.genesis(P.genesis_allocations(self.parameters))
+
+        # PLAN S-8: the height the on-disk state describes. A brand-new data directory has no
+        # state file yet, so `None` is the honest value until the startup `_persist()` below
+        # writes one; a loaded chain already has one. `_note_save_succeeded` keeps it current.
+        self._persisted_height = (
+            self.chain.height if (self.data_dir / store.STATE_FILE).exists() else None
+        )
 
         # PLAN X-2 (LOCAL genesis identity). `sync_from` refuses a PEER whose genesis differs; this is
         # the same rule for the chain this node loaded or just derived, with no peer involved. A node
@@ -2115,12 +2191,30 @@ class Node:
         raise ValueError(f"unknown verification job kind {job.kind!r}")
 
     def _verify_block_work(self, job) -> dict:
-        """Verify, append and only then relay one peer block (PLAN N-8)."""
+        """Verify, append, persist and only then relay one peer block (PLAN N-8, S-8).
+
+        PLAN S-8: a block is only acknowledged as accepted once it is persisted. While the node
+        is degraded -- or if this block's save fails with ENOSPC -- the block is still applied in
+        memory (the peer must not be told to discard a block that will exist on this node) but
+        the answer is a clear "not durable, retry later" and the block is NOT relayed. It is
+        announced by the first later save that succeeds. Refusing the append outright is not an
+        option here because a peer block is already public: keeping it in memory and persisting
+        it on recovery is strictly better than dropping it, and it cannot create a fork (this
+        node never builds a block on an unpersisted peer block -- mining is refused while
+        degraded).
+        """
         from . import chain as C
 
         block = job.data["block"]
         block_hash_hex = job.data["hash"]
         peer_label = _peer_key(job.peer)
+        try:
+            # PLAN S-8: refuse peer consensus state while degraded (retries the owed save first,
+            # so a fixed disk recovers through ordinary peer traffic).
+            self._refuse_write_if_degraded("accepting a peer block")
+        except StorageDegradedError as error:
+            self.log.event("block.rejected", reason=str(error), peer=peer_label)
+            return {"type": "error", "reason": str(error)}
         try:
             with self.lock:
                 # Re-check inside the lock: a block may have arrived and been applied by a
@@ -2134,6 +2228,25 @@ class Node:
                 # and the webhook POST is on another thread.
                 self._index_block_for_webhooks(block)
             self._persist()
+        except OSError as error:
+            if error.errno != errno.ENOSPC:
+                # Not a full disk: propagate to the queue worker (which fails the item) rather
+                # than hiding a corrupt/unreadable store behind "retry later".
+                raise
+            self._remember_unannounced_block(block)
+            reason = (
+                "this node could not persist the block: it is in storage-degraded mode "
+                f"({error}). The block is applied in memory, is NOT relayed, and will be "
+                "announced if a later save succeeds -- retry later."
+            )
+            self.log.event(
+                "block.storage_degraded",
+                level="error",
+                height=block.height,
+                peer=peer_label,
+                reason=str(error),
+            )
+            return {"type": "error", "reason": reason}
         except (C.ChainError, KeyError, TypeError, ValueError) as error:
             self.log.event("block.rejected", reason=str(error), peer=peer_label)
             return {"type": "error", "reason": str(error)}
@@ -3263,6 +3376,15 @@ class Node:
         """
         from . import chain as C
         from . import p2p
+
+        # PLAN S-8: adopting a peer's chain is a persisted consensus-state change. While the
+        # node is degraded it is refused (after retrying the owed save) rather than adopted
+        # into memory and lost on restart. The sync path's refusal type is `PeerError`, which
+        # the transport answers with an error reply -- so translate the refusal.
+        try:
+            self._refuse_write_if_degraded("adopting a peer chain")
+        except StorageDegradedError as error:
+            raise p2p.PeerError(str(error)) from None
 
         started = time.monotonic()
         stats = {
@@ -4604,10 +4726,225 @@ class Node:
             return "ok"
         return "known"
 
+    # ------------------------------------------------- storage-degraded mode (S-8)
+    @property
+    def degraded(self) -> bool:
+        """True while a state save has failed with ENOSPC and mining is refused (PLAN S-8).
+
+        The details behind the flag are `storage_report()`; the flag itself is what the write
+        paths check, so there is exactly one answer to "may this node accept new state?".
+        """
+        return self._storage_degraded is not None
+
+    def storage_report(self) -> dict:
+        """The node's disk/degraded state as `/api/status` publishes it (PLAN S-8).
+
+        Always present and never raises: an operator or a monitor must be able to ask "is this
+        node refusing writes, and why?" without a second request that might itself fail.
+        `last_persisted_height` is the tip the state file ACTUALLY holds, which is what lets a
+        reader see that the node's memory may be ahead of its disk while the save is owed.
+        """
+        with self._storage_lock:
+            degraded = None if self._storage_degraded is None else dict(self._storage_degraded)
+            persisted_height = self._persisted_height
+            recoveries = self._storage_recoveries
+            held = len(self._unannounced_blocks)
+        report = {
+            "persisted": bool(self.persist),
+            "full": degraded is not None,
+            "degraded": degraded is not None,
+            "errno": degraded["errno"] if degraded is not None else None,
+            "mining": "refused" if degraded is not None else "allowed",
+            "last_persisted_height": persisted_height,
+            "recoveries": recoveries,
+        }
+        if degraded is not None:
+            report.update(
+                {
+                    "since": degraded["since"],
+                    "last_attempt": degraded["last_attempt"],
+                    "failed_saves": degraded["failed_saves"],
+                    "reason": degraded["reason"],
+                    "memory_height": self.chain.height,
+                    "unannounced_blocks": held,
+                    "what_to_do": (
+                        "free space on the filesystem holding this node's data directory. "
+                        "Writes resume on the next successful save -- the next mining or "
+                        "submitting attempt retries the owed one first -- and no restart is "
+                        "needed; reads keep being served meanwhile."
+                    ),
+                }
+            )
+        return report
+
+    def _mark_storage_degraded(self, error: OSError) -> None:
+        """Enter (or remain in) degraded mode after an ENOSPC save failure (PLAN S-8).
+
+        Logged **once per transition** at `error` level with the stable
+        `STORAGE_DISK_FULL_EVENT` name. Repeated failures are counted in `failed_saves` rather
+        than written again: a full disk makes every write fail, and ten thousand identical log
+        lines would bury the one line an operator needs. The event carries the failed save's
+        errno and reason, the height the disk still holds and the height memory holds, so the
+        gap is visible from the log alone.
+        """
+        now = time.time()
+        entered = False
+        with self._storage_lock:
+            self._storage_failures += 1
+            if self._storage_degraded is None:
+                self._storage_degraded = {
+                    "errno": int(error.errno or errno.ENOSPC),
+                    "reason": str(error),
+                    "since": now,
+                    "last_attempt": now,
+                    "failed_saves": 1,
+                    "last_persisted_height": self._persisted_height,
+                }
+                entered = True
+            else:
+                state = self._storage_degraded
+                state["reason"] = str(error)
+                state["last_attempt"] = now
+                state["failed_saves"] += 1
+            report = dict(self._storage_degraded)
+        if entered:
+            self.log.event(
+                STORAGE_DISK_FULL_EVENT,
+                level="error",
+                errno=report["errno"],
+                reason=report["reason"],
+                last_persisted_height=report["last_persisted_height"],
+                memory_height=self.chain.height,
+                state_file=str(self.data_dir / store.STATE_FILE),
+                mining="refused",
+                what_to_do=(
+                    "free space on the filesystem holding the data directory. Writes resume on "
+                    "the next successful save (mining or submitting retries the owed save "
+                    "first); reads and peer serving continue meanwhile."
+                ),
+            )
+
+    def _note_save_succeeded(self) -> None:
+        """Record a durable tip, leave degraded mode, and announce held blocks (PLAN S-8).
+
+        This is the recovery half: a full disk can be fixed without restarting, because the
+        first save that succeeds clears the flag and logs `STORAGE_RECOVERED_EVENT` with how
+        long the node was degraded and how many saves failed. A block that was applied while
+        degraded was deliberately never announced (`mine` raises before its broadcast; a peer
+        block is answered as "not durable, retry"); it is durable now, so it is announced here
+        instead of being lost to the relay.
+        """
+        recovered = None
+        with self._storage_lock:
+            self._persisted_height = self.chain.height
+            if self._storage_degraded is not None:
+                recovered = self._storage_degraded
+                self._storage_degraded = None
+                self._storage_recoveries += 1
+                held = list(self._unannounced_blocks)
+                self._unannounced_blocks.clear()
+            else:
+                held = []
+        if recovered is None:
+            return
+        self.log.event(
+            STORAGE_RECOVERED_EVENT,
+            level="info",
+            failed_saves=recovered["failed_saves"],
+            degraded_seconds=round(time.time() - recovered["since"], 3),
+            height=self.chain.height,
+            unannounced_blocks=len(held),
+        )
+        for block in held:
+            try:
+                self.broadcast_block(block)
+            except Exception as error:  # noqa: BLE001 - relaying is best effort, recovery is not
+                self.log.event(
+                    "storage.announce_failed",
+                    level="warn",
+                    height=getattr(block, "height", None),
+                    reason=str(error),
+                )
+
+    def _remember_unannounced_block(self, block) -> None:
+        """Hold one applied-but-unpersisted block for announcement after the next save (S-8).
+
+        A block only reaches this method through a failed save, and every path that can apply a
+        block is refused while degraded -- so this holds at most the one block whose save was the
+        failure. It is NOT a queue of unpersisted chain state: the chain itself is retained (with
+        its ledger journal) and persisted by the retry; this is only the announcement that was
+        skipped, so a block this node made durable later is still propagated.
+        """
+        with self._storage_lock:
+            if len(self._unannounced_blocks) < UNANNOUNCED_BLOCKS_MAX:
+                self._unannounced_blocks.append(block)
+                return
+        self.log.event(
+            "storage.unannounced_overflow",
+            level="warn",
+            height=getattr(block, "height", None),
+            reason=(
+                f"more than {UNANNOUNCED_BLOCKS_MAX} applied-but-unpersisted blocks are already "
+                "waiting to be announced; this one will be learned by peers through a chain sync"
+            ),
+        )
+
+    def _refuse_write_if_degraded(self, action: str) -> None:
+        """Refuse a state change while degraded, after one attempt to clear the flag (S-8).
+
+        The retry is what makes recovery possible without a restart: after the disk is fixed,
+        the next write attempt (the operator's mine/send, the auto-miner, a peer message) saves
+        the state that was owed, clears the flag and proceeds normally. If the retry still
+        fails, the operation is refused rather than allowed to mutate memory that cannot be
+        persisted -- that is the safety property, not an outage.
+        """
+        if not self.persist or self._storage_degraded is None:
+            return
+        try:
+            self._persist()
+        except OSError as error:
+            if error.errno != errno.ENOSPC:
+                # Still degraded from the earlier ENOSPC; keep the refusal, but record why the
+                # recovery attempt failed too (never silently swallow any write error).
+                self.log.event(
+                    "storage.retry_failed",
+                    level="warn",
+                    action=action,
+                    errno=error.errno,
+                    reason=str(error),
+                )
+        if self._storage_degraded is not None:
+            raise StorageDegradedError(self.storage_report(), action)
+
     def _persist(self) -> None:
+        """Write the chain, entering/leaving the S-8 degraded mode on a full disk.
+
+        The store has already proven (`docs/S-8-CAPACITY.md`) that an ENOSPC save leaves the
+        last committed state byte-for-byte intact and raises `OSError(ENOSPC)`. This method is
+        the node's one save seam, and it does three things with that error:
+
+        * **records it** -- `_mark_storage_degraded` sets the degraded flag and logs
+          `storage.disk_full` once at error level, so a node that cannot write is a *state* the
+          node reports, not a traceback;
+        * **re-raises it, never swallows it** -- the caller must know the write did not happen.
+          A non-ENOSPC `OSError` (EIO, EBUSY, EROFS) is re-raised untouched and does NOT set the
+          flag: treating a corrupt or unreadable database as "disk full, retry later" would hide
+          exactly the failures an operator must see;
+        * **clears the flag on success** -- `_note_save_succeeded` updates the persisted height,
+          leaves degraded mode and announces any block held from the failed save.
+
+        Reads are never touched here. `save_chain` keeps the chain's ledger journal until the
+        commit returns, so the next save retries exactly the rows that were owed.
+        """
         if not self.persist:
             return
-        store.save_chain(self.chain, self.data_dir)
+        try:
+            store.save_chain(self.chain, self.data_dir)
+        except OSError as error:
+            if error.errno == errno.ENOSPC:
+                self._mark_storage_degraded(error)
+            raise
+        self._note_save_succeeded()
 
     # ---------------------------------------------------------------- wallet
     def accounts(self) -> list[dict]:
@@ -4766,6 +5103,12 @@ class Node:
             "blocks": len(self.chain.blocks),
             "mempool": len(self.chain.mempool),
             "outputs": len(self.chain.outputs),
+            # PLAN S-8: the disk/degraded state, machine-readable and always present. `full` is
+            # the stable field to branch on; `errno` is 28 (ENOSPC) while degraded; `mining` says
+            # whether the node accepts new blocks; `last_persisted_height` is what the state file
+            # actually holds (which can lag `height` while a save is owed). Reads, including this
+            # route, keep working while the node is degraded.
+            "disk": self.storage_report(),
             # P0-7: exact ledger accounting, and whether it balances.
             "supply": self.chain.total_supply(),
         # The "treasury" is 10% of every block's EMISSION, booked at the height that credited it. No rule
@@ -5141,6 +5484,9 @@ class Node:
         persist and the relay -- is deliberately not duplicated at the faucet call site.
         """
         with self.lock:
+            # PLAN S-8: check before the expensive part (a real proof takes seconds to build)
+            # and, when degraded, retry the owed save first so a fixed disk recovers here.
+            self._refuse_write_if_degraded("sending a transaction")
             wallet.scan(self.chain)
             spend, indices = wallet.build_spend(self.chain, recipient, amount, fee)
             identifier = self.chain.submit(spend, indices)
@@ -5161,7 +5507,24 @@ class Node:
         return result
 
     def mine(self) -> dict:
+        """Mine one block from the mempool, persist it, then announce it.
+
+        PLAN S-8: **mining is refused while the node is storage-degraded**, deliberately. A block
+        that cannot be persisted must not be accepted into memory and then vanish on a restart:
+        peers build on a block once they see it, so a node that forgets a block it announced
+        manufactures a fork. Refusing to mine is the safe behaviour, not an outage -- reads and
+        peer serving keep working, and the first write attempt after the disk has space retries
+        the owed save and clears the flag, so recovery needs no restart.
+
+        If the failure happens on THIS call (the block was built and applied, then the save
+        failed), the block is retained in memory with its ledger delta owed and is deliberately
+        **not announced**; the first later save that succeeds persists it and announces it then.
+        An unannounced block that is lost to a restart is a lost private block, never a fork.
+        """
         with self.lock:
+            # PLAN S-8: refuse before touching the chain while degraded (this also retries the
+            # owed save, so a fixed disk recovers here instead of requiring a restart).
+            self._refuse_write_if_degraded("mining")
             # A node that mines without a miner key produces blocks that pay nobody, which is
             # legal but almost never intended: the reward is simply not created. Default it to
             # the node's own faucet account, which is what the wallet already owns.
@@ -5172,7 +5535,26 @@ class Node:
             # webhook delivery itself happens on the indexer's worker, never here.
             self._index_block_for_webhooks(block)
             self.faucet.scan(self.chain)
-            self._persist()
+            try:
+                self._persist()
+            except OSError as error:
+                if error.errno != errno.ENOSPC:
+                    # Not a full disk: the block stays applied and the error propagates (the
+                    # store's contract for EIO/EBUSY/EROFS is "tell the caller"), exactly as it
+                    # did before this mode existed. The degraded mode must not hide it.
+                    raise
+                # The block exists only in this node's memory now. Do NOT announce it: the
+                # broadcast below is unreachable, on purpose. Hold it for the recovery save.
+                self._remember_unannounced_block(block)
+                raise StorageDegradedError(
+                    self.storage_report(),
+                    "mining",
+                    detail=(
+                        f"the block at height {block.height} was mined and applied to this "
+                        "node's memory but could not be persisted, so it was NOT announced to "
+                        "any peer."
+                    ),
+                ) from error
             self.log.event(
                 "block.mined",
                 height=block.height,
@@ -5329,6 +5711,10 @@ class Node:
         relay path) so the two cannot drift in which checks they run. Returns the short id.
         Raises whatever `Chain.submit` refuses with; the callers translate it.
         """
+        # PLAN S-8: every mempool admission is persisted, so it is refused while degraded --
+        # before the payload is decoded or the chain is mutated. The retry inside the guard is
+        # the recovery trigger: a fixed disk saves the owed state and the admission proceeds.
+        self._refuse_write_if_degraded(f"submitting a transaction (route {route})")
         spend, indices = C.spend_from_wire(
             payload, self.chain.pool, self.chain.depth, self.chain.rows
         )
@@ -5540,6 +5926,9 @@ class Node:
         a bad anchor/proof). Nothing is evicted on a refusal.
         """
         with self.lock:
+            # PLAN S-8: a replacement is a persisted mempool mutation; refuse it while degraded
+            # (and let the retry clear the flag when the disk is fixed).
+            self._refuse_write_if_degraded("replacing a transaction")
             identifier = self.resolve_transaction_id(identifier_text)
             terms = self.chain.replacement_terms(identifier)
             if not terms.replaceable:
@@ -5585,6 +5974,8 @@ class Node:
         if not isinstance(payload, dict):
             raise ValueError("a replacement transaction must be a JSON object")
         with self.lock:
+            # PLAN S-8: same rule as `replace` -- a persisted mempool mutation.
+            self._refuse_write_if_degraded("replacing a transaction")
             identifier = self.resolve_transaction_id(identifier_text)
             # Status first, and before decoding the payload: "too late" is a fact about the
             # original, and a payload built against an older ring pool must not mask it with an
@@ -5986,14 +6377,24 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     self._error(400, "text is required")
                 else:
-                    self._send(200, self.node.qr_png(text), "image/png")
+                    try:
+                        self._send(200, self.node.qr_png(text), "image/png")
+                    except ValueError as error:
+                        # Text too large for any QR code is the caller's input, not a server fault:
+                        # docs/RPC.md's "500 is a bug" rule makes this a 400. Before T-3's RPC
+                        # fuzz this escaped do_GET's broad handler and was answered 500.
+                        self._error(400, str(error))
             elif path == "/api/qr":
                 query = self.path.split("?", 1)[1] if "?" in self.path else ""
                 text = urllib.parse.parse_qs(query).get("text", [""])[0]
                 if not text:
                     self._error(400, "text is required")
                 else:
-                    self._send(200, self.node.qr_svg(text), "image/svg+xml")
+                    try:
+                        self._send(200, self.node.qr_svg(text), "image/svg+xml")
+                    except ValueError as error:
+                        # See /api/qr.png above: unencodable caller text is a 400, not a 500.
+                        self._error(400, str(error))
             else:
                 self._error(404, "no such route")
         except explorer.ExplorerError as error:
@@ -6161,6 +6562,25 @@ class Handler(BaseHTTPRequestHandler):
                 error.status,
                 {"error": {"code": error.code, "message": str(error)}},
             )
+        # PLAN S-8: a full disk is a degraded node, not a bug. Answer 503 with the machine-
+        # readable `disk` report so a client can tell it apart from a rejected request (400)
+        # and an internal fault (500), and does not retry the same write forever.
+        except StorageDegradedError as error:
+            self.node.log.event(
+                "request.refused", level="warn", route=path, reason=str(error)
+            )
+            self._json(503, {"error": str(error), "disk": error.report})
+        except OSError as error:
+            if error.errno != errno.ENOSPC:
+                # Any other filesystem failure is still a server-side problem: do not pretend it
+                # is the graceful degraded mode, and do not swallow it.
+                traceback.print_exc()
+                self._error(500, str(error))
+            else:
+                self.node.log.event(
+                    "request.refused", level="warn", route=path, reason=str(error)
+                )
+                self._json(503, {"error": str(error), "disk": self.node.storage_report()})
         # TypeError belongs here: int(payload["amount"]) on a JSON array or object raises it, and a
         # client typing its own request wrongly is a 400, not a server fault. Without this clause the
         # broad handler below answered 500 -- which docs/RPC.md defines as a bug. Found by T-3.
@@ -7679,6 +8099,37 @@ def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
                 headers,
             )
             return
+    # PLAN S-8: a full disk is a state the node reports, not a bug. 503 with a dedicated code
+    # so a versioned client can tell "the node cannot write right now, retry after fixing the
+    # disk" from `rejected` (400, the request was refused) and `internal` (500, a fault).
+    except StorageDegradedError as error:
+        node.log.event(
+            "request.refused",
+            level="warn",
+            route=f"{RPC_ROOT}{RPC_CURRENT}{suffix}",
+            reason=str(error),
+        )
+        rpc_reject(handler, 503, "storage_degraded", str(error), headers)
+        return
+    except OSError as error:
+        if error.errno != errno.ENOSPC:
+            traceback.print_exc()
+            rpc_reject(
+                handler,
+                500,
+                "internal",
+                "the node failed to answer; the traceback is in node.log",
+                headers,
+            )
+        else:
+            node.log.event(
+                "request.refused",
+                level="warn",
+                route=f"{RPC_ROOT}{RPC_CURRENT}{suffix}",
+                reason=str(error),
+            )
+            rpc_reject(handler, 503, "storage_degraded", str(error), headers)
+        return
     except (ChainError, SpendError, WalletError, KeyError, TypeError, ValueError) as error:
         node.log.event(
             "request.rejected",

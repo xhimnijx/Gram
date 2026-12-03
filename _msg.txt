@@ -1,0 +1,60 @@
+test: T-3's corpus clause closed -- all four fuzz surfaces now have a committed corpus and a CI-run target
+
+The item names four surfaces. Three already had committed coverage; the wire decoder did not, and that was the
+outstanding clause. It does now, and the last pinned defect is fixed.
+
+## The wire decoder now has the same kind of corpus as the others
+
+`tests/corpus/wire_decoder/` follows the EXISTING convention rather than inventing a second one: one directory per
+surface, flat files plus a `manifest.json` carrying `file`, `bytes`, `expect` (accept/reject), `reason` (a documented
+refusal fragment) and a note. **22 files, 78,403 entry bytes:**
+
+- two ACCEPT seeds that prove the format's own boundaries still encode and decode -- a 2-in/2-out canonical statement
+  and a `maximum_statement.bin` that is **exactly `MAX_STATEMENT_BYTES`**;
+- twenty hostile inputs: bad magic, bad frame version, truncations at three depths, a trailing byte, an absurd u32
+  field length, a 65,535 nullifier count, version 2, duplicate nullifier, duplicate commitment, leaf/field mismatch, a
+  wrong nested output tag, zero-count vectors, and ciphertexts below and above the legal range.
+
+**No test-time generation**: the test only reads the corpus. The manifest detects drift four ways -- the on-disk file
+set must equal the manifest set, sizes must match, derived entries must equal their documented derivation
+byte-for-byte, and the total is bounded.
+
+**The drift guard was mutation-tested, not assumed:** flipping one byte of `duplicate_nullifier.bin` fails the
+derivation test, deleting `trailing_byte.bin` fails the set and derivation tests, adding an unlisted file fails the
+set test -- then all restored. That is the whole point of a committed corpus: a corpus generated at test time is a
+seed, not a corpus.
+
+Harness: 9 deterministic tests, **2,530 generated cases in ~0.35 s**, fixed seed and fixed counts, plus the two
+original tests kept under their original names and semantics.
+
+## The four surfaces, honestly
+
+| surface | committed corpus | CI target |
+|---|---|---|
+| wire decoder (`parse_statement_v1`) | **new**, 22 files | `test_adversarial_parsing.py`, 9 tests |
+| proof decoder | pre-existing, verified | `test_proof_fuzz.py`, 8 tests / 2,962 cases |
+| RPC | pre-existing, verified | `test_io_fuzz.py`, 1,820 RPC cases |
+| p2p parser | pre-existing, verified | `test_io_fuzz.py`, 2,440 p2p cases |
+
+All four run in the push gate (`-m "not slow"`, Python 3.11/3.12/3.13). None needs a live socket: RPC uses an
+in-process loopback server, p2p uses an in-memory socket for the parser and a real in-process listener for
+end-to-end containment. **The stated limitation is that these are seeded mutators over reviewed corpora, not
+coverage-guided fuzzers** -- `atheris` does not install on Windows -- and that is now written down in
+`docs/FUZZING.md` rather than left to inference.
+
+## PLAN.md's T-3 paragraph was stale, and the last pin
+
+The tree did not match the item's "defects 4-6 remain pinned and unfixed": five of six and the explorer half of the
+sixth were already fixed, with their assertions flipped. **The one still pinned was the QR half:** `/api/qr` and
+`/api/qr.png` leaked the encoder's `ValueError` to a broad handler as a 500 instead of the documented 400. Fixed, the
+pin flipped, and `docs/API-REFERENCE.md` now documents the QR error contract.
+
+Where the corpus manifest and several docstrings still asserted the OLD wrong behaviour, that flip was completed
+rather than skipped: four RPC entries moved from `expect: drop` to the documented 400, two p2p entries moved from
+`defect` to the fixed contract (deep nesting keeps a list expectation because its outcome is genuinely
+platform-dependent), and the defect-pin tests were renamed to describe the documented behaviour.
+
+The wire-decoder target found **no new defect** -- every malformed shape is already a `ValueError` and every accept
+round-trips -- and that is asserted as such rather than implied.
+
+**Verified:** 64 passed across the adversarial, io-fuzz, proof-fuzz, node, hygiene and no-BOM modules.

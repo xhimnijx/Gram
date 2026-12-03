@@ -155,18 +155,25 @@ def _unreachable_address() -> str:
     finally:
         probe.close()
 
-def in_memory_node(data_dir, faucet, miner_key=None):
+def in_memory_node(data_dir, faucet, miner_key=None, chain=None):
     """A non-persistent node on the protocol's burned genesis, its own wallet copy.
 
     ``persist=False`` means no keystore, no state file and no writes at all: the node is a
     chain plus a p2p identity. Two such nodes share block zero, which is what a real
     network does; two nodes created with independent random wallets would not.
+
+    ``chain`` starts the node on a chain it did not build in this process -- the *restart*
+    path of a test that wrote a ledger with :func:`store.save_chain` and loads it back with
+    :func:`store.load_chain`. The same ``Node`` construction is used, so the restored
+    ledger gets the same startup validation a persisted node's does (a tip whose committed
+    state root does not match the ledger refuses to start).
     """
     node = Node(
         data_dir=pathlib.Path(data_dir),
         persist=False,
         peers=[],
         faucet=copy.deepcopy(faucet),
+        chain=chain,
     )
     if miner_key is not None:
         node.chain.miner_key = miner_key
