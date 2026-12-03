@@ -1322,7 +1322,7 @@ class Wallet:
         as value-unbound. That omission was a latent W-8 defect for replacements; one shared
         helper is why it cannot reappear in one path only.
         """
-        # The zero-knowledge masks come from this generator. A predictable mask reveals
+        # This generator picks decoy indices; the zero-knowledge masks come from `derive_nonce` (C-6). A predictable mask reveals
         # the secret it was meant to hide, so the default must be cryptographic.
         indices = tuple(chain.ring_for(note.key, generator) for note in notes)
         rings = tuple(

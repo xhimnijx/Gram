@@ -119,7 +119,7 @@ python -m radix_testnet.cli node
 
 # From a laptop, tunnel the loopback port over SSH, then use the local CLI:
 ssh -L 8642:127.0.0.1:8642 me@node-host
-python -m radix_testnet.cli send --to rtxm1... --amount 100 --fee 10
+python -m radix_testnet.cli send --to gramm1... --amount 100 --fee 10
 ```
 
 **Caveat, stated rather than hidden:** if a reverse proxy on the node's own machine forwards
@@ -167,7 +167,7 @@ RADIX_RPC_TOKEN="$(cat /var/lib/radix/rpc-token)" \
 
 # A remote spend: the token authorises it, so this works against a network-bound node.
 python -m radix_testnet.cli --token-file rpc-token --url https://rpc.example.org \
-    send --to rtxm1... --amount 100 --fee 10
+    send --to gramm1... --amount 100 --fee 10
 ```
 
 Two rules the CLI enforces for you, both from the contract:
@@ -205,7 +205,7 @@ signature (`sign`), and it can keep the passphrase in the Windows OS keystore
 | `wallet --keychain-store [--wallet-passphrase-file P]` | PLAN W-4 tier 1: verify the passphrase opens `wallet.keystore` and then store a **DPAPI-protected** copy beside it (`wallet-passphrase.dpapi`, 0600, ~360 B). A passphrase that does not open the wallet is refused and nothing is written. Windows DPAPI only in this build; `docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §2 has the threat model (it is a per-user protection, not hardware custody). |
 | `wallet --keychain-status` / `--keychain-remove` | report the OS-keystore backend and whether a passphrase copy is stored, or delete the copy. The wallet keystore is never touched by either. |
 | `address` | the node faucet's short and full addresses, from `/api/status`. |
-| `accounts --full` | each account's full `rtxm1...` meta-address; without `--full` it prints short forms. |
+| `accounts --full` | each account's full `gramm1...` meta-address; without `--full` it prints short forms. |
 
 ## Transaction building and signing
 
@@ -225,7 +225,7 @@ this revision's proof budget; `wallet --plan` shows the selection and
 | `mine [--watch] [--interval S]` | mines the mempool into a block (`POST /api/mine`); `--watch` keeps mining until interrupted. |
 
 ```text
-$ python -m radix_testnet.cli send --to rtxm1... --amount 100 --fee 10
+$ python -m radix_testnet.cli send --to gramm1... --amount 100 --fee 10
 signing a real tagged ring signature over 1024 members; this takes 1-2 minutes
 submitted 1f3c... to the mempool
 mine it with: mine
@@ -265,7 +265,7 @@ signer       listening on 127.0.0.1:50176 (pid 10380)
 wallet       fingerprint 4c55eb13 at height 104
 descriptor   DATA\signer.json (0600; it holds the session token)
 
-$ python -m radix_testnet.cli --data-dir DATA sign --to rtxm1... --amount 100 --fee 10
+$ python -m radix_testnet.cli --data-dir DATA sign --to gramm1... --amount 100 --fee 10
 signed by the signing service at 127.0.0.1:50176 (pid 10380, wallet 4c55eb13, 1858 ms); this process holds no spend key
 submitted 1f3c... to the mempool
 mine it with: mine
@@ -283,11 +283,11 @@ budget).
 | Command | Endpoint | Notes |
 |---|---|---|
 | `faucet` | `/api/faucet` (GET) | prints whether the faucet is enabled, the network (testnet/devnet only), the fixed payout, the remaining window budget, the per-IP limit, and the source wallet's balance with the time it was measured. A node without `faucet.json` answers 404, and the CLI says so. |
-| `faucet --to ADDRESS` | `/api/faucet` (POST) | requests the fixed payout to a full `rtxm1...` meta-address (`accounts --full` prints those; the short id is refused). Prints the amount, fee, txid and whether the payout is already confirmed in a block. `--json` prints the raw receipt. |
+| `faucet --to ADDRESS` | `/api/faucet` (POST) | requests the fixed payout to a full `gramm1...` meta-address (`accounts --full` prints those; the short id is refused). Prints the amount, fee, txid and whether the payout is already confirmed in a block. `--json` prints the raw receipt. |
 
 ```text
-$ python -m radix_testnet.cli faucet --to rtxm1...
-paid 1000 atoms (fee 1) to rtxm1...
+$ python -m radix_testnet.cli faucet --to gramm1...
+paid 1000 atoms (fee 1) to gramm1...
 txid        3f0c...
 confirmed   block 12 (1 confirmation(s))
 TESTNET ONLY - no value, and the amount is public on chain

@@ -127,11 +127,11 @@ expose `/api/send`: a faucet is a narrow, budgeted payout route; `/api/send` is 
 # what does this faucet pay, and what is left?
 python -m radix_testnet.cli --url http://127.0.0.1:8642 faucet
 
-# request the fixed payout to a full rtxm1... meta-address
-python -m radix_testnet.cli --url http://127.0.0.1:8642 faucet --to rtxm1...
+# request the fixed payout to a full gramm1... meta-address
+python -m radix_testnet.cli --url http://127.0.0.1:8642 faucet --to gramm1...
 ```
 
-The CLI prints `paid 1000 atoms (fee 1) to rtxm1...`, the txid, and either
+The CLI prints `paid 1000 atoms (fee 1) to gramm1...`, the txid, and either
 `confirmed   block N (1 confirmation(s))` (with `auto_mine`) or `pending`.
 
 ### HTTP
@@ -143,12 +143,12 @@ route.
 `POST /api/faucet` — body is exactly one field:
 
 ```json
-{"address": "rtxm1..."}
+{"address": "gramm1..."}
 ```
 
 ```json
 {
-  "address": "rtxm1...",
+  "address": "gramm1...",
   "amount": 1000,
   "fee": 1,
   "id": "1f3c0b2a4d5e6f70",

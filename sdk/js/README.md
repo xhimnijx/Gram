@@ -91,9 +91,9 @@ executed it.
 
 ## Addresses
 
-Published receive addresses are `rtxm1...` **meta-addresses** (5010 characters):
+Published receive addresses are `gramm1...` **meta-addresses** (5011 characters):
 a payer derives a fresh one-time key, so payments are not linkable on-chain.
-`rtx1...` **payment addresses** (2748 characters) are the older, linkable form.
+`gram1...` **payment addresses** (2749 characters) are the older, linkable form.
 `verifyAddress()` checks the closed network prefix set, exact length, version
 digit, canonical unpadded base64url payload and the 72-bit SHA-256 checksum for
 both. It does **not** decode the lattice keys (the SDK does not depend on the proof

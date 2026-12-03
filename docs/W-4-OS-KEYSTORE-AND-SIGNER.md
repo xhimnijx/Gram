@@ -361,7 +361,7 @@ python -m radix_testnet.cli --data-dir DATA --wallet-passphrase-keychain signer
 #          descriptor DATA\signer.json (0600; it holds the session token)
 
 # in another shell: ask it for a signature and submit it (this process holds no key)
-python -m radix_testnet.cli --data-dir DATA sign --to rtxm1... --amount 100 --fee 10
+python -m radix_testnet.cli --data-dir DATA sign --to gramm1... --amount 100 --fee 10
 python -m radix_testnet.cli mine
 
 # or let the node's own /api/send delegate (same wallet; the node still unlocks it to scan):
@@ -372,7 +372,7 @@ python -m radix_testnet.cli --data-dir DATA --wallet-passphrase-keychain node --
 # CURRENT chain snapshot; a sustained deployment needs the chain feed in §7 (not built), and the
 # test proves the single-spend boundary, not the deployment.
 python -m radix_testnet.cli --data-dir SIGNER_DATA --wallet-passphrase-keychain signer
-python -m radix_testnet.cli --data-dir SIGNER_DATA sign --to rtxm1... --amount 100 --fee 10
+python -m radix_testnet.cli --data-dir SIGNER_DATA sign --to gramm1... --amount 100 --fee 10
 ```
 
 Stop the signer with Ctrl+C; it removes `signer.json`. A killed signer leaves a stale descriptor;

@@ -8,7 +8,9 @@ One construction protects two payloads:
   a wallet whose key material is *not* ``WalletKeysV1`` can use the same envelope instead of a
   second, less-reviewed file format.
 
-The construction is scrypt (N=2**15, r=8, p=1, 32-byte key) over the caller's password with a
+The construction is scrypt over the caller's password with a 32-byte key: **profile 2** (what new
+envelopes are written with) uses N=2**17, r=8, p=1 (128 MiB); **profile 1** (N=2**15) is legacy
+read-only and is only ever opened for a file that explicitly names it. A
 fresh 16-byte salt, then AES-256-GCM with a fresh 96-bit nonce. The nonce is reserved in a
 **persistent** :class:`AeadNonceRegistry` before the ciphertext is produced, so a key/nonce pair
 reused by a repeating entropy source is refused rather than silently emitted. The secret

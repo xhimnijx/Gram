@@ -28,7 +28,7 @@ The reference for every RPC route and field is [`API-REFERENCE.md`](API-REFERENC
 2. Expose only `/rpc/v1/*` — through a TLS proxy, or with the node's own TLS. Never expose `/api`
    to a network (the one exception is a deliberately public faucet, which is testnet-only).
 3. Generate the deposit accounts with **`GET /rpc/v1/accounts`**. Publish `address` (the 5,010-character
-   `rtxm1...` meta-address), never `short`.
+   `gramm1...` meta-address), never `short`.
 4. Detect a deposit by **polling `/rpc/v1/accounts`** and watching the account's `balance` and
    `notes` count; there is no per-address scan. This poll is also your reconciliation path if the
    node's optional webhooks (A-7, [`WEBHOOKS.md`](WEBHOOKS.md)) are enabled: push can be missed,
@@ -67,7 +67,7 @@ The reference for every RPC route and field is [`API-REFERENCE.md`](API-REFERENC
 | reorg at/below finality | refused by the node as an explicit error, not resolved | `FINALITY.md` |
 | coinbase maturity | 100 blocks (only relevant if you mine) | `chain.COINBASE_MATURITY` |
 | accounts per wallet | 4 in the shipped node | `wallet.ACCOUNTS` |
-| deposit address length | **5,010 characters** (`rtxm1...` meta-address) | `address.py`, `API-REFERENCE.md` |
+| deposit address length | **5,010 characters** (`gramm1...` meta-address) | `address.py`, `API-REFERENCE.md` |
 
 Two consequences matter more than the rest of this table:
 
@@ -128,15 +128,15 @@ look up arbitrary history still needs its own indexer.
 
 ## 3. Deposit addresses
 
-### 3.1 The format, and the 5,010 characters
+### 3.1 The format, and the 5,011 characters
 
-A deposit address is a **meta-address**: the four-character network token `rtxm` (testnet),
+A deposit address is a **meta-address**: the four-character network token `gramm` (testnet),
 the separator `1`, a one-character version, a long canonical base64url payload carrying the
 spend key, tag image and viewing key, and a 12-character checksum. The whole string is exactly
-**5,010 characters**, one line, no spaces.
+**5,011 characters**, one line, no spaces.
 
-* The `rtxm` token names **testnet**; devnet/stagenet/mainnet have their own tokens (`rdvm`,
-  `rstm`, `rmnm`) and are refused by name, not silently accepted. A mainnet address pasted into
+* The `gramm` token names **testnet**; devnet/stagenet/mainnet have their own tokens (`grmdm`,
+  `grmsm`, `grmnm`) and are refused by name, not silently accepted. A mainnet address pasted into
   a testnet node is a decode error that names both networks. Verify the network before you
   publish an address.
 * The checksum is 72 bits of SHA-256 over the prefix, version and payload. A single mistyped

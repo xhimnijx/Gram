@@ -1,5 +1,10 @@
 # C-section adversarial review, 2026-12-03
 
+> **Dated record.** This is the index of an adversarial review performed on 2026-12-03: its findings are statements
+> about the tree on that date. Where later changes supersede one, the live claims are in `PLAN.md` and the linked
+> documents, not here.
+
+
 Three independent reviewers were pointed at the C-section's open items with one instruction: **try to refute the
 document, reproduce what you claim, and report reasoning separately from reproduction.** This record is the index of
 their findings, what I reproduced myself, what was fixed, and what remains open. Their reports are summarised, not
@@ -96,6 +101,66 @@ above 2^53 was silently rounded; malformed hex was silently truncated.
 generates the vectors; both use OpenSSL), and the remaining C-15 clause: the wire codec.
 
 ---
+
+## Second pass, same day: are the CLOSED C-items honestly closed?
+
+Two reviewers audited the items the plan lists as done. The rule they tested is the project's own: an item is ticked only
+when its **literal** done-when is satisfied. Result: **three honest, two ticked with an unmet clause.**
+
+### Honest (reproduced)
+
+* **C-8 (stealth end to end).** `tests/test_testnet_stealth_end_to_end.py` (6 passed): pays a meta-address twice,
+  scans with the view key, spends both, distinct tags, replay refused; fast tiers 41 passed. The hint is committed in
+  `spend.encode`, the activation gate is real, and the one unit-only path (below-activation refusal) is disclosed by the
+  evidence rather than over-claimed.
+* **C-11 (decoder fuzzing in CI).** `tests/test_proof_fuzz.py`: 8 passed, 2,962 cases in 0.27 s, exact per-generator
+  counts and a wall bound asserted; the corpus is committed with a manifest. The finding was that "runs in CI" was
+  *implicit* -- no CI step names it, so a future `pytest.mark.slow` would silently drop the budget. Pinned by
+  `tests/test_c11_fuzz_in_ci.py`.
+* **C-12 (retired tag path).** `tag.py` is gone (`find_spec` returns None), the AST import scan finds zero imports in
+  `radix_core/`/`radix_testnet/`, no `xfail` remains, and the archived forgery evidence asserts the old verifier
+  *accepts* the forgery and is executed by the live test. 10 passed.
+
+### Reopened: ticked while their own evidence says a clause is unmet
+
+* **C-13 (proof cost "measured on the declared target device") -- reopened.** `docs/PROOF-BUDGET.md:6,400-402` says in
+  as many words that **no target device was ever declared**, so the first branch is unsatisfiable; the "or the budget is
+  renegotiated" branch is not satisfied by an unsigned D11 (C-13's evidence does not cite D7 or D11 at all). The item
+  was ticked under a weaker standard than its own text. Its numbers are also stale (130.9 ms / "~50-60 ms per input"
+  quoted; the tree measures 65.9 / 58.4 / 75.4 ms), and the device suite it rests on is **red**: 4 failed, 6 passed in
+  `tests/test_f1_prover_device.py` (stale source pins). Reopened with this reason in PLAN; BLOCKED section 3.
+* **C-14 (post-quantum transport) -- reopened.** The implementation is real and was reproduced (ML-KEM-768 sizes
+  1184/1088/32, hybrid combiner, transcript-salted HKDF, downgrade refusal, 15 transport tests passed, interop vectors
+  present). But the done-when also says **audited**, and the item's own evidence says it has not been
+  (`docs/TRANSPORT-ENCRYPTION.md:3`). Ticking it with an admitted-open conjunct is exactly the rule violation this
+  pass exists to catch. Its evidence text is also stale (says protocol v3 unencrypted; `p2p.py` is v5 with every frame
+  AEAD-sealed). Reopened; BLOCKED section 1, because the blocker is a person, not code.
+
+### What this changed
+
+The plan's closed count moved down by two, which is the point: a tick that survives an unmet done-when is worse than an
+open item, because it stops anyone from looking. The two reopened items now say what would close them -- a declared
+device (or a signed renegotiation) and an independent audit.
+
+### Same pass: the closed crypto/primitive items (C-6, C-7, C-9)
+
+A third reviewer audited the closed crypto items. **C-6 and C-7 are honestly closed** (CSPRNG: nonces are SHA3-256 over
+a length-prefixed domain frame and wired into both signature paths; the only `random.Random` instantiations are public
+matrix generation and public decoys. KDF: 600,000-iteration PBKDF2 for the seed, scrypt profile 2 for new envelopes,
+legacy profile 1 read-only, no silent downgrade — reproduced by decoding a real keystore). **C-9 is functionally honest
+but its evidence was one generation out of date**, which is its own kind of false claim:
+
+* the plan and `address.py`'s own docstring still described the **pre-rename** format: three-letter prefixes
+  `rtx`/`rdv`/`rst`/`rmn` instead of `gram`/`grmd`/`grms`/`grmn`, a meta-address of 5,010 instead of **5,011** and a
+  plain address of 2,748 instead of **2,749** (both re-measured against `address_length()` and a real encode);
+* the drift reached **14 live documents** and the SDK READMEs — every one of them teaching a reader an address that no
+  longer validates;
+* the keystore documentation still said `N = 2^15` after profile 2 (`N = 2^17`) became what new envelopes use — the
+  code is *stronger* than its documents.
+
+All corrected, and the docs-truth gate gained a **retired-prefix rule** (`rtx`/`rdv`/`rst`/`rmn` may not appear in a
+current document; dated records keep theirs), so this cannot silently recur. A stale comment about where the
+zero-knowledge masks come from was corrected too (they come from `derive_nonce`; the generator only picks decoys).
 
 ## What this review did not settle
 

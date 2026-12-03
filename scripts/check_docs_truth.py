@@ -318,6 +318,34 @@ CAVEATS = (
 )
 
 
+#: `rtx`/`rdv`/`rst`/`rmn` were the public identity before the 2026-12-03 rename to Gram. A current document that
+#: shows one teaches a reader an address that does not validate; dated records may keep them.
+RETIRED_PREFIX = re.compile(r"\br(?:tx|dv|st|mn)")
+
+
+def find_retired_prefix(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
+    """Every current document (or the site) that still shows a retired address prefix."""
+    root = ROOT if root is None else root
+    problems: list[tuple[str, int, str]] = []
+
+    def inspect(name: str, text: str) -> None:
+        for number, line in enumerate(text.splitlines(), start=1):
+            match = RETIRED_PREFIX.search(line)
+            if match is not None:
+                problems.append((name, number, match.group(0)))
+
+    for path in markdown_files(root):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path, root):
+            continue
+        inspect(_relative(path, root), text)
+    inspect("site/index.html", site_text())
+    return problems
+
+
 def find_figure_without_caveat(root: pathlib.Path | None = None) -> list[tuple[str, str]]:
     """Every current document (or the site) that cites an estimator figure without saying what it bounds."""
     root = ROOT if root is None else root
@@ -386,6 +414,13 @@ def main() -> int:
     missing_tests = find_missing_test_paths()
     false_negations = find_false_negations()
     uncaveated = find_figure_without_caveat()
+    retired = find_retired_prefix()
+    if retired:
+        print(f"{len(retired)} current document line(s) show a retired address prefix:", file=sys.stderr)
+        for path, number, token in retired:
+            print(f"  {path}:{number}  {token}", file=sys.stderr)
+        return 1
+
     if uncaveated:
         print(
             f"{len(uncaveated)} estimator figure(s) quoted without their caveat:",

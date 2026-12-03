@@ -1626,7 +1626,7 @@ can ever be mined.
 python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --cancel --fee 25
 
 # Correct a payment: same note, different recipient/amount, higher fee.
-python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --to rtxm1... --amount 90 --fee 25
+python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --to gramm1... --amount 90 --fee 25
 
 # Submit a replacement another wallet already built and signed.
 python -m radix_testnet.cli replace --id 1f3c0b2a4d5e6f70 --tx replacement.json
@@ -1788,7 +1788,7 @@ python -m radix_testnet.cli --data-dir $DATA --wallet-passphrase-keychain signer
 # the spend secret stays in THIS process; clients only receive proofs
 
 # Terminal 2 -- ask it to sign and submit the result; this process holds no key
-python -m radix_testnet.cli --data-dir $DATA sign --to rtxm1... --amount 100 --fee 10
+python -m radix_testnet.cli --data-dir $DATA sign --to gramm1... --amount 100 --fee 10
 python -m radix_testnet.cli mine
 ```
 

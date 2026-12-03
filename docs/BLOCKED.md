@@ -16,6 +16,7 @@ construction, and nobody outside this session has examined it.
 | Item | Blocker |
 |---|---|
 | **C-5** | Written soundness proofs reviewed by an **external cryptographer**. The value binding (`docs/VALUE-BINDING.md`) is original to this project and unreviewed. **Two days of a cryptographer is the single highest-value input available.** |
+| **C-14** | **Reopened 2026-12-03**: specified, implemented, tested and vectorised (15 transport tests pass), but the done-when's *audited* conjunct has not happened and the item's own note says so. Needs T-9/T-10 or a formal amendment of the done-when. |
 | **C-3** | Independent audit #1 of the protocol and proof system. Needs an audit firm and a budget. |
 | **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
 | **T-9** | Independent security audit of node, network, storage and wallet. A second firm. |
@@ -55,6 +56,7 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 
 | Item | Blocker |
 |---|---|
+| **C-13** | **Reopened 2026-12-03**: the done-when needs a *declared target device* and none exists; every phone number is an inference from a desktop measurement. Also needs a repaired F-1 evidence suite (4 tests red on stale source pins) and, if the device is never named, an **owner-signed** budget renegotiation (D11 is unsigned). |
 | **F-1** | A **phone**. Every figure is currently a projection: 24.3 MiB peak proof memory (fits with a 42× margin) and a sourced 2× CPU multiplier giving 0.75 s proofs. One run on real hardware converts it to a measurement. |
 | **W-10** | Offline signing, QR workflows, address validation. QR exists for the **receive** page only, and the signer is driven over loopback HTTP — so an air-gapped sign/verify round trip is **not** possible yet. It needs a file/QR payload path through the signer. |
 | **F-6, W-9, A-4 (mobile)** | A mobile toolchain and a device: a native Rust library with JNI/Swift binding, and a wallet holding keys on-device. |
@@ -192,6 +194,8 @@ Four things would turn most of this list into work:
 
 Everything else on this page is a consequence of those four.
 
+
+**2026-12-03, closed-item audit:** the guard suite is **red** at HEAD -- `tests/test_f1_prover_device.py` gives 4 failed, 6 passed, with stale proof_rust source pins and a missing '1.58 s' expectation. Quarantine is not a licence for its guards to rot: the F-1 runs must be repaired before this evidence is used again.
 
 ## F-1 profile evidence is quarantined (recorded 2026-12-03)
 

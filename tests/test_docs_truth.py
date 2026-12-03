@@ -163,6 +163,29 @@ def test_every_link_on_the_real_site_resolves():
     assert not problems, f"the live site links to {problems} -- a reader would hit a 404"
 
 # ---------------------------------------------------------------- cited evidence
+def test_a_retired_address_prefix_is_caught(tmp_path):
+    """`rtx`/`rdv`/`rst`/`rmn` were the public identity before the 2026-12-03 rename to Gram.
+
+    A current document that shows one teaches a reader an address that no longer validates. The C-9 audit found the
+    drift reached 14 live documents; this guard is what stops it recurring.
+    """
+    module = _checker()
+    (tmp_path / "index.md").write_text("# index\n", encoding="utf-8")
+    scratch = tmp_path / "probe.md"
+
+    scratch.write_text("# probe\n\nSend to `rtx1abc` for testnet.\n", encoding="utf-8")
+    assert module.find_retired_prefix(tmp_path), "a retired prefix was not caught"
+
+    scratch.write_text("# probe\n\nSend to `gram1abc` for testnet.\n", encoding="utf-8")
+    assert not module.find_retired_prefix(tmp_path), "the current prefix was flagged"
+
+    # A dated record may keep the old identifier: it is a true statement about a date.
+    scratch.write_text(
+        "# Review, 2026-12-03\n\n**Dated record:** the address then began `rtx1`.\n", encoding="utf-8"
+    )
+    assert not module.find_retired_prefix(tmp_path), "a dated record was flagged"
+
+
 def test_a_figure_cited_without_its_caveat_is_caught(tmp_path):
     """The C-2 audit's other gap: the gate checked the digits, not the sentence that makes them honest.
 

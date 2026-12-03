@@ -58,7 +58,7 @@ print(client.status().faucet.balance)              # 4000 atoms
 
 # Deposit flow: publish an address, verify it locally, watch the balance.
 receiving = receive_address(client, 0)          # verifies the meta-address checksum
-print(receiving.address)                        # rtxm1... (5010 characters)
+print(receiving.address)                        # gramm1... (5011 characters)
 
 # Withdrawal flow: the node signs; this SDK asks it to. Account 1 is the payee
 # here so the deposit watch below has something to observe.
@@ -141,10 +141,10 @@ A terminal: `python -m radix_sdk --token-file .radix-demo/rpc-token status` (and
 
 There are two formats and they are not interchangeable:
 
-* `rtxm1...` **meta-address**, 5010 characters: the published receive address. A
+* `gramm1...` **meta-address**, 5011 characters: the published receive address. A
   payer derives a fresh one-time key from it, so payments to it are not linkable
   on-chain. This is what `accounts()[i].address` contains, and what you publish.
-* `rtx1...` **payment address**, 2748 characters: the pre-C-8 form. Paying it works
+* `gram1...` **payment address**, 2749 characters: the pre-C-8 form. Paying it works
   and is linkable by design.
 
 `verify_address()` checks the closed network prefix set, the exact length, the
