@@ -1,11 +1,11 @@
 # Morning report — 2026-12-03, 05:30
 
-You went to bed at **58 of 160**. It is now **100 of 160**, and the first milestone — **M0 "Safe to demo"** — is
+You went to bed at **58 of 160**. It is now **101 of 160**, and the first milestone — **M0 "Safe to demo"** — is
 signed off with evidence rather than assertion.
 
 | | when you slept | now |
 |---|---|---|
-| PLAN items closed | 58 | **100** |
+| PLAN items closed | 58 | **101** |
 | Half done | 6 | 26 |
 | Milestones | 0 | **1 (M0)** |
 | Test suite | ~1,530 | **2,336 passing, 0 failing** |
@@ -113,7 +113,7 @@ I start them.
 
 ## Honest limits of tonight
 
-- **CI took five rounds and is now green on the push gate.** Every failure was a real test-design or documentation
+- **CI is GREEN on PR #11** (run `47040134801`, 12m06s) after five rounds. Every failure it took to get there was a real test-design or documentation defect, not a product regression, and each is fixed with the reason written down: Every failure was a real test-design or documentation
   defect, not a product regression, and each is fixed with the reason written down:
   - a **relay queue test that raced its own three workers** — it set capacity 1 and expected four jobs to be
     accepted, which only holds if a worker drains between submissions;
