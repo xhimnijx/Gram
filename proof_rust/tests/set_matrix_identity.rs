@@ -253,10 +253,17 @@ fn a_fixed_seed_proof_is_byte_identical_to_the_pre_optimisation_build() {
     // Pinned on the coefficient-domain implementation BEFORE the slot-domain port; the
     // set matrix feeds the descent, the commitments and every challenge, so if any byte
     // of `P` moved this digest moves. Regenerate only for a deliberate protocol change.
+    //
+    // RE-BASELINED 2026-12-03 for a deliberate change: C-10 finding C1 removed the seeded RNG
+    // constructor (the seed travelled on the prover child's command line and a captured seed
+    // recovers the spend secret), so the mask stream is now keyed by the proving transcript and
+    // every fixed-seed proof's bytes differ. The invariant this test protects is unchanged: from
+    // this baseline, a proof must stay byte-identical under any optimisation of the same
+    // construction. The new digest is the post-C1 baseline, not a relaxation.
     assert_eq!(bytes.len(), commitment_count(ROWS, DEPTH) * D * 4 + 2 * D * 4 + MATRIX_COLS * D * 2 + masking_width(DEPTH, ROWS).unwrap() * D * 2 + 2 * D);
     let pinned = digest(&bytes);
     assert_eq!(
-        pinned, "fcf9b408cacca3e7d6f38ee881272756",
+        pinned, "d29204e25511cddb0b2e22fb4366e435",
         "the proof bytes changed from the pre-optimisation baseline"
     );
 }
