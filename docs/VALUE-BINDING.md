@@ -1,5 +1,16 @@
 # Binding value to notes (PLAN P0-1): what was built, why it is sufficient, what remains
 
+> **SUPERSEDED 2026-12-03.** This note describes the **retired** construction: a public shift
+> `K_j = P_j - g*V`, which an independent review broke
+> ([`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md)). Its replacement, P0-1b, needs no shift and no new
+> assumption: the proved matrix is `[A; A'; 0]`, every ring member carries a value class on the zero row, and a
+> member the ledger does not record at the declared value has no witness at all.
+>
+> **The normative rule is [`CONSENSUS-SPEC.md`](CONSENSUS-SPEC.md) section 8.2**, the current design is
+> [`DECISIONS.md`](DECISIONS.md) D14's resolution, and the review that changed it is
+> [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md). Read this document as the record of what was built and
+> argued first -- the argument below is kept because its *failure* is the useful part.
+
 **Status:** implemented and tested. This note is the design and the soundness argument. It is
 **not** an independent review; the security statement is stated as a set of assumptions, and the
 part of P0-1 that is *not* built is named at the end rather than implied away.

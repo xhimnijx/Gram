@@ -1,5 +1,9 @@
 # Genesis hash: published, versioned, and reproducible
 
+> **Dated record for the history below; the current hash is at the top.** The superseded hashes are kept on purpose and
+> are true statements about the dates they were current. `scripts/genesis.py history` re-derives every
+> one of them from this tree.
+
 **Status: published for the testnet. Not yet reproduced by an independent third party.**
 
 | | |

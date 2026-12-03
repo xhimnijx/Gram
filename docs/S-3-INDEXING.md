@@ -162,7 +162,7 @@ ceiling in `docs/LATENCY.md` §4.4 — drops from O(ledger) to O(1) for this ter
 ## 4. Growth, measured on the real paths
 
 One 1-in/2-out transaction per block, real `Chain.submit` / `Chain.mine` / `store.save_chain` /
-`store.load_chain`; the only synthetic part is the proof blob, a correctly-sized 22,528-byte
+`store.load_chain`; the only synthetic part is the proof blob, a correctly-sized 23,296-byte
 placeholder (`SIGNATURE_ENCODER`), so the transaction is the same size on the wire as a real one.
 24 blocks, measured with `experiments/s3_index.py growth`:
 

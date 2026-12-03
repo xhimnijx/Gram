@@ -12,13 +12,13 @@ do.
 
 ## 1. The bound: at most two inputs today, and why it is a derivation
 
-A tagged spend carries **one ring signature per input**, and each encoded proof is **22,528 bytes** at
+A tagged spend carries **one ring signature per input**, and each encoded proof is **23,296 bytes** at
 this revision's parameters (`spend.encoded_proof_bytes`). `check_limits` refuses a transaction whose
 proof bytes exceed `MAX_PROOF_BYTES = 65,536`. Therefore
 
-    MAX_INPUTS = MAX_PROOF_BYTES // encoded_proof_bytes = 65,536 // 22,528 = 2
+    MAX_INPUTS = MAX_PROOF_BYTES // encoded_proof_bytes = 65,536 // 23,296 = 2
 
-Two inputs fit (45,056 proof bytes); three do not (67,584). `chain.max_inputs(parameters)` computes
+Two inputs fit (46,592 proof bytes); three do not (69,888). `chain.max_inputs(parameters)` computes
 this from the encoder rather than restating it, `Chain._check_spend` refuses a transaction over it by
 name, and the wallet refuses to build one. Nothing is tuned: change the proof shape or the budget and
 the limit moves with it.
@@ -30,9 +30,9 @@ references:
 
 | | 1 input | 2 inputs |
 |---|---|---|
-| proof bytes (sum of encoded proofs) | 22,528 | 45,056 |
+| proof bytes (sum of encoded proofs) | 23,296 | 46,592 |
 | ring references (`ring_key_hashes`, 16 base64url chars each) | 16,384 bytes raw / 19,459 B JSON | 32,768 / 38,917 |
-| canonical transaction payload | **58,832 bytes** | **109,022 bytes** |
+| canonical transaction payload | **58,832 bytes** | **111,070 bytes** |
 
 `MAX_BLOCK_BYTES` is 1,000,000, so a two-input transaction uses about 11% of a block and nine of
 them fit; the proof budget, not the block size, is the binding limit. A second input costs about

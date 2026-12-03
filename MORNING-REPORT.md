@@ -16,6 +16,9 @@ Everything is on `agent/d10-treasury`, PR #11, at `xhimnijx/Gram`.
 
 ---
 
+
+> **Superseded the same day.** This is the report written on the morning of 2026-12-03, when the value binding was believed fixed and before an independent review broke it. The construction was replaced, the forgery reproduced and closed, and three adversarial reviews ran. Read [`EVENING-REPORT.md`](EVENING-REPORT.md) and [`docs/REVIEWS-2026-12-03.md`](docs/REVIEWS-2026-12-03.md) for the current state; this document is kept as the record of what was believed at the time.
+
 ## The six things that matter
 
 ### 1. A consensus vulnerability was found and fixed before launch — in the SPEC, not the code

@@ -65,7 +65,7 @@ python scripts/genesis.py preflight --data-dir <data-dir>      # block zero vs t
 and, when starting a node, always with the expectation set:
 
 ```powershell
-$env:RADIX_EXPECTED_GENESIS_HASH = "f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb"
+$env:RADIX_EXPECTED_GENESIS_HASH = "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98"
 ```
 
 A mismatch is a **refusal**: `genesis hash <found> does not match RADIX_EXPECTED_GENESIS_HASH=

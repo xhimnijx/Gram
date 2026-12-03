@@ -49,7 +49,7 @@ constants and the shipped wire size:
 |---|---:|---|
 | block interval | 120 s | `radix_testnet/chain.py: TARGET_INTERVAL` (D8) |
 | block size limit | 1,000,000 B | `chain.py: MAX_BLOCK_BYTES` |
-| measured 2-in/2-out envelope | 109,022 B | D11 / F-2, re-measured in this harness |
+| measured 2-in/2-out envelope | 111,070 B | D11 / F-2, re-measured in this harness |
 | spends per block at that envelope | 9 | `MAX_BLOCK_BYTES // envelope` |
 | **chain throughput** | **9 / 120 = 0.075 tx/s** | D11's measured column |
 | declared band | **0.07–0.15 tx/s** | D7 (`docs/DECISIONS.md`) |
@@ -109,7 +109,7 @@ For each scheduled slot, `experiments/f7_soak.py`:
 The proving requests are captured from a **real wallet spend** at start-up
 (`Wallet.build_spend` with the shipped Rust backend), so the request shape, the tagged
 statement, the proof and the verifier are the shipped ones; the envelope is encoded with
-the real codec and measured (109,022 B, matching D11). One statement is reused for all
+the real codec and measured (111,070 B, matching D11). One statement is reused for all
 transactions. That is honest for a *cost* test — the per-proof work is identical on a
 real chain — and it is stated in the result file.
 
@@ -168,8 +168,8 @@ reported only the mean would hide that tail; this one records every proof.
 | harness RSS, baseline → final | 121.32 → 120.57 MiB (**-0.75 MiB** growth) |
 | prover child peak RSS (max of all proofs) | **24.4 MiB** (B2 cap 1,024) |
 | verifier child peak RSS | 23.3 MiB |
-| proof size | 22,528 B for every proof |
-| envelope | 109,022 B (D7 budget 120,000) |
+| proof size | 23,296 B for every proof |
+| envelope | 111,070 B (D7 budget 120,000) |
 
 ### Verdict from the harness
 
@@ -221,7 +221,7 @@ Within the window measured:
   transactions, and the prover/verifier child peaks are the same ~24 MiB measured in
   F-1 across the whole run.
 * **No errors and no size drift.** Every proof verified in the shipped verifier, every
-  proof had the same 22,528-byte size, and the envelope is inside D7's 120 KB budget.
+  proof had the same 23,296-byte size, and the envelope is inside D7's 120 KB budget.
 
 What it **cannot** say is the thing F-7 asks: that this holds for 24 hours. Memory
 leaks that grow linearly but slowly, file-cache pressure, allocator fragmentation,

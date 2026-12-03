@@ -15,8 +15,8 @@ Normative words follow RFC 2119.
 ## 1. The constraint that sets everything else
 
 A 1-in-2-out transaction is **121,357 bytes on the wire**, measured from the current envelope. Only
-22,528 of that is the proof: the ring references are **1,024 key hashes per input** (64 hex characters
-each, 65,536 bytes) and the signature is 45,056 bytes once hex-encoded. **The proof is about a
+23,296 of that is the proof: the ring references are **1,024 key hashes per input** (64 hex characters
+each, 65,536 bytes) and the signature is 46,592 bytes once hex-encoded. **The proof is about a
 quarter of the transaction; the ring references are the larger half.** Earlier revisions of this table used
 the proof size (or an older, position-indexed envelope) and understated the real cost by roughly three times.
 

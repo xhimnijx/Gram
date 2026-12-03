@@ -45,8 +45,8 @@ Two things are true and should be recorded separately:
 2. **Size cannot be brought into any Monero-class budget by encoding, parameter or
    message-count changes.** The paper's own idealised figure for a full 2-in/2-out
    confidential transaction at ring `2^15` is 24-30 KB (`CANDIDATE-B-PARAMETERS.md` §2), and
-   the measured objects here are 23,040 B per *input* and **112,166 B for a 2-in/2-out
-   transaction envelope** (pre-S-4; the compact version 5 envelope is 109,022 B, see the update
+   the measured objects here are 23,808 B per *input* and **112,166 B for a 2-in/2-out
+   transaction envelope** (pre-S-4; the compact version 5 envelope is 111,070 B, see the update
    under §4.2). Even the best case is ~3x over the derived 8.3 KB budget and
    ~10x over Monero. Meeting it requires a different proof system, not smaller numbers.
 
@@ -220,20 +220,25 @@ project's own 3-5x assumption is not needed to reach it.
 
 ### 2.2 Proof bytes, by component
 
-The shipped tagged proof (1 input, no amount, ring 1,024) — **22,528 B proof + 512 B tag
-= 23,040 B**:
+The shipped tagged proof (1 input, no amount, ring 1,024) — **23,296 B proof + 512 B tag
+= 23,808 B**:
 
-| Component | Polynomials | Bytes/poly | Bytes | Share |
+| Component | Polynomials | Bytes/poly | Bytes | Share of proof |
 |---|---:|---:|---:|---:|
-| Commitment `t` | 20 | 512 | 10,240 | 44.4% |
+| Commitment `t` | 21 | 512 | 10,752 | 46.2% |
 | `h` | 1 | 512 | 512 | 2.2% |
 | `ω` | 1 | 512 | 512 | 2.2% |
-| Response `z'` | 13 | 256 | 3,328 | 14.4% |
-| Response `z` | 30 | 256 | 7,680 | 33.3% |
+| Response `z'` | 13 | 256 | 3,328 | 14.3% |
+| Response `z` | 31 | 256 | 7,936 | 34.1% |
 | Challenges `c`, `c'` | 2 | 128 | 256 | 1.1% |
-| **Proof subtotal** | | | **22,528** | |
-| Tag `T` (1 poly) | 1 | 512 | 512 | 2.2% |
-| **Total** | | | **23,040** | |
+| **Proof subtotal** | | | **23,296** | 100% |
+| Tag `T` (1 poly) | 1 | 512 | 512 | (2.2% of the total) |
+| **Total** | | | **23,808** | |
+
+The commitment count is `challenge_dim + rows + 2*depth + 1 = 10 + 6 + 4 + 1 = 21` because the proved matrix
+is `[A; A'; 0]` -- six rows, the class row included. The response `z` is one component wider than the matrix
+height, `W = 31`. Both numbers follow from the parameters, not from a measurement, which is why they can be
+recomputed here.
 
 The untagged ring signature at the test rig's shape (`rows = 4`) is **21,760 B**, matching
 `PERFORMANCE.md` and the C-6 evidence: 19 commitments = 9,728 B (44.7%), `h` + `ω` =
@@ -245,27 +250,27 @@ one commitment (+512 B), one response component (+256 B) and the 512-byte tag.
 | Shape | Bytes | How measured |
 |---|---:|---|
 | Untagged ring signature, ring 1,024 (`rows = 4`, W = 29) | **21,760** | fixture, sliced |
-| Tagged, shipped (`k' = 1`, `rows = 5`, W = 30) | **22,528 + 512 = 23,040** | release prover output |
+| Tagged, shipped (`k' = 1`, `rows = 6`, W = 31) | **23,296 + 512 = 23,808** | release prover output |
 | Historical tagged `k' = 4` (`rows = 8`, W = 33) | **24,832** | release prover output |
-| Two range messages inside the proof (`range_count = 2`) | **22,784** | measured by `experiments/cross_language_range.py` (+512 B per message, W unchanged) |
-| Carry proof, three bit planes + carry message | **23,808** | measured by `experiments/cross_language_carry.py` |
+| Two range messages inside the proof (`range_count = 2`) | **23,552** | measured by `experiments/cross_language_range.py` before the class row (22,784), plus 768 for it; +512 B per message, W unchanged) |
+| Carry proof, three bit planes + carry message | **24,576** | measured by `experiments/cross_language_carry.py` before the class row (23,808), plus 768 for it |
 
 Three observations that matter for the budget:
 
-1. **The commitment and the responses are 92% of the proof** (21,248 of 23,040 bytes).
+1. **The commitment and the responses are 94.5% of the proof** (22,016 of 23,296 bytes).
    They are fixed-width fields at this parameter set. There is no ring-size knob in them
    (§3.3): the ring size enters only through the number of `z` components.
 2. **A message costs 512 bytes, a bit-plane/range row costs 512 bytes** — the amount layer
    is linear and cheap per message compared with the fixed base.
 3. **The "23-32 KB" range in the item text conflates four different numbers.** 32,512 B
    is the pre-compression size (`PERFORMANCE.md`, `docs/PAPER.md` §5.2); 24,832 B is the
-   old `k' = 4` tagged shape; 21,760 B is the untagged proof; 23,040 B is the tagged proof
+   old `k' = 4` tagged shape; 21,760 B is the untagged proof; 23,808 B is the tagged proof
    the chain actually verifies. The step from untagged to tagged is one extra commitment
    (+512 B), one wider response component (+256 B) and the 512-byte tag. The size helpers
    now agree with the encoder, so these are values the library returns rather than numbers
    quoted by hand: `ring_signature.size_bytes(2)` = 21,760 B and
-   `ring_signature.tagged_size_bytes(2, k', rows=4)` = 23,040 B at `k' = 1` / 26,880 B at
-   `k' = 4` (audit F6, fixed; see §5.3). Nothing implemented is 32 KB today, and nothing
+   `ring_signature.tagged_size_bytes(2, 1, class_rows=1)` = 23,808 B at `k' = 1` (audit F6,
+   fixed; see §5.3), and 26,880 B for the retired `k' = 4` shape. Nothing implemented is 32 KB today, and nothing
    implemented is a complete confidential transaction either (§2.7).
 
 ### 2.3 The transaction on the wire
@@ -276,7 +281,7 @@ as **decimal JSON**. Measured with the real codec, a real tagged proof and real 
 
 | Transaction | Wire envelope | Of which proof bytes (hex) | Binary codec at same shape |
 |---|---:|---:|---:|
-| 1-in / 2-out (shipped shape) | **61,704 B** | 45,056 chars | 29,288 B |
+| 1-in / 2-out (shipped shape) | **61,704 B** | 46,592 chars | 29,288 B |
 | 2-in / 2-out | **112,166 B** | 90,112 chars | 54,376 B |
 
 So the transaction is **2.7-2.5x its proof**, and the JSON/hex encoding alone is **-52%**
@@ -292,7 +297,7 @@ process start, request read/parse, and proof decode):
 | Shape | start | read+parse | decode+bounds | `w` + ring digest + `c'` | remaining algebra | total | in-process |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | untagged `rows=4`, 21,760 B | 7.1 ms | 2.3 ms | 0.1 ms | 11.9 ms | 85.9 ms | **107.4 ms** | 97.9 ms |
-| **tagged `rows=5`, 23,040 B (shipped)** | 6.4 ms | 4.5 ms | 0.0 ms | 12.9 ms | 107.2 ms | **130.9 ms** | **120.0 ms** |
+| **tagged `rows=5`, 23,808 B (shipped)** | 6.4 ms | 4.5 ms | 0.0 ms | 12.9 ms | 107.2 ms | **130.9 ms** | **120.0 ms** |
 | `rows=8` (old `k'=4`), 24,832 B | 6.3 ms | 6.9 ms | 0.3 ms | 17.9 ms | 170.8 ms | 202.3 ms | 188.8 ms |
 
 For comparison, the in-process `bench_proof` binary reports **96.7 ms** for the untagged
@@ -410,7 +415,7 @@ orders of magnitude to spare. Proving is not the problem; do not spend the budge
 
 | Metric | Budget A (derived) | Budget B (Monero-equivalent) | Budget C (declared B2) | Measured | Verdict |
 |---|---:|---:|---:|---:|---|
-| Proof bytes, 1 input | ≈4.2 KB/input | 1.9-2.5 KB | ≤100 KB | **23,040** | C passes; A/B fail |
+| Proof bytes, 1 input | ≈4.2 KB/input | 1.9-2.5 KB | ≤100 KB | **23,808** | C passes; A/B fail |
 | Wire bytes, 1-in/2-out | 8.3 KB | 1.9-2.5 KB | — | **61,704** | A 7.4x · B 24-32x |
 | Wire bytes, 2-in/2-out | 8.3 KB | 1.9-2.5 KB | — | **112,166** | A 13.5x · B 45-59x |
 | Verify per input, desktop | 17-25 ms | 5.5-35 ms | (100 ms phone) | **130.9 ms** | A 5.2-7.7x · B 3.7-24x |
@@ -518,7 +523,7 @@ products, an 82 KB ring digest):
 | In-process verify | 120.0 ms | **~15 ms** |
 | Process verify | 130.9 ms | **~22 ms** |
 | Phone verify (2-3x) | 262-393 ms | **44-66 ms** |
-| Tagged proof + tag | 23,040 B | **21,504 B (-6.7%)** |
+| Tagged proof + tag | 23,808 B | **21,504 B (-6.7%)** |
 
 **What it buys:** verification inside both the declared bar (100 ms phone) and the
 derived per-input budget (17-25 ms desktop) on its own; combined with lever 1 it is
@@ -567,7 +572,7 @@ Combining every size lever in the table at its most optimistic:
 
 | Step | Bytes per tagged input |
 |---|---:|
-| Measured today | 23,040 |
+| Measured today | 23,808 |
 | Ring 32 (-6.7%) | 21,504 |
 | Entropy-code responses + pack challenges (-6.7%) | ~20,000 |
 | Commitment compression (-20-25% of 44%) | **~16,000-18,000** |
@@ -644,7 +649,7 @@ product claim.
 > **Update 2026-12-02 (PLAN F-2, after S-4).** The table above was measured before S-4 replaced
 > positional ring references with full 32-byte key hashes, which added 131,072 bytes of hex to a
 > 2-in/2-out envelope: the shipped version 4 envelope measured **245,787 B**, i.e. 2.05x the ≤ 120 KB
-> row. The compact envelope (version 5, `docs/WIRE-V5.md`) now measures **109,022 B** — inside the
+> row. The compact envelope (version 5, `docs/WIRE-V5.md`) now measures **111,070 B** — inside the
 > 120 KB row — and its binary floor at 12-byte references is **77,049 B**, so the **≤ 60 KB binary
 > column is withdrawn**: it would need ≤ 4-byte references, whose birthday probability over the
 > target pool is ~1. The renegotiated values, with the reference-truncation arithmetic, are in
@@ -743,7 +748,7 @@ formula, which priced both packed responses at four bytes per coefficient -- whi
 wrote 21,760. `RS.tagged_size_bytes` was missing entirely although
 `tests/test_candidate_b_tagged_ring.py` called it. Both helpers are now measured from
 `Proof.encode` by building a proof of the requested shape, so they cannot drift from the wire
-format again: `size_bytes(2)` = 21,760 B, `tagged_size_bytes(2, 1, rows=4)` = 23,040 B and
+format again: `size_bytes(2)` = 21,760 B, `tagged_size_bytes(2, 1, rows=4)` = 23,808 B and
 `tagged_size_bytes(2, 4, rows=4)` = 26,880 B. The slow tests pin all three, and
 `tests/test_candidate_b_ring_signature.py` also asserts `size_bytes == spend.encoded_proof_bytes`,
 the value the chain's input limit is derived from.
@@ -754,7 +759,7 @@ Nothing downstream was ever wrong: `chain.max_inputs` derives its per-proof byte
 
 The tagged test still runs at `TAG_ROWS = 4` while the shipped testnet uses `TAG_ROWS = 1`
 (`radix_testnet/params.py`). That is a test-rig choice -- four rows exercise a wider proof shape
--- so both tagged sizes (26,880 and 23,040 B) appear below and in the tests. This document uses
+-- so both tagged sizes (26,880 and 23,808 B) appear below and in the tests. This document uses
 the shipped configuration for budgeting.
 
 ---

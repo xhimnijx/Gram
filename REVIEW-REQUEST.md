@@ -1,5 +1,10 @@
 # Review request: ninth pass
 
+> **Answered 2026-12-03.** Three adversarial reviews ran against this request's areas and their findings are in
+> [`docs/REVIEWS-2026-12-03.md`](docs/REVIEWS-2026-12-03.md): the extraction argument (C-5), the side-channel and
+> secrets surface (C-10), and the differential harness plus the estimator (C-15). This page is kept as the request
+> as written; it is not a statement of what is still open.
+
 For C1 and C2. One question this time, and it is blocking: the range constraint is now inside
 the proof in both languages, and the **balance relation cannot be stated over it** — not
 because the mechanism is missing, but because the two need different subspaces.

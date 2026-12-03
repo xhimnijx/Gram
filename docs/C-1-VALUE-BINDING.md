@@ -1,5 +1,15 @@
 # C-1 — value binding and the range proof: the research question, resolved negatively
 
+> **CORRECTED 2026-12-03.** This note's negative result is real for what it actually studies -- **confidential**
+> amounts: hiding a value and proving a relation over committed messages is outside this proof system's
+> expressible class, because every provable relation there is a product of per-slot constraint sets.
+>
+> It was read as proving something stronger, that *any* value binding needs the C-1 coin-binding layer. That
+> was a non sequitur, and P0-1b is the counter-example: with **public** amounts the condition is a
+> statement-level, per-slot-linear one, and a single identically-zero row in the proved matrix enforces it with
+> no new assumption. See [`CONSENSUS-SPEC.md`](CONSENSUS-SPEC.md) section 8.2 and [`DECISIONS.md`](DECISIONS.md)
+> D14. What this note rules out -- hidden amounts, and C-1 itself -- stands.
+
 **Status: research closed with a negative result and a measured boundary. Nothing here
 is wired into consensus, and PLAN.md is unchanged (it is outside this task's write
 scope). This document is the C-1 report; `PLAN.md` C-1's "done when" clause — *a written

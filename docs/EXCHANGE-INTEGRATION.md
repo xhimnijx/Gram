@@ -358,7 +358,7 @@ practical spending credential and this hot-wallet guidance is unchanged.
 ### 7.2 The constraints a sweep runs into
 
 * **At most two inputs per transaction** (`chain.max_inputs = 2`, derived from the 65,536-byte
-  per-transaction proof budget at 22,528 bytes per encoded proof). A wallet with *n* notes needs
+  per-transaction proof budget at 23,296 bytes per encoded proof). A wallet with *n* notes needs
   about `ceil(n / 2)` spends to consolidate, plus the outgoing payment. See
   [`COIN-SELECTION.md`](COIN-SELECTION.md) §5.
 * **One proof per input**, 0.5–2 s with the Rust prover and 1–2 minutes per input with the Python

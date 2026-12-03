@@ -40,7 +40,7 @@ implementation is considered to match this specification when it reproduces ever
 > are the same as version 4; what changed is how every large value is spelled on the wire:
 > canonical unpadded base64url of raw bytes instead of hex or a decimal JSON array, ring references
 > truncated from 32 to **12 bytes**, and the redundant `params` object removed. Measured on a real
-> 2-in/2-out spend: **245,787 → 109,022 bytes** on the wire (−56%); the binary floor is 74,800
+> 2-in/2-out spend: **245,787 → 111,070 bytes** on the wire (−56%); the binary floor is 74,800
 > bytes. See `docs/WIRE-V5.md`.
 >
 > * **every transaction written before this revision is invalid**, and
@@ -109,7 +109,7 @@ against the `constants` section of the vector file.
 | `k'` (`tag_rows`) | 1 | extra rows for the tag |
 | `PROTOCOL_VERSION` | 3 | newest block protocol version accepted (P0-1b) |
 | `MIN_PROTOCOL_VERSION` | 3 | oldest block protocol version accepted (P0-1b) |
-| `RETIRED_PROTOCOL_VERSIONS` | `1`, `2` | refused **by name**: 1 predates the D13 difficulty fix (its blocks are not reproducible), 2 predates P0-1b (its spend proofs are 22,528 bytes and bind no value class) -- §11, §15 notes W and X |
+| `RETIRED_PROTOCOL_VERSIONS` | `1`, `2` | refused **by name**: 1 predates the D13 difficulty fix (its blocks are not reproducible), 2 predates P0-1b (its spend proofs are 23,296 bytes and bind no value class) -- §11, §15 notes W and X |
 | `GENESIS_TARGET` | `2^50` | target of block 0 |
 | `MIN_TARGET` | `2^32` | hardest target the chain will ask for |
 | `MAX_TARGET` | `2^64 − 1` | easiest target, and the width of the field |
@@ -208,7 +208,7 @@ Vector: `genesis` in `consensus-v1.json` (allocation, anchor, header, hash and s
 
 The **published testnet value**, the exact inputs that produce it, and the history of every
 superseded genesis hash (with the reason each changed) are in `docs/GENESIS-HASH.md`; the current
-genesis block hash is `f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb`. A
+genesis block hash is `1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`. A
 re-implementation can reproduce it with `scripts/verify_genesis.py`, which uses this section's
 derivation and the standard library only. This hash is a network identity only together with the
 network magic (§3): the block header does not commit to the magic.
@@ -309,8 +309,8 @@ because the id is a function of the payload bytes and two spellings would be two
 per-transaction proof budget rather than by a separately tuned constant: each input carries one
 encoded tagged proof (`spend.encoded_proof_bytes`), and `check_limits` refuses a transaction whose
 proof bytes exceed `MAX_PROOF_BYTES` (§12, step 2.6). At this revision's parameters a proof is
-**22,528 bytes** and `MAX_PROOF_BYTES` is **65,536**, so `MAX_INPUTS = 2`: two inputs fit
-(45,056 bytes), three do not (67,584). `chain.max_inputs` derives the same number from the same two
+**23,296 bytes** and `MAX_PROOF_BYTES` is **65,536**, so `MAX_INPUTS = 2`: two inputs fit
+(46,592 bytes), three do not (69,888). `chain.max_inputs` derives the same number from the same two
 constants, and `_check_spend` refuses a transaction over it by name (§12.1, step 2.2) — so a node
 cannot admit to its mempool a transaction it could never mine into a block any peer accepts. The
 wallet obeys the same bound (PLAN W-1); the coin-selection policy is `docs/COIN-SELECTION.md`.
@@ -402,7 +402,7 @@ transaction.
 
 **Cost, measured on a real 2-in/2-out spend (`docs/WIRE-V5.md` §2).** Version 5 carries 12 bytes per
 member as 16 base64url characters: 16,384 raw bytes and 32,768 characters of JSON per input,
-against 32 KiB raw and ~67 000 characters in version 4. The whole envelope is **109,022 bytes**, of
+against 32 KiB raw and ~67 000 characters in version 4. The whole envelope is **111,070 bytes**, of
 which ≈ 30% is ring references and ≈ 55% is the two proofs. A binary (non-JSON) envelope at the
 same fields would be **74,800 bytes**; see the renegotiated budget in `docs/DECISIONS.md` §D7.
 
@@ -1026,7 +1026,7 @@ than done here.
 value, signature and tag **per input**, so a transaction could always express several inputs; what
 W-1 adds is wallet-side selection and an explicit consensus-side bound. A transaction MUST carry at
 least one input and at most `MAX_INPUTS = MAX_PROOF_BYTES // encoded_proof_bytes(parameters)`, which
-is **2** at this revision (22,528-byte proofs against a 65,536-byte budget). The bound is not a new
+is **2** at this revision (23,296-byte proofs against a 65,536-byte budget). The bound is not a new
 field and the envelope stayed **version 4** *at that revision*: every transaction that was valid
 before W-1 is still valid (it had one input), and a transaction over the limit was already unmineable
 because `check_limits` refused its proof bytes — the explicit check in `_check_spend` only makes the
@@ -1050,7 +1050,7 @@ version 4 transaction is refused at load by name.
 
 Why it was needed: PLAN F-2 measures the envelope against the D7 budget. After S-4 the version 4
 envelope was **245,787 bytes** for a real 2-in/2-out spend -- 2.05x D7's 120 KB wire ceiling -- almost
-half of it the 32-byte-hex ring references it had inherited. Version 5 measures **109,022 bytes** on
+half of it the 32-byte-hex ring references it had inherited. Version 5 measures **111,070 bytes** on
 the same spend (plain addresses: 106,054), which is inside the 120 KB ceiling and inside the stated
 throughput band (9 transactions per 1 MB block, 0.075 tx/s). A true binary (non-JSON) envelope at
 the same fields would be **74,800 bytes**; the 60 KB column D7 anticipated is **not reachable** at
@@ -1073,7 +1073,7 @@ from it, and `docs/S-5-PRUNING.md` records the protocol decision behind it (why 
 spent tags and the ring pool -- is **not** pruneable, and what a ring-window / note-expiry rule would
 cost).
 
-**W. The difficulty rule sanitises and clamps its input; the block protocol version is 2 (D13).**
+**W. The difficulty rule sanitises and clamps its input; the block protocol version is 3 (D13).**
 An independent review (`docs/LWMA-REVIEW.md` §4.5, finding D1) measured that legal timestamps --
 every sixth block at `now + FUTURE_DRIFT`, the other five at `median_time_past + 1` -- drove the
 target from `GENESIS_TARGET` to `MAX_TARGET` in **14 blocks**, and that a 10% miner could hold the

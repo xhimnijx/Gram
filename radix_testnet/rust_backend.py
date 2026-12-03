@@ -36,9 +36,35 @@ class RustProverError(RuntimeError):
     """The Rust prover could not be run or failed."""
 
 
+#: The opt-in that makes an environment-provided binary path acceptable. It is the same gate the
+#: unattended passphrase sources use: an operator who has already declared this process unattended is
+#: allowed a configuration that a normal run refuses.
+_UNATTENDED_ENV = "RADIX_TESTNET_UNATTENDED"
+
+
+def _environment_override(name: str) -> Path | None:
+    """An executable path from the environment, refused unless this run is declared unattended.
+
+    C-10 M8: the child receives the proving request -- the spend secret -- so the environment must not be
+    able to choose which binary receives it in an ordinary run. Anyone who can set `RADIX_PROVE_BIN` is
+    already close to compromising the node, but "close" is not "there", and the child boundary is meant to
+    be the narrow seam.
+    """
+    value = os.environ.get(name)
+    if not value:
+        return None
+    if os.environ.get(_UNATTENDED_ENV) != "1":
+        raise RustProverError(
+            f"{name} is set but {_UNATTENDED_ENV}=1 is not: refusing to run an executable chosen by the "
+            "environment, because that process receives the proving request (the spend secret). Set "
+            f"{_UNATTENDED_ENV}=1 for an intentional override, or unset {name} to use the installed "
+            "binary (C-10 M8)."
+        )
+    return Path(value)
+
+
 def binary_path() -> Path:
-    override = os.environ.get("RADIX_PROVE_BIN")
-    return Path(override) if override else DEFAULT_BINARY
+    return _environment_override("RADIX_PROVE_BIN") or DEFAULT_BINARY
 
 
 #: Files whose mtime the binary must be newer than. The binary is a build of these sources.
@@ -397,9 +423,9 @@ def _zero_secret():
 
 
 def verify_binary_path() -> Path:
-    override = os.environ.get("RADIX_VERIFY_BIN")
-    if override:
-        return Path(override)
+    override = _environment_override("RADIX_VERIFY_BIN")
+    if override is not None:
+        return override
     name = "verify_request.exe" if os.name == "nt" else "verify_request"
     return binary_path().with_name(name)
 

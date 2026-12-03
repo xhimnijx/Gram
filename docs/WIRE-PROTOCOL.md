@@ -866,7 +866,7 @@ Reply `ok` when newly admitted: `{"type":"ok","id":"<16 hex chars>"}` where the 
 16 hex characters of the transaction id (a display short id, not a second identifier). When the
 transaction is already known: `{"type":"ok","known":true}`. Otherwise `error` with the reason.
 Admission means "validated and added to the mempool"; it is not a promise of inclusion in a
-block. Transaction payload rules are consensus (`docs/CONSENSUS-SPEC.md` §7, envelope version 5).
+block. Transaction payload rules are consensus (`docs/CONSENSUS-SPEC.md` §7, envelope version 6).
 
 ### 11.12 `error` and `ok`
 
@@ -1308,7 +1308,7 @@ prevent this document from drifting from the code.
 - `wire/js/p2p.mjs`, `wire/js/conformance.mjs`, `wire/js/interop.mjs` — the independent second
   implementation and its checks.
 - `docs/CONSENSUS-SPEC.md` — block/transaction payload rules (opaque bodies here).
-- `docs/WIRE-V5.md` — transaction envelope version 5 (a different version namespace).
+- `docs/WIRE-V5.md` — transaction envelope version 6 (a different version namespace).
 - `docs/N-10-SYNC.md` — headers-first sync algorithm, checkpoint policy and bounds (the message
   contract is specified here in §11–§12; see §18.3 for its two numeric slips).
 - `radix_testnet/node.py` — node policy bounds (dedup windows, verification and serving

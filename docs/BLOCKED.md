@@ -80,7 +80,7 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 |---|---|
 | **D6, X-1** | The go/no-go checklist needs **named owners** against each subsystem. I can draft the criteria; I cannot name people. |
 | **P0-7** | Its `10⁹` conservation clause is **deliberately unsatisfiable** — an accounting identity cannot catch a balanced lie, which is exactly why value binding (P0-1) exists. It permanently blocks **M1** until the clause is amended or M1's dependency is changed to P0-1. |
-| **F-2** | The primary budget is **MET** (109,022 B against 120 KB). **D11 needs your signature** — and its written trigger has now fired: the Rust optimisation re-priced verification to 132-198 ms projected on a phone, inside the interim ≤400 ms row and at the edge of the original ≤200 ms. |
+| **F-2** | The primary budget is **MET** (111,070 B against 120 KB). **D11 needs your signature** — and its written trigger has now fired: the Rust optimisation re-priced verification to 132-198 ms projected on a phone, inside the interim ≤400 ms row and at the edge of the original ≤200 ms. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
 | **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
 | **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |
@@ -123,6 +123,27 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 | **N-5** | Also needs the second machine above. |
 
 ---
+
+
+### C-10 findings still open (recorded 2026-12-03)
+
+The critical one -- the prover's mask seed on the child's command line, which recovers the spend secret -- is
+**fixed**, along with the recovery phrase on argv, the retained passphrase, the secret-bearing default `repr`s
+and the environment-chosen prover binary. What is left is smaller, specific, and each has a named fix:
+
+| finding | what it is | the fix | why it is not done yet |
+|---|---|---|---|
+| **M2** | On Windows the prover's request file holds the spend secret in the clear, protected only by whatever DACL `%TEMP%` inherited; `TEMP`/`TMP` can redirect it | pipe the request on the child's **stdin**; then there is no file at all | it changes the Rust binary's interface and both sides must move together; needs a paired change and its own test pass |
+| **M3** | A hard kill during proving leaves `radix-prove-*/request.bin` with the secret; the sweep is lazy and age-gated | same stdin fix; or sweep at startup instead of on first prove | same change as M2 |
+| **M4** | Keystore scrypt is `N = 2^15` (32 MiB), about 4x below current guidance; the KDF review covers the mnemonic PBKDF2 but not the keystore | a new KDF profile (`N = 2^17` or Argon2id) with a migration path -- the profile byte and AAD already support one | it changes the on-disk format and needs a migration, which is a release-level decision, not a patch |
+| **M7** | No zeroisation and no core-dump/swap protection outside the packaged systemd unit (`LimitCORE=0`) | zeroise the request/secret/masks in the Rust child; `VirtualLock`/`mlock` where available; document and verify `LimitCORE=0` for non-systemd launches | Python cannot zeroise its own heap, so this is partly a documentation task and partly a Rust child change |
+| **L-series** | Three documents described the Rust prover's RNG as an LCG and said it was "not safe to sign with". **Partially fixed 2026-12-03:** `C-10-CONSTANT-TIME` and `AUDIT-REMEDIATION` now describe the xoshiro-seeded history and the C1 fix. | the remaining comment/docstring references (`W-4`, the `rust_backend` docstring) | the **dangerous** kind of stale: it directs attention away from the defect that was actually there (C1) |
+
+**Two measurement corrections from the same review**, recorded because the documents overstate the leak: the
+rejection-sampling timing channel is **quantitatively negligible** for keys the protocol generates (`delta p1 <
+1e-14` between account keys; ~8x10^6 signatures to distinguish any interesting bit), and the expected attempts
+per proof are **~6.0**, not the ~3 the C-10 note says (two independent Rej1 gates per attempt; measured 6.01 over
+480 real proofs).
 
 ## The short version
 

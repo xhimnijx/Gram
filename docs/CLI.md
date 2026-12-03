@@ -347,7 +347,7 @@ A refused or unreachable node exits non-zero with a one-line reason on stderr:
   than hardware custody (§2 of [`docs/W-4-OS-KEYSTORE-AND-SIGNER.md`](W-4-OS-KEYSTORE-AND-SIGNER.md)).
 - **A hardware wallet** — W-4 delivered the OS-keystore and separate-signing-process tiers, not
   hardware custody: a 1,024-member SMILE prover needs the secret in memory and produces a
-  23,040-byte proof, so a device bridge is a research project rather than an integration
+  23,808-byte proof, so a device bridge is a research project rather than an integration
   (`docs/W-4-OS-KEYSTORE-AND-SIGNER.md` §1.4).
 - **Pagination on the legacy `/api` surface** — `/rpc/v1` has the full `limit`/`cursor`
   contract (A-1); `/api` keeps its old bounded/truncated behaviour on purpose, so the GUI

@@ -102,7 +102,7 @@ Three smaller ones, none reachable today:
    predate it, so they reject fresh Python proofs. The *format* is still compatible — the Rust verifier
    distinguishes "decoded but invalid" from "malformed" — but the invariant this project treats as
    sacred needs a `cargo` rebuild to be true again. **This machine has no Rust toolchain.**
-3. **The Rust prover still seeds an LCG** and binds masks to nothing. Python is fixed; Rust is not.
+3. **The Rust prover seeded an LCG and bound its masks to nothing.** Both were fixed on 2026-12-03: the seeded constructor is gone (the stream is keyed by the proving transcript, closing the mask-binding gap and the C1 seed-on-argv defect), and Python's fix is unchanged.
 4. **A3-H3** — a node's mining rewards still go to a repo-derivable wallet.
 5. **C-3 the audit item** — a professional audit. Three fresh agents found roughly twenty-five real
    defects, which is evidence the approach has value and also evidence of how much a real auditor

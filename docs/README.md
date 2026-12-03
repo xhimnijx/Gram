@@ -28,8 +28,11 @@ binding, which is original and unreviewed.
 | Document | What it covers |
 |---|---|
 | [`VALUE-BINDING.md`](VALUE-BINDING.md) | **The novel construction.** How a spend is bound to a real note, its assumptions, what it does not prove |
-| [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; reproduced by `tests/test_known_broken_value_binding.py` |
+| [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
 | [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) | **Three adversarial reviews**: what they found, what was fixed, what a human should look at next |
+| [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
+
+> **These documents are checked against the code.** `python scripts/check_docs_truth.py` derives the proof, wire, version, estimator and genesis figures and fails on a document that states a superseded one -- or on one that quotes a figure without declaring itself a dated record. CI runs it; see [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 | [`C-1-VALUE-BINDING.md`](C-1-VALUE-BINDING.md) | Why hiding amounts does not work at these parameters (D9) |
 | [`ESTIMATOR.md`](ESTIMATOR.md) | The missing security estimate, and what blocks it |
 | [`E-2-SECURITY-BUDGET.md`](E-2-SECURITY-BUDGET.md) | What a 51% attack costs, by coin price -- and the `block_work` scale error that would have made it absurd |

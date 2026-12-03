@@ -183,7 +183,7 @@ costs). Then update:
 
 - `SECURITY-NOTES.md` — replacing the delta-model paragraph with a measured one, and
   saying which model produced it.
-- `STATUS.md` — the "no estimator run" row.
+- `STATUS.md` — the estimator row, which now states the run and its figures rather than "no run".
 - `REVIEW-REQUEST.md` — the item that is currently open.
 
 If the estimator disagrees with the delta model, **the estimator wins** and the
