@@ -476,19 +476,20 @@ the way that matters.
 
 ## 7. Effect on the published estimator figure
 
-The estimator run in [ESTIMATOR.md](ESTIMATOR.md) prices the **generic** q-ary lattice:
-dimension 1664, determinant `q^512`, target `2^17.558`, result `2^153.9` classical
-ADPS16 for the binding relation B0 and `2^158.0` for relation A. That is the same lattice
-geometry the splitting discussion is about — the decomposition does not change dimension,
-determinant, or target (facts in §4.1). The estimator does not model isometries.
+The estimator run in [ESTIMATOR.md](ESTIMATOR.md) prices the **generic** q-ary lattice for both relations:
+relation A (dimension 1664, determinant `q^512`, target `2^17.558`) comes out at `2^158.0` classical ADPS16, and
+the binding relation B0 (dimension 3968, determinant `q^1280`, target `2^27.81`) at `2^153.9`. Those are the
+lattice geometries the splitting discussion is about — the decomposition does not change dimension, determinant,
+or target (facts in §4.1). The estimator does not model isometries, and its band is +/-15 bits.
 
 If an attacker could exploit the order-256 rotation group through orbit pruning of an
 SVP enumeration, the most favourable accounting is a factor `|Aut| = 2^8` on the
 SVP-oracle work — 8 bits. Under the sieving cost model the estimator actually uses
 (ADPS16: `2^{0.292 b}` per SVP), no established result converts lattice automorphisms
 into sieve savings; under an enumeration cost model the factor is at most `2^8`. Taking
-the most generous view, the weakest relation becomes `2^153.9−8 = 2^146.8`, still 18.8
-bits above the 128-bit target and well inside the published 15-bit band (`2^153.9 ± 15`).
+the most generous view, the weakest relation becomes `2^153.9−8 = 2^145.9`, still 17.9
+bits above the 128-bit target and well inside the published 15-bit band (`2^153.9 ± 15`, i.e. about
+`2^139`-`2^169`).
 
 **Recommendation (not applied here — this item's write scope excludes the estimator
 docs):** `ESTIMATOR.md` and `SECURITY-NOTES.md` should record that the module rotation

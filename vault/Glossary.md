@@ -57,7 +57,7 @@ explained properly.
 | **centred representative** | The representative in `(-q/2, q/2]`; `q−1` means `−1` |
 | **root-Hermite factor `δ`** | A measure of lattice-reduction quality |
 | **Core-SVP** | A model converting block size to an attack cost |
-| **estimator** | Software that computes those costs; **not yet run here** |
+| **estimator** | Software that computes those costs; **run here** (commit `67e4e7d`): B0 2^153.9 classical, generic lattice only, +/-15-bit band |
 
 ## Testnet
 

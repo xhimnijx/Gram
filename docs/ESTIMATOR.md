@@ -20,10 +20,10 @@ Estimator commit 67e4e7d. Raw output committed at `docs/vectors/estimator-sis.js
 The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two independent methods
 agreeing to the bit on one instance is real evidence that both are computing the same thing.
 
-The bad: relation B0 comes out at **2^153.9, twelve bits below** the 2^167 the delta model claimed.
-The delta model was optimistic on exactly the instance that matters, because B0 is the binding
-relation for the widest commitments. The headline figure for this scheme is therefore **2^153.9, not
-2^158**, and `docs/PAPER.md` has been corrected rather than the number quietly kept.
+The bad: relation B0 comes out at **2^153.9, about 15 bits below** the **2^169.4** the delta model gives for
+the shipped width (it claimed `2^167` at the older `W = 33`). The delta model was optimistic on exactly the instance
+that matters, because B0 is the binding relation for the widest commitments. The headline figure for this scheme is
+therefore **2^153.9, not 2^158**, and `docs/PAPER.md` has been corrected rather than the number quietly kept.
 
 **What these numbers do NOT bound.** The estimator prices a **generic** attack on an unstructured
 lattice of the given dimension and determinant. This scheme's lattice is a *module* lattice over
@@ -104,6 +104,8 @@ So there is no Linux environment here to fall back on.
 
 ## What does work here
 
+*The transcript below is the 2026-11-10 delta-model output at the then-shipped `W = 33`; it is kept as a dated record. The current output is in "What is available without Sage".*
+
 `experiments/estimate_sis.py` — the root-Hermite delta model, computed from the formulas
 and **checked against the figures already published**, so nobody has to trust our
 arithmetic:
@@ -162,13 +164,13 @@ q = 4294966337
 # Relation A: k = 4 rows, ell = 13 columns over R_q, target 2*beta' = 193,024
 SIS(d=4, n=13, q=q, m=4, length_bound=193024, norm=2)
 
-# Relation B0: kappa = 10 rows, W = 33 columns, target 8*d*beta = 250,871,808
-SIS(d=10, n=33, q=q, m=10, length_bound=250871808, norm=2)
+# Relation B0: kappa = 10 rows, W = 31 columns, target 8*d*beta = 235,667,456
+SIS(d=10, n=31, q=q, m=10, length_bound=235667456, norm=2)
 ```
 
-Both are module-SIS over `R_q = Z_q[X]/(X^128+1)` with `d = 128`. The module
-dimensions above are the unrolled dimensions divided by `d`; if the tool wants the
-unrolled form, pass `n = 1664` and `n = 4224` with the same `length_bound`.
+Both are module-SIS over `R_q = Z_q[X]/(X^128+1)` with `d = 128`. The module dimensions above are the unrolled
+dimensions divided by `d`; if the tool wants the unrolled form, pass `n = 1664` and `n = 3968` (the 2026-12-03 review
+found this block still priced the pre-`P0-1b` `W = 33` / `n = 4224` geometry) with the same `length_bound`.
 
 `python experiments/estimate_sis.py --homework` prints the current values from the code,
 so this section cannot go stale after a parameter change.
@@ -214,8 +216,15 @@ Current output, from `python experiments/estimate_sis.py --check`:
 | A (k = 4, W = 31) | 1664 | 2^9.85 | 1.003218 | 541 | **2^158.0** | 2^143.3 | 2^143-2^173 |
 | B0 (W = 31) | 3968 | 2^10.32 | 1.003060 | 580 | **2^169.4** | 2^153.7 | 2^154-2^184 |
 
-The band is +/-15 bits from C2's measured sensitivity of about 15 bits per half-bit of
-target. It is not a point estimate and the output says so.
+The band is +/-15 bits from C2's measured sensitivity of about 15 bits per half-bit of target. It is not a
+point estimate and the output says so.
+
+**Two different tables, one label.** The rows above are the **delta model's** output (`estimate_sis.py`), and their
+bands are centred on *its* figures (2^158.0 and 2^169.4). The **published** figures come from the real estimator
+(`estimate_sis_real.py`, commit 67e4e7d) and have their own bands: relation A 2^158.0 -> **2^143-2^173**, binding
+relation B0 2^153.9 -> **2^139-2^169** (MATZOV 2^179.5 is a different attack model, not inside the classical band).
+Quoting B0's band as 2^154-2^184 would be the delta model's band around 2^169.4, not the estimator's around 2^153.9 --
+the C-2 review found the project quoting exactly that mix.
 
 `--check` pins both rows to the current parameters, which is the only reason the `B0` figure
 was caught being stale: reducing `k'` from 4 to 1 shrank `W` from 33 to 30, dropping `B0`'s

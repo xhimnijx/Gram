@@ -20,8 +20,8 @@ construction, and nobody outside this session has examined it.
 | **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
 | **T-9** | Independent security audit of node, network, storage and wallet. A second firm. |
 | **T-10, W-11** | Pen tests of the RPC/API, desktop and Android apps, and the wallet. |
-| **C-10** | The side-channel review is written (`docs/C-10-CONSTANT-TIME.md`); the **fixes for secret-dependent branches** would change the proving path and should follow a review, not precede one. |
-| **C-15** | A third implementation or a mechanised spec. Python and Rust share one author and one mental model; a third would be the real differential. |
+| **C-10** | The review is written and its findings are fixed (M1-M8: transcript-bound masks, stdin proof requests, keystore KDF profile, secret handling, zeroisation and core-dump protection). What is left is the **padding decision**: the rejection loop's attempt count is the one secret-dependent timing branch, and hiding it costs proving time (K=8: ~1.9x, K=16: ~3.8x; measured distribution mean 4.25, max 16). The channel is measured negligible for honest keys, so this is a cost decision rather than a defect. |
+| **C-15** | **A third implementation exists for the consensus hashing layer** (`tools/spec/hash_vectors.mjs`, independent JavaScript; 15/15 vectors agree, with a negative test). It deliberately does not cover the lattice proof or the wire codec -- those still rest on the Python/Rust differential suite, which is the part C-15 was worried about. The remaining clause is that proof/wire layer, and the audit. |
 | **C-2** | The estimator has **run** and reproduces to the bit (`2^153.9` on the binding relation, `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
 | **G-2, G-3** | Gates on C-5 and on two closed audits. |
 

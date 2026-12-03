@@ -27,9 +27,13 @@ TAG_ROWS = 1
 #: Zero rows appended to the proved matrix (P0-1b, the value-class filter).
 #:
 #: One row is all it takes: the row is identically zero, so a member stamped with a non-zero
-#: component on it is outside the image of the proved matrix and cannot be opened by any
-#: witness. This is what binds a spend's declared value to the note it actually spends --
-#: exactly, with no hardness assumption. See `docs/VALUE-BINDING.md` and D14.
+#: component on it is outside the image of the proved matrix and cannot be opened by any witness.
+#: This is what binds a spend's declared value to the note it actually spends.
+#:
+#: It is NOT "exactly, with no hardness assumption": the step from "a proof verifies" to "a witness
+#: relation exists" is SMILE's knowledge soundness (A3, assumed, not proven here), and the extracted
+#: relation is relaxed by the challenge difference. An earlier version of this comment claimed
+#: otherwise; the 2026-12-03 review showed it wrong. See `docs/SOUNDNESS-PROOFS.md` sections 2-3.
 CLASS_ROWS = 1
 GENESIS_NOTES = 4
 GENESIS_VALUE = 1000

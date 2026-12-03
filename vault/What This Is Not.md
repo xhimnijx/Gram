@@ -22,7 +22,7 @@ audit. Neither the Rust port, the testnet, nor the app has been reviewed at all.
 
 ## It is not 128-bit secure
 
-No lattice estimator has been run. The measured margins (~3.6–3.8 bits of root-Hermite
+The lattice estimator **has** been run (2026-12-01; reproduced 2026-12-03): the binding relation B0 is 2^153.9 classical / 2^179.5 MATZOV, but only for **generic** lattice attacks -- the module structure is not modelled, which is why the root-Hermite margins below remain a heuristic. The measured margins (~3.6–3.8 bits of root-Hermite
 slack) are inputs to that analysis, not its conclusion. `STATUS.md` says: *nothing in
 this repository may claim 128-bit security.*
 

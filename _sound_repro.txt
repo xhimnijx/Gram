@@ -1,0 +1,38 @@
+=== 1. the 2^-123 accounting the reviewer cites ===
+  REVIEW-FINDINGS.md:125: terms are the same order. So the threshold is ≈`2^-123` at `q = 2^32`, the
+  REVIEW-FINDINGS.md:263: probability `q^-4 ~ 2^-128`. The unit checks then cost nothing (failure `2^-123`).
+  REVIEW-FINDINGS.md:503: split `q`, `~2^-123` at an irreducible-quartic `q`.
+  docs/C-1-VALUE-BINDING.md:327: the probability of accidental cancellation is `q^-4` per slot (`~2^-123` by the 32-slot
+  SOUNDNESS-PROOFS.md mentions 2^-181: True
+  SOUNDNESS-PROOFS.md:147: review quotes ≈2^-181. Conditioned on `c* ≠ 0`, therefore, `b_ι = 0`.
+  SOUNDNESS-PROOFS.md:216: the extractor's `c* = 0` event (≈2^-181) and the forging probability of M-SIS at the declared parameters.
+
+=== 2. which estimator instance is which ===
+  committed artifact: {"estimator_commit": "67e4e7d", "instances": [{"ADPS16_classical": {"attack": "lattice", "log2_rop": 157.97}, "MATZOV_quantum": {"attack": "lattice", "log2_rop": 182.25}, "label": "A", "log2_length_bound": 17.558420713268664, "m": 1664, "n": 512, "note": "extraction against 2*beta' (the z' mask over MATRIX_COLS)"}, {"ADPS16_classical": {"attack": "lattice", "log2_rop": 153.88}, "MATZOV_quantum": {"attack": "lattice", "log2_rop": 179.46}, "label": "B0", "log2_length_bound": 27.812177305514446, "m": 3968, "n": 1280, "note": "the main mask over the full width"}]}
+  ESTIMATOR.md:11: | A | 512 | 1664 | 17.56 | **2^158.0** | 2^182.2 |
+  ESTIMATOR.md:12: | B0 | 1280 | 3968 | 27.81 | **2^153.9** | 2^179.5 |
+  ESTIMATOR.md:20: The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two independent methods
+  ESTIMATOR.md:23: The bad: relation B0 comes out at **2^153.9, about 15 bits below** the **2^169.4** the delta model gives for
+  ESTIMATOR.md:216: | A (k = 4, W = 31) | 1664 | 2^9.85 | 1.003218 | 541 | **2^158.0** | 2^143.3 | 2^143-2^173 |
+  ESTIMATOR.md:224: (`estimate_sis_real.py`, commit 67e4e7d) and have their own bands: relation A 2^158.0 -> **2^143-2^173**, binding
+  ESTIMATOR.md:225: relation B0 2^153.9 -> **2^139-2^169** (MATZOV 2^179.5 is a different attack model, not inside the classical band).
+
+=== 3. Rust path's class-component handling ===
+  rust_backend.py:484: extended_ring = tuple(
+  rust_backend.py:485: key + tag + tuple(member_bits) for key, member_bits in zip(ring_keys, bits)
+  rust_backend.py:488: extended_ring = tuple(key + tag for key in ring_keys)
+  rust_backend.py:490: matrix=extended_matrix, keys=extended_ring, depth=parameters.depth
+  rust_backend.py:497: def prove_tagged(
+  rust_backend.py:519: extended_ring = tuple(
+  rust_backend.py:523: extended_public = extended_ring[own]
+  rust_backend.py:526: extended_ring = tuple(key + tag for key in ring_keys)
+  rust_backend.py:530: matrix=extended_matrix, keys=extended_ring, depth=parameters.depth
+  rust_backend.py:532: index = extended_ring.index(extended_public)
+
+=== 4. MAX_ATOM and per-transaction bounds ===
+  chain.py: MAX_ATOM = VB.MAX_ATOM
+  slot_amounts.py has 2**30 bound: False
+
+=== 5. retracted 'no hardness assumption' still shipped? ===
+  site/index.html:101: construction</a>, which needs no hardness assumption: a member the ledger does not record at the
+  radix_testnet/params.py:32: #: exactly, with no hardness assumption. See `docs/VALUE-BINDING.md` and D14.

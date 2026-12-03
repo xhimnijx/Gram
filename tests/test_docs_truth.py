@@ -163,6 +163,36 @@ def test_every_link_on_the_real_site_resolves():
     assert not problems, f"the live site links to {problems} -- a reader would hit a 404"
 
 # ---------------------------------------------------------------- cited evidence
+def test_the_checker_fires_on_a_false_estimator_negation(tmp_path):
+    """The C-2 audit's finding: a green gate sat next to documents saying the estimator had never been run.
+
+    The guard is a phrase check rather than a figure check, because the defect was not a wrong number -- it was the
+    absence of a run. Dated records stay exempt through `is_record`, which is how history is kept from contradicting
+    the evidence.
+    """
+    module = _checker()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "index.md").write_text("# index\n", encoding="utf-8")
+    scratch = tmp_path / "probe.md"
+
+    for phrase in (
+        "**No estimator run has been done**, so no security level may be claimed.",
+        "The parameters have not been priced; the estimator has not been run.",
+        "| **estimator** | Software that computes those costs; **not yet run here** |",
+    ):
+        scratch.write_text(f"# probe\n\n{phrase}\n", encoding="utf-8")
+        assert module.find_false_negations(tmp_path), (
+            f"the checker missed a false estimator negation it exists to catch: {phrase}"
+        )
+
+    # A dated record is exempt: that is the difference between history and a current claim.
+    scratch.write_text(
+        "# Review, 2026-12-03\n\n**Dated record:** at the time, no estimator run had been done.\n",
+        encoding="utf-8",
+    )
+    assert not module.find_false_negations(tmp_path), "a dated record was flagged as a current claim"
+
+
 def test_a_document_citing_a_missing_test_file_is_caught(tmp_path, monkeypatch):
     """A document that says "pinned by tests/test_x.py" and names a file that is not there is citing a rumour."""
     module = _checker()

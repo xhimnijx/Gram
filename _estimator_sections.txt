@@ -1,0 +1,264 @@
+
+===== PLAN C-2: PLAN.md lines 103-103 =====
+103: - [ ] **C-2** (L) Run a lattice estimator against the final parameters and publish the security level. *Done when:* estimator output committed and referenced by the audit. **Amended 2026-12-01:** the published figure must state that the delta model it replaces bounds only **generic** lattice algorithms. HAWK survived two years of expert review with a 2^64 estimate that a nontrivial automorphism reduced to 2^38 — a structural weakness the model could not see. `2^158` is a band (2^143–2^173), not a point, and the audit must treat it that way. *Half done:* the estimator has been **run** — `experiments/estimate_sis_real.py` builds both M-SIS relations from the project's own parameters and prices them with estimator commit 67e4e7d; raw output committed at `docs/vectors/estimator-sis.json`; reproduced in `docs/ESTIMATOR.md`. Measured: A = **2^158.0**, B0 = **2^154.8** under classical ADPS16 (2^182.2 / 2^180.3 under MATZOV). The delta model was **optimistic by 12 bits** on B0 and exact on A, so the headline figure is **2^154.8, not 2^158**; `docs/PAPER.md` claim 5 is corrected. *Outstanding clause:* "referenced by the audit" — there is no audit yet (C-3), so nothing can reference it. *Scope caveat, now stated in the paper:* the estimator bounds **generic** attacks on an unstructured lattice; this scheme is a module lattice over a deliberately partially-split ring, which carries more structure than the estimator models (C-17). **Review 2026-12-03:** the estimator was re-run against the matrix the tree actually proves. The prior figures priced `W = 30` because the scripts omitted `class_rows` from the width, so the documented reproduction could not notice the change it exists to guard. Corrected: relation **A** `2^158.0` / `2^182.2`, relation **B0** `m = 3968, W = 31` -> **`2^153.9`** classical / `2^179.5` MATZOV (`docs/vectors/estimator-sis.json`, estimator commit `67e4e7d`). The reviewer also showed the "+2.6 bits per unit width" delta-model note points the **wrong way** -- the estimator disagrees with it and the estimator wins. Still open on the second half of its done-when: no audit exists to reference it.
+
+===== STATUS opening: STATUS.md lines 1-45 =====
+1: # Status — 2026-12-03
+2: 
+3: **One line:** the money is no longer forgeable, and three adversarial reviews say what that does **not** buy. The broken value-binding construction was replaced by a class-row statement that admits no witness for a key the ledger does not record at the declared value; the forgery that minted 999,999,999 atoms from a 1-atom note can no longer be built or verified, and the honest path still works end to end. The same day's reviews found a **critical** defect elsewhere -- the Rust prover's mask seed was passed on the command line and a captured seed recovers the spend secret (fixed), the Rust/Python differential suite had been dead for the whole P0-1b change (fixed), and the estimator was pricing a superseded matrix (re-run: 2^153.9, not 2^154.8). What the reviews also made impossible to keep saying: **the effective anonymity set is not 1,024** -- it is the number of ring members whose note holds the declared value, which is public (`docs/ANONYMITY.md`). See `docs/REVIEWS-2026-12-03.md`.
+4: 
+5: > Research prototype. No audit, no security claim, no value, not a currency.
+6: 
+7: ## What changed since 2026-11-09
+8: 
+9: The previous status said the netowrk was "a network that has more than one node" short. That is no longer the shape
+10: of the gap.
+11: 
+12: | Item | Then (2026-11-09) | Now |
+13: |---|---|---|
+14: | **Value binding** | amounts carried in the clear, no binding | **Fixed 2026-12-03, unreviewed.** P0-1's first construction was broken by an independent review and reproduced here (999,999,999 atoms from a 1-atom note, supply still `consistent: true`). It is replaced by P0-1b: the proved matrix is `[A; A'; 0]`, each ring member carries a value class on the zero row, and a member the ledger does not record at the declared value has **no witness at all**. The forgery no longer builds or verifies in either implementation; the honest path works end to end. **Caveat, not hidden:** the extraction argument is unreviewed, and the effective anonymity set is `n_V`, not 1,024 (`docs/ANONYMITY.md`). |
+15: | **Difficulty** | LWMA, assumed sound | **A time-warp defect was found in the SPEC** (not the code) and fixed as a hard fork (D13). Legal timestamps could drive the target to `MAX_TARGET` in 14 blocks; a 10% miner held it there at ~112x the honest block rate. Now refused by two guards that were BOTH necessary. |
+16: | **Sync** | a chain older than ~1.67 days could not join | **Fixed**: 300 blocks in 3.10 s, peak frame 1.16 MiB (was 4.35 GiB for a 300-block sync). |
+17: | **Node lifetime** | ~97 days before resource exhaustion | **Fixed**: save is flat at 11 ms across a 20x size range; disk writes 244 MB/day instead of 17.76 TiB/day. |
+18: | **Network** | one node, localhost | P2P with a hybrid X25519 + ML-KEM-768 handshake and **AES-256-GCM frames**; gossip; headers-first sync; **bootstrap with a measured eclipse defence**; peer scoring and banning with an RSS-bounded memory limit. |
+19: | **Prover speed** | 496 ms prove, 110 ms verify | **227.8 ms prove, 60.4 ms verify** — the set matrix moved to the slot domain, byte-identical, 2.86x on the stage that was 54.8% of a proof. |
+20: | **Wallets** | hardcoded seed | OS keystore (DPAPI), **signing outside the node process**, watch keys, replace-by-fee, multi-input. |
+21: | **Merchants** | none | Webhooks with **reorg compensation** — a confirmed payment that is later reorged out produces a compensating event naming the confirmation it undoes. |
+22: | **Monitoring** | a text log | metrics, alerts, dashboards — see `docs/O-4-MONITORING.md`. |
+23: | **Milestone** | — | **M0 "Safe to demo" is MET**: no known path to mint coins without a valid proof on a peer-connected node. |
+24: 
+25: ## The security position, stated precisely
+26: 
+27: **What is claimed:** a spend cannot invent value. A verifier derives a key from the public shift and the declared
+28: amount, and checks the signature against it. The soundness argument is **inhomogeneous module-SIS over
+29: `R_q = Z_q[X]/(X^128+1)`**.
+30: 
+31: **What that claim rests on, and this is the honest part:**
+32: 
+33: 1. **It is a construction invented for this project**, not a transcription of a published scheme. Everything else in
+34:    the system is a careful port of SMILE (ePrint 2021/564). This one piece is original, and **nobody has reviewed
+35:    it.** It is written up in `docs/VALUE-BINDING.md`, and it is the single highest-risk thing here.
+36: 2. **No estimator run has been done**, so no security level may be claimed. `docs/ESTIMATOR.md` records what blocks
+37:    it: at `ord_256(q) = 4` the published module-LWE estimator does not apply directly.
+38: 3. **Amounts are public** (D9). Hiding the value of a transaction was investigated and does not work at these
+39:    parameters, because `R_q` decomposes into 32 independent slots and every provable relation is a product of
+40:    per-slot constraint sets. Hiding *who paid whom* does work.
+41: 
+42: ## What is implemented and tested
+43: 
+44: - **2,300+ automated tests** on the push gate, plus a nightly real-crypto suite.
+45: - **~90 Rust tests**, including a byte-identical differential oracle for the set matrix.
+
+===== ESTIMATOR intro: docs/ESTIMATOR.md lines 1-45 =====
+1: # The estimator run
+2: 
+3: ## RESULT: it has been run. 2026-12-01
+4: 
+5: The estimator now runs here, in WSL Ubuntu under a conda-forge Sage environment created with
+6: micromamba. `experiments/estimate_sis_real.py` builds the two M-SIS relations from the project's own
+7: parameters (not from remembered numbers) and prices them:
+8: 
+9: | relation | n | m | log2(bound) | ADPS16 (classical) | MATZOV |
+10: |---|---|---|---|---|---|
+11: | A | 512 | 1664 | 17.56 | **2^158.0** | 2^182.2 |
+12: | B0 | 1280 | 3968 | 27.81 | **2^153.9** | 2^179.5 |
+13: 
+14: Estimator commit 67e4e7d. Raw output committed at `docs/vectors/estimator-sis.json`.
+15: 
+16: **Re-run 2026-12-03 and reproduced to the bit:** `ADPS16_classical 2^158.0` and `MATZZOV_quantum 2^182.2` for A, `ADPS16_classical 2^153.9` and `MATZOV_quantum 2^179.5` for B0, with the committed JSON unchanged by the run. The environment described at the bottom of this file still exists (`/opt/mamba` env `est`, estimator at `/opt/lattice-estimator` at `67e4e7d`), so the numbers are reproducible on this machine rather than merely recorded from one.
+17: 
+18: **Two things follow, one good and one not.**
+19: 
+20: The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two independent methods
+21: agreeing to the bit on one instance is real evidence that both are computing the same thing.
+22: 
+23: The bad: relation B0 comes out at **2^153.9, twelve bits below** the 2^167 the delta model claimed.
+24: The delta model was optimistic on exactly the instance that matters, because B0 is the binding
+25: relation for the widest commitments. The headline figure for this scheme is therefore **2^153.9, not
+26: 2^158**, and `docs/PAPER.md` has been corrected rather than the number quietly kept.
+27: 
+28: **What these numbers do NOT bound.** The estimator prices a **generic** attack on an unstructured
+29: lattice of the given dimension and determinant. This scheme's lattice is a *module* lattice over
+30: `Z_q[X]/(X^128+1)` with a deliberately partially-split ring, which is more structure than a generic
+31: lattice carries and which the estimator does not model at all. C-17 exists because the HAWK break was
+32: exactly this kind of structural weakness surviving two rounds of human review.
+33: 
+34: ### Reproducing
+35: 
+36: ```bash
+37: wsl -d Ubuntu -e bash -c "cd /mnt/c/Radix && MAMBA_ROOT_PREFIX=/opt/mamba \
+38:   PYTHONPATH=/mnt/c/Radix:/opt/lattice-estimator \
+39:   /opt/bin/micromamba run -n est python experiments/estimate_sis_real.py"
+40: ```
+41: 
+42: The environment is micromamba at `/opt/mamba`, env `est`, with `sage` and `fpylll` from conda-forge
+43: (Ubuntu's own `sagemath` package does not exist for this release) and the estimator checked out at
+44: `/opt/lattice-estimator`.
+45: 
+
+===== ESTIMATOR check transcript: docs/ESTIMATOR.md lines 95-135 =====
+95: ### `wsl --status`
+96: 
+97: ```
+98: The Windows Subsystem for Linux is not installed.
+99: ```
+100: 
+101: So there is no Linux environment here to fall back on.
+102: 
+103: ---
+104: 
+105: ## What does work here
+106: 
+107: `experiments/estimate_sis.py` — the root-Hermite delta model, computed from the formulas
+108: and **checked against the figures already published**, so nobody has to trust our
+109: arithmetic:
+110: 
+111: ```
+112: $ python experiments/estimate_sis.py --check
+113: relation                                   n  det^(1/n)      delta  block  classical   quantum
+114: A (k=4, tagged width W=33)              1664     2^9.85   1.003218    541    2^158.0   2^143.3
+115: B0 (W=33)                               4224     2^9.70   1.002992    598    2^174.7   2^158.5
+116: 
+117: check: both instances reproduce the published figures (2^158 and 2^175).
+118: ```
+119: 
+120: Writing it corrected two of my own errors, which is the argument for having it:
+121: 
+122: 1. **Relation `A` uses `2*beta'`, not `2*beta`.** The extractor subtracts two responses
+123:    from the *`z'`* mask over `MATRIX_COLS`, while `B_0` is bounded by `8*d*beta`. Mixing
+124:    them gave `2^125.9` instead of `2^158` — a 32-bit error from one wrong variable.
+125: 2. **The published figures were truncated, not rounded.** `0.292 * 541 = 157.97`, and
+126:    the first version of the document printed `2^157` because the formatting used `%d`.
+127:    Both reviewers said `2^158`; they were right and the document was wrong.
+128: 
+129: **What the delta model is not:** a security proof, or a substitute for an estimator. It
+130: assumes BKZ behaves as the geometric-series model says, ignores SVP-call costs, and
+131: speaks to the *assumption*, not the scheme. `SECURITY-NOTES.md` says the same at length.
+132: 
+133: ---
+134: 
+135: ## What a working machine needs
+
+===== ESTIMATOR exact run + band: docs/ESTIMATOR.md lines 150-235 =====
+150: sage -python -c "import estimator; print('ok')"
+151: ```
+152: 
+153: ---
+154: 
+155: ## The exact run
+156: 
+157: ```python
+158: from estimator import SIS, Q
+159: 
+160: q = 4294966337
+161: 
+162: # Relation A: k = 4 rows, ell = 13 columns over R_q, target 2*beta' = 193,024
+163: SIS(d=4, n=13, q=q, m=4, length_bound=193024, norm=2)
+164: 
+165: # Relation B0: kappa = 10 rows, W = 33 columns, target 8*d*beta = 250,871,808
+166: SIS(d=10, n=33, q=q, m=10, length_bound=250871808, norm=2)
+167: ```
+168: 
+169: Both are module-SIS over `R_q = Z_q[X]/(X^128+1)` with `d = 128`. The module
+170: dimensions above are the unrolled dimensions divided by `d`; if the tool wants the
+171: unrolled form, pass `n = 1664` and `n = 4224` with the same `length_bound`.
+172: 
+173: `python experiments/estimate_sis.py --homework` prints the current values from the code,
+174: so this section cannot go stale after a parameter change.
+175: 
+176: ---
+177: 
+178: ## What to record
+179: 
+180: For each relation: the BKZ block size, the classical Core-SVP cost, the quantum
+181: Core-SVP cost, and **which model** was used (Core-SVP, or a refined model with SVP call
+182: costs). Then update:
+183: 
+184: - `SECURITY-NOTES.md` — replacing the delta-model paragraph with a measured one, and
+185:   saying which model produced it.
+186: - `STATUS.md` — the estimator row, which now states the run and its figures rather than "no run".
+187: - `REVIEW-REQUEST.md` — the item that is currently open.
+188: 
+189: If the estimator disagrees with the delta model, **the estimator wins** and the
+190: parameter conversation restarts. That is the point of running it.
+191: 
+192: ---
+193: 
+194: ## Related
+195: 
+196: - `experiments/estimate_sis.py` — the checked delta model and the estimator arguments
+197: - [`SECURITY-NOTES.md`](SECURITY-NOTES.md) — what the numbers mean and do not
+198: - [`REVIEW-REQUEST.md`](../REVIEW-REQUEST.md) — where this was asked
+199: 
+200: 
+201: ## What is available without Sage (added 2026-11-10)
+202: 
+203: `experiments/estimate_sis.py` reports the **named cost models** rather than a single
+204: exponent, which is what the reviewer asked for:
+205: 
+206: - **ADPS16** = `0.292 * b`, the classical Core-SVP convention of Alkim, Ducas, Poppelman and
+207:   Schwabe, quoted throughout the NIST submissions;
+208: - **MATZOV** = `0.265 * b`, the quantum convention from the MATZOV report.
+209: 
+210: Current output, from `python experiments/estimate_sis.py --check`:
+211: 
+212: | relation | n | det^(1/n) | delta | block | ADPS16 | MATZOV | band |
+213: |---|---|---|---|---|---|---|---|
+214: | A (k = 4, W = 31) | 1664 | 2^9.85 | 1.003218 | 541 | **2^158.0** | 2^143.3 | 2^143-2^173 |
+215: | B0 (W = 31) | 3968 | 2^10.32 | 1.003060 | 580 | **2^169.4** | 2^153.7 | 2^154-2^184 |
+216: 
+217: The band is +/-15 bits from C2's measured sensitivity of about 15 bits per half-bit of
+218: target. It is not a point estimate and the output says so.
+219: 
+220: `--check` pins both rows to the current parameters, which is the only reason the `B0` figure
+221: was caught being stale: reducing `k'` from 4 to 1 shrank `W` from 33 to 30, dropping `B0`'s
+222: dimension from 4224 to 3840 (now 3968 with the P0-1b class row) and its estimate by 8 bits. Neither reviewer priced that
+223: coupling and neither did the implementation.
+224: 
+225: Running the reference `lattice-estimator` would check the *dimensions and determinants*
+226: against a reference implementation. It would not change the model, and both reviewers have
+227: already agreed the result clears 128 bits.
+
+===== C-17 section 7: docs/C-17-STRUCTURAL.md lines 477-495 =====
+477: ## 7. Effect on the published estimator figure
+478: 
+479: The estimator run in [ESTIMATOR.md](ESTIMATOR.md) prices the **generic** q-ary lattice:
+480: dimension 1664, determinant `q^512`, target `2^17.558`, result `2^153.9` classical
+481: ADPS16 for the binding relation B0 and `2^158.0` for relation A. That is the same lattice
+482: geometry the splitting discussion is about — the decomposition does not change dimension,
+483: determinant, or target (facts in §4.1). The estimator does not model isometries.
+484: 
+485: If an attacker could exploit the order-256 rotation group through orbit pruning of an
+486: SVP enumeration, the most favourable accounting is a factor `|Aut| = 2^8` on the
+487: SVP-oracle work — 8 bits. Under the sieving cost model the estimator actually uses
+488: (ADPS16: `2^{0.292 b}` per SVP), no established result converts lattice automorphisms
+489: into sieve savings; under an enumeration cost model the factor is at most `2^8`. Taking
+490: the most generous view, the weakest relation becomes `2^153.9−8 = 2^146.8`, still 18.8
+491: bits above the 128-bit target and well inside the published 15-bit band (`2^153.9 ± 15`).
+492: 
+493: **Recommendation (not applied here — this item's write scope excludes the estimator
+494: docs):** `ESTIMATOR.md` and `SECURITY-NOTES.md` should record that the module rotation
+495: group is a known, unmodelled isometry of the price lattice, worth at most 8 bits under
+
+===== PAPER security claim: docs/PAPER.md lines 30-50 =====
+30: The paper claims only these. Anything not on this list is not a claim.
+31: 
+32: 1. The protocol of SMILE Figures 7-9 is implemented twice, and each implementation accepts
+33:    the other's proofs.
+34: 2. The proof is 21,760 bytes at ring size 1024 with the parameters given in §4.
+35: 3. Proving costs 475 ms and verification 105.8 ms in Rust on the hardware named in §6.
+36: 4. Four defects were found by differential testing and are reproducible from the artefacts.
+37: 5. A **lattice-estimator run** (commit 67e4e7d) puts the two M-SIS instances at **2^158.0** and
+38:    **2^153.9** under the classical ADPS16 model, and at 2^182.2 and 2^179.5 under MATZOV. The
+39:    weakest is therefore **2^153.9**, not the 2^167 the earlier delta model implied: the delta
+40:    model was optimistic by 12 bits on the second instance and exact on the first. See
+41:    `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
+42: 
+43: **Not claimed:** a security level *against structure*. The estimator run bounds **generic** attacks
+44: on the M-SIS lattice treated as unstructured, and this scheme's lattice is a module lattice with
+45: algebraic structure that the estimator does not model (C-17). Beyond that: the
+46: extraction argument is the paper's, and this project's restatement of it was checked and **corrected** by an
+47: independent adversarial review on 2026-12-03 (the extractor yields a relaxed relation, so the argument is
+48: conditional on SMILE knowledge soundness rather than assumption-free); no external cryptographer has signed it,
+49: it is not proved here, and the implementation has not been audited.
+50: 

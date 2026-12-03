@@ -1,0 +1,116 @@
+{
+ "generated_by": "experiments/canonicalisation_vectors.py",
+ "definition": "canonical_json(value) = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True)",
+ "entries": [
+  {
+   "name": "unsorted_keys",
+   "payload": {
+    "fee": 7,
+    "anchor": "1111111111111111111111111111111111111111111111111111111111111111",
+    "outputs": [
+     {
+      "value": 5,
+      "key": "2222222222222222222222222222222222222222222222222222222222222222"
+     }
+    ]
+   },
+   "canonical": "{\"anchor\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"fee\":7,\"outputs\":[{\"key\":\"2222222222222222222222222222222222222222222222222222222222222222\",\"value\":5}]}",
+   "canonical_bytes": 182,
+   "id": "278986fb65e35756e8b7ea6f7ef371cd8b9a8b959b72bf694089eea806c9c281"
+  },
+  {
+   "name": "nested_unsorted",
+   "payload": {
+    "z": {
+     "b": 2,
+     "a": 1
+    },
+    "a": [
+     {
+      "y": 1,
+      "x": 2
+     }
+    ]
+   },
+   "canonical": "{\"a\":[{\"x\":2,\"y\":1}],\"z\":{\"a\":1,\"b\":2}}",
+   "canonical_bytes": 39,
+   "id": "09a9491b7a93320970aa174cf91e2013888d5cf3c665b7ebb843ebb06502fb5d"
+  },
+  {
+   "name": "non_ascii_latin",
+   "payload": {
+    "memo": "caf\u00e9",
+    "fee": 1
+   },
+   "canonical": "{\"fee\":1,\"memo\":\"caf\\u00e9\"}",
+   "canonical_bytes": 28,
+   "id": "c74006ef768b206e9936ae389921d78ee088e88e70c2dad6a071cdb9238abc71"
+  },
+  {
+   "name": "non_ascii_greek",
+   "payload": {
+    "memo": "\u03bb\u03cc\u03b3\u03bf\u03c2",
+    "fee": 0
+   },
+   "canonical": "{\"fee\":0,\"memo\":\"\\u03bb\\u03cc\\u03b3\\u03bf\\u03c2\"}",
+   "canonical_bytes": 49,
+   "id": "d02df278c437074e25f135e65cf5f88999641cdf877b91d1b4391a1c280dd662"
+  },
+  {
+   "name": "astral_emoji",
+   "payload": {
+    "memo": "pay me \ud83d\ude00",
+    "fee": 3
+   },
+   "canonical": "{\"fee\":3,\"memo\":\"pay me \\ud83d\\ude00\"}",
+   "canonical_bytes": 38,
+   "id": "0e3d5cfe0d049c85353662c4995ab6bd507622e952265a80d7b7711c9630d2be"
+  },
+  {
+   "name": "control_characters",
+   "payload": {
+    "memo": "line\nbreak\ttab\u0001bell",
+    "fee": 1
+   },
+   "canonical": "{\"fee\":1,\"memo\":\"line\\nbreak\\ttab\\u0001bell\"}",
+   "canonical_bytes": 45,
+   "id": "0ab63df74b8e93aab25a85a1f9bb548c6f864c56df3bc06ec96828a6d860c5fa"
+  },
+  {
+   "name": "negative_and_zero",
+   "payload": {
+    "fee": 0,
+    "delta": -42,
+    "values": [
+     0,
+     -1,
+     1
+    ]
+   },
+   "canonical": "{\"delta\":-42,\"fee\":0,\"values\":[0,-1,1]}",
+   "canonical_bytes": 39,
+   "id": "0924b75ebd7f92a70c0f5e2f4fa1e9326be6eee62373e210d16818997a2cee7d"
+  },
+  {
+   "name": "booleans_and_null",
+   "payload": {
+    "ok": true,
+    "gone": false,
+    "nothing": null
+   },
+   "canonical": "{\"gone\":false,\"nothing\":null,\"ok\":true}",
+   "canonical_bytes": 39,
+   "id": "17ee8a0d8b49181d9cb8dbbda4b2a3a311ddf3785861d1efa79530da54b48fed"
+  },
+  {
+   "name": "unicode_key",
+   "payload": {
+    "k\u00e9y": 1,
+    "fee": 2
+   },
+   "canonical": "{\"fee\":2,\"k\\u00e9y\":1}",
+   "canonical_bytes": 22,
+   "id": "e90103450234af6933ace9d2ab806ddec8ed1d728e8c2119c6fca62de7bfe6c3"
+  }
+ ]
+}

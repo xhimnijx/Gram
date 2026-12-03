@@ -85,8 +85,9 @@
         <li><strong>No audit.</strong> Two informal reviews found real defects. That is not an audit.</li>
         <li><strong>The value binding is new.</strong> It is exact algebra, but the construction has
           never been reviewed by a cryptographer.</li>
-        <li><strong>No security level is claimed.</strong> The estimator prices a generic attack at
-          about 2<sup>154</sup>, which is not the same as a proven level.</li>
+        <li><strong>No security level is claimed.</strong> The estimator prices <em>generic</em> lattice
+          attacks at about 2<sup>154</sup> classical for the weakest relation (a &plusmn;15-bit band, and
+          2<sup>179.5</sup> MATZOV), which is not a proof against structure and not a security claim.</li>
       </ul>
     </article>
   </div>
@@ -97,8 +98,11 @@
     any amount, with a genuine proof the real verifier and the real chain accepted. It was reproduced —
     999,999,999 atoms minted from a 1-atom note, with the supply still reporting “consistent”. It is
     fixed by the <a href="https://github.com/xhimnijx/Gram/blob/main/docs/VALUE-BINDING.md">class-row
-    construction</a>, which needs no hardness assumption: a member the ledger does not record at the
-    declared value is not in the image of the proved matrix at all. The review, the reproduction and the
+    construction</a>: a member the ledger does not record at the declared value is not in the image of the
+    proved matrix, so it cannot be opened. (That conclusion is algebraic; the step from "a proof verifies"
+    to "a witness relation exists" is SMILE's knowledge soundness, which this project assumes rather than
+    proves — see <a href="https://github.com/xhimnijx/Gram/blob/main/docs/SOUNDNESS-PROOFS.md">the proof
+    document</a>.) The review, the reproduction and the
     fix are all in the repository.
   </div>
 </section>
@@ -165,7 +169,7 @@
       <tr><td>Proof size</td><td>23,296 bytes per input; a 2-in/2-out spend is ~111 KB</td></tr>
       <tr><td>Proving time</td><td>227.8 ms in Rust; ~28 s in the Python reference</td></tr>
       <tr><td>Verification</td><td>60.4 ms in Rust</td></tr>
-      <tr><td>Estimator</td><td>2<sup>153.9</sup> classical for the binding relation (generic attacks only)</td></tr>
+      <tr><td>Estimator</td><td>2<sup>153.9</sup> classical / 2<sup>179.5</sup> MATZOV for the binding relation (generic attacks only; &plusmn;15-bit band)</td></tr>
       <tr><td><strong>Confidential amounts</strong></td><td>blocked by an algebraic obstruction in this proof system; balance can be a public check, range cannot — <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">brief</a></td></tr>
       <tr><td>Desktop applications</td><td>wallet, node and miner for Windows, macOS and Linux; separate programs, unsigned, no auto-update; installers are CI artifacts, not releases</td></tr>
       <tr><td>Audit</td><td>none</td></tr>

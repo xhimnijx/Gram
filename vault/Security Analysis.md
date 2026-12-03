@@ -69,7 +69,7 @@ anything the honest prover produces. The masking is the engine:
 
 ## What is *not* established
 
-- **No estimator run.** The margins are heuristic inputs, not a conclusion.
+- **Estimator run** (2026-12-01; reproduced 2026-12-03): B0 **2^153.9** classical / 2^179.5 MATZOV, generic lattice only, +/-15-bit band. The margins above are still heuristic inputs, not a conclusion: see [docs/ESTIMATOR.md](../docs/ESTIMATOR.md).
 - **No composition theorem.** The pieces are the paper's lemmas; their combination in
   this code is reviewed, not proved.
 - **No audit.** Two informal reviews; see [[What Reviewers Found]].

@@ -1,0 +1,6 @@
+class_bits type: tuple; len: 1
+class_bits[0] type: tuple; len: 1024
+class_bits[0][0] type: tuple; len: 1
+class_bits[0][0] first 40: ((1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+validator on derived: False
+rust_backend.verify_tagged_spend on the honest spend: False

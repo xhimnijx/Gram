@@ -28,7 +28,7 @@ A **research prototype** of a post-quantum, privacy-preserving cryptocurrency:
 
 > [!danger] No security claim
 > Not "128-bit secure". Not "secure". The parameters have **not** been priced by a
-> lattice estimator, and until they are, no security level may be asserted. The
+> lattice estimator, and until they are, no security level may be asserted. **Since 2026-12-01 that run exists** (reproduced 2026-12-03): the binding relation B0 is **2^153.9** classical / 2^179.5 MATZOV, bounding **generic** lattice attacks only, with a +/-15-bit band -- the qualifier about structure stands. The
 > measured margins (~3.7 bits of root-Hermite slack) are inputs to that analysis, not
 > its conclusion.
 
@@ -36,7 +36,7 @@ A **research prototype** of a post-quantum, privacy-preserving cryptocurrency:
 
 | # | Item | Why it blocks a claim |
 |---|---|---|
-| 1 | **Lattice estimator run** | The only thing between "the proof verifies" and "the parameters are secure". Needs `(q, d, ℓ, k, κ, λ, μ, β, β′)` fed to an estimator such as `lattice-estimator`, with the results interpreted by someone qualified. |
+| 1 | ~~**Lattice estimator run**~~ | **Done 2026-12-01** (commit `67e4e7d`; reproduced 2026-12-03): relation A 2^158.0, binding relation B0 **2^153.9** classical / 2^179.5 MATZOV, generic-lattice attacks only, +/-15-bit band. Evidence: `docs/ESTIMATOR.md`. |
 | 2 | **Discrete Gaussian sampler** | The mask rounding is `O(1/s)` from the paper's distribution. Negligible at `s ~ 2^11`, but not the same object. |
 | 3 | **Theorem B.1 restatement** | The paper's own analysis is written for the split modulus. Adopting the irreducible modulus moves outside it; the analysis must be redone with field residues. Expected to come out better, but it is unproven. |
 | 4 | **Verification performance** | 110 ms on desktop against a 100 ms target. Batch verification is the likely fix and is unmeasured. |

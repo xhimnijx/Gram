@@ -36,9 +36,10 @@ The paper claims only these. Anything not on this list is not a claim.
 4. Four defects were found by differential testing and are reproducible from the artefacts.
 5. A **lattice-estimator run** (commit 67e4e7d) puts the two M-SIS instances at **2^158.0** and
    **2^153.9** under the classical ADPS16 model, and at 2^182.2 and 2^179.5 under MATZOV. The
-   weakest is therefore **2^153.9**, not the 2^167 the earlier delta model implied: the delta
-   model was optimistic by 12 bits on the second instance and exact on the first. See
-   `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
+   weakest is therefore **2^153.9**, not the **2^169.4** the delta model gives for the shipped
+   width: the delta model was optimistic by about 15 bits on the second instance and exact on the
+   first. Both are generic-lattice estimates with a +/-15-bit band, and the module structure is not
+   modelled (C-17). See `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
 
 **Not claimed:** a security level *against structure*. The estimator run bounds **generic** attacks
 on the M-SIS lattice treated as unstructured, and this scheme's lattice is a module lattice with
