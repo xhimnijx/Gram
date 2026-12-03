@@ -177,6 +177,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install
+        # The figure check imports the package to derive the values it compares against; the link check does not.
+        run: python -m pip install -e . --quiet
       # A front page that promises a document that is not there is a claim the tree does not
       # support. This caught real breakage when four root documents moved into docs/.
       - name: Every relative markdown link resolves

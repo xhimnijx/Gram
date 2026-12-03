@@ -100,10 +100,15 @@ if __name__ == "__main__":
 def test_the_checker_fires_on_a_regression(tmp_path):
     """A checker that has never failed is indistinguishable from one that cannot fail.
 
-    Each case is a real false claim this project has shipped in a document at some point.
+    Each case is a real false claim this project has shipped in a document at some point. The probe lives in a
+    temporary directory, not in the repository: writing it into the repo raced other workers under xdist, and a
+    test that corrupts its own subject is not testing much.
     """
     module = _checker()
-    scratch = REPO / "ZZ-checker-probe.md"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "site").mkdir()
+    (tmp_path / "index.md").write_text("# index\n", encoding="utf-8")
+    scratch = tmp_path / "probe.md"
     cases = [
         "the tagged proof is 22,528 bytes",
         "a 2-in-2-out spend is 109,022 bytes on the wire",
@@ -114,12 +119,11 @@ def test_the_checker_fires_on_a_regression(tmp_path):
     try:
         for case in cases:
             scratch.write_text(f"# probe\n\n{case}\n", encoding="utf-8")
-            assert module.find_stale() or module.find_stale_genesis(), (
+            assert module.find_stale(tmp_path) or module.find_stale_genesis(tmp_path), (
                 f"the checker missed a stale claim it is supposed to catch: {case!r}"
             )
 
         scratch.write_text("# probe\n\nthe tagged proof is 23,808 bytes\n", encoding="utf-8")
-        assert not module.find_stale(), "the checker flags a correct figure"
+        assert not module.find_stale(tmp_path), "the checker flags a correct figure"
     finally:
         scratch.unlink(missing_ok=True)
-    del tmp_path
