@@ -1,0 +1,237 @@
+{
+  "item": "PLAN F-7 -- sustained-load soak at the declared TPS",
+  "generated_at_utc": "2026-12-03T00:47:28.445154+00:00",
+  "targets": {
+    "throughput_band_tx_per_s": [
+      0.07,
+      0.15
+    ],
+    "throughput_source": "docs/DECISIONS.md D7 (0.07-0.15 tx/s), D11 (0.075 measured)",
+    "soak_rate_tx_per_s": 0.075,
+    "transaction_definition": "2-input/2-output spend = 2 tagged proofs",
+    "slot_seconds": 13.3333,
+    "max_block_bytes": 1000000,
+    "target_interval_seconds": 120,
+    "measured_envelope_bytes": 109022,
+    "spends_per_block_at_this_envelope": 9,
+    "block_capacity_rate_tx_per_s": 0.075,
+    "wire_budget_bytes": 120000,
+    "prover_peak_budget_mib": 1024,
+    "required_duration_seconds": 86400,
+    "pass_criteria": {
+      "duration": "actual run >= 86,400 s (24 h). A shortened run is INCOMPLETE, never PASS.",
+      "throughput": "completed transactions / run seconds >= 0.07 tx/s (D7 band low end).",
+      "schedule": "no more than 1% of scheduled slots overrun their slot (1/rate seconds).",
+      "errors": "every proof verifies and every prover/verifier process exits 0; zero errors.",
+      "latency_no_degradation": "with >= 8 transactions: last-quarter median transaction work time <= 1.25x the first-quarter median, and the linear slope projected over 24 h moves prove and verify medians by <= 25%. Fewer than 8 transactions is 'not measurable', not pass.",
+      "memory_no_growth": "harness RSS growth over the run <= 32 MiB and every prover/verifier child peak <= 1,024 MiB (the B2 prover memory cap). The 24-hour extrapolation is reported as a projection, not used to pass a shortened run.",
+      "size_stability": "every proof has the same byte count as the first and the 2-in/2-out envelope is <= 120,000 bytes (D7)."
+    }
+  },
+  "configuration": {
+    "requested_duration_seconds": 2700.0,
+    "rate_tx_per_s": 0.075,
+    "slot_seconds": 13.3333,
+    "proofs_per_transaction": 2,
+    "journal": "experiments\\f7-results\\soak-declared-shortened.journal.jsonl",
+    "not_tested": [
+      "block mining and difficulty adjustment",
+      "p2p relay and mempool admission",
+      "disk persistence (save/append) and reorgs",
+      "phone thermals and battery (no phone measured)"
+    ],
+    "statement_reuse": "the same captured 2-input statement is reused for every transaction; a real chain changes the ring each block, but the per-proof cost is identical"
+  },
+  "provenance": {
+    "machine": {
+      "platform": "Windows-11-10.0.26300-SP0",
+      "python": "3.12.10",
+      "cpu_count_logical": 12,
+      "ram_gib": 15.87,
+      "cpu": {
+        "Name": "AMD Ryzen 5 5500GT with Radeon Graphics        ",
+        "NumberOfCores": 6,
+        "NumberOfLogicalProcessors": 12,
+        "MaxClockSpeed": 3600,
+        "L2CacheSize": 3072,
+        "L3CacheSize": 16384
+      }
+    },
+    "modules": {
+      "radix_testnet/chain.py": "061598da24a56b6c9e0917e52901ce61fa9354283f9e3fef8e73f495602185e6",
+      "radix_testnet/rust_backend.py": "9af4cee005c25e06976acb69d49a6f45475610d0e0bfdcc28556ac0711602276",
+      "radix_testnet/params.py": "75a9ddb6deb20b93a42d98a4fd4e5773fcd1d1aab07cdf982e3f48403c2d49ab",
+      "radix_core/candidate_b/lattice/setmembership.py": "45ca381d6e91aad051045254a9daa15ebe95e1625ce877a763d07e3000909166",
+      "proof_rust/src/prover.rs": "77e478658eca566eee1cc7cc7b5addaffe1635cee5ae2c558f54a230edeb3e37",
+      "proof_rust/src/verifier.rs": "51bbda2246a7e39c9dc7f72e33eecd989430d79aa7aab548d53000f118cdb0e9",
+      "proof_rust/src/lib.rs": "328d01b18cbfef83fc26bb8713fd47995414fac53f3ceb040bb4beef7162bdb9"
+    },
+    "binaries": {
+      "prove_request": {
+        "path": "proof_rust\\target\\release\\prove_request.exe",
+        "exists": true,
+        "bytes": 839168,
+        "sha256": "8e6ef78ea3bc7f7b2dbdf4f0274abc41c63c3b8c142331c15a4efae046524117",
+        "mtime_utc": "2026-12-02T18:40:25.838201+00:00"
+      },
+      "verify_request": {
+        "path": "proof_rust\\target\\release\\verify_request.exe",
+        "exists": true,
+        "bytes": 279552,
+        "sha256": "d0ea0c5d5e3b6f9589752a8e3f96d90d519d0113a7e5cb5f6aff68af4f95d458",
+        "mtime_utc": "2026-12-02T18:40:25.834199+00:00"
+      },
+      "staleness": null
+    }
+  },
+  "request_sha256": [
+    "14c1cccbeb3a672652102c295049ea21de66ccf35d85d97e4bdf1b12671f5703",
+    "6546ea118b3c8c2d0c9e8562a823e70c0acb5bcb6b388c0e6512cdb3cc7efa20"
+  ],
+  "errors_total": 0,
+  "verdict": "INCOMPLETE_SHORTENED",
+  "verdict_text": "INCOMPLETE: 2695 s of the required 86400 s (3.12% of 24 h). The measurable interim criteria passed. This is not evidence that a 24-hour run holds.",
+  "run": {
+    "started_at_utc": "2026-12-03T00:01:26.490909+00:00",
+    "finished_at_utc": "2026-12-03T00:46:29.153603+00:00",
+    "requested_seconds": 2700.0,
+    "actual_seconds": 2694.906,
+    "fraction_of_24h": 0.031191,
+    "warmup_seconds": 1.094,
+    "transactions_completed": 203,
+    "achieved_tx_per_s": 0.075,
+    "target_tx_per_s": 0.075
+  },
+  "latency": {
+    "prove_seconds": {
+      "median": 0.31681,
+      "p95": 1.02296,
+      "max": 1.64196,
+      "samples": 406
+    },
+    "verify_seconds": {
+      "median": 0.13622,
+      "p95": 0.17404,
+      "max": 0.30202,
+      "samples": 406
+    },
+    "transaction_seconds": {
+      "median": 0.969,
+      "p95": 1.8894,
+      "max": 3.296
+    }
+  },
+  "memory": {
+    "passed": true,
+    "harness_rss_baseline_mib": 121.32,
+    "harness_rss_final_mib": 120.57,
+    "harness_rss_growth_mib": -0.75,
+    "harness_rss_slope_mib_per_hour": -1.8578,
+    "prover_child_peak_mib": 24.4,
+    "verifier_child_peak_mib": 23.3,
+    "prover_child_peak_first_quarter_mib": 24.3,
+    "prover_child_peak_last_quarter_mib": 24.3
+  },
+  "sizes": {
+    "passed": true,
+    "proof_bytes": 22528,
+    "all_proofs_same_size": true,
+    "envelope_bytes": 109022,
+    "wire_budget_bytes": 120000
+  },
+  "criteria": {
+    "duration": {
+      "passed": false,
+      "measured_seconds": 2694.906,
+      "required_seconds": 86400,
+      "fraction_of_24h": 0.031191
+    },
+    "throughput": {
+      "passed": true,
+      "measured_tx_per_s": 0.075,
+      "completed_per_run_second_including_first_free_transaction": 0.07533,
+      "target_tx_per_s": 0.07
+    },
+    "schedule": {
+      "passed": true,
+      "missed_slots": 0,
+      "transactions": 203,
+      "slot_seconds": 13.3333
+    },
+    "errors": {
+      "passed": true,
+      "error_count": 0,
+      "details": []
+    },
+    "latency_no_degradation": {
+      "passed": true,
+      "reason": null,
+      "tx_median_first_quarter_seconds": 0.9535,
+      "tx_median_last_quarter_seconds": 0.883,
+      "degradation_ratio": 0.9261,
+      "tx_slope_seconds_per_hour": -0.160891,
+      "prove_slope_seconds_per_hour": 0.0,
+      "verify_slope_seconds_per_hour": 0.0
+    },
+    "memory_no_growth": {
+      "passed": true,
+      "harness_rss_baseline_mib": 121.32,
+      "harness_rss_final_mib": 120.57,
+      "harness_rss_growth_mib": -0.75,
+      "harness_rss_slope_mib_per_hour": -1.8578,
+      "prover_child_peak_mib": 24.4,
+      "verifier_child_peak_mib": 23.3,
+      "prover_child_peak_first_quarter_mib": 24.3,
+      "prover_child_peak_last_quarter_mib": 24.3
+    },
+    "size_stability": {
+      "passed": true,
+      "proof_bytes": 22528,
+      "all_proofs_same_size": true,
+      "envelope_bytes": 109022,
+      "wire_budget_bytes": 120000
+    }
+  },
+  "projection": {
+    "method": "least-squares slope of each quantity against elapsed run time, extrapolated to 24 h. A projection whose extrapolation is negative, or changes a quantity by more than half its measured median, is reported as unreliable instead of printed as a number. This is a projection from a shortened run, not a 24-hour measurement",
+    "is_projection": true,
+    "available": true,
+    "raw_least_squares": {
+      "tx_seconds_per_hour": -0.160891,
+      "prove_seconds_per_hour": 0.0,
+      "verify_seconds_per_hour": 0.0,
+      "harness_rss_mib_per_hour": -1.8578,
+      "tx_change_over_24h": -3.86139,
+      "prove_change_over_24h": 0.0,
+      "verify_change_over_24h": 0.0,
+      "harness_rss_change_mib_over_24h": -44.59
+    },
+    "projected_tx_seconds_at_24h": null,
+    "projected_prove_seconds_at_24h": 0.31681,
+    "projected_verify_seconds_at_24h": 0.13622,
+    "projected_harness_rss_growth_mib_at_24h": null,
+    "reliability": {
+      "tx": "the least-squares extrapolation is -2.892 s, which is not a possible duration; the slope is noise on this window",
+      "prove": null,
+      "verify": null,
+      "harness_rss": "the extrapolated RSS change is -44.59 MiB, i.e. memory shrinking; the slope is noise on this window, so no 24-hour growth is projected (measured growth -0.75 MiB)"
+    },
+    "caveat": "a slope fitted on a shortened run is evidence about the measured window, not proof about a day; thermal throttling and slow leaks can appear later"
+  },
+  "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "cpu_count_logical": 12,
+    "ram_gib": 15.87,
+    "cpu": {
+      "Name": "AMD Ryzen 5 5500GT with Radeon Graphics        ",
+      "NumberOfCores": 6,
+      "NumberOfLogicalProcessors": 12,
+      "MaxClockSpeed": 3600,
+      "L2CacheSize": 3072,
+      "L3CacheSize": 16384
+    }
+  },
+  "regenerated_from_journal": true,
+  "regeneration_note": "measurement unchanged; the summary (including the projection reliability guard) was recomputed from the committed JSONL journal"
+}

@@ -376,6 +376,15 @@ attempts), **452 ms** end-to-end for the tagged proof through the request/proof 
 (release prover + bridge). Against the B2 bar of ≤60 s on a phone this passes with two
 orders of magnitude to spare. Proving is not the problem; do not spend the budget here.
 
+> **Updated by F-1 (2026-12-03).** `docs/F1-PROVER-DEVICE-FIT.md` re-measured the prover
+> on a **captured real spend request** and reports a distribution rather than a point:
+> **median 0.376 s, p95 1.067 s, max 1.586 s** over 64 fresh proofs (attempts: median 4,
+> p95 16, cap 64), with this section's 452 ms inside it at a heavier attempt count. That
+> document also profiles a proof — the set matrix is **54.8%** of the time and **62.2%** of
+> ring multiplications, the shipped path has **no NTT**, and one proof peaks at
+> **24.3 MiB** RSS — and replaces the unsourced 3–5x phone factor with a sourced **2x
+> central / 1.5–5x sensitivity** (§1.2's 2–3x assumption is inside it).
+
 ### 2.7 What is not measured, and why it matters
 
 - **No phone measurement exists.** No target device is declared. The phone numbers are
