@@ -172,10 +172,15 @@ jobs:
         run: |
           Expand-Archive -Path gram-desktop-Windows.zip -DestinationPath expanded -Force
           $report = Join-Path $env:TEMP "zip-selftest.txt"
-          & .\expanded\gram-wallet.exe --selftest --selftest-report $report
-          if ($LASTEXITCODE -ne 0) { Get-Content $report; throw "the wallet from the zip failed its selftest" }
+          if (Test-Path $report) { Remove-Item $report -Force }
+          # A windowed exe is a GUI-subsystem process: `&` does not wait for it, so $LASTEXITCODE is stale and the
+          # report file does not exist yet. Start-Process -Wait gives the real exit code.
+          $process = Start-Process -FilePath ".\expanded\gram-wallet.exe" `
+            -ArgumentList @("--selftest", "--selftest-report", $report) -Wait -PassThru
+          if (-not (Test-Path $report)) { throw "the packaged wallet wrote no selftest report (exit $($process.ExitCode))" }
+          Get-Content $report | Select-Object -Last 4
+          if ($process.ExitCode -ne 0) { throw "the wallet from the zip failed its selftest (exit $($process.ExitCode))" }
           if (-not (Select-String -Path $report -Pattern "selftest passed" -Quiet)) { throw "no selftest result in the report" }
-          Get-Content $report | Select-Object -Last 3
           Get-ChildItem expanded | ForEach-Object { "  {0} ({1:N1} MiB)" -f $_.Name, ($_.Length/1MB) }
 
       - name: Verify the macOS artifact
