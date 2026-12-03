@@ -1,7 +1,13 @@
 # C-10 — Constant-time and side-channel review: signer, verifier, Rust port
 
-**Status: review written; the fixes it recommends are architectural, and one of them cannot be made.** So
-C-10 stays half done, with the outstanding clause named at the end rather than implied.
+**Status: review written; the critical defect it did not find was found later and fixed; C-10 stays half
+done.** This note's own analysis holds -- the verifier is not a side-channel concern and the Python signer
+cannot be constant-time -- but a later adversarial review (`docs/REVIEWS-2026-12-03.md` section 1) found a
+**critical** defect this note missed: the Rust prover's mask seed travelled on the child's command line, and a
+captured seed plus a published proof recovers the spend secret. That is fixed (the seed is gone from the process
+boundary and the mask stream is keyed by the proving transcript). The items still open are named at the end
+rather than implied: the Windows temp-file ACL and hard-kill leftovers (both solved by piping the request on
+stdin), keystore scrypt parameters below current guidance, and zeroisation outside the systemd unit.
 
 Scope: `radix_core/candidate_b/lattice/` (the reference signer and verifier) and `proof_rust/` (the port).
 Threat model: an attacker who can measure the timing or memory access pattern of a signing operation —
