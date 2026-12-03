@@ -98,6 +98,7 @@ to a reader -- but the `could mask?` column is about the verifier.
 | `tests/test_testnet_wallet_recovery.py` | verifier | **No** | Recovery-phrase checks; no verdict. |
 | `tests/test_testnet_watch_only.py` | verifier | **No** | W-5 watch-only scanning/reporting; no spending proofs. |
 | `tests/test_packaging.py` | verifier | **No** | Packaging, systemd, Docker and the upgrade/rollback path. It asserts that an install starts and that a chain survives an upgrade; no block, transaction or proof verdict is claimed, and the stub only lets a node boot. |
+| `tests/test_s8_disk_full.py` | verifier+codec | **Narrow** | The disk-full degraded mode: persist raises ENOSPC, mining is refused, reads keep serving, status reports it, and the flag clears on a later successful save. It stubs the verifier only to build nodes cheaply; the properties are about storage failure handling, not about any transaction or proof verdict, so a stub cannot mask a consensus defect here. |
 
 Two helper files outside the test glob carry the same seam and are used by the modules above:
 `tests/explorer_support.py` (node with a stub verifier for explorer views) and
