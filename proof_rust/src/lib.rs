@@ -22,6 +22,7 @@ pub mod bdlop;
 pub mod codec;
 pub mod sha3;
 pub mod transcript;
+pub mod zero;
 
 use std::sync::OnceLock;
 

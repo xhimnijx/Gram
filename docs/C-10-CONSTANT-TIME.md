@@ -7,7 +7,7 @@ cannot be constant-time -- but a later adversarial review (`docs/REVIEWS-2026-12
 captured seed plus a published proof recovers the spend secret. That is fixed (the seed is gone from the process
 boundary and the mask stream is keyed by the proving transcript). The items still open are named at the end
 rather than implied: the Windows temp-file ACL and hard-kill leftovers (both solved by piping the request on
-stdin), ~~keystore scrypt parameters below current guidance~~ (**fixed 2026-12-03:** profile 2, `N = 2^17`, with a migration path), and zeroisation outside the systemd unit. Two of the
+stdin), ~~keystore scrypt parameters below current guidance~~ (**fixed 2026-12-03:** profile 2, `N = 2^17`, with a migration path), and ~~zeroisation outside the systemd unit~~ (**fixed 2026-12-03:** the Rust child wipes the request, the secret and the mask-stream key, and the process drops its core limit and dumpable flag). Two of the
 review's M-items are also closed: **M2** (the Windows temp-file ACL on the request) and **M3** (a hard
 kill leaving the secret on disk) both disappear because the request now travels on the child's stdin --
 it is never a file.

@@ -6732,6 +6732,16 @@ def serve(
     when it runs), and `bootstrap=True` asks for it even if this node already has peers.
     The attempt is bounded and non-fatal: a node whose seeds are all down still serves.
     """
+    # C-10 M7: this process is about to hold a wallet secret. Drop core dumps and, on Linux, the
+    # dumpable flag before that happens rather than after the first unlock. Best effort by
+    # construction -- `hardening.py` reports exactly what it could not do, and the report is logged.
+    _hardening_report = None
+    try:
+        from . import hardening
+
+        _hardening_report = hardening.harden_process()
+    except Exception as error:  # noqa: BLE001 - hardening must never stop a node starting
+        _hardening_report = {"applied": False, "limitations": [f"hardening failed: {error}"]}
     from . import p2p
 
     server, node = make_server(host, port, node)

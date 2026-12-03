@@ -1989,3 +1989,16 @@ change it). Useful log queries once aggregated:
   refused (allowlist, caps, scoring).
 - `{job="radix-node"} | json | event="chain.sync_diverged"` -- syncs measuring from genesis
   because a peer did not extend our tip.
+
+### 12.2 If you launch the node outside the systemd unit
+
+The packaged unit sets `LimitCORE=0`. A hand-started node now does the equivalent itself: `serve()` calls
+`radix_testnet/hardening.py`, which sets `RLIMIT_CORE` to 0 and (on Linux) clears the dumpable flag before the
+process holds a wallet secret, so a crash writes no core dump into whatever directory you started from -- one of
+which is the repository. That does not cover a swap file, a kernel dump, or a Windows Error Reporting dump; the
+module's return value lists exactly what it could not do, and `python -c "from radix_testnet import hardening;
+print(hardening.harden_process())"` shows it on your machine.
+
+The Rust prover child also wipes its copy of the request, the parsed secret and the mask-stream key before it exits
+(`proof_rust/src/zero.rs`). The Python process cannot lock its own heap; that limitation is stated rather than
+papered over.
