@@ -72,6 +72,45 @@ start**, naming every reason. The import is lazy, so a testnet node never loads 
 Opening it requires Ed25519 attestations from independent reviewers over an exact parameter hash. There is no flag or
 environment variable that bypasses it.
 
+## What the last two days actually changed
+
+Four things were found by MEASURING rather than by a failing test, and each changed a claim:
+
+1. **A consensus vulnerability in the difficulty rule.** Legal timestamps could drive the target to `MAX_TARGET` in
+   14 blocks, letting a 10% miner hold it there at ~112x the honest rate. The CODE was a faithful implementation of
+   the SPEC; the spec was wrong. Fixed as a hard fork (D13) with two guards that were **both** necessary -- sanitise
+   only still collapses, clamp only still collapses.
+2. **A denial of service in the frame decoder.** One peer message could make the node build an object graph **25x**
+   its wire size -- a 16 MiB message peaked at 400 MiB. Now bounded at a stated 64 MiB, proved by sampling a child
+   process's RSS rather than by reading code.
+3. **A 100x mislabel in the wallet UI and a decision record that described a different monetary policy from the one
+   it ratified.** The wallet showed raw atoms labelled "units"; D8 said the cap was in units, the reward was 1.0
+   unit and the tail was perpetual, when the code says atoms, a decaying 2,000-atom reward and an emission that
+   ENDS. Both corrected rather than quietly kept.
+4. **Four real security defects** in secret handling (a 0755 data directory, the Rust prover child inheriting the
+   passphrase through its environment, the prove request written 0644, and a world-readable passphrase file that only
+   warned). All four fixed with pinned tests.
+
+And one class of defect recurred five times: **a claim that was copied rather than derived.** The chain-growth
+table, the proof-size formula, a decision record's numbers, a release smoke test that cannot pass, and an estimator
+document that contradicted itself. The standing rule that came out of it: a number in a document must name the
+command that produced it, or it is a rumour.
+
+## What is still open, and why
+
+- **C-3, T-9, W-11, T-10** -- independent audits and pen tests. Need firms and budget.
+- **C-5, G-2** -- written soundness proofs reviewed by an external cryptographer. The value binding is a
+  construction invented for this project and nobody has reviewed it. This is the largest remaining risk.
+- **F-1, F-6, W-9** -- a phone has never run the prover. Memory fits with a 42x margin and the CPU multiplier is
+  sourced, but every phone figure is a projection.
+- **F-7, T-5, T-7** -- 24-hour and multi-week soaks, and a public testnet. Wall clock, not work.
+- **N-5, F-4, G-5** -- 50-node and 100-node networks. Every network test here is loopback in one process.
+- **E-3, E-4, E-5, E-6, E-7, X-1, X-5** -- ceremony, legal, governance, exchanges, named owners, comms. People.
+- **O-5, O-6** -- rehearsals "by someone who did not write it", an on-call rota and a bug bounty.
+- **P0-7 and M1** -- P0-7's 10^9 conservation clause is **deliberately unsatisfiable** (an accounting identity
+  cannot catch a balanced lie, which is why value binding exists), so M1 can never close while it depends on it.
+  That needs an owner decision, not code.
+
 ## Pointers
 
 | Document | What |
@@ -80,5 +119,5 @@ environment variable that bypasses it.
 | `docs/VALUE-BINDING.md` | **The one document a reviewer should read** |
 | `docs/DECISIONS.md` | Every architecture decision, with reasoning |
 | `docs/P0-REGRESSION-AUDIT.md` | Which security tests actually fail without their fix |
-| `PLAN.md` | 85 of 160 items closed; the rest are blocked on people, hardware or wall clock |
+| `PLAN.md` | 93 of 160 items closed; the rest are blocked on people, hardware or wall clock |
 | `../docs/README.md` | The documentation index |
