@@ -65,12 +65,16 @@ and demonstration.
 |---|---|---|---|
 | **node** | the node engine on `127.0.0.1:8642`, P2P on `127.0.0.1:8643` | start and stop the node, show its log, open its data directory | no peer configuration UI, no wallet, no mining |
 | **miner** | the mining engine against **its own chain** | mine continuously, show the log and the blocks it produces | does not attach to the node application; see below |
-| **wallet** | one-shot `status` and `accounts` reads | show the accounts and balances in its data directory | no sending and no wallet creation in the window — those stay on the command line (`gram wallet`), where the passphrase prompt and the node choice live |
+| **wallet** | one-shot `status` and `accounts` reads | show the accounts and balances in its data directory | no sending: in this build the **node is the signer** (see below) |
 
-The wallet window is read-only **on purpose**. A "Send" button that needed a passphrase box, an unlocked keystore, a
-node to submit to and an error path for every one of those would be a worse workflow than the terminal it replaced,
-and building it badly would be a way to lose coins. It is named as a limitation rather than hidden: an application
-that cannot spend is disappointing, and pretending otherwise is worse.
+The wallet window is read-only, and the reason is architectural rather than unfinished: **the node signs.**
+`gram send` posts to a node's `/api/send`, and the node signs from the wallet it holds, so a standalone window has
+nothing to sign with and a "Send" button in it would submit a request that spends someone else's wallet.
+
+The designed way to separate them is the **`gram signer` service** (PLAN W-4): it holds the wallet and signs for other
+processes over a loopback descriptor, and a node delegates to it with `--signer` after checking the fingerprints match.
+That link is written by the operator on purpose, which is the opposite of the implicit coupling this design avoids.
+Until the wallet application grows that role, it reads accounts and says plainly why it cannot spend.
 
 ## Why the applications are not interconnected
 

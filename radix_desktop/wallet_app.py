@@ -6,7 +6,10 @@ submit to; both of those are interactive command-line operations today (`gram wa
 passphrase box without the rest of that workflow would be a worse experience than the terminal, not a better one.
 
 Why it is honest rather than finished: a wallet window that cannot spend is disappointing, and saying so is better
-than a "Send" button that fails. What it does have is the part a desktop application is for -- seeing the state
+than a "Send" button that fails. The reason is architectural rather than unfinished -- `gram send` posts to a node and
+the *node* signs from the wallet it holds, so a standalone window has nothing to sign with. The designed separation is
+the `gram signer` service (PLAN W-4): it holds the wallet, the node delegates signing to it, and the link between them
+is a descriptor the operator writes on purpose. What it does have is the part a desktop application is for -- seeing the state
 without reading log output -- and it is a separate program from the node and the miner, with its own directory.
 """
 
@@ -24,8 +27,9 @@ class WalletWindow(AppWindow):
     needs_passphrase = True
     title = "wallet"
     headline = (
-        "The accounts in this app's own data directory, read without a window's help. Read-only in this build: "
-        "creating and spending stay on the command line (`gram wallet`), where the passphrase prompt lives."
+        "The accounts in this app's own data directory, read without a window's help. Read-only in this build, "
+        "because the node is the signer: spending goes through a node, and the wallet it signs from is the "
+        "node's. Separating them is `gram signer` (PLAN W-4), which a node must be pointed at deliberately."
     )
 
     def engine_argv(self) -> list[str]:
@@ -39,8 +43,10 @@ class WalletWindow(AppWindow):
     def describe(self) -> str:
         return (
             f"data directory: {self.data_dir}\n"
-            "shadow node or network: none -- this window never sends a transaction\n"
-            "to spend, use `gram wallet` in a terminal against the same data directory"
+            "network: none -- this window never sends a transaction\n"
+            "spending: a node signs in this build; `gram send` submits to a node and the node's own wallet\n"
+            "          signs. A wallet that can spend on its own needs `gram signer` (PLAN W-4) and a node\n"
+            "          pointed at it -- an explicit link, never an automatic one."
         )
 
     def extra_buttons(self) -> list[tuple[str, object]]:
