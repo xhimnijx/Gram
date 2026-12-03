@@ -23,7 +23,17 @@ from radix_core.candidate_b.lattice.params import SMILE
 
 from .codec import decode_proof
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+def _installation_root() -> Path:
+    """Where the rest of the project lives: the checkout, or the bundle a frozen build unpacks into."""
+    import sys
+
+    if getattr(sys, "frozen", False):
+        # PyInstaller sets _MEIPASS to the directory the bundled files were unpacked into.
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    return Path(__file__).resolve().parent.parent
+
+
+REPO_ROOT = _installation_root()
 #: The binary name depends on the platform. This was hardcoded to `.exe`, so on Linux
 #: `available()` was always False and every test in `tests/test_testnet_rust_backend.py` SKIPPED --
 #: including the CI job whose whole purpose is to check the seam. A job that skips is a job that
@@ -82,6 +92,8 @@ def stale() -> str | None:
     Three separate investigations this session chased that message. A binary older than its sources
     cannot be evidence about those sources, so the seam is not "available" -- it is unbuilt.
     """
+    if _frozen():
+        return None
     binary = binary_path()
     if not binary.exists():
         return None
@@ -112,9 +124,23 @@ def stale() -> str | None:
     return None
 
 
+def _frozen() -> bool:
+    import sys
+
+    return bool(getattr(sys, "frozen", False))
+
+
 def available() -> bool:
-    """True only when the binary exists AND is not older than the sources it implements."""
-    return binary_path().exists() and stale() is None
+    """True only when the binary exists AND is not older than the sources it implements.
+
+    In a packaged build there are no sources to compare against: the binary was shipped with the application by the
+    same build, so its presence is the whole check.
+    """
+    if not binary_path().exists():
+        return False
+    if _frozen():
+        return True
+    return stale() is None
 
 
 def _encode_polys(polys) -> bytes:
