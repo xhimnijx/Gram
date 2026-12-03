@@ -105,6 +105,8 @@ impl Rng {
         material[..32].copy_from_slice(&self.key);
         material[32..].copy_from_slice(&self.counter.to_le_bytes());
         crate::sha3::shake256(&material, &mut self.block);
+        // The temporary holds the keystream key (C-10 M7); wipe it before it goes out of scope.
+        crate::zero::wipe(&mut material);
         self.counter = self.counter.wrapping_add(1);
         self.offset = 0;
     }
@@ -137,6 +139,21 @@ impl Rng {
     /// same file, so the two implementations cannot drift.
     fn gaussian(&mut self, width: usize) -> u64 {
         crate::gaussian_profiled::sample(self, width)
+    }
+}
+
+
+/// Wipe the keystream state when the stream dies (C-10 M7).
+///
+/// `key` is derived from the whole proving request, so it is exactly as sensitive as the masks it produces: holding
+/// it lets anyone regenerate every mask of this proof and recover the witness from the published proof. The stream is
+/// dropped at the end of every proof, so this is the natural place for it to disappear.
+impl Drop for Rng {
+    fn drop(&mut self) {
+        crate::zero::wipe(&mut self.key);
+        crate::zero::wipe(&mut self.block);
+        self.counter = 0;
+        self.offset = 32;
     }
 }
 
