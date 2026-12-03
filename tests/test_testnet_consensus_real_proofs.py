@@ -399,27 +399,31 @@ def test_a_block_with_a_bad_proof_is_refused_not_adopted(world, tmp_path):
 
 
 def test_a_block_that_forges_its_input_value_is_refused(world, tmp_path):
-    """PLAN P0-1, at the node and block level: a GENUINE proof over a forged value.
+    """PLAN P0-1b, at the node and block level: a GENUINE proof over a forged value.
 
-    The forged spend declares 10^9 atoms against a 4,000-atom note, and its proof was produced by
-    the real prover over the *raw* ring statement (the pre-P0-1 construction). It is internally
-    balanced, its tag is fresh and its anchor is right, so no bookkeeping check can catch it -- the
-    only thing that can is the chain deriving the value-adjusted ring statement from the ledger
-    and the declared value, which the proof does not open.
+    The forged spend declares 10^9 atoms against a 4,000-atom note, and its proof was produced by the
+    real prover over the attacker's OWN statement: every member stamped 0, so their key looks
+    openable at that value. It is internally balanced, its tag is fresh and its anchor is right, so no
+    bookkeeping check can catch it -- the only thing that can is the chain deriving the class
+    components from the ledger, which differ from the ones the proof opens.
     """
     node = fresh_node(world, tmp_path)
 
     # The forgery is genuine, not a corrupted blob: the real backend accepts the proof against the
-    # raw rings (what a pre-P0-1 verifier checked), and the chain's derived statement is a
-    # different ring, so that same proof cannot apply there.
+    # attacker's own statement, and the chain derives different class components, so that same proof
+    # cannot apply there.
     assert prover.verify_tagged(world.parameters, world.forged_spend) is True, (
         "the fixture failed to produce a genuine proof over the forgery; this test would then be "
         "about a bad signature, not about value binding"
     )
     assert world.forged_spend.balanced
     bound = value_bound(world.forged_spend, world.chain.note_values())
-    assert bound.rings != world.forged_spend.rings, (
-        "the chain's value-adjusted statement is the raw ring; P0-1 is not in effect"
+    assert bound.rings == world.forged_spend.rings, (
+        "P0-1b rewrites the statement, not the ring: the references must be untouched"
+    )
+    assert bound.class_bits != world.forged_spend.class_bits, (
+        "the chain derived the same class components the attacker's proof opens; the value filter "
+        "is not in effect"
     )
 
     with serving(node) as address:

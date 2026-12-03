@@ -648,7 +648,10 @@ def test_a_two_input_spend_is_proven_and_verified_with_real_cryptography(backend
         chain, bob.receiving_address(0), 6_000, 10, random.Random(3)
     )
     assert len(spend.input_values) == len(spend.rings) == len(spend.tags) == 2
-    assert spend.proof_rings is not None, "the wallet must build over the value-adjusted statement"
+    # P0-1b derives one class component per member instead of rewriting the rings, so the evidence
+    # that the wallet built over the ledger's statement is `class_bits`, not `proof_rings`. A wallet
+    # that skipped it would prove a raw statement the chain will not derive.
+    assert spend.class_bits is not None, "the wallet must build over the class-row statement"
     assert len(set(spend.tag_bytes())) == 2
 
     payload = C.spend_to_wire(spend, indices)
