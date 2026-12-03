@@ -151,6 +151,20 @@ jobs:
       - name: Test (slow only)
         run: python -m pytest -q -m "slow"
 
+  docs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # A front page that promises a document that is not there is a claim the tree does not
+      # support. This caught real breakage when four root documents moved into docs/.
+      - name: Every relative markdown link resolves
+        run: python scripts/check_markdown_links.py
+
   launch-gate:
     name: launch gate is closed
     runs-on: ubuntu-latest

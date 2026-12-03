@@ -49,6 +49,8 @@ Global options go **before** the subcommand: `radix-testnet --json blocks`, not
 | `/api/history` | GET | `history` | confirmed and pending transactions |
 | `/api/addressbook` | GET, POST | `addressbook` | list contacts, or save one |
 | `/api/settings` | GET, POST | `settings` | show settings, or change them |
+| `/metrics` | GET | *(none — monitoring)* | Prometheus text exposition (tip lag, peers, mempool, disk); scraped by `deploy/prometheus.yml`, no CLI consumer — see `docs/O-4-MONITORING.md` |
+| `/api/metrics` | GET | *(none — monitoring)* | the `/api` mirror of the versioned metrics route; still requires the RPC bearer token |
 | `/explorer` | GET | *(none — GUI only)* | the single-page block explorer |
 | `/api/explorer/blocks` | GET | *(none — GUI only)* | block list for the explorer, newest first |
 | `/api/explorer/block` | GET | *(none — GUI only)* | one block and its transaction envelope summaries |

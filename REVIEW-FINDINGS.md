@@ -631,7 +631,7 @@ size are not the levers.
 2. At `ord_256(q) = 4` the module-LWE hardness proofs in the literature, which are
    stated for `q = 1 mod 2n`, do not apply: the modulus size and the lattice are
    unchanged (the coefficient embedding of `A` depends only on `log q`), but we hold a
-   conjecture rather than a theorem. That belongs in `SECURITY-NOTES.md`.
+   conjecture rather than a theorem. That belongs in `docs/SECURITY-NOTES.md`.
 
 ## Q-B — signable, with four edits and a sharper reason for the modulus
 
@@ -917,7 +917,7 @@ equation in s.
 
 The decision stands — 2^167 clears 128 with 39 bits to spare, and the binding relation is
 still A at 2^158 — but the number reported for B0 was wrong for several rounds and is now
-corrected here and in `SECURITY-NOTES.md`.
+corrected here and in `docs/SECURITY-NOTES.md`.
 
 Worth putting to C2: whether the k' trade should be re-priced now that both ends of it are
 visible — 8 bits of B0 against 2 KB and a fifth of the set-matrix work per tagged proof.

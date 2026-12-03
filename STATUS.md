@@ -33,7 +33,7 @@ A delta-model sanity check of the two M-SIS instances:
 | `B₀`, W = 30 (`k′ = 1`) | 3840 | `2^10.67` | **`2^167`** |
 | `A_ext`, tagged, k + k′ = 8 | 1664 | `2^17.56` | beyond the model (stronger) |
 
-Two things this does **not** mean, both recorded in `SECURITY-NOTES.md`:
+Two things this does **not** mean, both recorded in `docs/SECURITY-NOTES.md`:
 
 1. **It is the cost of the assumption, not the scheme.** The extractor is a
    four-transcript rewinding argument with polynomial loss.
@@ -102,7 +102,7 @@ teeth, not a banner. There is deliberately no flag that opens it.
 - `PERFORMANCE.md` — every measured number
 - `REVIEW-FINDINGS.md` — the full record, including retracted claims
 - `REVIEW-REQUEST.md` — what is being asked now
-- `SECURITY-NOTES.md` — what the numbers do and do not mean
+- `docs/SECURITY-NOTES.md` — what the numbers do and do not mean
 - `DEPLOY.md` — running a stagenet node
 - `vault/` — 40 notes, from A-Level maths upward
 

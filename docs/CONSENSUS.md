@@ -279,6 +279,6 @@ them now would be fiction.
 ## Related
 
 - [`PERFORMANCE.md`](../PERFORMANCE.md) — where the per-transaction figures come from
-- [`SECURITY-NOTES.md`](../SECURITY-NOTES.md) — what the security numbers do and do not mean
+- [`SECURITY-NOTES.md`](SECURITY-NOTES.md) — what the security numbers do and do not mean
 - `vault/Amount Confidentiality.md` — the other thing that adds bytes to a transaction
 - `vault/Status and Honest Limitations.md` — the wider gap list

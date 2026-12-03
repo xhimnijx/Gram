@@ -149,7 +149,7 @@ paper headline; the project already made that mistake once with STARK knobs.
   parameters need independent transcription and review, and the global tag is the
   known open problem.
 - Even if B works, a Monero-class coin needs years of node, wallet, P2P, mining,
-  audit, and legal work (see `TESTNET-SCOPE.md`).
+  audit, and legal work (see `docs/TESTNET-SCOPE.md`).
 - "Quantum safe" here means "no known Shor-vulnerable primitive and explicit PQ
   assumptions for every layer". It is not a proof of future safety, and no one can
   honestly claim that.
@@ -161,7 +161,7 @@ task, which is why it can proceed before any linker or prover exists.
 ## 8. Where B actually stands after implementing it (2026-11-08)
 
 **B1 is done.** The SMILE manifest is transcribed with page citations, and every
-dimension is in `CANDIDATE-B-PARAMETERS.md`.
+dimension is in `docs/CANDIDATE-B-PARAMETERS.md`.
 
 **B2 is partially done, and the half that exists is measured.** The set-membership
 proof of Figs. 7-9 is implemented and tested end to end

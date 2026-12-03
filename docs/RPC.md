@@ -479,13 +479,14 @@ curl -s -H "Authorization: Bearer $(cat rpc-token)" \
 
 ## 8. The routes
 
-All routes are under `/rpc/v1` and use JSON. A trailing slash is tolerated; the path is otherwise
-exact. `GET` routes take no body; `POST` routes require `Content-Type: application/json` and a
-JSON object body (an empty body is `{}`).
+All routes are under `/rpc/v1`. Except for the metrics route (Prometheus text, see below), a
+trailing slash is tolerated and the path is otherwise exact; `GET` routes take no body; `POST`
+routes require `Content-Type: application/json` and a JSON object body (an empty body is `{}`).
 
 | Method | Path | Auth | Paginated | Purpose |
 |---|---|---|---|---|
 | GET | `/rpc/v1` | no | no | the contract descriptor (section 2) |
+| GET | `/rpc/v1/metrics` | yes | no | Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure and node health (O-4) |
 | GET | `/rpc/v1/status` | yes | no | chain, wallet, node and RPC status |
 | GET | `/rpc/v1/blocks` | yes | **yes** | blocks from the tip down |
 | GET | `/rpc/v1/mempool` | yes | **yes** | transactions waiting for a block |
@@ -499,6 +500,17 @@ JSON object body (an empty body is `{}`).
 | POST | `/rpc/v1/mine` | yes | no | mine the mempool into a block |
 | POST | `/rpc/v1/tx` | yes | no | submit an already-built wire transaction |
 | POST | `/rpc/v1/replace` | yes | no | replace a pending transaction with a higher-fee one, or cancel it (PLAN W-8) |
+
+`GET /rpc/v1/metrics` is the one route whose **successful** body is not JSON: it answers
+`text/plain; version=0.0.4; charset=utf-8`, the Prometheus exposition format. Refusals on it
+(a missing or wrong token, a rate limit) still use the JSON error envelope, like every other
+route. `/metrics` is a conventional alias and `/api/metrics` is its `/api` mirror -- all
+three are answered by the same handler and require the **same bearer token**, because an
+unauthenticated monitoring endpoint would leak peer and mempool activity. The metric set, the
+bounded-cardinality rule and the measured cost are in
+[`O-4-MONITORING.md`](O-4-MONITORING.md); the deployment files are
+`deploy/prometheus.yml`, `deploy/alerts.yml` and
+`deploy/grafana/radix-node-dashboard.json`.
 
 Behaviour of the write routes is the node's existing behaviour, unchanged by the versioned
 surface: `send` runs the real tagged ring signature (~0.5–2 s with the Rust prover, ~1–2 minutes

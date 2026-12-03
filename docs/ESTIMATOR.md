@@ -190,7 +190,7 @@ parameter conversation restarts. That is the point of running it.
 ## Related
 
 - `experiments/estimate_sis.py` — the checked delta model and the estimator arguments
-- [`SECURITY-NOTES.md`](../SECURITY-NOTES.md) — what the numbers mean and do not
+- [`SECURITY-NOTES.md`](SECURITY-NOTES.md) — what the numbers mean and do not
 - [`REVIEW-REQUEST.md`](../REVIEW-REQUEST.md) — where this was asked
 
 

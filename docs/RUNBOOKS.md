@@ -1801,3 +1801,168 @@ macOS/Linux OS keystore, no remote (network) signer, no signer-side policy, no r
 cancellation through the signer, no air-gapped workflow (W-10 still open), and no zeroization or
 constant-time claim (C-10 still open). The node-integrated mode does **not** keep the seed out of
 the node process; the separated signer deployment does.
+
+---
+
+<a id="monitoring-and-alerting-o-4"></a>
+## 15. Monitoring and alerting (O-4)
+
+**What changed.** Detection used to be manual: there was a text log and nothing else, and the
+O-6 drill recorded that on an unwatched node the recovery steps never start. The node now
+serves Prometheus metrics, `deploy/alerts.yml` defines the alerts, and
+`deploy/grafana/radix-node-dashboard.json` is the dashboard. Every number below comes from the
+node itself; there is no sidecar exporter.
+
+**The one command an operator needs.** `/metrics` is an alias of the versioned route
+`/rpc/v1/metrics` and it requires the SAME bearer token every other `/rpc/v1` data route
+requires (an unauthenticated monitoring endpoint would expose peer identities and mempool
+activity, so none is served):
+
+```bash
+# The token is in the file `rpc.json` names; never put it in the URL, the shell history or a curl -v log.
+curl -s -H "Authorization: Bearer $(cat /var/lib/radix/rpc-token)" \
+     http://127.0.0.1:8642/metrics | grep -E 'radix_(tip_lag|peers|mempool|disk)'
+```
+
+The four required signals, and the metric each comes from:
+
+| Signal | Metric(s) | Where it comes from |
+|---|---|---|
+| tip lag | `radix_tip_lag_blocks` (local height minus best peer height; negative = behind), `radix_peer_best_height`, `radix_peer_height_samples`, `radix_peer_best_height_age_seconds` | peer heights advertised in `hello`, kept in a bounded table (see below) |
+| peer count | `radix_peers{state="inbound"\|"outbound"\|"banned"}`, `radix_peer_store_live` | the p2p listener's live counters and the persisted peer store |
+| mempool depth | `radix_chain_mempool_transactions`, `radix_chain_mempool_bytes`, `radix_chain_mempool_capacity_transactions` | `chain.mempool` (bytes are the canonical encoded size) |
+| disk pressure | `radix_disk_free_bytes`, `radix_disk_total_bytes`, `radix_disk_data_dir_bytes`, `radix_store_chain_file_bytes`, `radix_store_wal_bytes`, `radix_disk_sample_age_seconds` | a capped filesystem sample of the data directory (see below) |
+
+**Peer heights and tip lag.** Before O-4 the node recorded a peer's advertised height only
+inside one sync call and discarded it, so "best known peer height" did not exist. It now keeps
+the height from every authenticated `hello` in a **bounded** table (256 entries, 15-minute
+staleness, no per-peer metric label). A peer can lie about its height -- `hello` is cheap and
+peer-triggerable -- so treat tip lag as a prompt to investigate, never as a fact about the
+network; sync still decides on **delivered work** (N-10), not on an advertised number.
+
+**Sampled values are named as such.** The disk figures are a cached sample: they are refreshed
+at most every 15 s, the walk is capped at 4,096 entries (`radix_disk_scan_truncated` = 1 says the
+byte count is a lower bound), and `radix_disk_sample_age_seconds` reports how old the sample is.
+Mempool bytes are cached by the mempool's exact id tuple and are exact, not sampled: the cost is
+paid once per mempool state, never per scrape. The endpoint does not walk the chain.
+
+### <a id="monitoring-tip-lag"></a>15.1 `RadixTipLag` -- the node is behind its best peer
+
+**Fires when:** `radix_peer_best_height - radix_chain_height > 3` for 5 minutes (3 blocks is
+~6 minutes at the 120 s target; with the `for:` this is ~11 minutes behind).
+
+1. Check that the signal is real: `radix_peer_height_samples` must be > 0, and
+   `radix_peer_best_height_age_seconds` small. If the samples are stale, the "peer height" is
+   an old claim and the alert is not evidence of anything.
+2. Find which peer is ahead: `python -m radix_testnet.cli --url http://127.0.0.1:8642 status`
+   shows `p2p.discovery.outbound` and per-peer tables; `node.log` has `chain.sync_diverged` and
+   `chain.adopted` events with the height each sync reached.
+3. Run a sync by hand against one peer and read the refusal if it fails:
+   `python -m radix_testnet.cli --url http://127.0.0.1:8642 sync <host:port>` (the CLI prints
+   the peer's own reason). A peer that keeps failing the genesis check is on another network;
+   one refused for work is not ahead in work, whatever it advertises.
+4. If the local chain is genuinely stalled rather than behind, follow §8.2 ("the chain stopped
+   producing blocks by itself");
+   if the node is partitioned, follow 15.2.
+
+### <a id="monitoring-no-peers"></a>15.2 `RadixNoPeers` -- no live peer for 10 minutes
+
+**Fires when:** `sum(radix_peers{state="inbound"}) == 0` and `radix_peer_store_live == 0` for
+10 minutes. A deliberately standalone local node satisfies this by design; disable the rule on
+such a node rather than pretending it is wired to a network.
+
+1. Is the listener up? `/api/status` -> `p2p.listener` (null means `--p2p-port -1` was used) and
+   the startup line `peer listener on host:port`.
+2. Did bootstrap fail? Look for `peers.bootstrap_failed`, `peers.ready` and `p2p.connection_refused`
+   in the log (the reason -- DNS, connection refused, allowlist -- is in the event).
+3. Check the seed configuration: `status.p2p.discovery.seeds`, `RADIX_P2P_SEEDS`,
+   `RADIX_P2P_DNS_SEEDS`, `seeds.json`, and the persisted `peers.json`
+   (`status.p2p.discovery.store`). An empty seed set means the node has no one to dial.
+4. Check the allowlist (`RADIX_P2P_ALLOWED_KEYS`): a mistyped key refuses every peer, and the
+   log says so at the handshake.
+5. To retry now: `python -m radix_testnet.cli --url ... discover <host:port>` or restart with a
+   seed. Firewall-level procedure is not rehearsed here (§8.3 says so).
+
+### <a id="monitoring-mempool"></a>15.3 `RadixMempoolSaturated` -- mempool above 75%
+
+**Fires when:** `radix_chain_mempool_transactions > 48` (75% of `chain.MEMPOOL_MAX` = 64) for
+10 minutes. At capacity, admission evicts the **lowest fee rate** rather than growing, and no
+transaction confirms until a block is mined.
+
+1. Is a miner running? `status`/`mempool` show pending transactions; the shipped node mines only
+   when asked (`POST /api/mine`, the CLI `mine --watch`, or the wallet's auto-mine). Start it:
+   `python -m radix_testnet.cli --url ... mine --watch`.
+2. Is the chain stalled, so mining does nothing? Follow §8.2.
+3. Is the pool being filled by a flood rather than use? `radix_verification_queue_*` and
+   `radix_peer_connections_refused_total` show whether peers are pushing work; the N-8 limits
+   bound it (`docs/N-8-DOS-HARDENING.md`), and the log has `tx.throttled` events.
+4. If you must clear the pool, mine it (`mine`), do not delete files by hand.
+
+### <a id="monitoring-disk"></a>15.4 `RadixDiskLow` / `RadixDiskCritical` -- disk pressure
+
+**Fires when:** free space is below **10% of the filesystem OR below 1 GiB** for 10 minutes
+(warning), and below **5% OR 512 MiB** for 5 minutes (critical: the next state write can fail
+and halt the chain).
+
+1. How much and what: compare `radix_disk_free_bytes` with `radix_disk_total_bytes`; then
+   `radix_disk_data_dir_bytes` (everything in the data directory), `radix_store_chain_file_bytes`
+   (the SQLite chain), `radix_store_wal_bytes` (its WAL) and the `node.log` size. These are
+   sampled values, so check `radix_disk_sample_age_seconds` before believing a single scrape.
+2. The chain is the data that matters: take a backup first (R3a -- copy the stopped directory;
+   `scripts/chain_tool.py backup` for a consistent snapshot), then free space.
+3. A checkpoint WAL normally shrinks on its own after a commit; a WAL that keeps growing while
+   the node is running is the SQLite writer's, and stopping the node cleanly lets SQLite fold it
+   back in.
+4. `node.log` grows without bound by design (the node appends one JSON line per event). It is
+   cosmetic, so it is the safe thing to rotate: `deploy/logrotate.d/radix-node` (ship it to
+   `/etc/logrotate.d/`) rotates daily and keeps 7. The node opens the file per append, so a
+   rename-based rotation needs no signal and no restart.
+5. If the volume cannot be grown, move the data directory to a larger one (`--data-dir`) while
+   the node is stopped and restore per R5/R6 -- do not delete `chain.json`, `.v8.bak` or
+   `.database` files to win a few megabytes.
+
+### <a id="monitoring-not-syncing"></a>15.5 `RadixNotSyncing` -- behind and not advancing
+
+**Fires when:** more than 3 blocks behind AND `changes(radix_chain_height[10m]) == 0` for
+10 minutes. A static height alone is normal (the next block is up to 120 s away); the
+combination is the failure.
+
+1. This is the same investigation as 15.1, with the extra fact that a sync attempt is failing
+   rather than merely slow. Run `sync <peer>` by hand and read the refusal; look for
+   `chain.sync_diverged`, `chain.getchain_refused` and `tx.throttled`/`block.throttled` in the
+   log (a peer serving at its budget is backpressure, not a lie, and the sync retries it).
+2. Confirm the node is on the right network: `RADIX_EXPECTED_GENESIS_HASH` and
+   `docs/GENESIS-HASH.md` (a wrong-genesis peer is refused by name in the sync output).
+3. If the peer is simply behind in **work**, the node is correct not to adopt it (N-10: the
+   decision is on delivered work, never an advertised figure). That is a peer problem, not a
+   local one.
+4. If the node itself is wedged, follow §8.1/§8.2; do not "fix" it by deleting state.
+
+### <a id="monitoring-node-down"></a>15.6 `RadixNodeDown` -- the scrape itself fails
+
+**Fires when:** `up{job="radix-node"} == 0` for 2 minutes. `up` is Prometheus's own metric: a
+node that cannot answer `/metrics` cannot report its own absence.
+
+1. Is the process alive? `systemctl status radix-node` / the terminal that started it (R2).
+2. Does the port answer at all? `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8642/rpc/v1`
+   (the descriptor needs no token; `000` means nothing is listening).
+3. Did the token change? The node re-reads its token file **per request**, so a rotated or
+   unreadable token file makes `/metrics` answer `401`/`503` while the node stays up. Prometheus's
+   own scrape error names the status code. On a node with no token configured the versioned
+   surface fails closed with `503 auth_not_configured`; configure `rpc.json`/`RADIX_RPC_TOKEN`.
+4. If the node is restarting/crashed, R2 and 7.8 give the refusal messages; the JSONL log and
+   `journalctl -u radix-node -n 200` (systemd) are the evidence.
+
+### 15.7 Log shipping and what to alert on in the log
+
+`node.log` is JSONL (one object per line) and the same records go to stderr, i.e. the journal on
+the shipped systemd unit. `deploy/promtail.yml` ships the file to Loki; section 6 of
+`docs/O-4-MONITORING.md` documents the field contract (`ts`, `event`, `level` plus event
+fields) and the log-level setting (`config.json`'s `log_level`, default `info`; restart to
+change it). Useful log queries once aggregated:
+
+- `{job="radix-node"} | json | level="error"` -- everything the node reported as an error.
+- `{job="radix-node"} | json | event=~"p2p\\.connection_refused|p2p\\.refused"` -- peers being
+  refused (allowlist, caps, scoring).
+- `{job="radix-node"} | json | event="chain.sync_diverged"` -- syncs measuring from genesis
+  because a peer did not extend our tip.

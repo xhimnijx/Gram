@@ -182,6 +182,7 @@ which has no legacy counterpart).
 | Method | Path | Auth | Paginated | `/api` route | Purpose |
 |---|---|---|---|---|---|
 | GET | `/rpc/v1` | no | no | - | the contract descriptor: versions, routes, limits, auth and TLS state |
+| GET | `/rpc/v1/metrics` | yes | no | `/api/metrics` | Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure and node health (O-4) |
 | GET | `/rpc/v1/status` | yes | no | `/api/status` | chain, wallet, node and RPC status |
 | GET | `/rpc/v1/blocks` | yes | yes | `/api/blocks` | blocks from the tip down |
 | GET | `/rpc/v1/mempool` | yes | yes | `/api/mempool` | transactions waiting for a block |
@@ -596,6 +597,37 @@ on a refusal. `415`, `401`, `429`, `503`.
 
 ---
 
+### 7.15 `GET /rpc/v1/metrics` - Prometheus exposition (O-4)
+
+**Auth:** bearer. **Response:** `text/plain; version=0.0.4; charset=utf-8`, the
+Prometheus text exposition format -- **not** the JSON envelope. The same body is
+served at `/metrics` (the conventional scrape path) and at `/api/metrics` (its
+`/api` mirror); all three go through the same bearer-token check and the same
+per-IP/per-token rate limits, because an unauthenticated monitoring endpoint would
+expose peer and mempool activity.
+
+The four operational signals:
+
+| Signal | Metrics |
+|---|---|
+| tip lag | `radix_tip_lag_blocks` (local height minus best peer height; negative = behind), `radix_peer_best_height`, `radix_peer_height_samples`, `radix_peer_best_height_age_seconds` |
+| peer count | `radix_peers{state="inbound"\|"outbound"\|"banned"}`, `radix_peer_store_live` |
+| mempool depth | `radix_chain_mempool_transactions`, `radix_chain_mempool_bytes`, `radix_chain_mempool_capacity_transactions` |
+| disk pressure | `radix_disk_free_bytes`, `radix_disk_total_bytes`, `radix_disk_data_dir_bytes`, `radix_store_chain_file_bytes`, `radix_store_wal_bytes` |
+
+Every metric is `radix_`-prefixed, counters end in `_total`, sizes in `_bytes` and
+durations in `_seconds`. Labels are bounded (`state` has 3 values, `reason` 4,
+`queue` 2, and `node_info` has one series); no series is labelled by a peer key,
+address or transaction id. The disk figures are a **cached sample** (age in
+`radix_disk_sample_age_seconds`, capped walk reported by `radix_disk_scan_truncated`);
+mempool bytes are exact and cached per mempool state. The full metric list, the
+sampling bounds and the measured endpoint cost are in
+[`O-4-MONITORING.md`](O-4-MONITORING.md). **Errors:** `401`, `429`, `503`.
+Deployment files: `deploy/prometheus.yml`, `deploy/alerts.yml`,
+`deploy/grafana/radix-node-dashboard.json`.
+
+---
+
 ## 8. Error envelope and codes
 
 Every refusal from `/rpc/v1` is one JSON object:
@@ -671,6 +703,11 @@ contract and has no authentication; the A-2 rule refuses `/api/send` and
 `/rpc/v1` route except the descriptor mirrors one of these, and because a client
 author needs to know which surface they are looking at. `docs/RPC.md` section 1
 explains why the versioned surface was added beside it rather than replacing it.
+**One exception to "no authentication": `/api/metrics`** (and its top-level alias
+`/metrics`) requires the versioned RPC's bearer token. Monitoring data exposes peer
+and mempool activity, so O-4 did not add an anonymous reading of it to the loopback
+surface; on a node with no token configured those paths answer `503
+auth_not_configured`, like every other data route on the versioned surface.
 
 One row per method. `CLI` is the shipped CLI command that performs the same
 action (`node-only` means the route has no command and a reason, see `docs/CLI.md`).
@@ -688,6 +725,8 @@ action (`node-only` means the route has no command and a reason, see `docs/CLI.m
 | POST | `/api/addressbook` | `addressbook` | saved contacts: list, or save one |
 | GET | `/api/settings` | `settings` | saved settings: show, or change |
 | POST | `/api/settings` | `settings` | saved settings: show, or change |
+| GET | `/metrics` | node-only | Prometheus text exposition: tip lag, peer counts, mempool depth, disk pressure and node health (O-4) |
+| GET | `/api/metrics` | node-only | the /api mirror of the versioned metrics route; it still requires the RPC bearer token (monitoring data is not anonymous on the loopback surface) |
 | GET | `/explorer` | node-only | the single-page block explorer (metadata only; see docs/EXPLORER.md) |
 | GET | `/api/explorer/blocks` | node-only | block list for the explorer, newest first, paged by before=/limit= |
 | GET | `/api/explorer/block` | node-only | one block and its transaction envelope summaries, by height= or hash= |
