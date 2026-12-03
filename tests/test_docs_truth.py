@@ -163,6 +163,39 @@ def test_every_link_on_the_real_site_resolves():
     assert not problems, f"the live site links to {problems} -- a reader would hit a 404"
 
 # ---------------------------------------------------------------- cited evidence
+def test_a_figure_cited_without_its_caveat_is_caught(tmp_path):
+    """The C-2 audit's other gap: the gate checked the digits, not the sentence that makes them honest.
+
+    `2^153.9` bounds generic lattice attacks only, within a +/-15-bit band. A document that quotes it as a security
+    level without saying either thing is the failure mode this guard exists for.
+    """
+    module = _checker()
+    (tmp_path / "index.md").write_text("# index\n", encoding="utf-8")
+    scratch = tmp_path / "probe.md"
+
+    scratch.write_text("# probe\n\nThe estimator gives 2^153.9 classical.\n", encoding="utf-8")
+    problems = [name for name, _ in module.find_figure_without_caveat(tmp_path)]
+    assert "probe.md" in problems, "a bare figure was not flagged"
+
+    scratch.write_text(
+        "# probe\n\nThe estimator gives 2^153.9 classical for **generic** attacks, with a +/-15-bit band.\n",
+        encoding="utf-8",
+    )
+    assert "probe.md" not in [name for name, _ in module.find_figure_without_caveat(tmp_path)]
+
+    # One caveat is not enough.
+    scratch.write_text(
+        "# probe\n\nThe estimator gives 2^153.9 classical for **generic** attacks.\n", encoding="utf-8"
+    )
+    assert "probe.md" in [name for name, _ in module.find_figure_without_caveat(tmp_path)]
+
+    # A dated record is exempt: its figure is a true statement about a date.
+    scratch.write_text(
+        "# Review, 2026-12-03\n\n**Dated record:** the estimator gave 2^153.9 that day.\n", encoding="utf-8"
+    )
+    assert "probe.md" not in [name for name, _ in module.find_figure_without_caveat(tmp_path)]
+
+
 def test_the_checker_fires_on_a_false_estimator_negation(tmp_path):
     """The C-2 audit's finding: a green gate sat next to documents saying the estimator had never been run.
 
