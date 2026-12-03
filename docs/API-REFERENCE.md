@@ -277,9 +277,9 @@ state. Top-level keys (all present):
 | `height`, `tip`, `anchor`, `blocks` | current chain position (tip/anchor are hex) |
 | `mempool`, `outputs`, `pool` | counts of pending transactions, UTXO outputs, ring pool |
 | `supply` | `{notes_ever, spent, treasury, minted, genesis, total, ...}` (exact ledger accounting) |
-| `burned` | the treasury/burn report: `{atoms, units, spendable: false, policy: "burned", what, by_height}` |
+| `burned` | the treasury/burn report: `{atoms, units, spendable: false, policy: "burned", what, by_height}`. `atoms` is the integer amount; `units` is the **rendered** amount as a string with exactly two decimals, produced by the canonical formatter (`radix_testnet/units.py`). It is a string, not a float: a binary float is a second and lossy rendering of a value that has an exact one. See [`UNITS.md`](UNITS.md) |
 | `finality` | `{depth, finalized_height, finalized_hash, policy}` |
-| `fees` | the fee policy: `{atoms_per_unit, minimum_fee_atoms, recommended_fee_atoms, market: false, inclusion, ordering, mempool: {...}, replacement: {...}}` |
+| `fees` | the fee policy: `{atoms_per_unit, decimals, minimum_fee_atoms, recommended_fee_atoms, market: false, inclusion, ordering, mempool: {...}, replacement: {...}}`. A client that renders an amount for a human must use `atoms_per_unit` and `decimals` from here rather than a hard-coded 100/2; see [`UNITS.md`](UNITS.md) |
 | `p2p` | `{protocol, identity, policy, allowed_keys, identity_file, gossip, queues, budgets}`. `gossip` is N-5's bounded dedup window; `queues` is N-8's live verification/relay accounting (`depth`, `peak_depth`, `refused`, `cpu_ms_total`, `top_peers_by_cpu`); `budgets` is the remaining work allowance (verify units node-wide and per peer, inventory bytes, inbound message count) plus `top_peers_by_cpu`. See [`N-8-DOS-HARDENING.md`](N-8-DOS-HARDENING.md) |
 | `wallet` | `{fingerprint, fresh, keystore_file, encrypted, legacy_phrase_file, passphrase_source, unattended}` |
 | `faucet` | `{address, full_address, balance, notes, accounts}`: `address` is a 16-hex display id, `full_address` is the primary account's `rtxm1...` meta-address. **This is the node's wallet under a historical name, not a disbursement service.** |
@@ -291,8 +291,10 @@ state. Top-level keys (all present):
 | `legacy` | `{api: "/api", send: {enabled, refusal}, replace: {enabled, refusal, route}}`: the A-2 loopback rule for the unauthenticated routes |
 | `rpc` | `{bind, send: {enabled, refusal, short, route}, replace: {enabled, refusal, short, route}}`: the authenticated signing routes. On a node with no token, `send.enabled` and `replace.enabled` are `false` and `short` explains why |
 
-The unit is the **atom**: `fees.atoms_per_unit == 100`, so an amount of `100` is
-one display unit.
+The smallest unit is the **atom**, and every amount in this document is an integer number of
+atoms. The display unit is the **unit**: `fees.atoms_per_unit == 100` and `fees.decimals == 2`,
+so an amount of `100` atoms renders as `1.00` units. The rendering and parsing rules are stated
+in [`UNITS.md`](UNITS.md).
 
 **Errors:** `401` (no/invalid token), `503` (no token configured).
 
@@ -735,6 +737,7 @@ action (`node-only` means the route has no command and a reason, see `docs/CLI.m
 | GET | `/api/explorer/address` | node-only | validate an address, state that the chain cannot compute its balance, and show the local wallet's view on a loopback listener only |
 | GET | `/api/qr.png` | node-only | QR code as a PNG, for the Android app |
 | GET | `/api/qr` | node-only | QR code as SVG, for the GUI's Receive page |
+| GET | `/static/units.js` | node-only | the shared amount formatter loaded by the wallet and explorer pages (E-8) |
 | POST | `/api/send` | `send` | build and sign a spend from the node's wallet |
 | POST | `/api/replace` | `replace` | replace a pending transaction with a higher-fee one that spends the same tags, or cancel it by paying it back to this wallet (the old one is evicted) |
 | POST | `/api/mine` | `mine` | mine the mempool into a block |

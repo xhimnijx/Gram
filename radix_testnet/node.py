@@ -31,6 +31,7 @@ from . import metrics as MON
 from . import mnemonic as M
 from . import params as P
 from . import prover, store
+from . import units as U
 from . import webhooks as WH
 from .log import Log
 from .permissions import ensure_private_directory
@@ -301,6 +302,19 @@ RPC_ENDPOINTS = {
         "why": (
             "the GUI draws it in the page; a terminal cannot draw it, and `address` prints the "
             "address the code encodes"
+        ),
+    },
+    # PLAN E-8: the one amount formatter both browser pages load, served from disk so the wallet
+    # and the explorer cannot drift into two renderings of the same atom. It is presentation only:
+    # no data, no secret, and the same loopback/Host rules as the pages that use it. The Python
+    # twin is `radix_testnet/units.py`; `tests/test_units_standard.py` compares them.
+    "/static/units.js": {
+        "methods": ("GET",),
+        "cli": None,
+        "purpose": "the shared amount formatter loaded by the wallet and explorer pages (E-8)",
+        "why": (
+            "it is a browser asset with no terminal equivalent; the CLI prints integer atoms and "
+            "`docs/UNITS.md` states the rendering rule it follows"
         ),
     },
     SEND_ROUTE: {
@@ -4726,8 +4740,11 @@ class Node:
         supply = self.chain.total_supply()
         burned = supply.get("treasury", 0)
         return {
+            # PLAN E-8: an amount is INTEGER ATOMS in every machine field; the unit rendering is the
+            # canonical `format_atoms` string, never a binary float (a float would be a second,
+            # lossy rendering of a value that has an exact one).
             "atoms": burned,
-            "units": burned / 100,
+            "units": U.format_atoms(burned),
             "spendable": False,
             "policy": "burned",
             "what": (
@@ -5086,6 +5103,9 @@ class Node:
         """
         return {
             "atoms_per_unit": C.ATOMS_PER_UNIT,
+            # PLAN E-8: the number of decimals a client must use when it renders atoms for a human.
+            # Reported rather than assumed, so a client cannot hard-code a stale scale.
+            "decimals": U.DECIMALS,
             "minimum_fee_atoms": C.MIN_FEE_ATOMS,
             "recommended_fee_atoms": C.MIN_FEE_ATOMS,
             "market": False,
@@ -5942,6 +5962,12 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 else:
                     self._json(200, service.status())
+            # PLAN E-8: the shared formatter for the wallet and explorer pages. A fixed asset from
+            # the package's own `static/` directory (no path is taken from the request), so this
+            # is a read like `/` and `/explorer`, not a new data route.
+            elif path == "/static/units.js":
+                page = STATIC / "units.js"
+                self._send(200, page.read_bytes(), "application/javascript; charset=utf-8")
             # PLAN A-3: the block explorer. All read-only; `explorer.py` owns the policy and
             # every refusal, and `docs/EXPLORER.md` is the document it implements.
             elif path == "/explorer":

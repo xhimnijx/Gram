@@ -161,6 +161,9 @@
 
 <main id="app"><div class="empty">loading…</div></main>
 
+<!-- E-8: the shared atom->unit formatter. The wallet page loads the same file. -->
+<script src="/static/units.js"></script>
+
 <footer>
   <b>Metadata-only explorer.</b> It serves blocks, fees, sizes and inclusion — not amounts,
   recipients, ring membership or note keys. On today's chain amounts are still in the clear
@@ -187,7 +190,9 @@ const time = (stamp) => {
   if (Number.isNaN(date.getTime())) return String(stamp);
   return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 };
-const atoms = (value) => `${num(value)} atoms`;
+/* E-8: amounts are integer atoms on the wire and are rendered in units (100 atoms = 1 unit, two
+   decimals) by the shared formatter loaded above — the same file the wallet page uses. */
+const units = (value) => `${GramUnits.formatAtoms(value)} units`;
 const link = (hash, label) => `<a href="#${esc(hash)}">${esc(label)}</a>`;
 
 /* ------------------------------------------------------------------- api */
@@ -267,13 +272,13 @@ function blocksTable(blocks, { newestFirst = true } = {}) {
       <td class="mono">${link(`/block/${block.hash}`, short(block.hash, 10, 6))}</td>
       <td>${esc(time(block.timestamp))}</td>
       <td class="num">${num(block.transaction_count)}</td>
-      <td class="num">${num(block.fees)}</td>
+      <td class="num">${units(block.fees)}</td>
       <td class="num">${num(block.proof_bytes)}</td>
       <td class="num">${num(block.size_bytes)}</td>
     </tr>`).join("");
   const ordered = newestFirst ? rows : rows;
   return `<table><thead><tr><th>Height</th><th>Hash</th><th>Time (UTC)</th>
-    <th class="num">Txs</th><th class="num">Fees (atoms)</th><th class="num">Proof bytes</th>
+    <th class="num">Txs</th><th class="num">Fees (units)</th><th class="num">Proof bytes</th>
     <th class="num">Block bytes</th></tr></thead><tbody>${ordered}</tbody></table>`;
 }
 
@@ -283,7 +288,7 @@ function transactionsTable(transactions) {
     <tr>
       <td class="num">${tx.position}</td>
       <td class="mono">${link(`/tx/${tx.id}`, short(tx.id, 12, 8))}</td>
-      <td class="num">${num(tx.fee)}</td>
+      <td class="num">${units(tx.fee)}</td>
       <td class="num">${num(tx.input_count)}</td>
       <td class="num">${num(tx.output_count)}</td>
       <td class="num">${num(tx.proof_bytes)}</td>
@@ -291,7 +296,7 @@ function transactionsTable(transactions) {
         ? ` <span class="pill ok">${num(tx.hinted_outputs)} hinted</span>` : ""}</td>
     </tr>`).join("");
   return `<table><thead><tr><th class="num">#</th><th>Transaction id</th>
-    <th class="num">Fee (atoms)</th><th class="num">In</th><th class="num">Out</th>
+    <th class="num">Fee (units)</th><th class="num">In</th><th class="num">Out</th>
     <th class="num">Proof bytes</th><th>Envelope</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -322,14 +327,14 @@ async function viewOverview() {
         <div class="v">${num(chain.height)}</div>
         <div class="h">${num(chain.blocks)} blocks · finalized ${num(finality.finalized_height)}</div>
       </section>
-      <section class="card stat"><div class="k">Circulating (atoms)</div>
-        <div class="v">${num(supply.circulating)}</div>
+      <section class="card stat"><div class="k">Circulating (units)</div>
+        <div class="v">${GramUnits.formatAtoms(supply.circulating)}</div>
         <div class="h">supply accounting · ${supply.consistent
           ? "identity consistent" : '<span class="pill bad">inconsistent</span>'}</div>
       </section>
-      <section class="card stat"><div class="k">Minted (atoms)</div>
-        <div class="v">${num(supply.minted)}</div>
-        <div class="h">${num(supply.notes_ever)} atoms ever placed into outputs</div>
+      <section class="card stat"><div class="k">Minted (units)</div>
+        <div class="v">${GramUnits.formatAtoms(supply.minted)}</div>
+        <div class="h">${GramUnits.formatAtoms(supply.notes_ever)} units ever placed into outputs</div>
       </section>
       <section class="card stat"><div class="k">Mempool</div>
         <div class="v">${num(chain.mempool)}</div>
@@ -480,7 +485,7 @@ async function viewBlock(selector) {
         <div class="k">State root</div><div class="v mono">${esc(data.state_root)}</div>
         <div class="k">Anchor</div><div class="v mono">${esc(data.anchor)}</div>
         <div class="k">Transactions</div><div class="v">${num(data.transaction_count)}</div>
-        <div class="k">Fees</div><div class="v">${atoms(data.fees)}
+        <div class="k">Fees</div><div class="v">${units(data.fees)}
           <span class="sub">public by design</span></div>
         <div class="k">Proof bytes</div><div class="v">${num(data.proof_bytes)}</div>
         <div class="k">Block bytes</div><div class="v">${num(data.size_bytes)}</div>
@@ -518,7 +523,7 @@ async function viewTx(identifier) {
           <span class="sub">(weak subjectivity, not finality)</span></div>
       </div></section>
       <section class="card"><h2>Envelope</h2><div class="kv">
-        <div class="k">Fee</div><div class="v">${atoms(tx.fee)}
+        <div class="k">Fee</div><div class="v">${units(tx.fee)}
           <span class="sub">public by design</span></div>
         <div class="k">Inputs</div><div class="v">${num(tx.input_count)}</div>
         <div class="k">Outputs</div><div class="v">${num(tx.output_count)}
@@ -562,7 +567,7 @@ async function viewAddress(address) {
          <div class="k">Account</div><div class="v">${esc(wallet.account.name)}
            <span class="sub">(index ${num(wallet.account.index)}, matched as
            ${esc(wallet.matched)})</span></div>
-         <div class="k">Balance</div><div class="v">${atoms(wallet.account.balance)}</div>
+         <div class="k">Balance</div><div class="v">${units(wallet.account.balance)}</div>
          <div class="k">Notes</div><div class="v">${num(wallet.account.notes)}</div>
          <div class="k">Spent</div><div class="v">${wallet.account.spent
            ? '<span class="pill bad">yes</span>' : '<span class="pill ok">no</span>'}</div>

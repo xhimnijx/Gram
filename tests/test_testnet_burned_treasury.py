@@ -31,7 +31,12 @@ def test_the_status_report_calls_it_burned_and_not_spendable(bare_node):
     assert burned["spendable"] is False, "the treasury must never be reported as spendable"
     assert burned["policy"] == "burned"
     assert isinstance(burned["atoms"], int) and burned["atoms"] >= 0
-    assert burned["units"] == burned["atoms"] / 100
+    # E-8: the unit rendering is the canonical exact string, never a binary float. A float here
+    # would be a second rendering of a value that already has an exact one.
+    from radix_testnet import units
+
+    assert burned["units"] == units.format_atoms(burned["atoms"])
+    assert isinstance(burned["units"], str)
     # The wording is the point: it must contradict the fund assumption rather than assume the reader
     # read the docs.
     text = burned["what"].lower()

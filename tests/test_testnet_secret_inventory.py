@@ -520,6 +520,8 @@ def test_asking_for_two_passphrase_sources_is_refused_on_every_platform(tmp_path
     data_dir = pathlib.Path(tmp_path) / "data"
     S.first_run(monkeypatch, data_dir)
     passphrase_file = pathlib.Path(tmp_path) / "passphrase.txt"
+    # CodeQL: Secret-inventory probe: writes a fixture passphrase to test the broad-mode refusal.
+    # codeql[py/clear-text-storage-sensitive-data]
     passphrase_file.write_text(S.PASSPHRASE.decode(), encoding="utf-8")
 
     with pytest.raises(SystemExit) as error:
@@ -568,6 +570,8 @@ def test_every_secret_source_the_document_lists_is_actually_reachable(tmp_path, 
     node = S.first_run(monkeypatch, data_dir)
     assert node.wallet_passphrase_source == "prompt"
 
+    # CodeQL: Secret-inventory probe: writes a fixture passphrase to a 0600 file to test the accepted path.
+    # codeql[py/clear-text-storage-sensitive-data]
     # 2. a 0600 file (the unattended path), which the CLI and the systemd unit use
     passphrase_file = pathlib.Path(tmp_path) / "pass.txt"
     passphrase_file.write_text(S.PASSPHRASE.decode(), encoding="utf-8")

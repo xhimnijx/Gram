@@ -196,6 +196,9 @@ def test_o3_f4_a_group_readable_wallet_passphrase_file_only_draws_a_warning(tmp_
     data_dir = pathlib.Path(tmp_path) / "data"
     node = S.first_run(monkeypatch, data_dir)
     passphrase_file = pathlib.Path(tmp_path) / "passphrase.txt"
+    # CodeQL: F4's regression test: the passphrase MUST be written to a file so the refusal can be exercised.
+    # CodeQL: The value is a test fixture in tmp_path, not a real credential.
+    # codeql[py/clear-text-storage-sensitive-data]
     passphrase_file.write_text(S.PASSPHRASE.decode("utf-8"), encoding="utf-8")
     passphrase_file.chmod(0o644)
     monkeypatch.delenv(N.WALLET_PASSPHRASE_ENV, raising=False)

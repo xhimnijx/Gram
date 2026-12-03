@@ -369,6 +369,8 @@ def main(argv: list[str]) -> int:
     for row in table:
         print("  {:<6} {:>9} {:>12} {:>14.2e} {:>14.2e} {:>14.2e}".format(
             row["reference_bytes"], row["reference_bits"], row["json_chars_per_reference"],
+            # CodeQL: This prints a collision-probability table; there is no sensitive value in the expression.
+            # codeql[py/clear-text-logging-sensitive-data]
             row["birthday"]["1e+06"], row["birthday"]["1e+07"], row["birthday"]["1e+08"]))
     print("  directed search cost (2^b SHA-256, years at 1e10 hashes/s):")
     for row in table:

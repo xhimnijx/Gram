@@ -59,6 +59,7 @@ Global options go **before** the subcommand: `gram-testnet --json blocks`, not
 | `/api/explorer/address` | GET | *(none — GUI only)* | address format check, and why a chain-side balance is not computable |
 | `/api/qr.png` | GET | *(none — GUI/Android only)* | QR image for the Receive page and the phone app |
 | `/api/qr` | GET | *(none — GUI only)* | QR SVG drawn into the Receive page |
+| `/static/units.js` | GET | *(none — GUI asset)* | the shared amount formatter both browser pages load; the rendering rule is [`UNITS.md`](UNITS.md) |
 | `/api/send` | POST | `send` | build and sign a spend from the node's wallet |
 | `/api/replace` | POST | `replace` | replace a pending transaction with a higher-fee one, or cancel it back to the wallet (W-8) |
 | `/api/mine` | POST | `mine` | mine the mempool into a block |

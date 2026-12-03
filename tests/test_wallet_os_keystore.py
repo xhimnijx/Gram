@@ -294,6 +294,8 @@ def test_the_cli_refuses_two_passphrase_sources(tmp_path, monkeypatch, capsys):
     make_node(tmp_path)
     capsys.readouterr()
     passphrase_file = pathlib.Path(tmp_path) / "passphrase.txt"
+    # CodeQL: W-4 keystore test: the fixture passphrase is written so the broad-mode refusal can be exercised.
+    # codeql[py/clear-text-storage-sensitive-data]
     passphrase_file.write_text(TEST_PASSPHRASE.decode(), encoding="utf-8")
     with pytest.raises(SystemExit) as error:
         cli.main(

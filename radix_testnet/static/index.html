@@ -178,6 +178,8 @@
 
 <dialog id="modal"><div id="modalBody"></div></dialog>
 
+<!-- E-8: the shared atom->unit formatter. The explorer loads the same file. -->
+<script src="/static/units.js"></script>
 <script>
 "use strict";
 
@@ -207,7 +209,9 @@ const state = {
   history: [],
   addressbook: [],
   settings: {},
-  send: { to: "", amount: "100", fee: "10", stage: "form", elapsed: 0, result: null },
+  // Amounts are entered and displayed in UNITS (100 atoms = 1 unit, two decimals, E-8); the node
+  // API takes integer atoms, so the form parses text to atoms before POSTing.
+  send: { to: "", amount: "1.00", fee: "0.10", stage: "form", elapsed: 0, result: null },
   receiveAccount: 0,
   timer: null,
 };
@@ -220,6 +224,10 @@ const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => (
 const short = (value, head = 10, tail = 6) =>
   value.length <= head + tail + 1 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`;
 const num = (value) => Number(value).toLocaleString("en-GB");
+/* E-8: money is always integer atoms on the wire and is rendered in units by the shared formatter
+   (static/units.js). Never toLocaleString for an amount: grouping is not a canonical rendering. */
+const fmt = (atoms) => GramUnits.formatAtoms(atoms);
+const parseAmount = (text) => GramUnits.parseAtoms(text);
 
 function toast(message, kind = "") {
   const node = document.createElement("div");
@@ -281,7 +289,7 @@ function viewWallet() {
     <div class="grid cols-2">
       <section class="card">
         <div class="balance">
-          <span class="amount">${num(status.faucet.balance)}</span>
+          <span class="amount">${fmt(status.faucet.balance)}</span>
           <span class="unit">testnet units</span>
         </div>
         <div class="sub" style="margin-top:6px">across ${funded} funded account${funded === 1 ? "" : "s"}</div>
@@ -316,8 +324,8 @@ function viewWallet() {
             </div>
           </div>
           <div style="text-align:right">
-            <div><b>${num(account.balance)}</b></div>
-            <div class="sub">${account.notes} note(s)</div>
+            <div><b>${fmt(account.balance)}</b></div>
+            <div class="sub">units · ${account.notes} note(s)</div>
           </div>
         </div>`).join("")}
     </section>`;
@@ -345,8 +353,8 @@ function viewSend() {
       <section class="card">
         <div class="review">
           <div class="line"><span>transaction</span><b class="mono">${esc(send.result.id)}</b></div>
-          <div class="line"><span>amount</span><b>${num(send.result.amount)}</b></div>
-          <div class="line"><span>fee</span><b>${num(send.result.fee)}</b></div>
+          <div class="line"><span>amount</span><b>${fmt(send.result.amount)} units</b></div>
+          <div class="line"><span>fee</span><b>${fmt(send.result.fee)} units</b></div>
         </div>
         <div class="actions">
           <button class="btn" id="mineBtn">Mine a block</button>
@@ -370,17 +378,20 @@ function viewSend() {
             ${state.addressbook.map((entry) => `<option value="${esc(entry.address)}">${esc(entry.name)}</option>`).join("")}
           </select>` : ""}
         <div class="row">
-          <div><label class="field" for="amount">Amount</label>
-            <input id="amount" type="number" min="1" value="${esc(send.amount)}"></div>
-          <div><label class="field" for="fee">Fee</label>
-            <input id="fee" type="number" min="0" value="${esc(send.fee)}"></div>
+          <div><label class="field" for="amount">Amount (units)</label>
+            <input id="amount" type="text" inputmode="decimal" autocomplete="off"
+                   placeholder="1.00" value="${esc(send.amount)}"></div>
+          <div><label class="field" for="fee">Fee (units)</label>
+            <input id="fee" type="text" inputmode="decimal" autocomplete="off"
+                   placeholder="0.10" value="${esc(send.fee)}"></div>
         </div>
         <div class="actions"><button class="btn" id="reviewBtn">Review</button></div>
-        <div class="hint">Nothing is signed until you confirm on the next screen.</div>
+        <div class="hint">Units, two decimals (1 unit = 100 atoms; the flat minimum fee is 0.01
+          units). Nothing is signed until you confirm on the next screen.</div>
       </section>
       <section class="card">
-        <div class="stat"><div class="k">available</div>
-          <div class="v">${num(state.status.faucet.balance)}</div>
+        <div class="stat"><div class="k">available (units)</div>
+          <div class="v">${fmt(state.status.faucet.balance)}</div>
           <div class="h">from the node's faucet wallet</div></div>
         <label class="field">your address</label>
         <div class="addrbox mono" id="sendAddr" data-full="${esc(account.address)}">${esc(short(account.address, 28, 12))}</div>
@@ -407,7 +418,7 @@ function viewReceive() {
           <select id="acctPick">
             ${state.accounts.map((entry) => `
               <option value="${entry.index}" ${entry.index === account.index ? "selected" : ""}>
-                ${esc(entry.name)} — ${num(entry.balance)}
+                ${esc(entry.name)} — ${fmt(entry.balance)} units
               </option>`).join("")}
           </select>
           <label class="field">Address</label>
@@ -432,7 +443,7 @@ function viewHistory() {
         ${finality ? `A block is treated as final after ${finality.depth} blocks (node policy), not by proof of work.` : ""}</div></div></div>
     <section class="card">
       ${rows.length ? `<table>
-        <thead><tr><th>status</th><th>id</th><th>label</th><th>block</th><th>conf</th><th>value</th><th>fee</th><th></th></tr></thead>
+        <thead><tr><th>status</th><th>id</th><th>label</th><th>block</th><th>conf</th><th>value (units)</th><th>fee (units)</th><th></th></tr></thead>
         <tbody>${rows.map((entry, index) => `
           <tr class="clickable" data-history="${index}">
             <td><span class="pill ${entry.status}">${entry.status}</span></td>
@@ -440,8 +451,8 @@ function viewHistory() {
             <td>${esc(entry.label || "—")}</td>
             <td>${entry.height === null ? "—" : entry.height}</td>
             <td>${entry.status === "confirmed" ? num(entry.confirmations ?? 0) : "—"}</td>
-            <td>${num(entry.value)}</td>
-            <td>${num(entry.fee)}</td>
+            <td>${fmt(entry.value)}</td>
+            <td>${fmt(entry.fee)}</td>
             <td>${entry.status === "pending" && entry.replaceable
               ? `<button class="btn subtle tiny" data-replace="${index}">Replace…</button>`
               : ""}</td>
@@ -502,7 +513,7 @@ function viewSettings() {
           <div class="mono">backend ${esc(state.status.backend)}</div>
           <div class="mono">q = ${state.status.parameters.q}</div>
           <div class="mono">ring = ${num(state.status.parameters.ring)} · k′ = ${state.status.parameters.tag_rows}</div>
-          ${state.status.fees ? `<div class="mono">fee = flat minimum ${state.status.fees.minimum_fee_atoms} atom(s), no fee market</div>` : ""}
+          ${state.status.fees ? `<div class="mono">fee = flat minimum ${fmt(state.status.fees.minimum_fee_atoms)} units (${state.status.fees.minimum_fee_atoms} atom(s)), no fee market</div>` : ""}
         </div>
         <div class="hint" style="margin-top:14px">
           This wallet cannot make you safe: the cryptography under it is unaudited and makes
@@ -622,8 +633,8 @@ function showTransaction(entry) {
       <div class="line"><span>confirmations</span><b>${entry.status === "confirmed" ? num(entry.confirmations ?? 0) : "—"}</b></div>
       <div class="line"><span>time</span><b>${esc(when)}</b></div>
       <div class="line"><span>outputs</span><b>${entry.outputs}</b></div>
-      <div class="line"><span>value</span><b>${num(entry.value)}</b></div>
-      <div class="line"><span>fee</span><b>${num(entry.fee)}</b></div>
+      <div class="line"><span>value</span><b>${fmt(entry.value)} units</b></div>
+      <div class="line"><span>fee</span><b>${fmt(entry.fee)} units</b></div>
     </div>
     <label class="field" for="txLabel">Label</label>
     <input id="txLabel" value="${esc(entry.label || "")}" placeholder="e.g. rent, exchange withdrawal" maxlength="80">
@@ -636,14 +647,16 @@ function showTransaction(entry) {
         sooner here -- it only changes the transaction. If the original gets mined first, the
         replacement is refused as too late.</div>
       <div class="row" style="margin-top:10px">
-        <div><label class="field" for="replaceFee">New fee (higher than ${num(entry.fee)})</label>
-          <input id="replaceFee" type="number" min="${entry.fee + 1}" value="${entry.fee + 1}"></div>
+        <div><label class="field" for="replaceFee">New fee in units (higher than ${fmt(entry.fee)})</label>
+          <input id="replaceFee" type="text" inputmode="decimal" autocomplete="off"
+                 value="${fmt(entry.fee + 1)}"></div>
       </div>
       <div class="row">
         <div><label class="field" for="replaceTo">Recipient (optional)</label>
           <input id="replaceTo" placeholder="leave empty to cancel" autocomplete="off" spellcheck="false"></div>
-        <div><label class="field" for="replaceAmount">Amount (optional)</label>
-          <input id="replaceAmount" type="number" min="1" placeholder="with recipient"></div>
+        <div><label class="field" for="replaceAmount">Amount in units (optional)</label>
+          <input id="replaceAmount" type="text" inputmode="decimal" autocomplete="off"
+                 placeholder="with recipient"></div>
       </div>
       <div class="actions">
         <button class="btn" id="replaceSign">Sign replacement</button>
@@ -683,20 +696,21 @@ async function saveTransactionLabel(entry) {
 }
 
 async function submitReplacement(entry, cancel) {
-  const fee = parseInt($("#replaceFee").value, 10);
-  if (!Number.isFinite(fee) || fee <= Number(entry.fee)) {
-    return toast(`Enter a fee above ${num(entry.fee)}: a replacement must pay strictly more`, "err");
+  const fee = parseAmount($("#replaceFee").value.trim());
+  if (fee === null || fee <= Number(entry.fee)) {
+    return toast(`Enter a fee above ${fmt(entry.fee)} units: a replacement must pay strictly more`, "err");
   }
   let payload;
   if (cancel) {
     payload = { id: entry.txid || entry.id, cancel: true, fee };
   } else {
     const to = ($("#replaceTo").value || "").trim();
-    const amount = parseInt($("#replaceAmount").value, 10);
-    if (to && !Number.isFinite(amount)) return toast("Enter an amount with the recipient", "err");
-    if (!to && !Number.isFinite(amount)) {
+    const amount = parseAmount($("#replaceAmount").value.trim());
+    if (to && amount === null) return toast("Enter an amount in units with the recipient", "err");
+    if (to && amount !== null && amount <= 0) return toast("Enter a positive amount", "err");
+    if (!to && amount === null) {
       payload = { id: entry.txid || entry.id, cancel: true, fee };
-    } else if (!to || !Number.isFinite(amount)) {
+    } else if (!to || amount === null) {
       return toast("Pass both a recipient and an amount, or neither to cancel", "err");
     } else {
       payload = { id: entry.txid || entry.id, to, amount, fee };
@@ -721,11 +735,15 @@ async function submitReplacement(entry, cancel) {
 
 function review() {
   const to = $("#to").value.trim();
-  const amount = parseInt($("#amount").value, 10);
-  const fee = parseInt($("#fee").value, 10);
+  const amount = parseAmount($("#amount").value.trim());
+  const fee = parseAmount($("#fee").value.trim());
   if (!to) return toast("Enter a recipient address", "err");
-  if (!Number.isFinite(amount) || amount <= 0) return toast("Enter a positive amount", "err");
-  if (!Number.isFinite(fee) || fee < 0) return toast("Enter a valid fee", "err");
+  if (amount === null || amount <= 0) {
+    return toast("Enter a positive amount in units with at most 2 decimals", "err");
+  }
+  if (fee === null || fee < 0) {
+    return toast("Enter a fee in units with at most 2 decimals", "err");
+  }
   if (amount + fee > state.status.faucet.balance) return toast("Not enough testnet units", "err");
 
   state.send = { to, amount: String(amount), fee: String(fee), stage: "review", elapsed: 0, result: null };
@@ -734,9 +752,9 @@ function review() {
     <div class="sub" style="margin-bottom:14px">This will generate a real proof.</div>
     <div class="review">
       <div class="line"><span>to</span><b class="mono">${esc(short(to, 16, 10))}</b></div>
-      <div class="line"><span>amount</span><b>${num(amount)}</b></div>
-      <div class="line"><span>fee</span><b>${num(fee)}</b></div>
-      <div class="line total"><span>total</span><b>${num(amount + fee)}</b></div>
+      <div class="line"><span>amount</span><b>${fmt(amount)} units</b></div>
+      <div class="line"><span>fee</span><b>${fmt(fee)} units</b></div>
+      <div class="line total"><span>total</span><b>${fmt(amount + fee)} units</b></div>
     </div>
     <div class="hint">Signing takes 60–120 seconds. You can watch it happen.</div>
     <div class="actions" style="justify-content:flex-end">

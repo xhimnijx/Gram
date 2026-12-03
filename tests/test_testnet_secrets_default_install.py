@@ -245,6 +245,9 @@ def test_the_byte_scanner_finds_a_secret_in_a_differently_named_file(tmp_path):
     root = pathlib.Path(tmp_path) / "install"
     root.mkdir()
     (root / "innocent-config.json").write_text(
+        # CodeQL: Scanner self-test: the fixture passphrase goes under an innocently-named key ON PURPOSE, to prove the
+        # CodeQL: byte scanner finds a secret that is not called one. That is the anti-regression for this whole audit.
+        # codeql[py/clear-text-storage-sensitive-data]
         json.dumps({"note": S.PASSPHRASE.decode(), "kind": "not-a-secret-honest"}),
         encoding="utf-8",
     )

@@ -46,6 +46,7 @@ from pathlib import Path
 
 from . import TESTNET_BANNER, __version__
 from . import prover
+from .units import format_atoms
 
 DEFAULT_URL = "http://127.0.0.1:8642"
 
@@ -404,7 +405,13 @@ def command_status(args: argparse.Namespace) -> int:
     print(f"mempool       {status['mempool']}")
     print(f"utxo          {status['outputs']}")
     print(f"ring pool     {status['pool']}")
-    print(f"faucet        {status['faucet']['balance']} over {status['faucet']['notes']} notes")
+    # E-8: machine-facing output is integer atoms and says so; the display unit is only used where
+    # a human-facing amount is rendered (`fees` below, and the GUI/explorer pages).
+    print(
+        f"faucet        {status['faucet']['balance']} atoms "
+        f"({format_atoms(status['faucet']['balance'])} units) "
+        f"over {status['faucet']['notes']} notes"
+    )
     print(f"backend       {status['backend']}")
     params = status["parameters"]
     print(f"parameters    q = {params['q']}, depth {params['depth']}, ring {params['ring']}, k' {params['tag_rows']}")
@@ -413,7 +420,8 @@ def command_status(args: argparse.Namespace) -> int:
     fees = status.get("fees")
     if fees is not None:
         print(
-            f"fee policy    minimum {fees['minimum_fee_atoms']} atom(s), no fee market "
+            f"fee policy    minimum {fees['minimum_fee_atoms']} atom(s) = "
+            f"{format_atoms(fees['minimum_fee_atoms'])} unit(s), no fee market "
             "(paying more buys no priority; see `fees`)"
         )
     # PLAN A-2: the node reports whether it can sign at all. A CLI user pointed at a node
@@ -634,6 +642,10 @@ def command_accounts(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return 0
+    # E-8: the balance column is raw integer atoms (the API's unit) and the header says so. The
+    # display rendering (`12.34 units`) belongs to the wallet and explorer pages, not to a table
+    # an operator or script may parse.
+    print("index  name        balance(atom)  notes  state   address")
     for account in accounts:
         if account["spent"]:
             state = "spent"
@@ -883,7 +895,7 @@ def command_fees(args: argparse.Namespace) -> int:
     print(f"market        {'yes' if fees['market'] else 'no: a flat minimum, not a fee market'}")
     print(
         f"minimum fee   {fees['minimum_fee_atoms']} atom(s) = "
-        f"{fees['minimum_fee_atoms'] / max(1, fees['atoms_per_unit']):.2f} unit(s)"
+        f"{format_atoms(fees['minimum_fee_atoms'])} unit(s)"
     )
     print(
         f"recommended   {fees['recommended_fee_atoms']} atom(s); paying more buys nothing here"

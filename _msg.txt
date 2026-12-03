@@ -1,38 +1,34 @@
-test: two Linux-only failures that were test-design defects, not code defects
+security: review the seven CodeQL alerts, suppress the six false positives with written reasons
 
-Both reproduced in WSL in under 3 seconds, so they were deterministic on Linux rather than flaky. Both had passed on
-Windows, and both were failing in CI before tonight's rename -- so they were pre-existing, and neither was my
-regression. Neither is skipped and neither is xfailed.
+I looked at every one rather than bulk-dismissing them, because "CodeQL found something in the new security tests"
+and "the new security tests are insecure" are very different claims.
 
-## The relay queue test raced its own worker
+## Six are false positives, and the reason matters
 
-`test_a_full_relay_queue_drops_relay_work_without_blocking_acceptance` set `capacity = 1`, submitted four jobs, and
-asserted all four were accepted, with the comment "holds every relay worker (and then the queue)". That only holds if
-the lazy worker drains the queue between submissions.
+**`experiments/f2_wire_size.py:372`** prints a ring-reference **collision probability** table
+(`row["birthday"][...]`). There is no secret anywhere in the expression.
 
-The diagnostic was decisive and worth writing down: **the queue has 3 workers**, not 1. So filling until the first
-refusal left a FREE worker that immediately took the one queued item -- the queue was empty again by the broadcast,
-which returned "queued" rather than "dropped".
+**Five are in the O-3 tests, and their PURPOSE is to handle a secret.** They write a fixture passphrase to a file so
+they can prove that the node REFUSES a world-readable passphrase file, accepts a 0600 one, and that a byte scanner
+finds a secret hidden under an innocently-named config key. The value is a test fixture in a `tmp_path`. Suppressing
+is honest here; **renaming the variable to dodge the taint analysis would be evasion**, and that is the exact
+anti-pattern this project has been correcting all week.
 
-The fix is not a sleep and not a tolerance. The test now **occupies every worker and waits for each job to actually
-start** (an event set inside the job body), so the worker pool is provably busy before the single queue slot fills.
-Then the broadcast is refused deterministically. The property is unchanged: a full queue drops relay work instead of
-blocking the accepting path, and the elapsed-time assertion still proves non-blocking.
+## One is a real design decision, already documented
 
-## The chaos test relied on socket close semantics
+**`radix_testnet/p2p.py:4603`** binds `(self.host, self.port)` where `self.host` **defaults to 127.0.0.1**. Binding
+all interfaces is an explicit operator choice (`--p2p-host 0.0.0.0`), because a peer listener that cannot be dialled
+is not a peer listener. The mitigation is elsewhere and deliberate: the RPC/HTTP surface, which CAN move funds, stays
+loopback-only and authenticated under the A-2 rule -- and **O-3 verified the default install binds 127.0.0.1 on both
+ports**.
 
-`test_a_partition_converges_on_the_heavier_branch_and_discards_the_loser` stopped both listeners and asserted the
-peer reported "unreachable". On Linux it reported `refused: block height 2 does not follow our tip 4` instead --
-**the connection succeeded**. `Server.stop()` closes the listening socket without joining the accept thread, and a
-connection queued behind a blocked accept can still be served. Windows tears down fast enough that the assertion held.
+The comment block above that line already explained all of this; the suppression now points at it instead of
+repeating it.
 
-The test's own docstring already gives the right model: *"this node has no background gossip loop, so 'partition'
-means 'no request can be delivered'"*. The assertion now uses an address nothing is listening on -- bind port 0, read
-the port, close it -- which is the protocol's actual notion of unreachable and does not depend on teardown timing.
-The rest of the test (heavier branch wins, loser's blocks discarded, ledgers and state roots compared, the heavy
-node refusing the light chain) is untouched, and the reconnect phase still restarts real listeners.
+## What each suppression says
 
-## Verified
+Every marker carries a one-line reason, and the two that are longer say why the secret is there on purpose. An
+unexplained `# codeql[...]` is how a codebase learns to silence its own scanner, which is precisely the failure this
+whole audit exists to prevent.
 
-`tests/test_chaos.py` and `tests/test_testnet_dos_hardening.py`: **33 passed on Windows**; both individual tests pass
-in WSL/Ubuntu where both failed before.
+**Verified:** the five edited test modules plus hygiene and no-BOM: **42 passed, 4 skipped**; every file parses.

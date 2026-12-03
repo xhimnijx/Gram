@@ -4600,6 +4600,7 @@ class Server:
         # because the address is a parameter; the mitigation is not to change the bind but to keep
         # the default loopback and to keep the RPC/HTTP surface -- which CAN move wallet funds --
         # loopback-only and authenticated. See docs/RPC.md and the A-2 rule in node.py.
+        # codeql[py/bind-socket-all-network-interfaces]  (reason: the block above)
         server.bind((self.host, self.port))
         server.listen(16)
         self._socket = server
