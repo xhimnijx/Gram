@@ -226,6 +226,9 @@ def sweep_stale_workdirs(
     sweep that only touches directories carrying this module's own prefixes and only after
     ``minimum_age`` seconds -- longer than the child's timeout, so it cannot race live work.
     Anything it cannot remove (another user's directory, a permission error) is left alone.
+
+    Since C-10 M2/M3 the prover's work directory never contains the spend secret (the request is a pipe), so what
+    a hard kill leaves behind is a directory with an empty slots -- still cleaned up, no longer urgent.
     """
     global _STALE_WORKDIRS_SWEPT
     _STALE_WORKDIRS_SWEPT = True
@@ -258,8 +261,10 @@ def _sweep_stale_workdirs_once() -> None:
 def _write_owner_only_file(path: Path, data: bytes) -> None:
     """Create `path` exclusively with mode 0600 and fsync it; remove it if the write fails.
 
-    The proving request contains the encoded spend secret in the clear (PLAN O-3 F3), so its
-    mode must not depend on the enclosing temporary directory or on the process umask:
+    The proving request used to be written with this (PLAN O-3 F3), because it contains the encoded spend secret
+    in the clear. Since C-10 M2/M3 it travels on the child's stdin instead, so this is now used only for the
+    **verification** request -- public data, written 0600 anyway -- and for the proof file. The mode still must
+    not depend on the enclosing temporary directory or on the process umask:
     `Path.write_bytes` would create 0o666 & ~umask. The pattern mirrors the wallet keystore's
     ``_write_envelope_file``. On Windows the mode is not a permission control (the temp
     directory's inherited ACL is), but the explicit 0600 costs nothing and states the intent.
@@ -330,12 +335,7 @@ def prove(
     request = build_request(keys, statement, secret, index, message)
     _sweep_stale_workdirs_once()
     with tempfile.TemporaryDirectory(prefix="radix-prove-") as work:
-        request_path = Path(work) / "request.bin"
         proof_path = Path(work) / "proof.bin"
-        # O3-F3: the request contains the spend secret in the clear, so it is created 0600 by
-        # an explicit os.open instead of `Path.write_bytes` (0o666 & ~umask) inside a directory
-        # whose 0700 mode is only defence in depth.
-        _write_owner_only_file(request_path, request)
 
         try:
             result = subprocess.run(
@@ -343,14 +343,18 @@ def prove(
                 # itself (proof_rust/src/prover.rs `Rng::from_transcript`), so nothing secret or
                 # secret-equivalent crosses the process boundary on argv. That also closes M1: the
                 # Rust masks are now bound to the message and the statement, as the Python signer was.
-                [str(binary), str(request_path), str(proof_path)],
-                
+                #
+                # C-10 M2/M3: the request arrives on stdin, so the secret is never a file. It used to be
+                # written 0600 inside a 0700 temporary directory, which left it exposed to an inherited
+                # `%TEMP%` ACL on Windows and to a hard kill between write and delete everywhere.
+                [str(binary), str(proof_path)],
+                input=request,
                 capture_output=True,
                 timeout=600,
                 check=False,
-                # O3-F2: never inherit the node's environment. The child needs the request and
-                # proof paths, and on Windows the loader's two install-path variables, nothing
-                # else -- in particular no RADIX_WALLET_PASSPHRASE/RADIX_RPC_TOKEN/RADIX_GENESIS_SEED.
+                # O3-F2: never inherit the node's environment. The child needs the proof path, and on
+                # Windows the loader's two install-path variables, nothing else -- in particular no
+                # RADIX_WALLET_PASSPHRASE/RADIX_RPC_TOKEN/RADIX_GENESIS_SEED.
                 env=_child_environment(),
             )
         except (OSError, subprocess.TimeoutExpired) as error:

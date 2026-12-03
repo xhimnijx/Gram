@@ -117,11 +117,20 @@ def peak_mib(pid: int) -> float | None:
         kernel32.CloseHandle(handle)
 
 
-def run_measured(command: list[str], timeout: float = 600.0) -> dict:
-    """Run a child, poll its peak working set, return timing, output and memory."""
+def run_measured(command: list[str], timeout: float = 600.0, stdin_bytes: bytes | None = None) -> dict:
+    """Run a child, poll its peak working set, return timing, output and memory.
+
+    `stdin_bytes` exists because the prover takes its request on stdin: the request holds the spend secret, and
+    C-10 M2/M3 removed it from the filesystem. A prover call with no stdin would block forever, so the caller
+    must pass the bytes rather than letting the child inherit the terminal.
+    """
     start = time.perf_counter()
     process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(ROOT)
+        command,
+        stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(ROOT),
     )
     observed = 0.0
     while process.poll() is None:
@@ -132,7 +141,7 @@ def run_measured(command: list[str], timeout: float = 600.0) -> dict:
             process.kill()
             raise RuntimeError(f"timeout running {command}")
         time.sleep(0.002)
-    stdout, stderr = process.communicate()
+    stdout, stderr = process.communicate(input=stdin_bytes)
     elapsed = time.perf_counter() - start
     return {
         "seconds": elapsed,
@@ -255,17 +264,16 @@ def measure_rust_prover(captured: list[dict], work: Path, rounds: int) -> dict:
     """Time the shipped prover on the real requests, and the shipped verifier on the proofs."""
     results = []
     for index, item in enumerate(captured):
-        request_path = work / f"request_{index}.bin"
-        request_path.write_bytes(item["request"])
         proofs: list[bytes] = []
         prove_seconds: list[float] = []
         prove_peaks: list[float] = []
         attempts: list[int] = []
         for run in range(rounds):
-            seed = secrets_seed(index, run)
             proof_path = work / f"proof_{index}_{run}.bin"
+            # C-10 C1 removed the mask seed from argv; C-10 M2/M3 removed the request file. The child derives
+            # its stream from the request, which arrives on stdin.
             measured = run_measured(
-                [str(PROVE_BIN), str(request_path), str(proof_path), str(seed)]
+                [str(PROVE_BIN), str(proof_path)], stdin_bytes=item["request"]
             )
             if measured["returncode"] != 0:
                 raise RuntimeError(
@@ -368,22 +376,15 @@ def measure_attempt_distribution(captured: dict, work: Path, count: int) -> dict
 
     Rejection sampling is stochastic, so a per-proof timing without its attempt count is
     not a measurement of this prover. The distribution is what turns "about 0.5 s" into
-    a number with a tail. Each seed is derived from the CSPRNG (`secrets.rstandard`),
-    exactly as the deployed seam does, so no two proofs share a mask stream.
+    a number with a tail. No seed is passed any more: the masks are keyed by the proving
+    request inside the child (C-10 C1), so every run still has its own stream.
     """
-    request_path = work / "request_dist.bin"
-    request_path.write_bytes(captured["request"])
     attempts: list[int] = []
     seconds: list[float] = []
     for run in range(count):
-        seed = int.from_bytes(
-            hashlib.sha256(f"f1-dist-{run}-{time.time_ns()}".encode()).digest()[:8], "little"
-        )
-        if seed == 2026:
-            seed = 2027
         proof_path = work / f"proof_dist_{run % 4}.bin"
         measured = run_measured(
-            [str(PROVE_BIN), str(request_path), str(proof_path), str(seed)]
+            [str(PROVE_BIN), str(proof_path)], stdin_bytes=captured["request"]
         )
         if measured["returncode"] != 0:
             raise RuntimeError(

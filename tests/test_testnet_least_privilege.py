@@ -290,13 +290,14 @@ def _fake_prover_shapes():
 
 
 def test_the_rust_prover_child_gets_no_secret_on_its_command_line(tmp_path, monkeypatch):
-    """The prover is executed as `[binary, request, proof]`: nothing secret in argv.
+    """The prover is executed as `[binary, proof]` with the request on stdin: nothing secret in argv.
 
     Arguments are the part of a child invocation that any local process can read from a process
     list, so this is the boundary that matters most. It used to carry a fourth argument -- the mask
     seed -- and the C-10 review showed a captured seed recovers the spend secret, because the seed is
-    as sensitive as the secret. The child now derives its stream from the request, so the count is
-    three and `tests/test_c10_prover_seed_argv.py` pins the same boundary from the other side.
+    as sensitive as the secret. The child now derives its stream from the request, so argv is
+    [binary, proof] and `tests/test_c10_prover_seed_argv.py` pins the same boundary from the other side. Since
+    C-10 M2/M3 the request -- which holds the spend secret -- is not a path at all: it is piped on stdin.
     """
     keys, statement, secret = _fake_prover_shapes()
     binary_dir = tmp_path / "bin"
@@ -308,12 +309,10 @@ def test_the_rust_prover_child_gets_no_secret_on_its_command_line(tmp_path, monk
     def fake_run(argv, **kwargs):
         captured["argv"] = list(argv)
         captured["kwargs"] = dict(kwargs)
-        request_path = pathlib.Path(argv[1])
-        captured["request_exists"] = request_path.exists()
-        captured["request_size"] = request_path.stat().st_size
-        captured["temp_dir"] = request_path.parent
-        captured["temp_dir_exists_while_running"] = request_path.parent.exists()
-        pathlib.Path(argv[2]).write_bytes(b"")
+        proof_path = pathlib.Path(argv[1])
+        captured["proof_dir"] = proof_path.parent
+        captured["files_while_running"] = sorted(item.name for item in proof_path.parent.iterdir())
+        proof_path.write_bytes(b"")
         return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"fake prover")
 
     monkeypatch.setattr(R, "binary_path", lambda: binary)
@@ -324,24 +323,38 @@ def test_the_rust_prover_child_gets_no_secret_on_its_command_line(tmp_path, monk
     argv = captured["argv"]
     assert isinstance(argv, list) and argv and all(isinstance(part, str) for part in argv)
     assert argv[0] == str(binary)
-    assert len(argv) == 3, argv  # binary, request, proof: there is no seed argument any more
-    # The secret is a polynomial vector; none of its coefficient values are passed as arguments,
-    # and no argument carries the encoded secret bytes.
+    # C-10 M2/M3: binary and proof path only. The request -- which holds the spend secret in the clear -- is
+    # the child's stdin, so there is no request path to hand over and no request file to protect.
+    assert len(argv) == 2, (
+        f"the prover child must receive exactly [binary, proof]; got {argv!r}. A second path was the request "
+        "file, and a third argument was where the mask seed used to travel."
+    )
+    # The secret is a polynomial vector; none of its coefficient values are passed as arguments, and neither is
+    # any prefix of the encoded secret.
     from radix_core.candidate_b.lattice import ring
 
     encoded_secret = b"".join(ring.encode(poly, SMILE) for poly in secret)
     for part in argv:
         assert str(encoded_secret) not in part
         assert encoded_secret.hex() not in part.lower()
+        assert encoded_secret.hex()[:64] not in part.lower()
     assert captured["kwargs"].get("shell", False) is not True
     assert captured["kwargs"]["capture_output"] is True
     assert captured["kwargs"]["check"] is False
     assert captured["kwargs"]["timeout"] <= 600
-    # The request is on disk for the child to read (the subprocess protocol is a file), in the
-    # system temp directory -- not the data directory -- and it is gone after the call returns.
-    assert captured["request_exists"] and captured["request_size"] > 0
-    assert not S.is_under(str(captured["temp_dir"]), tmp_path / "data")
-    assert not captured["temp_dir"].exists(), "the prover temporary directory was left behind"
+    # The request went to the child as bytes, and the only thing in the work directory while it runs is the
+    # proof it will write -- no file holds the secret at any moment.
+    request_bytes = captured["kwargs"].get("input")
+    assert request_bytes, "the request must be piped to the child on stdin"
+    assert encoded_secret in request_bytes, (
+        "the request carried to the child should be the encoded proving request (it contains the secret)"
+    )
+    assert captured["files_while_running"] == [], (
+        "nothing may be on disk while the child runs -- the proof is written afterwards, and the request"
+        f" never is a file. Found: {captured['files_while_running']}"
+    )
+    assert not S.is_under(str(captured["proof_dir"]), tmp_path / "data")
+    assert not captured["proof_dir"].exists(), "the prover temporary directory was left behind"
 
 
 # ------------------------------------------------------------------------ the prover entry point

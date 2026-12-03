@@ -104,7 +104,9 @@ def test_o3_f2_the_rust_prover_child_inherits_the_wallet_environment(tmp_path, m
 
     def fake_run(argv, **kwargs):
         captured["kwargs"] = dict(kwargs)
-        pathlib.Path(argv[2]).write_bytes(b"")
+        captured["argv"] = list(argv)
+        # C-10 M2/M3: the request is a pipe, so argv is [binary, proof] -- the proof path is argv[1].
+        pathlib.Path(argv[1]).write_bytes(b"")
         return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"fake prover")
 
     monkeypatch.setenv(N.WALLET_PASSPHRASE_ENV, "a-wallet-passphrase-the-child-does-not-need")
