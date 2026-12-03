@@ -103,7 +103,9 @@ def test_the_meta_address_round_trips_and_is_public_data_only():
     # bytes at all, so a regression is caught by the wire format rather than by review.
     secret_bytes = b"".join(ring.encode(poly, SMILE) for poly in account.secret)
     payload = account.receiving_address()
-    blob = A.decode_body(payload[6 : len(payload) - A.CHECKSUM_CHARS])
+    # prefix + separator + format version
+    meta_body_at = len(ST.META_PREFIXES[ST.DEFAULT_NETWORK]) + 2
+    blob = A.decode_body(payload[meta_body_at : len(payload) - A.CHECKSUM_CHARS])
     assert secret_bytes not in blob
     assert secret_bytes not in account.receiving_address().encode("ascii")
 
@@ -121,13 +123,17 @@ def test_a_single_character_typo_in_a_meta_address_is_refused():
 
 def test_a_meta_address_is_length_and_version_strict():
     address = wallet(b"meta-length-test").receiving_address()
-    assert address[4] == "1" and address[5] == "1"  # separator, then the format version
+    assert address[len(ST.META_PREFIXES[ST.DEFAULT_NETWORK])] == ST.SEPARATOR, "separator after the prefix"
+    assert address[len(ST.META_PREFIXES[ST.DEFAULT_NETWORK]) + 1] == str(ST.META_VERSION)
     with pytest.raises(ST.StealthError, match="exactly"):
         ST.MetaAddress.parse(address[:-1], PARAMETERS)
     with pytest.raises(ST.StealthError, match="exactly"):
         ST.MetaAddress.parse(address + "A", PARAMETERS)
     with pytest.raises(ST.StealthError, match="version"):
-        ST.MetaAddress.parse(address[:5] + "9" + address[6:], PARAMETERS)
+        version_at = len(ST.META_PREFIXES[ST.DEFAULT_NETWORK]) + 1
+        ST.MetaAddress.parse(
+            address[:version_at] + "9" + address[version_at + 1 :], PARAMETERS
+        )
 
 
 def test_a_foreign_network_meta_address_is_refused_by_name():
@@ -138,7 +144,7 @@ def test_a_foreign_network_meta_address_is_refused_by_name():
         view_public=account.view_public(),
         network="mainnet",
     ).encode(PARAMETERS)
-    assert foreign.startswith("rmnm1")
+    assert foreign.startswith("grmnm1")
     with pytest.raises(ST.StealthError, match="mainnet"):
         ST.MetaAddress.parse(foreign, PARAMETERS)
     assert not ST.is_meta_address(account.public_address)
@@ -425,7 +431,11 @@ def test_the_wallet_types_the_recipient_before_paying():
     with pytest.raises(WalletError, match="checksum"):
         own.parse_recipient(meta[:-1] + ("A" if meta[-1] != "A" else "B"))
     with pytest.raises(WalletError, match="mainnet"):
-        own.parse_recipient(recipient.accounts[0].public_address.replace("rtx", "rmn", 1))
+        own.parse_recipient(
+            recipient.accounts[0].public_address.replace(
+                A.NETWORK_PREFIXES["testnet"], A.NETWORK_PREFIXES["mainnet"], 1
+            )
+        )
 
 
 def test_the_accounts_published_address_is_the_meta_address():
@@ -434,4 +444,4 @@ def test_the_accounts_published_address_is_the_meta_address():
     assert account.address == account.receiving_address()
     assert ST.is_meta_address(account.address)
     assert account.public_address != account.address
-    assert account.public_address.startswith("rtx1")
+    assert account.public_address.startswith("gram1")

@@ -179,10 +179,10 @@ META_VERSION = 1
 #: prefixes are the ones `address.py` uses, plus ``m`` for "meta", so a meta-address and a plain
 #: address are never confusable and a foreign-network meta-address is refused by name.
 META_PREFIXES = {
-    "testnet": "rtxm",
-    "devnet": "rdvm",
-    "stagenet": "rstm",
-    "mainnet": "rmnm",
+    "testnet": "gramm",
+    "devnet": "grmdm",
+    "stagenet": "grmsm",
+    "mainnet": "grmnm",
 }
 DEFAULT_NETWORK = A.DEFAULT_NETWORK
 #: The one-character field separator, kept from the address format.
@@ -200,12 +200,12 @@ _VERSION_CHARS = 1
 #: meta-address and no wallet file.
 WATCHKEY_VERSION = 1
 #: The network token for a watch key: the meta-address token with ``m`` replaced by ``w``
-#: (``rtxw`` for the testnet), so a watch key pasted where an address belongs is refused by name.
+#: (``gramw`` for the testnet), so a watch key pasted where an address belongs is refused by name.
 WATCH_PREFIXES = {
-    "testnet": "rtxw",
-    "devnet": "rdvw",
-    "stagenet": "rstw",
-    "mainnet": "rmnw",
+    "testnet": "gramw",
+    "devnet": "grmdw",
+    "stagenet": "grmsw",
+    "mainnet": "grmnw",
 }
 _WATCH_CHECKSUM_DOMAIN = b"radix/watch-key/checksum/v1"
 #: Two bytes of account index in the watch-key payload: enough for `wallet.MAX_ACCOUNTS` (1024)
@@ -393,7 +393,7 @@ def _canonical_body_length(byte_length: int) -> int:
 def _meta_length(p: SmileParameters, tag_rows: int) -> int:
     payload = _key_bytes(p) + _tag_bytes(p, tag_rows) + MLKEM768_PUBLIC_KEY_BYTES
     return (
-        len("rtxm")
+        len("gramm")
         + len(SEPARATOR)
         + _VERSION_CHARS
         + _canonical_body_length(payload)
@@ -430,7 +430,7 @@ def _watch_length(p: SmileParameters, tag_rows: int) -> int:
         + MLKEM768_PRIVATE_SEED_BYTES
     )
     return (
-        len("rtxw")
+        len("gramw")
         + len(SEPARATOR)
         + _VERSION_CHARS
         + _canonical_body_length(payload)
@@ -613,7 +613,7 @@ class WatchKey:
     C-1). That is `PRIVACY-MODEL.md` G3, the same leakage Monero accepts for a view key. What it
     does not reveal: who can spend, because it cannot spend.
 
-    `encode` renders this as a text key (``rtxw1...``) so an operator can hand a view key to an
+    `encode` renders this as a text key (``gramw1...``) so an operator can hand a view key to an
     accountant. **That string IS the capability** -- it can identify and link every payment to the
     address -- so it must be stored and transmitted as a secret. The ML-KEM *private* half is in
     it; the spend key is not.
@@ -674,7 +674,7 @@ class WatchKey:
         return self.meta.encode(parameters)
 
     def encode(self, parameters=None) -> str:
-        """The canonical watch-key string: ``rtxw1<payload><checksum>``.
+        """The canonical watch-key string: ``gramw1<payload><checksum>``.
 
         Payload: 2-byte account index, then `K || T_K || ML-KEM viewing public key`, then the
         64-byte viewing secret. The format is versioned and checksummed separately from a

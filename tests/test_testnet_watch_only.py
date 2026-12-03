@@ -543,7 +543,7 @@ def test_the_watch_key_text_round_trips_and_carries_no_spend_key():
     full = wallet(b"watch-export-text")
     watch = full.export_watch_only(indices=(0,))
     text = watch.accounts[0].watch.encode(PARAMETERS)
-    assert text.startswith("rtxw1")
+    assert text.startswith("gramw1")
     parsed = ST.WatchKey.parse(text, PARAMETERS)
     assert parsed == watch.accounts[0].watch
     assert parsed.index == 0
@@ -560,7 +560,10 @@ def test_the_watch_key_text_round_trips_and_carries_no_spend_key():
     with pytest.raises(ST.StealthError, match="checksum"):
         ST.WatchKey.parse(text[:-1] + ("A" if text[-1] != "A" else "B"), PARAMETERS)
     with pytest.raises(ST.StealthError, match="version"):
-        ST.WatchKey.parse(text[:5] + "9" + text[6:], PARAMETERS)
+        version_at = len(ST.WATCH_PREFIXES[ST.DEFAULT_NETWORK]) + 1
+        ST.WatchKey.parse(
+            text[:version_at] + "9" + text[version_at + 1 :], PARAMETERS
+        )
     # A meta-address is not a watch key.
     with pytest.raises(ST.StealthError, match="unknown network token"):
         ST.WatchKey.parse(full.receiving_address(0), PARAMETERS)
@@ -577,7 +580,7 @@ def test_the_watch_key_text_round_trips_and_carries_no_spend_key():
         index=0,
     )
     foreign_text = foreign.encode(PARAMETERS)
-    assert foreign_text.startswith("rmnw1")
+    assert foreign_text.startswith("grmnw1")
     with pytest.raises(ST.StealthError, match="mainnet"):
         ST.WatchKey.parse(foreign_text, PARAMETERS)
 
