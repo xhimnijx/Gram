@@ -23,7 +23,7 @@ Only one of them is blocked. Saying "ZK is impossible here" without splitting th
 |---|---|---|
 | **Z1** | **The proof hides its witness** (textbook zero knowledge: there is a simulator) | **Believed yes, unproven here.** The SMILE sigma protocol is witness-hiding; the Fiat-Shamir transform gives NIZK in the random-oracle model. The *argument* (the simulator) is not written in this repository, so this is a belief, not a proof. |
 | **Z2** | **The spender is hidden among a ring** | **Yes, in the proof.** A spend proves "one of 1,024 keys" without revealing which. Caveat: the *effective* anonymity set is `n_V`, the number of ring members whose note holds the declared value, which is public and usually 1 (`docs/ANONYMITY.md`). That is a metadata leak, not a ZK failure. |
-| **Z3** | **The amount is hidden** (confidential transactions: value commitments, range proof, balance) | **Blocked.** This document is about this row. |
+| **Z3** | **The amount is hidden** (confidential transactions: value commitments, range proof, balance) | **Half blocked, and the halves are separated by measurement.** Balance can be a public check on homomorphic commitments (§5 R2, measured); range/non-negativity is the part this proof system cannot express. |
 | **Z4** | **Arbitrary NP statements are provable** | **No.** The system proves one specific relation class (slot-wise commit-and-prove). It is not a general-purpose proof system. |
 | **Z5** | **The recipient is hidden / payments unlinkable** | **Yes**, via one-time addresses (`radix_testnet/stealth.py`), independent of the proof system. |
 
@@ -160,18 +160,31 @@ Rust port. Sizes to beat: ~11.8 KB per 32-bit range proof is *already* more than
 
 **This is the most likely route to succeed and the most expensive: months, both languages, audited.**
 
-### R2 — Move balance out of the proof (cheap, and probably already available)
+### R2 — Move balance out of the proof (measured: it works)
 
-The BDLOP commitment here is **additively homomorphic in the message**: `(t; u) = (B; b)·s + (0; m)`. So a balance
-check `Σ C_in − Σ C_out − fee·g = 0` can be a **public check on the commitments**, requiring no proof at all -- this is
-the standard confidential-transaction structure, and it does not need the slot-linearity that §3 rules out.
+**Result: confirmed.** `experiments/confidential_balance_feasibility.py` checks this with the real commitment code
+(`radix_core/candidate_b/lattice/bdlop.py`), and `tests/test_confidential_balance_feasibility.py` pins it:
 
-**What remains blocked:** range/non-negativity. A committed value can be `−5`; a public homomorphic check cannot see
-that. That is the piece that needs a range proof, hence R1's primitive (or the §4 slot-0 construction, which is sound
-but 25.7× over budget).
+* the BDLOP commitment is **additively homomorphic** in the message row: `commit(v₁) + commit(v₂) = commit(v₁+v₂)`,
+  with the masks adding;
+* a spender who knows every input's opening can choose output masks that cancel, after which the verifier's check
+  `Σ C_in − Σ C_out = fee` is a **public ring-element equality** -- no zero-knowledge proof and no missing primitive;
+* a spender who does *not* cancel the masks is caught, so the check is a real constraint rather than a formality;
+* the check is a **field equation**: an output of `q − 1` (i.e. `−1`) balances and **mints one unit** (measured: the
+  integer difference is exactly `q`). Range and non-negativity are therefore not optional.
 
-**This is the single most valuable thing to check first**, because if balance is free, the confidential-amount problem
-shrinks from "range + balance inside one proof" to "a range proof that composes with this commitment scheme".
+So the confidential-amount problem splits cleanly:
+
+| half | status |
+|---|---|
+| **balance** | a public check on homomorphic commitments; no proof-system change needed |
+| **range / non-negativity** | needs the primitive §3.4 says is missing (ULP), or the slot-0 construction, which is sound but 25.7× over the wire budget |
+
+**What R2 does not give you:** binding the value commitment to the note's key. A public balance check says the
+*committed values* sum correctly; it does not say a value commitment belongs to the note being spent. That is the
+paper's Fig. 12 auxiliary-commitment layer -- a protocol change, not a relation -- and it is required before any of this
+is sound. What R2 does is move the wall: it is no longer "prove range and balance together", it is "prove range, and
+bind values to coins".
 
 ### R3 — Replace the proof system with a lattice proof system that has the primitive
 
@@ -210,8 +223,10 @@ Answer any of these with a construction plus the measured numbers, and this docu
    identities. (This is the load-bearing lemma.)
 2. **Is the splice argument wrong?** Find a slot-wise constraint set that rejects the splice while accepting the honest
    witnesses. Run `experiments/value_binding_obstruction.py` first -- it measures the splice 200/200.
-3. **Can balance be made public (R2)?** Confirm or refute the homomorphism claim for *this* BDLOP instance under its
-   `(B; b)` structure, and give the exact commitment form that keeps the ledger's public-value binding (P0-1b) intact.
+3. ~~Can balance be made public?~~ **Answered: yes** -- measured in `experiments/confidential_balance_feasibility.py`
+   and pinned by `tests/test_confidential_balance_feasibility.py`. The sharper follow-up: **what is the smallest
+   protocol layer that binds a value commitment to the note key** it belongs to, given the ledger records values
+   publicly (P0-1b)? Show the statement, not the sketch.
 4. **Is there a range proof for a value in one slot that costs less than 512 B per bit-plane** -- i.e. better than
    `K+1` committed messages per amount at these parameters?
 5. **Can a ULP be stated for a non-fully-splitting ring** (`ord_256(q) = 4`, 32 quartic slots) with extraction better
@@ -264,6 +279,8 @@ Anything less is a lead, and leads are welcome: file it as a question in §6 rat
 ```powershell
 python experiments/value_binding_obstruction.py                 # the report, ~22 s, no proofs
 python -m pytest -q tests/test_value_binding_obstruction.py     # the same checks, ~2.6 s
+python experiments/confidential_balance_feasibility.py          # the balance half works; range still blocks
+python -m pytest -q tests/test_confidential_balance_feasibility.py   # the same, ~5 s
 python -m pytest -q tests/test_candidate_b_relation_soundness.py # the multi-relation defect and its repair, real proofs, ~96 s
 python -m pytest -q tests/test_candidate_b_slot_amounts.py       # the only in-system construction, real proofs, ~129 s
 ```
