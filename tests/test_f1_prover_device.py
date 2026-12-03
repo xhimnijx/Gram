@@ -127,18 +127,17 @@ def test_the_set_matrix_is_the_dominant_term():
     set_matrix_index = names.index("set_matrix")
     enters = aggregate_["stage_enters"][set_matrix_index]
     assert enters > 0
-    if aggregate_["stage_muls"][set_matrix_index] == 0:
-        # Known defect, recorded in docs/BLOCKED.md (F-1 quarantine): the 2.88x slot-domain lever replaced the
-        # `mul_crt` calls this counter instruments with direct `quartic_multiply` calls, so the set-matrix stage
-        # reports zero multiplications. The next step is named in BLOCKED: count `quartic_multiply` in the
-        # generated profile crate, then this assertion becomes a hard pin again.
-        pytest.xfail(
-            "F-1 counter defect: the slot-domain set matrix no longer calls the instrumented mul_crt, so "
-            "stage_muls reads zero (docs/BLOCKED.md, F-1)"
-        )
-    # With the slot-domain path each entry is one quartic multiply: 32 slots x rows (6) x 1,024 keys.
+    # The counter sits on `quartic_multiply` (fixed 2026-12-03, see docs/BLOCKED.md F-1): every ring
+    # multiplication is 32 quartic products, and the slot-domain set matrix calls the primitive directly.
+    # Each build is 32 slots x rows (6) x 1,024 keys.
     assert aggregate_["stage_muls"][set_matrix_index] == enters * 32 * 6 * 1_024
-    assert aggregate_["mul_share_percent"][set_matrix_index] > 60.0
+    # The repaired counter corrected a claim: set matrix and descent are ~40% each of quartic products
+    # (1,966,080 vs 1,978,240). The old ">60% of ring multiplications" pin was an artefact of counting
+    # `mul_crt`, which never saw the slot-domain stage and under-counted the tensor work.
+    assert aggregate_["mul_share_percent"][set_matrix_index] > 30.0
+    descent_index = names.index("descent")
+    assert aggregate_["mul_share_percent"][descent_index] > 30.0
+    assert abs(aggregate_["mul_share_percent"][set_matrix_index] - aggregate_["mul_share_percent"][descent_index]) < 5.0
 
     # Shares must sum to about 100%, i.e. the stage buckets account for the measured time.
     assert sum(shares) == pytest.approx(100.0, abs=0.5)

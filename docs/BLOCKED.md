@@ -195,14 +195,14 @@ Four things would turn most of this list into work:
 Everything else on this page is a consequence of those four.
 
 
-**2026-12-03, evidence-suite repair:** the F-1 guard suite is green again (9 passed, 1 xfailed) after the class row
-moved `rows` to 6 and the whole-spend table was corrected to the committed `spend-builds.json` figures (1.58 s
-median, 1.33–1.93 s range). The xfail is the counter defect, and its repair is concrete: `make_profile_sources.py`
-patches `mul_crt` to call `profile::count_mul()`, but the slot-domain set matrix now calls `quartic_multiply`
-directly (`proof_rust/src/proof.rs:151-171`), so the stage reports zero multiplications. Count `quartic_multiply`
-(or add a dedicated counter and a `stage_quartic_muls` array) in the generated crate, re-run
-`experiments/f1_prover_profile.py --rounds 15 --profile-rounds 5 --attempt-sweep 64`, refresh §2 of the document,
-then replace the xfail with the hard pin (`enters * 32 * 6 * 1024`).
+**2026-12-03, evidence suite repaired and re-measured:** the F-1 guard suite is green (10 passed, no xfail). The
+counter now sits on `quartic_multiply` -- the primitive both the coefficient path and the slot-domain set matrix
+execute -- so the set-matrix stage is observed again, at exactly the structural 32 × 6 rows × 1,024 keys =
+196,608 quartic products per build. The profiler was re-run with the documented command; the pre-repair run is
+preserved at `prover-profile-pre-counter-repair.json` and the repaired one is `prover-profile.json`. The repair
+corrected a claim: the set matrix is **40.1%** and the descent **40.4%** of quartic products, so the old "62% of
+ring multiplications" was an artefact of counting `mul_crt`. **F-1 still needs a phone**: no device, no mobile
+binding (F-6), no aarch64 build, no thermal measurement.
 
 **2026-12-03, closed-item audit:** the guard suite is **red** at HEAD -- `tests/test_f1_prover_device.py` gives 4 failed, 6 passed, with stale proof_rust source pins and a missing '1.58 s' expectation. Quarantine is not a licence for its guards to rot: the F-1 runs must be repaired before this evidence is used again.
 
