@@ -110,21 +110,43 @@ class AeadNonceRegistry:
         return connection
 
     def _initialize_database(self) -> None:
-        try:
-            connection = sqlite3.connect(self._database_path, timeout=30, isolation_level=None)
+        # Two processes opening the same registry race on `journal_mode=WAL`, which needs a brief
+        # exclusive lock; SQLite reports `database is locked` there rather than waiting on the busy
+        # handler. Without a retry, a second node or signer process sharing a data directory fails to
+        # start. Retry only the lock/busy errors: anything else is a real failure and must surface.
+        last_error: sqlite3.Error | None = None
+        for attempt in range(6):
             try:
-                mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
-                if mode is None or mode[0].lower() != "wal":
-                    raise sqlite3.DatabaseError("SQLite WAL mode is unavailable")
-                connection.execute("PRAGMA synchronous=FULL")
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS radix_aead_nonce_reservations "
-                    "(fingerprint BLOB PRIMARY KEY CHECK(length(fingerprint)=32)) WITHOUT ROWID"
+                connection = sqlite3.connect(
+                    self._database_path, timeout=30, isolation_level=None
                 )
-            finally:
-                connection.close()
-        except sqlite3.Error as exc:
-            raise NonceRegistryStorageError("could not initialize durable nonce registry") from exc
+                try:
+                    connection.execute("PRAGMA busy_timeout=30000")
+                    mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
+                    if mode is None or mode[0].lower() != "wal":
+                        raise sqlite3.DatabaseError("SQLite WAL mode is unavailable")
+                    connection.execute("PRAGMA synchronous=FULL")
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS radix_aead_nonce_reservations "
+                        "(fingerprint BLOB PRIMARY KEY CHECK(length(fingerprint)=32)) WITHOUT ROWID"
+                    )
+                finally:
+                    connection.close()
+                return
+            except sqlite3.Error as exc:
+                last_error = exc
+                message = str(exc).lower()
+                if "locked" not in message and "busy" not in message:
+                    raise NonceRegistryStorageError(
+                        "could not initialize durable nonce registry"
+                    ) from exc
+                # Deterministic backoff; the winner only holds the lock for the schema creation.
+                import time
+
+                time.sleep(0.05 * (attempt + 1))
+        raise NonceRegistryStorageError(
+            "could not initialize durable nonce registry"
+        ) from last_error
 
     def _reserve_persistent(self, fingerprint: bytes) -> None:
         try:
