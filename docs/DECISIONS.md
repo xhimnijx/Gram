@@ -592,3 +592,73 @@ security fix, not a dynamics redesign.
 differential reference and the `lwma_dynamics.py` pre-fix arm updated, the store schema bumped, and a
 decision recorded. The two guards must not be separated "for simplicity": the measurement above is
 that either one alone reopens an attack.
+
+## D14 — The value binding (P0-1) is broken; the anti-inflation claim is withdrawn
+
+**Recorded 2026-12-03, on an independent review reproduced by the author.**
+
+An independent review (`docs/VALUE-BINDING-REVIEW.md`) demonstrated, and I reproduced
+(`tests/test_known_broken_value_binding.py`), that **P0-1's construction does not bind value**. The claim that a
+spend must be backed by a note of exactly the value it declares is **false as shipped**, and every document that said
+otherwise has been corrected.
+
+### The defect, in one paragraph
+
+The construction adjusts each ring member by the declared value: `K_j = P_j - g*V` unless the ledger records that
+`P_j` holds `V`. Its argument assumes the cheater must open `P_j` and therefore must produce a short `x` with
+`A*x = -g*V` and `A'*x = 0`. **But the cheater never opens `P_j`.** They pick a short `s`, compute `K = A*s`, and
+**plant** `P = K + g*V` in the ring pool by paying it any other amount — a 0-atom output is enough, and any key can
+be paid. The verifier then derives `K_j = P - g*V = A*s` for that member, which is exactly the key the attacker can
+open. No preimage is inverted, no short vector is found, and the inhomogeneous M-SIS assumption is never touched: the
+attacker **constructs** the statement instead of breaking it.
+
+### Reproduced
+
+    created_atoms before: 4001
+    created_atoms after : 1000004000     delta: 999,999,999 from a note of ONE atom
+    total_supply(): {..., "consistent": true}
+
+Accepted by the real Python verifier and by `Chain.submit` then `Chain.mine`. The accounting identity balances
+exactly, because it is exact arithmetic over *declared* numbers — which is the defect P0-1 was built to close, now
+reintroduced through the input side.
+
+### What the existing evidence actually proved
+
+Every regression that was cited for P0-1 forges against the spender's **own** key: a real key `A*p` whose note holds
+a different value, declared at `V`. Then the adjusted member is `A*p - g*V`, for which the honest prover has no
+witness, so the prover refuses and the verifier rejects. That is a real property and it still holds. **It is not
+value binding**, and the suite was green because no test planted a key.
+
+### Consequences, stated rather than softened
+
+- **M0 "Safe to demo" is reopened.** Its exit criterion was "no known path to mint coins without a valid proof on a
+  peer-connected node"; there is now such a path.
+- **P0-1 is reopened.** The item's own done-when is not satisfied.
+- **The anti-inflation claim is withdrawn** from `README.md`, `STATUS.md` and this file's D4/D6 language.
+- **The privacy properties are unaffected.** Unlinkability of recipients, ring anonymity and post-quantum security do
+  not depend on the value binding.
+- **The security-budget analysis (E-2) is unaffected as a model**, but its premise — that supply cannot be inflated —
+  is now false, so it describes a chain that cannot exist until this is fixed.
+
+### What would fix it, and what would not
+
+**Would not:** restricting ring membership by age (the attacker waits); requiring the opened member to be a pool key
+(they plant it); requiring every ring member to hold `V` (this collapses the anonymity set and is the design the note
+correctly rejected); making the ring deterministic per block (an attacker who can pay keys can target the set);
+tightening value bounds (the attack uses allowed values).
+
+**Would:** tie the value to the **witness**, not to the key. The note must carry a commitment to `(p, V)`, and the
+spend must prove that the same witness opens a commitment whose value equals the declared value. The existing proof
+system can express `R_q`-linear relations on committed messages; that is the shape required, and it is C-1's
+coin-binding layer — a research item with its own review, not a patch.
+
+### The process point worth keeping
+
+The construction was reviewed by nobody for weeks while nine documents called it sound, and the suite was green the
+whole time because every test asked the right question about the wrong case. The review found it in a day. The
+lesson is not "write more tests"; it is that **an original security argument needs an adversarial reader, and tests
+written by the author of the argument will encode the author's assumptions.**
+
+D13's time-warp went the same way: the code matched the spec, and the spec was wrong. This one is worse, because the
+argument matched the code and the CASE was wrong.
+

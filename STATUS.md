@@ -1,9 +1,6 @@
 # Status — 2026-12-03
 
-**One line:** value can no longer be forged — a spend must be backed by a real note of exactly the value it claims,
-and a forgery is refused by the real verifier in both implementations. The chain now syncs, the node survives a long
-run, and a legal-timestamp attack that could have let a 10% miner inflate the block rate has been found and fixed
-before launch. What is still missing is not code; it is **review**.
+**One line:** the anti-inflation claim is **BROKEN**. On 2026-12-03 an independent review, reproduced by a test, showed that P0-1's value binding does not bind value: a spend can declare any amount against a key the attacker **plants in the ring pool**, produce a genuine proof, and have the real verifier and the real chain accept it — 999,999,999 atoms created from a 1-atom note, while `total_supply()` still reports `consistent: true`. The privacy properties are unaffected and everything else below still stands, but **the money is forgeable**, and that is the headline until it is fixed. See `docs/VALUE-BINDING-REVIEW.md`.
 
 > Research prototype. No audit, no security claim, no value, not a currency.
 
@@ -14,7 +11,7 @@ of the gap.
 
 | Item | Then (2026-11-09) | Now |
 |---|---|---|
-| **Value binding** | amounts carried in the clear, no binding | **A spend is bound to a real note of its declared value** (P0-1). The forgery is refused by the real verifier in BOTH implementations, and the regression test is proved load-bearing by mutation. |
+| **Value binding** | amounts carried in the clear, no binding | **BROKEN (2026-12-03).** P0-1's construction does NOT bind value: a planted key lets a spend declare any value, with a genuine proof the real verifier and `Chain.submit`/`Chain.mine` accept. Reproduced: **999,999,999 atoms created from a 1-atom note**, and `total_supply()` still reports `consistent: true`. See `docs/VALUE-BINDING-REVIEW.md` and `tests/test_known_broken_value_binding.py`. The narrow forgery against a spender's OWN key is still refused, which is what the older evidence measured and why the suite was green. |
 | **Difficulty** | LWMA, assumed sound | **A time-warp defect was found in the SPEC** (not the code) and fixed as a hard fork (D13). Legal timestamps could drive the target to `MAX_TARGET` in 14 blocks; a 10% miner held it there at ~112x the honest block rate. Now refused by two guards that were BOTH necessary. |
 | **Sync** | a chain older than ~1.67 days could not join | **Fixed**: 300 blocks in 3.10 s, peak frame 1.16 MiB (was 4.35 GiB for a 300-block sync). |
 | **Node lifetime** | ~97 days before resource exhaustion | **Fixed**: save is flat at 11 ms across a 20x size range; disk writes 244 MB/day instead of 17.76 TiB/day. |

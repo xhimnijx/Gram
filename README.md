@@ -15,7 +15,13 @@ Most private cryptocurrencies (Monero, for example) hide who sent what. They rel
 and a large enough quantum computer would break that — not in a decade of guessing, but quickly.
 
 Gram is the same idea built on **lattice cryptography** instead, which has no known fast quantum attack. When you
-spend, your transaction proves *"I own one of 1,024 keys"* without revealing **which** one. Your recipient's address
+spend, your transaction proves *"I own one of 1,024 keys"* without revealing **which** one.
+
+> [!CAUTION]
+> **The anti-inflation part is currently broken.** The mechanism that was meant to bind a spend to the value of the
+> note it spends does not work: an attacker can plant a key they control and declare any value. The privacy properties
+> are unaffected; the money is not. This is documented, reproduced by a test, and *not* hidden — see
+> [`docs/VALUE-BINDING-REVIEW.md`](docs/VALUE-BINDING-REVIEW.md). Your recipient's address
 is a fresh one every time, so two payments to the same person cannot be linked. A repeat spend is detectable without
 learning who you are.
 
@@ -26,7 +32,7 @@ The hard part is not the privacy. The hard part is making that proof small and f
 | | |
 |---|---|
 | **Private spends** | Yes — ring signature over 1,024 members, recipient addresses fully unlinkable |
-| **Cannot be forged** | Yes — a spend must be backed by a real note of exactly the value it claims |
+| **Cannot be forged** | **NO — this is broken.** A spend can declare any value against a key the attacker plants in the ring pool, with a genuine proof the real verifier and chain accept. See [`docs/VALUE-BINDING-REVIEW.md`](docs/VALUE-BINDING-REVIEW.md) and [`tests/test_known_broken_value_binding.py`](tests/test_known_broken_value_binding.py) |
 | **Quantum-safe** | Yes — module-SIS/module-LWE lattices; no elliptic curves anywhere in the proof |
 | **Speed** | **228 ms to prove, 60 ms to verify** (Rust, measured); ~2 s total for a 2-input spend |
 | **Runs on** | Windows, macOS, Linux desktop app with a wallet UI, or a command line |

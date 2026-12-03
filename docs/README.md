@@ -27,6 +27,7 @@ binding, which is original and unreviewed.
 | Document | What it covers |
 |---|---|
 | [`VALUE-BINDING.md`](VALUE-BINDING.md) | **The novel construction.** How a spend is bound to a real note, its assumptions, what it does not prove |
+| [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; reproduced by `tests/test_known_broken_value_binding.py` |
 | [`C-1-VALUE-BINDING.md`](C-1-VALUE-BINDING.md) | Why hiding amounts does not work at these parameters (D9) |
 | [`ESTIMATOR.md`](ESTIMATOR.md) | The missing security estimate, and what blocks it |
 | [`E-2-SECURITY-BUDGET.md`](E-2-SECURITY-BUDGET.md) | What a 51% attack costs, by coin price -- and the `block_work` scale error that would have made it absurd |
