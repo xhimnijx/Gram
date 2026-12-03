@@ -33,6 +33,7 @@ from . import params as P
 from . import prover, store
 from . import webhooks as WH
 from .log import Log
+from .permissions import ensure_private_directory
 from .chain import Chain, ChainError
 from .tagged import SpendError
 from .wallet import (
@@ -998,12 +999,31 @@ def _warn_unattended_passphrase(source: str, log: Log | None = None) -> None:
 def _read_wallet_passphrase_file(
     path: str | os.PathLike[str], *, log: Log | None = None
 ) -> bytes:
-    """Read a passphrase from a file: trailing newline stripped, bound checked, mode warned.
+    """Read a passphrase from a file: broad mode refused, newline stripped, bound checked.
 
-    The file is the documented unattended path; it is itself a plaintext secret, which is why it
-    is reported as less safe and why a group/world-readable file draws an extra warning on POSIX.
+    The file is the documented unattended path; it is itself a plaintext secret, which is why
+    it is reported as less safe. On POSIX a group/world-readable file is **refused before it is
+    read**, exactly as the RPC token file, the faucet phrase, the webhook secret and the signer
+    descriptor are: a wallet passphrase another local user can read is the wallet, and a log
+    warning is not a control (PLAN O-3 F4). The refusal names the path and the mode -- filesystem
+    metadata, never the file's contents -- and how to fix it.
     """
     target = Path(path)
+    if os.name != "nt":
+        try:
+            metadata = target.stat()
+        except OSError:  # missing/unreadable: `read_bytes` below raises the precise error
+            metadata = None
+        if metadata is not None and stat.S_ISREG(metadata.st_mode):
+            mode = stat.S_IMODE(metadata.st_mode)
+            if mode & 0o077:
+                raise StateError(
+                    f"the wallet passphrase file {target} is readable by group or other users "
+                    f"(mode {mode:o}). It holds the wallet passphrase, which opens this node's "
+                    f"wallet. Run `chmod 600 {target}` and start the node again; the node "
+                    "refuses to start rather than unlock a wallet from a passphrase file every "
+                    "local user can read."
+                )
     try:
         raw = target.read_bytes()
     except OSError as error:
@@ -1023,17 +1043,6 @@ def _read_wallet_passphrase_file(
             f"wallet passphrase file {target} is larger than the "
             f"{MAX_WALLET_PASSPHRASE_BYTES}-byte passphrase limit"
         )
-    if os.name != "nt":
-        try:
-            mode = stat.S_IMODE(target.stat().st_mode)
-        except OSError:  # pragma: no cover - raced deletion
-            mode = 0
-        if mode & 0o077:
-            print(
-                f"WARNING: the wallet passphrase file {target} is readable by group/other "
-                f"(mode {mode:o}); it holds a secret. Use chmod 600.",
-                file=sys.stderr,
-            )
     _warn_unattended_passphrase(f"the passphrase file {target}", log)
     return value
 
@@ -1206,6 +1215,11 @@ class Node:
         self.parameters = P.parameters()
         self.data_dir = Path(data_dir) if data_dir is not None else store.default_data_dir()
         self.persist = persist
+        # PLAN O-3 F1: a persisted node's data directory holds `node.key` and
+        # `wallet.keystore`. It is created 0700 here, before the first writer (the log below),
+        # rather than inheriting 0o777 & ~umask; every standalone writer calls the same helper.
+        if self.persist:
+            ensure_private_directory(self.data_dir)
         self.config = dict(config) if config is not None else store.load_config(self.data_dir)
         # PLAN A-1: the versioned RPC's deployment settings (bearer token, TLS). A malformed
         # `rpc.json` refuses to start here, before any chain or wallet work, for the same reason

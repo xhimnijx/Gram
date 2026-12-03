@@ -1,15 +1,15 @@
 """PLAN O-3: defects found by the audit, pinned as tests.
 
-**These tests are expected to FAIL until the named fix lands.** They are not skipped and not
-xfail-marked: PLAN O-3's rule for this audit is that a defect becomes a documented finding plus a
-test that demonstrates it, so the failure is the evidence and the fix can be checked against it.
-Everything else in the O-3 audit (``test_testnet_secrets_default_install.py``,
-``test_testnet_least_privilege.py``, ``test_testnet_secret_inventory.py``) is green; the full
-findings table with file/line references is in
-``docs/O-3-SECRETS-AND-LEAST-PRIVILEGE.md``.
+**History:** these tests were written expected-to-FAIL, as the evidence for four defects found by
+the O-3 audit (a test that is red on purpose is evidence; a skipped one is not). The named fixes
+have since landed -- the 0700 data-directory helper, the prover child's explicit minimal
+environment, the 0600 proving-request file, and the refusal of a group/world-readable passphrase
+file -- so the four pins are green on both platforms and remain here as regressions against the
+defects returning. ``tests/test_testnet_o3_fixes.py`` adds the unit-level guards for the fixes
+themselves; the platform matrix is in ``docs/O-3-SECRETS-AND-LEAST-PRIVILEGE.md``.
 
-Each test names its finding (``O3-F<n>``), the property required, why the current code does not
-have it, and the smallest fix. Report them; do not weaken them.
+Each test names its finding (``O3-F<n>``), the property required, why the old code did not have
+it, and the smallest fix. Report them; do not weaken them.
 """
 
 from __future__ import annotations

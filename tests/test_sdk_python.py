@@ -167,7 +167,8 @@ def test_accounts_publish_verifiable_addresses_and_short_ids_are_not_addresses(l
     for account in accounts:
         verified = verify_address(account.address)
         assert verified.kind == "meta"
-        assert len(account.address) == 5010
+        # 5-character meta prefix + separator + version + 5001-char payload + 12-char checksum
+        assert len(account.address) == 5011
         assert account.name.startswith("Account ")
 
     receiving = receive_address(live.client, 0)

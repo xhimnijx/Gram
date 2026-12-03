@@ -329,6 +329,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from .permissions import ensure_private_directory
+
 #: A frame is a 4-byte big-endian length followed by that many bytes. In protocol 5 those
 #: bytes are UTF-8 JSON for a handshake frame and ``sequence || AEAD ciphertext`` for a
 #: post-handshake ``Session`` frame.
@@ -874,7 +876,8 @@ class NodeKey:
     def save(self, path: Path) -> None:
         """Write the key atomically. It is a secret: the file is 0600 where possible."""
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        # PLAN O-3 F1: the directory this private seed is written into is created owner-only.
+        ensure_private_directory(path.parent)
         handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", text=True)
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
@@ -2720,9 +2723,10 @@ def _atomic_write_text(path: Path, text: str) -> None:
     """Write a small local file atomically (same contract as `store.atomic_write`).
 
     Duplicated rather than imported because `p2p` is imported by `store`'s dependants and
-    must not gain a dependency on the ledger module; the pattern is three lines.
+    must not gain a dependency on the ledger module; the pattern is three lines. (The one
+    exception is the leaf module `.permissions`, which cannot create a cycle.)
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(path.parent)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-peers-", text=True)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:

@@ -29,6 +29,8 @@ import sys
 import time
 from pathlib import Path
 
+from .permissions import ensure_private_directory
+
 LEVELS = {"debug": 10, "info": 20, "warn": 30, "error": 40}
 
 
@@ -40,7 +42,9 @@ class Log:
         self.threshold = LEVELS.get(str(level).lower(), 20)
         self.stream = stream if stream is not None else sys.stderr
         if self.path is not None:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # PLAN O-3 F1: the log lives in the data directory, beside the node key and the
+            # keystore; create that directory owner-only rather than 0755.
+            ensure_private_directory(self.path.parent)
 
     def event(self, name: str, level: str = "info", **fields) -> dict:
         severity = LEVELS.get(level, 20)

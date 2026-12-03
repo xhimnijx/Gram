@@ -20,7 +20,7 @@ left half finished.
   `radix` inside it. It would also break existing installs, published metrics and generated artefacts.
 
 The test applied to each occurrence was: *would a user read this string, or would code/format consume it?* When that
-was unclear, the identifier was left alone and listed in §3 rather than renamed.
+was unclear, the identifier was left alone and listed in §3/§5 rather than renamed.
 
 Address prefixes are being handled in a separate change and are not part of this document.
 
@@ -75,10 +75,11 @@ code rather than half-changed:
 2. **`pyproject.toml` distribution name `radix-core`.** `scripts/generate_sbom.py` derives `sbom/radix-core-0.1.0.cdx.json`
    from it, CI runs `generate_sbom.py --check`, and the release workflow matches `radix_core-*.whl` /
    `radix-core-*.cdx.json`. Renaming it is a coordinated SBOM + lock-comment + CI change.
-3. **Prose outside this sweep's write scope** still uses the old name or URL: `wire/js/*.mjs` comments, `experiments/`,
-   `audit/`, `wiki/`, `vault/`, `packaging/` comments, `deploy/` comments, `.github/`, `_github-setup/` (its copy-paste
-   GitHub setup text), `PLAN.md`, and `packaging/requirements/*.lock` comments. They should be swept in a follow-up that
-   can touch those directories.
+3. **Prose outside this sweep's write scope** still uses the old name or URL: `wire/js/*.mjs` (including the Node.js
+   client's runtime refusal wording), `experiments/`, `audit/`, `wiki/`, `vault/`, `packaging/` comments, `deploy/`
+   (dashboard titles and doc prose), `.github/`, `_github-setup/` (its copy-paste GitHub setup text still names the old
+   repository URL), `PLAN.md`, and `packaging/requirements/*.lock` comments. They should be swept in a follow-up that can
+   touch those directories.
 
 ## 5. Exact inventory of remaining `radix` identifiers
 
@@ -143,4 +144,6 @@ code rather than half-changed:
 ### Developer / historical
 * Checkout paths `C:\Radix`, `/mnt/c/Radix`, `%TEMP%\radix-*`, `.radix-demo`; test seeds `b"radix-…"`; tempfile prefixes
   `radix-prove-`, `radix-verify-`, `radix-diff-`, `radix-w4-signer-`; thread names `radix-signer`, `radix-webhooks`.
+* Android: the SharedPreferences file name `radix` (`Prefs.java`) and the Gradle `rootProject.name = "RadixTestnet"`
+  (a build identifier; the user-visible app label is now Gram).
 * `archive/candidate-a/Radix-*.md` / `Radix-*.py` filenames and their contents.

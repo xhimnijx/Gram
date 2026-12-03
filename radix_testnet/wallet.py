@@ -80,6 +80,7 @@ from . import chain as C
 from . import mnemonic as M
 from . import stealth as ST
 from . import tagged as T
+from .permissions import ensure_private_directory
 
 #: The testnet prefix, without the separator. `A.address_of` writes the full versioned
 #: format; this constant remains for display helpers such as `Account.short`.
@@ -2343,8 +2344,7 @@ class KeystoreError(WalletError):
 
 def keystore_nonce_registry(data_dir: str | os.PathLike) -> AeadNonceRegistry:
     """The persistent nonce registry that must exist beside a keystore being written."""
-    directory = Path(data_dir)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = ensure_private_directory(Path(data_dir))
     return AeadNonceRegistry(
         max_entries=None, database_path=directory / KEYSTORE_NONCE_FILE
     )
@@ -2519,8 +2519,7 @@ def write_wallet_keystore(
     become the wallet a later start reads. With ``replace=False`` an existing keystore is refused,
     which is what makes a second node on one data directory fail instead of racing.
     """
-    directory = Path(data_dir)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = ensure_private_directory(Path(data_dir))
     final = directory / KEYSTORE_FILE
     cleaned = clean_wallet_text(text)
     if final.exists() and not replace:
@@ -2578,8 +2577,7 @@ def save_wallet_passphrase_in_os_keystore(
     does): storing a typo would only fail later, behind a DPAPI error that looks like a missing
     key rather than a wrong passphrase.
     """
-    directory = Path(data_dir)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = ensure_private_directory(Path(data_dir))
     path = directory / OS_KEYSTORE_FILE
     try:
         save_passphrase_os_keystore(path, password)
@@ -2933,7 +2931,7 @@ def _write_owner_only_file(path: str | os.PathLike, data: bytes) -> None:
     while this descriptor is a per-run announcement and a restart must replace it.
     """
     final = Path(os.fspath(path))
-    final.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(final.parent)
     temporary = final.parent / f".{final.name}-tmp-{secrets.token_hex(8)}"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     descriptor = os.open(temporary, flags, 0o600)

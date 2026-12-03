@@ -97,6 +97,7 @@ to a reader -- but the `could mask?` column is about the verifier.
 | `tests/test_testnet_versioning.py` | verifier | **No** | Protocol version and activation-height rules. |
 | `tests/test_testnet_wallet_recovery.py` | verifier | **No** | Recovery-phrase checks; no verdict. |
 | `tests/test_testnet_watch_only.py` | verifier | **No** | W-5 watch-only scanning/reporting; no spending proofs. |
+| `tests/test_packaging.py` | verifier | **No** | Packaging, systemd, Docker and the upgrade/rollback path. It asserts that an install starts and that a chain survives an upgrade; no block, transaction or proof verdict is claimed, and the stub only lets a node boot. |
 
 Two helper files outside the test glob carry the same seam and are used by the modules above:
 `tests/explorer_support.py` (node with a stub verifier for explorer views) and

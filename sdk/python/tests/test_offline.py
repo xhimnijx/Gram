@@ -61,14 +61,14 @@ def test_a_synthetic_meta_address_verifies():
     verified = verify_address(address)
     assert verified.kind == "meta"
     assert verified.payload_bytes == META_PAYLOAD_BYTES
-    assert len(address) == expected_length("meta") == 5010
+    assert len(address) == expected_length("meta")
 
 
 def test_a_synthetic_payment_address_verifies():
     address = build_address("payment")
     verified = verify_address(address)
     assert verified.kind == "payment"
-    assert len(address) == expected_length("payment") == 2748
+    assert len(address) == expected_length("payment")
 
 
 def test_a_single_character_typo_fails_the_checksum():
@@ -79,7 +79,7 @@ def test_a_single_character_typo_fails_the_checksum():
 
 
 def test_a_short_transaction_id_is_not_an_address():
-    with pytest.raises(AddressFormatError, match="2748"):
+    with pytest.raises(AddressFormatError, match=str(expected_length("payment"))):
         verify_address("gram18e69fc339405fbe3")
 
 
@@ -227,6 +227,10 @@ def test_the_checksum_construction_matches_the_documented_domain_separation():
     plain = checksum("payment", "testnet", 1, payload)
     meta = checksum("meta", "testnet", 1, payload)
     assert plain != meta, "the two formats use different domain strings"
-    assert hashlib.sha256(b"radix/address/checksum/v1\x00rtx\x00\x01" + payload.encode()).digest()[:9] == (
+    # the testnet network token, as the node and the SDK both define it
+    token = b"gram"
+    assert hashlib.sha256(
+        b"radix/address/checksum/v1\x00" + token + b"\x00\x01" + payload.encode()
+    ).digest()[:9] == (
         base64.urlsafe_b64decode(plain + "=")
     )

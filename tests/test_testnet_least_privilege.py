@@ -10,11 +10,12 @@ The node is a local testnet process. Its least-privilege contract is:
 * it **writes only inside its data directory** -- all writes are recorded with `sys.addaudithook`,
   not inferred from reading the code.
 
-Two facts about the prover child are deliberately *not* asserted as good here because they are
-not good yet; they are pinned in ``tests/test_testnet_o3_findings.py``: the child inherits the
-node's environment (including `RADIX_WALLET_PASSPHRASE` when the unattended path is used), and
-the request file that carries the spend secret is created with the default file mode rather than
-0600. This module records the parts that already hold so a regression in them is caught too.
+Two facts about the prover child were deliberately *not* asserted as good here while they were
+defects; both were pinned in ``tests/test_testnet_o3_findings.py`` and are now fixed: the child
+receives an explicit minimal environment instead of inheriting the node's (so no
+`RADIX_WALLET_PASSPHRASE`/`RADIX_RPC_TOKEN`/`RADIX_GENESIS_SEED`), and the request file that
+carries the spend secret is created 0600. This module keeps the parts that already held so a
+regression in them is caught too.
 
 Everything runs against temporary directories and ephemeral ports, except the one test that
 must bind the real default ports: a claim about the default ports that never binds them is a

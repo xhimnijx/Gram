@@ -11,9 +11,11 @@ this module is the only thing that changes.
 from __future__ import annotations
 
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from radix_core.candidate_b.lattice import ring, setmembership as S
@@ -149,6 +151,116 @@ def build_request(
     return b"".join(parts)
 
 
+# ---------------------------------------------------------------- child process discipline
+#
+# PLAN O-3 F2: the prover/verifier child is the one process the node starts, and it needs no
+# credential -- the proving request arrives as a file path on argv. It therefore gets an explicit,
+# minimal environment instead of inheriting the node's. The alternative (`env=None`) handed an
+# unattended node's RADIX_WALLET_PASSPHRASE, RADIX_RPC_TOKEN and RADIX_GENESIS_SEED to a program
+# that has no use for any of them.
+
+#: Environment variables the Windows loader needs to start a process. POSIX needs nothing: the
+#: binary is invoked by absolute path and no environment variable is read anywhere in it.
+_CHILD_ENVIRONMENT_NAMES = ("SYSTEMROOT", "WINDIR") if os.name == "nt" else ()
+
+
+def _child_environment() -> dict[str, str]:
+    """The entire environment the prover/verifier child is given: nothing secret, ever.
+
+    POSIX: ``{}``. The child is an absolute path and the Rust sources read only
+    ``std::env::args`` (verified: no ``std::env::var``/``temp_dir`` use), so it needs no
+    environment at all. Windows: ``SYSTEMROOT`` (plus ``WINDIR``, which some runtimes consult)
+    is required by the loader; both are install paths, not credentials. If a Windows host has
+    somehow lost them the child is started with ``{}`` rather than with the node's full
+    environment -- a missing loader variable fails loudly, a leaked passphrase does not.
+    """
+    return {
+        name: os.environ[name]
+        for name in _CHILD_ENVIRONMENT_NAMES
+        if name in os.environ
+    }
+
+
+#: Directories older than this are stale leftovers of a hard-killed prover, not live work. The
+#: child has a 600 s timeout, so no legitimate work directory can be an hour old.
+STALE_WORKDIR_SECONDS = 3600.0
+
+#: Whether this process has already swept stale work directories (sweep once per process).
+_STALE_WORKDIRS_SWEPT = False
+
+
+def sweep_stale_workdirs(
+    root: Path | None = None, *, minimum_age: float = STALE_WORKDIR_SECONDS
+) -> list[Path]:
+    """Remove `radix-prove-*`/`radix-verify-*` directories from an interrupted earlier process.
+
+    ``TemporaryDirectory`` cleans up on normal and exception exits, but a hard kill (SIGKILL,
+    power loss) cannot run that cleanup, and the proving request it leaves behind contains the
+    spend secret in the clear (PLAN O-3 F3). The audit proposed exactly this bounded remedy: a
+    sweep that only touches directories carrying this module's own prefixes and only after
+    ``minimum_age`` seconds -- longer than the child's timeout, so it cannot race live work.
+    Anything it cannot remove (another user's directory, a permission error) is left alone.
+    """
+    global _STALE_WORKDIRS_SWEPT
+    _STALE_WORKDIRS_SWEPT = True
+    if root is None:
+        root = Path(tempfile.gettempdir())
+    root = Path(root)
+    cutoff = time.time() - minimum_age
+    removed: list[Path] = []
+    try:
+        candidates = list(root.glob("radix-prove-*")) + list(root.glob("radix-verify-*"))
+    except OSError:  # pragma: no cover - a temp directory that cannot be listed
+        return removed
+    for candidate in candidates:
+        try:
+            if not candidate.is_dir() or candidate.stat().st_mtime >= cutoff:
+                continue
+            shutil.rmtree(candidate, ignore_errors=True)
+            removed.append(candidate)
+        except OSError:  # pragma: no cover - raced removal
+            continue
+    return removed
+
+
+def _sweep_stale_workdirs_once() -> None:
+    if _STALE_WORKDIRS_SWEPT:
+        return
+    sweep_stale_workdirs()
+
+
+def _write_owner_only_file(path: Path, data: bytes) -> None:
+    """Create `path` exclusively with mode 0600 and fsync it; remove it if the write fails.
+
+    The proving request contains the encoded spend secret in the clear (PLAN O-3 F3), so its
+    mode must not depend on the enclosing temporary directory or on the process umask:
+    `Path.write_bytes` would create 0o666 & ~umask. The pattern mirrors the wallet keystore's
+    ``_write_envelope_file``. On Windows the mode is not a permission control (the temp
+    directory's inherited ACL is), but the explicit 0600 costs nothing and states the intent.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            descriptor = -1
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+    except BaseException:
+        if descriptor >= 0:
+            os.close(descriptor)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:  # pragma: no cover - exotic filesystem
+            pass
+
+
 def _prover_seed(seed: int | None) -> int:
     """A per-proof seed, drawn from the CSPRNG when the caller does not supply one.
 
@@ -190,10 +302,14 @@ def prove(
         )
 
     request = build_request(keys, statement, secret, index, message)
+    _sweep_stale_workdirs_once()
     with tempfile.TemporaryDirectory(prefix="radix-prove-") as work:
         request_path = Path(work) / "request.bin"
         proof_path = Path(work) / "proof.bin"
-        request_path.write_bytes(request)
+        # O3-F3: the request contains the spend secret in the clear, so it is created 0600 by
+        # an explicit os.open instead of `Path.write_bytes` (0o666 & ~umask) inside a directory
+        # whose 0700 mode is only defence in depth.
+        _write_owner_only_file(request_path, request)
 
         try:
             result = subprocess.run(
@@ -201,6 +317,10 @@ def prove(
                 capture_output=True,
                 timeout=600,
                 check=False,
+                # O3-F2: never inherit the node's environment. The child needs the request and
+                # proof paths, and on Windows the loader's two install-path variables, nothing
+                # else -- in particular no RADIX_WALLET_PASSPHRASE/RADIX_RPC_TOKEN/RADIX_GENESIS_SEED.
+                env=_child_environment(),
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise RustProverError(f"could not run the Rust prover: {error}") from None
@@ -234,11 +354,15 @@ def verify(keys: S.Keys, statement: S.Statement, proof, message: bytes, relation
     # secret keeps one serialiser for both directions.
     request = build_request(keys, statement, _zero_secret(), 0, message, relations)
 
+    _sweep_stale_workdirs_once()
     with tempfile.TemporaryDirectory(prefix="radix-verify-") as work:
         request_path = Path(work) / "request.bin"
         proof_path = Path(work) / "proof.bin"
-        request_path.write_bytes(request)
-        proof_path.write_bytes(proof.encode())
+        # This request carries no secret (verification never reads one), but both temporary
+        # files are written 0600 for the same reason as the prover's: a secret-bearing writer
+        # must not depend on the enclosing directory's mode (PLAN O-3 F3).
+        _write_owner_only_file(request_path, request)
+        _write_owner_only_file(proof_path, proof.encode())
 
         try:
             result = subprocess.run(
@@ -246,6 +370,7 @@ def verify(keys: S.Keys, statement: S.Statement, proof, message: bytes, relation
                 capture_output=True,
                 timeout=600,
                 check=False,
+                env=_child_environment(),  # O3-F2: no inherited environment, as in `prove`.
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise RustProverError(f"could not run the Rust verifier: {error}") from None

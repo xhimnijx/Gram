@@ -98,6 +98,7 @@ from .chain import (
     payload_tags,
     ring_key_hash,
 )
+from .permissions import ensure_private_directory
 
 
 #: The path the operator (and `node.py`, `cli.py`, the SDK) knows the state by. Since PLAN S-1 the
@@ -745,7 +746,9 @@ def default_data_dir() -> Path:
 
 def atomic_write(path: Path, data: str) -> None:
     """Write to a temporary file and replace, so a crash cannot truncate state."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # PLAN O-3 F1: the data directory holds the node key and the keystore, so it is created
+    # 0700 by the one helper (and an existing broad one is warned about) instead of mkdir().
+    ensure_private_directory(path.parent)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", text=True)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
@@ -1505,7 +1508,7 @@ def _copy_file_atomically(source, destination, *, chunk: int = 1 << 20) -> None:
     """
     source = Path(source)
     destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(destination.parent)
     handle, temporary = tempfile.mkstemp(dir=destination.parent, prefix=".tmp-state-")
     try:
         with source.open("rb") as reader, os.fdopen(handle, "wb") as writer:
@@ -1955,7 +1958,7 @@ def _create_database_file(path: Path, chain: Chain) -> None:
     gave the JSON file, moved to the database.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(path.parent)
     _remove_state_sidecars(path)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tmp-state-", suffix=".db")
     os.close(descriptor)
@@ -2847,7 +2850,7 @@ def backup_state(data_dir, destination) -> dict:
     if not path.exists():
         raise FileNotFoundError(errno.ENOENT, f"no chain state at {path}")
     destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(destination.parent)
     kind = state_file_format(path)
 
     source_problems = _verify_snapshot(path, parameters)
@@ -2936,7 +2939,7 @@ def install_snapshot(data_dir, snapshot) -> dict:
             + "; ".join(problems[:4])
         )
     data_dir = Path(data_dir)
-    data_dir.mkdir(parents=True, exist_ok=True)
+    ensure_private_directory(data_dir)
     destination = data_dir / STATE_FILE
     temporary = _stage_copy(snapshot, data_dir, prefix=".tmp-restore-")
     try:

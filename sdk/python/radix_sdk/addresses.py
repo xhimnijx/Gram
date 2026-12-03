@@ -59,10 +59,10 @@ __all__ = [
 ADDRESS_VERSION = 1
 #: Network name -> the three-letter prefix of a plain payment address.
 NETWORK_PREFIXES = {
-    "testnet": "rtx",
-    "devnet": "rdv",
-    "stagenet": "rst",
-    "mainnet": "rmn",
+    "testnet": "gram",
+    "devnet": "grmd",
+    "stagenet": "grms",
+    "mainnet": "grmn",
 }
 #: Network name -> the four-letter prefix of a meta-address.
 META_PREFIXES = {
