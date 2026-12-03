@@ -37,10 +37,9 @@ other's proofs.** That cross-check has caught real bugs that neither implementat
 
 ## Try it
 
-**Download a desktop app:** <https://github.com/xhimnijx/Gram/releases> — Windows, macOS and Linux builds, plus an
-Android app. Run it and your browser opens the wallet.
-
-**Or from source:**
+**There are no prebuilt downloads at the moment.** The one earlier release was withdrawn: it was built before a
+consensus hard fork that changed the protocol version and every block hash, so those binaries are refused by a current
+node. Build from source instead — it is one command:
 
 ```powershell
 git clone https://github.com/xhimnijx/Gram.git
@@ -61,8 +60,12 @@ Being precise about this is most of the point of the project, so it is not burie
   single outstanding item.
 - **Amounts are public.** Hiding the *value* of a transaction does not work at these parameters — it was
   investigated and the reason is in [`docs/DECISIONS.md`](docs/DECISIONS.md) D9. Hiding who paid whom does work.
-- **No security level may be claimed.** The parameters have not been priced with a lattice security estimator, so
-  nobody can honestly say "128-bit". The outstanding reason is in [`docs/ESTIMATOR.md`](docs/ESTIMATOR.md).
+- **No security level may be claimed — but the estimator HAS been run.** The binding relation prices at
+  **2^154.8** under the classical ADPS16 cost model (2^180.3 under MATZOV), reproduced to the bit and committed in
+  [`docs/vectors/estimator-sis.json`](docs/vectors/estimator-sis.json); see [`docs/ESTIMATOR.md`](docs/ESTIMATOR.md).
+  What that does **not** give is a security level: the estimator prices a **generic** attack on an unstructured
+  lattice, and this scheme is a *module* lattice over a deliberately partially-split ring, which carries more
+  structure than the estimator models. The number is a band, not a claim, and closing that gap is C-17.
 - **The value-binding construction is new and unreviewed.** Everything else here is a careful transcription of a
   published scheme. That one piece is original to this project and needs a cryptographer.
 - **The launch is gated.** `RADIX_NETWORK=mainnet` makes the node refuse to start unless the launch gate is open,
