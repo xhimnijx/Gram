@@ -17,11 +17,15 @@ not certify safety. It makes a launch decision mechanical and visible:
   recipient-discovery value, and supply the reviewers' Ed25519 signatures over the exact
   ``parameters_hash()``. Nothing else — no flag or environment variable — is a bypass.
 
-**What this module is NOT.** It is **not wired into the node**. ``radix_testnet`` does
-not import this module: the running node reads its consensus constants from
-``radix_testnet/chain.py``, its network magic from
-``radix_core.candidate_b.lattice.spend.NETWORK_MAGIC``, and its unit and supply constants
-from ``radix_testnet/units.py``. **Opening this gate changes no node's behaviour.** The
+**What this module is and is not.** It is now **operational for mainnet and inert otherwise.**
+``radix_testnet/node.py::check_launch_gate`` is called at startup with the network from
+``RADIX_NETWORK``: if that network is mainnet and this gate is CLOSED, the node **refuses to start**,
+naming every reason. The import is deliberately LAZY -- inside that function -- so a testnet node
+never loads this module and its import graph is unchanged. **Opening this gate therefore changes
+exactly one thing: it permits a mainnet node to start.** It does not change consensus constants,
+which the running node still reads from ``radix_testnet/chain.py``, its network magic from
+``radix_core.candidate_b.lattice.spend.NETWORK_MAGIC``, or its unit and supply constants from
+``radix_testnet/units.py``. The
 values declared here are copied from those sources so a review covers the real system,
 and ``tests/test_launch_gate.py`` fails if they drift, but the copy is not enforcement.
 Until that wiring exists, ``open_launch_gate`` is a review workflow over a declared

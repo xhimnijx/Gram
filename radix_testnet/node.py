@@ -883,6 +883,50 @@ class StateError(RuntimeError):
     """Persisted state exists but cannot be read."""
 
 
+#: PLAN Z-8 follow-up: the network this node is asked to run. `testnet` is the default and the only one that
+#: works today; `mainnet` is accepted ONLY when the launch gate is open.
+NETWORK_ENV = "RADIX_NETWORK"
+_MAINNET_NAMES = frozenset({"mainnet", "main"})
+_KNOWN_NETWORKS = frozenset({"testnet", "devnet", "stagenet", "mainnet", "main"})
+
+
+def requested_network() -> str:
+    """The network this node was asked to run, from `RADIX_NETWORK`, defaulting to testnet."""
+    value = (os.environ.get(NETWORK_ENV) or "testnet").strip().lower()
+    if value not in _KNOWN_NETWORKS:
+        raise StateError(
+            f"{NETWORK_ENV}={value!r} is not a known network; expected one of "
+            f"{sorted(_KNOWN_NETWORKS)}"
+        )
+    return value
+
+
+def check_launch_gate(network: str) -> None:
+    """Refuse to run MAINNET unless the launch gate is open, naming every reason it is not.
+
+    The import is DELIBERATELY lazy. `radix_core.launch` is a review record, and a testnet node has no
+    business loading it -- so this imports only on the mainnet path. That keeps the property Z-8 tested
+    ("the node does not import the gate") true for every network that ships today, while making the gate
+    operational for the one network it is about.
+
+    A gate that nothing consults cannot stop a half-reviewed launch; this is the line that makes it a
+    control rather than a document.
+    """
+    if network not in _MAINNET_NAMES:
+        return
+    from radix_core import launch as L
+
+    gate = L.DEFAULT_GATE
+    reasons = gate.describe_refusals()
+    if reasons:
+        raise StateError(
+            f"{NETWORK_ENV}={network} was requested, but the launch gate is CLOSED and this node will not "
+            "run a mainnet network in that state. Open reasons:\n  - " + "\n  - ".join(reasons)
+            + "\nSee `python -m examples.launch_gate_check` for the full record and the parameter hash a "
+            "review must cover."
+        )
+
+
 def _warn_unattended_passphrase(source: str, log: Log | None = None) -> None:
     """Say, on stderr and in the log, that a less-safe unlock path is in use (PLAN W-3).
 
@@ -1125,6 +1169,8 @@ class Node:
         checkpoint_signers=None,
         checkpoint_threshold: int | None = None,
     ) -> None:
+        # PLAN Z-8 follow-up: the launch gate is operational only for mainnet (see check_launch_gate).
+        check_launch_gate(requested_network())
         self.parameters = P.parameters()
         self.data_dir = Path(data_dir) if data_dir is not None else store.default_data_dir()
         self.persist = persist

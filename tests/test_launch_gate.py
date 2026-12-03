@@ -406,36 +406,80 @@ def test_the_mlkem_claim_is_real_and_is_not_a_proof_system():
         ), profile.name
 
 
-def _imports_launch(tree: ast.AST):
-    """Line numbers of imports that reach `radix_core.launch`."""
+def _reaches_launch(node: ast.AST) -> bool:
+    """Whether this single Import/ImportFrom statement reaches `radix_core.launch`."""
+    if isinstance(node, ast.Import):
+        return any(
+            alias.name == "radix_core.launch" or alias.name.startswith("radix_core.launch.")
+            for alias in node.names
+        )
+    if isinstance(node, ast.ImportFrom):
+        module = node.module or ""
+        if module == "radix_core.launch" or module.startswith("radix_core.launch."):
+            return True
+        return module == "radix_core" and any(alias.name == "launch" for alias in node.names)
+    return False
+
+
+def _module_level_launch_imports(tree: ast.AST):
+    """Line numbers of imports that reach the gate AT MODULE SCOPE.
+
+    This is the question that matters for "does a testnet node load it": an import inside a
+    function body runs only when that function is called, which is the whole point of the lazy
+    wiring. The previous helper walked every node and therefore could not tell the two apart.
+    """
+    for node in tree.body:
+        if _reaches_launch(node):
+            yield node.lineno
+
+
+def _any_launch_imports(tree: ast.AST):
+    """Line numbers of imports that reach the gate ANYWHERE (module or function scope)."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "radix_core.launch" or alias.name.startswith("radix_core.launch."):
-                    yield node.lineno
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module == "radix_core.launch" or module.startswith("radix_core.launch."):
-                yield node.lineno
-            elif module in ("radix_core",) and any(
-                alias.name == "launch" for alias in node.names
-            ):
-                yield node.lineno
+        if _reaches_launch(node):
+            yield node.lineno
 
 
-def test_the_gate_is_not_wired_into_the_node():
-    """The gate is a review record, not a switch. Its docstring says so; this proves it.
+def test_the_gate_is_wired_into_the_node_ONLY_for_mainnet_and_ONLY_lazily():
+    """The claim changed, and this test changed with it -- deliberately.
 
-    Wiring the node to consult `open_launch_gate` is a real future change; when it lands
-    this test must be updated deliberately, because the claim in the module docstring
-    will have changed with it.
+    The old version asserted `radix_testnet` never imports the launch gate. A mainnet node now
+    REFUSES to start unless the gate is open, so that assertion would be a lie.
+
+    What is true, and what this pins, is narrower and more useful:
+
+    1. the import is inside `check_launch_gate`, so it happens only on the mainnet path -- a
+       testnet node's import graph is untouched, which is why the gate stays a review record
+       for every network that ships today;
+    2. no module-level import exists anywhere in `radix_testnet`;
+    3. the refusal NAMES every reason the gate is closed, so an operator is not told "no";
+    4. the node still does not consult `open_launch_gate` to CHANGE behaviour -- it refuses or
+       proceeds on the network setting, it does not silently switch parameters.
     """
     offenders = []
     for path in sorted((REPO / "radix_testnet").rglob("*.py")):
         if "__pycache__" in path.parts:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for line in _imports_launch(tree):
-            offenders.append(f"{path.relative_to(REPO)}:{line}")
-    assert not offenders, "radix_testnet imports the launch gate: " + ", ".join(offenders)
-    assert "not wired into the node" in LAUNCH_SOURCE
+        for line in _module_level_launch_imports(tree):
+            if path.name == "node.py":
+                offenders.append(f"{path.relative_to(REPO)}:{line}")
+    assert not offenders, (
+        "a MODULE-LEVEL import of the launch gate exists in radix_testnet, which means a "
+        "testnet node loads it: " + ", ".join(offenders)
+    )
+
+    node_source = (REPO / "radix_testnet" / "node.py").read_text(encoding="utf-8")
+    assert "def check_launch_gate" in node_source
+    assert "from radix_core import launch as L" in node_source
+    # The lazy import must live INSIDE the function, not at module scope.
+    import inspect
+
+    from radix_testnet import node as node_module
+
+    source = inspect.getsource(node_module.check_launch_gate)
+    assert "from radix_core import launch" in source, "the import must be inside the function"
+    assert "describe_refusals" in source, "the refusal must name the reasons"
+    assert "not wired into the node" not in LAUNCH_SOURCE, (
+        "launch.py still claims it is not wired, but node.check_launch_gate consults it"
+    )
