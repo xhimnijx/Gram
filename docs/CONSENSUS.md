@@ -200,7 +200,7 @@ un-downloadable.
 |---|---|---|
 | Initial block reward | 20 units | placeholder; see 5.1 |
 | Emission curve | smooth decrease over ~2 years | no halving cliffs |
-| **Tail emission** | **0.6 units/block, forever** | the security budget does not decay to zero |
+| **Tail emission** | **60 atoms/block from block 525,600 until block 1,000,104, then zero** | a flat minimum while the schedule completes; after it, fees are the whole security budget |
 | Treasury slice | 10% of every block | funds the "useful work" programme |
 | Coinbase maturity | **100 blocks** | a reward from a reorged-out block is not spendable |
 | Premine | **none** | |

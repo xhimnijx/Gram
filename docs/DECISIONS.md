@@ -249,21 +249,32 @@ cost) and a binary wire format (−52%) are both scheduled. Neither changes the 
 
 | | |
 |---|---|
-| supply cap | **570,100,000 units** (57,010,000,000 atoms at 2 decimals) |
-| block reward | **1.0 unit** per block, split **90% miner / 10% treasury** |
+| supply cap | **570,100,000 atoms** (5,701,000 units at 100 atoms/unit) -- the *emission schedule's total* |
+| block reward | **2,000 atoms** (20 units) per block at height 0, **decaying linearly to 60 atoms** (0.6 unit) by block 525,600 |
+| split | **90% miner / 10% treasury** of the emission; fees go entirely to the miner |
 | block interval | 120 seconds |
-| tail | **perpetual**, 0.6 unit per block after the cap is reached |
+| tail | **60 atoms per block from block 525,600 until block 1,000,104, then zero** |
+
+*Corrected 2026-12-03.* The table above previously stated the cap in units and gave the atom figure as
+57,010,000,000, the reward as a flat 1.0 unit, and the tail as **perpetual**. All three were wrong, and the
+"perpetual tail" bullet below was reasoning from them. The values are now the ones the code enforces:
+`emission(height)` decays linearly from `INITIAL_REWARD_ATOMS = 2000` to `TAIL_REWARD_ATOMS = 60` over
+`DECAY_BLOCKS = 525,600`, holds 60 until `TAIL_END_BLOCKS = 1,000,104`, then returns **0**, and
+`sum(emission(1 .. TAIL_END_BLOCKS - 1)) == 570,100,000` exactly. The decision -- *the implemented numbers are the
+final ones* -- is unchanged; only its description is now true.
 
 Consequences that are now settled rather than open:
 
-- **The tail never stops.** `TAIL_END_BLOCKS` bounds the *schedule change*, not the emission: after it, a
-  perpetual 0.6/block tail continues. A chain with a hard stop is a chain that eventually has no reward and
-  depends entirely on fees, which this design has never claimed to support.
-- **The treasury accrues forever at 10%**, which means E-4 (allocation and cap table) has a revenue stream
-  to allocate rather than a fixed pot. That item remains open and is a governance question, not a coding one.
-- **"Cap" means the emission schedule's horizon, not a hard ceiling on supply.** Supply approaches
-  570.1M as the schedule completes and then grows at the tail rate forever. Any documentation claiming a
-  fixed maximum supply must say this instead.
+- **The emission ENDS, and that has consequences that must be stated.** After block 1,000,104 there is no
+  block reward at all; the security budget is then fees only. At 120 s/block the schedule completes in about
+  **3.8 years**. That is a real design position (a fixed-supply chain rather than an inflationary one) and it
+  is the one the code takes -- but it means any statement that miners are paid "forever" is false, and the
+  long-run fee market is load-bearing rather than optional. This is recorded as a consequence of the ratified
+  policy, not as an open question: the owner's decision was to keep the implemented numbers.
+- **570,100,000 atoms is a hard ceiling on EMISSION**, which -- with no other issuance path -- keeps total supply
+  at or below it. Unlike the earlier text, there is no tail that grows supply afterwards.
+- **The treasury accrues 10% of emission until the schedule ends**, booked as a burn per D10 with a live figure
+  in `/api/status`, so E-4's allocation question is about a closing stream rather than a perpetual one.
 
 This does not change code. It changes what the code is allowed to claim, and it unblocks E-2 (security
 budget, which needs a revenue curve) and the supply statements in `docs/PAPER.md`.

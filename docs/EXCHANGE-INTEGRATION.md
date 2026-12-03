@@ -54,7 +54,7 @@ The reference for every RPC route and field is [`API-REFERENCE.md`](API-REFERENC
 | Property | Value | Source |
 |---|---|---|
 | block interval (target) | 120 s | `chain.TARGET_INTERVAL` |
-| block reward | 1.0 unit/block, 90% miner / 10% burned treasury | `DECISIONS.md` D8/D10 |
+| block reward | 2,000 atoms at height 0 decaying linearly to 60 by block 525,600, then flat to block 1,000,104; 90% miner / 10% burned treasury | `DECISIONS.md` D8/D10 |
 | unit | 1 unit = **100 atoms** (two decimals) | `units.py`, D4 |
 | throughput | ~0.07–0.15 tx/s (6,000–13,000 tx/day) | `PROOF-BUDGET.md`, D7 |
 | transaction size | 2-in/2-out ≈ 112 KB on the wire (hex-in-JSON) | D7, `COIN-SELECTION.md` |
