@@ -20,9 +20,9 @@ the reduction chain: **assumption → lemma → lemma → theorem**, with the ex
 
 | | Claim | What would break it |
 |---|---|---|
-| **S1** | **Spend authority.** An accepted spend was produced by someone who knows a secret `s` such that `A·s` is a key in the proved ring, and the member they opened is stamped as holding the declared value in the anchor ledger. | A proof accepted for a statement where no such secret exists (a forgery). |
+| **S1** | **Spend authority (conditional on A1 and A3).** An accepted spend either implies a short secret for the opened member, or yields a solution to the binding relations (the extractor's M-SIS branch, which A1 rules out); conditioned on that, the member opened is one the anchor ledger records at the declared value. The extracted relation is the **relaxed** one (`A_ext·s* = c*·E_ι`), not `A·s = pk_ι`: see L1 and the correction recorded there. | A proof accepted for a statement where neither the witness relation nor the M-SIS branch can hold (a forgery). |
 | **S2** | **One spend per key.** The tag is a function of that same secret, so a second spend of the same key produces the same tag; the chain refuses a tag it has already recorded. | Two accepted spends of one key with different tags, or a tag decoupled from the opened key. |
-| **S3** | **Conservation** (slot-amount layer only). A transaction's declared inputs equal its outputs plus the fee, as integers. | A spend whose amounts balance modulo `q` but not as integers — the "mint" case. |
+| **S3** | **Conservation** (committed-message layer only, unwired). A transaction's *committed* input amounts equal its committed output amounts plus the fee, as integers. There is no coin binding (§6): the messages are not tied to the notes they claim to spend. | A spend whose amounts balance modulo `q` but not as integers — the "mint" case. |
 
 S1 is what P0-1b is about. S2 is the tag. S3 exists only in the unwired layer and is stated for completeness.
 
@@ -54,9 +54,13 @@ concatenation `pk_j ‖ T ‖ b_j` — the key, the anchor's tag, and the class 
 `1,024 = 32^depth` members at `depth = 2`.
 
 **Commitment.** The BDLOP commitment `(t; u) = (B; b)·s + (0; m)`, hiding under Module-LWE and binding under Module-SIS
-(`bdlop.py`). The proof commits to the secret vector `s` and to the response masks.
+(`bdlop.py`). It commits to the **message block of the relation** — the per-slot amount and bit messages, the
+quotient/carry messages and the mask images -- not to the ring secret `s`, which is the witness used to form responses.
+The earlier version of this paragraph said the proof commits `s` and the masks; the review showed the committed
+messages are the statement's, and the masks are only transmitted as responses.
 
-**Proof.** `Proof(commitment t, response z' and z, h, challenges c and c')` — SMILE Fig. 9, with the transcript
+**Proof.** `Proof(commitment t, response z' and z, h, omega, challenges c and c')` — SMILE Fig. 9, with the
+transcript also absorbing the prover's `w`, and with the transcript
 absorbing the statement digest, the message, the commitment head, and (when present) the range and carry commitments
 **before** `c'` is drawn.
 
@@ -74,12 +78,15 @@ absorbing the statement digest, the message, the commitment head, and (when pres
   α challenge names.
 * **V7 relations** — the `LinearRelation` primitive, either in the legacy summed mode or with one independent challenge
   per relation (`independent_relation_challenges=True`).
-* **V8 tag** (when tag keys are supplied) — the tag equation.
+* **V8 tag** — **not in this list.** `verify_tagged` folds the tag `T` into each member of the statement and calls
+  `setmembership.verify`; the tag equation is checked there, not by a `tag_keys` argument (which raises by design). The
+  earlier version listed a V8 inside `verify` that does not exist.
 
 **Machine-checked arithmetic.** The slot map, CRT inverse, NTT and the parameter identities are covered by
 `FORMAL-ARITHMETIC.md` (checks M1–M2, F1–F4, C1–C5, N1–N5, R1–R4, S1–S3). This document *uses* that; it does not
-re-derive it. The one defect that document records (D1, `balance.build` cannot produce a witness) is in the slot-amount
-layer and does not touch the shipped path.
+re-derive it. The one defect that document recorded (D1) is **fixed** and lives in `balance.py` (coefficient-domain
+carry), not in the slot-amount layer; `python experiments/formal_arith/verify_arithmetic.py` reports all selected checks
+passing. An earlier version of this paragraph described D1 as an open slot-amount-layer defect.
 
 ---
 
@@ -87,13 +94,13 @@ layer and does not touch the shipped path.
 
 | | Assumption | Used by | Breaks if |
 |---|---|---|---|
-| **A1** | **M-SIS binding** of the commitment at the declared parameters. | L1 → L2, L3 | The estimator's figure is for generic attacks only; a structural attack would void this. `2^153.9` classical (`ESTIMATOR`, `vectors/estimator-sis.json`). |
+| **A1** | **M-SIS binding**, at two *different* instances: the key rows `A` (512×1664, **2^158.0** classical) for opening uniqueness (L3), and the BDLOP commitment relation B0 (1280×3968, **2^153.9** classical) for commitment binding (L1's M-SIS branch). They are not interchangeable; the review found an earlier version of this table quoting the B0 figure for both. | L1 → L2, L3 | Both figures are generic-attack estimates (±15-bit band); a structural attack would void them (C-17 is the study of that risk). Evidence: `vectors/estimator-sis.json` (labels `A` and `B0`), `ESTIMATOR`. |
 | **A2** | **M-LWE hiding** (needed for the ZK claim, not for soundness). | Not used below | — |
 | **A3** | **SMILE knowledge soundness**: a rewinding extractor yields `s*` with `M·s* = c*·E_ι`. **Not proven in this repository** (`docs/PAPER.md` §8). | L1 | Anything that breaks the paper's extraction. This is the load-bearing external assumption. |
 | **A4** | **Fiat–Shamir in the random-oracle model** (SHAKE256). | V4, and the extraction's challenge differences | A transcript collision, or a mismatch between prover and verifier absorptions. |
-| **A5** | **Rejection sampling** hides the abort distribution (the paper's lemma). | Soundness **and** ZK | A leak of the number of attempts. Measured ~6 attempts; `C-10` shows the timing channel is negligible for honest keys. |
+| **A5** | **Rejection sampling** hides the abort distribution (the paper's lemma). It is a **prover-side** device: the verifier is deterministic and never samples, so soundness does **not** use A5 — only ZK does. | ZK only | A leak of the abort distribution (a ZK break). Measured mean 4.25 attempts; `C-10` shows the timing channel is negligible for honest keys. |
 | **A6** | **α-slot accounting** — the per-constraint probability argument for the range rows. Written but not audited (`docs/ALPHA-SLOTS.md`). | L4 | A defect in the accounting. |
-| **A7** | **No-wrap arithmetic** — `K = 30`, every amount `< 2^30 = 1,073,741,824 ≤ q/2 = 2,147,483,168`, and every sum of amounts in a transaction stays below `q/2`. Supply cap `570,100,000 < 2^30`. | L4 | An amount or sum reaching `q/2`; then a congruence is not an integer equality. **Checked by consensus**: `MAX_ATOM = q/2`, supply cap. |
+| **A7** | **No-wrap arithmetic for the unwired slot layer** — `K = 30`, every amount `< 2^30`, and every per-transaction sum of committed amounts stays below `q/2`; the supply cap `570,100,000` is a consensus check. **What consensus enforces today is weaker:** `MAX_ATOM = q//2 = 2,147,483,168` per output, and there is no per-transaction sum bound — so A7 is a caller invariant of the slot layer (it refuses ≥`2^30`), not a consensus fact. The review found an earlier version claiming all of it as "checked by consensus". | L4 | A committed amount or sum reaching `q/2`; then a congruence is not an integer equality. The layer is not wired, so no shipped path relies on it. |
 
 **A3 is the honest weak point.** Every claim below is conditional on it, and it is exactly the thing an external
 cryptographer would have to write or refute. This document does not reduce it to anything smaller.
@@ -102,9 +109,11 @@ cryptographer would have to write or refute. This document does not reduce it to
 
 ## 3. Lemma L1 — extraction yields a witness relation (corrected form)
 
-**Statement.** Let two accepting transcripts for the same statement and commitment share the same challenge `c` but
-differ in `c'`, with challenge difference `c* = c' − c~' ≠ 0`. Then SMILE's extractor outputs `s*` and an index `ι`
-such that
+**Statement (as the paper states it).** SMILE's Theorem B.1 is a forking lemma over *two* pairs of accepting transcripts: the
+pairs share the final challenge `c` and differ in `c'` (with `c − c~` invertible), and a second pair with different `c'`
+values gives `A(z'−z~̂') = (c'−c*)pk_ι`. The extractor also aborts on its heavy-row/non-invertible events, and it
+outputs **either** the relation below **or** a solution to M-SIS for the commitment (the paper's B0 branch). This document
+uses the relation branch and A1 excludes the M-SIS branch; the repository does not re-prove either.
 
 ```
 A_ext · s* = c* · E_ι
@@ -158,26 +167,43 @@ ledger's value secret.
 
 ---
 
-## 5. Lemma L3 — the tag binds the spend to the opened key (S2)
+## 5. Lemma L3 -- the tag binds the spend to the opened key (S2), corrected 2026-12-03
 
-**Statement.** For an accepted tagged spend, the extracted witness opens the key `pk_ι` and the tag `T` under the same
-`ι` and the same secret. Consequently the tag is a function of the key, and the chain's spent-tag registry refuses the
-second spend of that key.
+**Statement (corrected).** For an accepted tagged spend, the extracted witness `s*` satisfies `A·s* = c*·pk_ι` and
+`A'·s* = c*·T_ι` for the same `ι` and the same `c*`. **Conditioned on `c*` being a unit in every slot**, the tag is a
+function of the opened key and the chain's spent-tag registry refuses a second spend. If `c*` is a zero divisor -- zero in
+some slot -- the tag can differ in those slots, and the earlier version of this lemma did not say so.
 
 **Proof.**
 
-1. The tag rows are appended to the matrix (`A'`), and every member carries `T` in the same position. L1 gives one
-   `s*` satisfying the whole block, so the same `s*` satisfies both the `A` block and the `A'` block.
-2. Binding (A1) makes the opening unique: a second opening of `pk_ι` with a different secret is an M-SIS solution.
-   Since `T = A'·s` is computed from that same secret, `T` is determined by the key.
-3. The registry is **state**, not proof: `chain.py` refuses a spend whose tag it has already recorded. So S2 is a
-   hybrid statement — proof soundness gives that the tag is key-determined; the ledger gives that it is spend-once.
+1. The tag rows are appended to the matrix (`A'`), and every member carries `T` in the same position. L1 gives one `s*`
+   satisfying the whole block, so the same `s*` satisfies both the `A` block and the `A'` block (relaxed by the same
+   `c*`).
+2. **The tag is determined only where `c*` is invertible.** Suppose a second accepted spend opens the same `pk_ι` with a
+   different tag `T' ≠ T`. Subtracting the two relations gives `A'·(s* − c*·s) = c*·(T' − T)`, where `s` is the honest
+   secret (`pk_ι = A·s`). If `s* = c*·s` then `T' = T` in every slot where `c*` is invertible; a differing tag therefore
+   requires either `c*` vanishing in some slot, or `s* − c*·s ≠ 0` -- a solution to M-SIS on the tag rows, which A1 rules
+   out.
+3. **Opening uniqueness needs the `A` instance, not B0.** A second opening of `pk_ι` with a *different short secret*
+   is `A·(s − s') = 0`: an M-SIS solution for the key rows `A` (512×1664, **2^158.0**), not for the BDLOP commitment
+   B0 (1280×3968, **2^153.9**). The earlier version quoted the B0 figure for both.
+4. The registry is **state**, not proof: `chain.py` refuses a spend whose tag it has already recorded. So S2 is a
+   hybrid statement -- proof soundness gives that the tag is key-determined (under the condition above); the ledger gives
+   that it is spend-once.
+
+**The error term the earlier version smoothed over.** `c*` is a challenge *difference*, and the extracted relation is
+relaxed by it. Two events must be excluded, not one:
+
+* `c* = 0` as a ring element -- the event L2's class row uses, quoted there as ≈`2^-181` from the challenge-space size;
+* `c* ≠ 0` but a **zero divisor** -- it vanishes in at least one of the 32 slots, and the tag is unconstrained there.
+  The exact probability depends on SMILE's challenge-space marginal, which the project has **not derived**. Under the
+  uniform-slot heuristic the union bound is `32/q^4 ≈ 2^-123` -- the same accounting this project already uses for
+  class-component unit checks (`REVIEW-FINDINGS.md:263`, `docs/C-1-VALUE-BINDING.md:327`). That is an estimate, not a
+  proof, and it is now listed as an open item in §8.
 
 **What this does not give.** It does not hide *which* key was spent from the ledger (the tag is public); it makes the
 repeat detectable without revealing the spender, which is the design, and the effective anonymity set is `n_V`
 (`ANONYMITY.md`).
-
----
 
 ## 6. Lemma L4 — the slot-amount layer's range and balance (S3, unwired)
 
@@ -212,12 +238,15 @@ wired.
 
 ## 7. The theorem, for the shipped configuration
 
-**Theorem.** Let A1, A3, A4, A5 hold. Then an accepted spend satisfies S1 and (with the ledger's registry) S2, up to
-the extractor's `c* = 0` event (≈2^-181) and the forging probability of M-SIS at the declared parameters.
+**Theorem.** Let A1, A3 and A4 hold. Then an accepted spend satisfies S1 and (with the ledger's registry) S2, up to
+the extractor's `c* = 0` event (≈2^-181, used by L2's class row), the event that `c*` is a non-unit (≈2^-123 under the
+uniform-slot heuristic; the exact value needs the challenge-space marginal -- open item 9 below), and the forging
+probability of M-SIS at the two declared instances (`A` 2^158.0, B0 2^153.9). A5 is not used: soundness has no
+rejection sampling.
 
 **Proof.** L1 gives the relaxed relation. L2 forces the class component of the extracted member to be 0, hence the
-member to be one the ledger records at the declared value — S1. L3 ties the tag to the same opening and the registry
-enforces one spend — S2. ∎
+member to be one the ledger records at the declared value — S1 (given A1 excludes the extractor's M-SIS branch). L3
+ties the tag to the same opening **when `c*` is a unit**, and the registry enforces one spend — S2. ∎
 
 **And for the unwired layer:** if A6 and A7 hold, L4 gives S3 for a spend using the slot-amount layer, which the chain
 does not call.
@@ -232,6 +261,13 @@ does not call.
    per-slot soundness claim.
 3. **The relation-challenge mode is Python-only.** `proof_rust` still has the summed semantics; nothing is wired until
    both agree. The mode is opt-in precisely so the byte streams stay identical in the meantime.
+9. **The `c*`-unit distribution in L3.** The tag-uniqueness error term depends on the probability that a SMILE challenge
+   difference vanishes in some of the 32 slots. The project has only the uniform-slot heuristic (`32/q^4 ≈ 2^-123`);
+   the true marginal for the paper's challenge space is an audit item, not a theorem here.
+10. **The Rust verifier does not enforce the class-component constant.** `verify_tagged_spend`/`prove_tagged` accept
+    arbitrary class components; the Python boundary now rejects non-constants, and the chain stays safe because
+    `tagged.py` re-derives them. Same-item list: enforce it in the Rust entry points too (see the 2026-12-03 review
+    record).
 4. **No-wrap depends on consensus state** (supply cap, `MAX_ATOM`). It is proven for the shipped parameters, not for an
    arbitrary future emission schedule.
 5. **L4 has no coin binding**, so it is a range/balance layer, not a confidential transaction.

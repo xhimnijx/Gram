@@ -67,7 +67,7 @@ At `δ = 1.0042` and `q ≈ 2^32`:
 > [!warning] This is not a 128-bit claim
 > These margins come from a root-Hermite heuristic, not from a lattice estimator run.
 > `PERFORMANCE.md` and [[Status and Honest Limitations]] say the same thing: **the
-> estimator has not been run**, and until it is, no security level may be claimed.
+> estimator has been run** (2026-12-01; reproduced 2026-12-03): B0 is **2^153.9** classical / 2^179.5 MATZOV, bounding **generic** lattice attacks only, with a +/-15-bit band. See [docs/ESTIMATOR.md](../docs/ESTIMATOR.md).
 > The numbers above are the inputs a reviewer would use.
 
 ## Why the target is `2β′` and `8dβ`

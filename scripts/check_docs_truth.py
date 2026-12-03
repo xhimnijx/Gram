@@ -300,6 +300,33 @@ def find_broken_site_links(path: pathlib.Path | None = None) -> list[tuple[str, 
 TEST_PATH = re.compile(r"`(tests/[A-Za-z0-9_.-]+\.py)`")
 
 
+#: Phrases that assert the estimator has never been run. Current documentation may not say this: it was run on
+#: 2026-12-01 and reproduced to the bit on 2026-12-03. Dated records are exempt through `is_record`, which is how the
+#: project keeps history without letting it contradict the evidence.
+FALSE_NEGATIONS = re.compile(
+    r"no estimator run|no lattice estimator has been run|estimator (?:has )?not been run|not yet run here",
+    re.IGNORECASE,
+)
+
+
+def find_false_negations(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
+    """Every current document that still says the estimator has not been run."""
+    root = ROOT if root is None else root
+    problems: list[tuple[str, int, str]] = []
+    for path in markdown_files(root):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if is_record(text, path, root):
+            continue
+        for number, line in enumerate(text.splitlines(), start=1):
+            match = FALSE_NEGATIONS.search(line)
+            if match is not None:
+                problems.append((_relative(path, root), number, match.group(0)))
+    return problems
+
+
 def find_missing_test_paths() -> list[tuple[str, int, str]]:
     """A rejected code span that names a test file which does not exist."""
     problems: list[tuple[str, int, str]] = []
@@ -322,6 +349,16 @@ def main() -> int:
     problems = find_stale() + find_stale_genesis() + find_stale_site()
     broken_links = find_broken_site_links()
     missing_tests = find_missing_test_paths()
+    false_negations = find_false_negations()
+    if false_negations:
+        print(
+            f"{len(false_negations)} document line(s) still claim the estimator has not been run:",
+            file=sys.stderr,
+        )
+        for path, number, phrase in false_negations:
+            print(f"  {path}:{number}  {phrase}", file=sys.stderr)
+        return 1
+
     if missing_tests:
         print(f"{len(missing_tests)} document(s) cite a test file that does not exist:", file=sys.stderr)
         for path, number, cited in missing_tests:

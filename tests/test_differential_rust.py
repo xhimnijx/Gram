@@ -218,6 +218,34 @@ def test_the_two_verifiers_agree_on_a_valid_tagged_proof(rig):
     assert python_result == rust_result
 
 
+def test_the_rust_boundary_refuses_a_non_constant_class_component(rig):
+    """The 2026-12-03 review's reachable defect, end to end.
+
+    The reviewer built a proof over a decoy whose class component was the polynomial `X`; the Rust verifier accepted it
+    while the Python verifier refused. The chain was safe because `tagged.py` re-derives the components from the ledger,
+    but a lower-level boundary that silently accepts a statement its own soundness argument does not cover is exactly
+    what this project is trying to stop. `rust_backend` now fails closed on a non-constant component.
+    """
+    from radix_testnet import prover as prover_module
+
+    spend = T.value_bound(rig["spend"], rig["note_values"])
+    per_member = list(spend.class_bits[0])
+    x = (0, 1) + (0,) * (SMILE.ring_degree - 2)
+    per_member[0] = (x,)
+    tampered = replace(spend, class_bits=(tuple(tuple(bits) for bits in per_member),))
+
+    previous = prover_module.BACKEND
+    prover_module.set_backend("rust")
+    try:
+        assert prover_module.verify_tagged(PARAMETERS, tampered) is False, (
+            "the Rust boundary accepted a non-constant class component"
+        )
+        # The honest spend still verifies through the same boundary: the check is not a blanket refusal.
+        assert prover_module.verify_tagged(PARAMETERS, spend) is True
+    finally:
+        prover_module.set_backend(previous.value)
+
+
 def test_the_two_verifiers_agree_that_value_is_bound_into_the_statement(rig):
     """P0-1b: the component is what binds, and both verifiers enforce it identically.
 

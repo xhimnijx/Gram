@@ -52,7 +52,7 @@ This is the check that distinguishes "the port compiles" from "the port is corre
 
 - **No security proof of the composition.** The individual lemmas are from the paper;
   the composition is `REVIEW-FINDINGS.md`, not a theorem.
-- **No estimator run.** The parameters have not been priced by a lattice estimator.
+- **The estimator has been run** (commit `67e4e7d`, reproduced 2026-12-03): relation A 2^158.0, binding relation B0 **2^153.9** classical / 2^179.5 MATZOV, generic lattice only, +/-15-bit band. Evidence: [docs/ESTIMATOR.md](../docs/ESTIMATOR.md).
   See [[Status and Honest Limitations]].
 - **No audit.** Two cryptographers reviewed this informally and found real bugs; that
   is not an audit and is not presented as one.

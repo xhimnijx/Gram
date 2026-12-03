@@ -460,6 +460,37 @@ def verify_binary_path() -> Path:
     return binary_path().with_name(name)
 
 
+def _class_components_are_constants(class_bits, ring_degree: int) -> bool:
+    """P0-1b trust boundary: every class component must be the constant 0 or 1.
+
+    The zero row's argument (docs/SOUNDNESS-PROOFS.md section 4) needs the extracted member's class component to be a
+    *constant*: an arbitrary polynomial can be a zero divisor, so `c* * b = 0` could hold in a slot without forcing `b`
+    to be 0 and the value stamp would be hidden. `tagged.py` derives the components from the ledger, so the chain is
+    safe; this check makes the lower-level Rust entry points honour the same rule. Found by the 2026-12-03 review,
+    which built a proof over a non-constant component that the Rust verifier accepted and the Python one rejected.
+
+    Shape: one input's per-member list -- `(member -> (component -> polynomial))`. The caller loops over inputs.
+    """
+    if class_bits is None:
+        return False
+    for per_member in class_bits:
+        if per_member is None:
+            return False
+        for component in per_member:
+            try:
+                values = tuple(int(value) for value in component)
+            except (TypeError, ValueError):
+                return False
+            if len(values) != ring_degree:
+                return False
+            # A constant polynomial is `c` in every slot, which in coefficient form is `(c, 0, ..., 0)`.
+            if values[0] not in (0, 1):
+                return False
+            if any(value != 0 for value in values[1:]):
+                return False
+    return True
+
+
 def verify_tagged_spend(parameters, spend) -> bool:
     """The node's verifier, routed through Rust, for a tagged spend.
 
@@ -476,6 +507,11 @@ def verify_tagged_spend(parameters, spend) -> bool:
     bits_per_input = spend.class_bits
     if parameters.class_rows and bits_per_input is None:
         return False
+    if parameters.class_rows:
+        for bits in bits_per_input:
+            if not _class_components_are_constants(bits, SMILE.ring_degree):
+                # Fail closed on a statement this system's proof was never sound for; the review is why.
+                return False
     for position, (ring_keys, tag, signature) in enumerate(
         zip(spend.rings, spend.tags, spend.signatures)
     ):
@@ -511,11 +547,19 @@ def prove_tagged(
     """
     from radix_core.candidate_b.lattice import ring_signature as RS
 
-    tag = RS_tag_of(parameters, secret)
-    extended_matrix = parameters.extended
+    # The class-component rule is checked before any cryptography: an invalid statement should be refused without
+    # computing a tag or starting the Rust child.
     if parameters.class_rows:
         if class_bits is None or len(class_bits) != len(ring_keys):
             raise RustProverError("one class component per ring member is required")
+        if not _class_components_are_constants(class_bits, SMILE.ring_degree):
+            raise RustProverError(
+                "a class component is not the constant 0 or 1; the P0-1b argument does not cover it "
+                "(docs/SOUNDNESS-PROOFS.md section 4)"
+            )
+    tag = RS_tag_of(parameters, secret)
+    extended_matrix = parameters.extended
+    if parameters.class_rows:
         extended_ring = tuple(
             key + tag + tuple(bits) for key, bits in zip(ring_keys, class_bits)
         )

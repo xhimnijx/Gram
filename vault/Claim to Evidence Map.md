@@ -37,7 +37,7 @@ claim is not in this table, it is not claimed.
 
 | # | Not claimed | Why |
 |---|---|---|
-| N1 | 128-bit security | No estimator run; see [[Status and Honest Limitations]] |
+| N1 | 128-bit security | Estimator run: B0 **2^153.9** classical (generic lattice only, +/-15-bit band); see [docs/ESTIMATOR.md](../docs/ESTIMATOR.md) |
 | N2 | The composition is proven | The paper's lemmas are used; the composition is reviewed, not proved |
 | N3 | The Gaussian sampler is discrete | It is continuous-then-rounded; `O(1/s)` difference, documented |
 | N4 | Verification meets the 100 ms target on a phone | Measured 110 ms on desktop, which is already over |

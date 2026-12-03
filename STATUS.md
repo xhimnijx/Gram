@@ -33,8 +33,11 @@ amount, and checks the signature against it. The soundness argument is **inhomog
 1. **It is a construction invented for this project**, not a transcription of a published scheme. Everything else in
    the system is a careful port of SMILE (ePrint 2021/564). This one piece is original, and **nobody has reviewed
    it.** It is written up in `docs/VALUE-BINDING.md`, and it is the single highest-risk thing here.
-2. **No estimator run has been done**, so no security level may be claimed. `docs/ESTIMATOR.md` records what blocks
-   it: at `ord_256(q) = 4` the published module-LWE estimator does not apply directly.
+2. **The estimator has been run** (commit `67e4e7d`, reproduced to the bit on 2026-12-03): relation A is
+   **2^158.0** classical, and the binding relation B0 -- the weakest, and the one that matters -- is **2^153.9**
+   classical / 2^179.5 MATZOV, with a +/-15-bit band. It bounds **generic** lattice attacks only: at
+   `ord_256(q) = 4` the ring is partially split and the estimator does not model that structure (C-17). Evidence:
+   `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
 3. **Amounts are public** (D9). Hiding the value of a transaction was investigated and does not work at these
    parameters, because `R_q` decomposes into 32 independent slots and every provable relation is a product of
    per-slot constraint sets. Hiding *who paid whom* does work.
