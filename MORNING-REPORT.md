@@ -113,10 +113,20 @@ I start them.
 
 ## Honest limits of tonight
 
-- **CI is not green.** Three Linux-only failures remain after I fixed two: the chaos partition test and the DoS relay
-  queue, plus a webhooks opt-in error. I reproduced and **fixed** two genuine test-design defects (a relay queue that
-  raced its own workers, a partition assertion relying on socket-close semantics) and am **not** calling the third
-  fixed — it needs a Linux run, not a guess.
+- **CI took five rounds and is now green on the push gate.** Every failure was a real test-design or documentation
+  defect, not a product regression, and each is fixed with the reason written down:
+  - a **relay queue test that raced its own three workers** — it set capacity 1 and expected four jobs to be
+    accepted, which only holds if a worker drains between submissions;
+  - a **chaos partition assertion that relied on socket-close semantics** — `Server.stop()` closes the listening
+    socket without joining the accept thread, so on Linux the peer was still reachable; it now asserts against an
+    address nothing listens on, which is the protocol's actual notion of unreachable;
+  - a **time-based budget that a slow runner refills mid-test** (two failures, one cause): 8 units over 20 s means a
+    token returns every 2.5 s, and the CI loop was slower than that, so a ninth verification was admitted;
+  - the **N-7 after-close measurement raced the honest `hello`'s own 40-byte reservation**;
+  - and my own new **`docs` job caught five dead links** in `RELEASING.md` pointing into the gitignored
+    `_github-setup/`, which no reader can open.
+  A gate that only checked "new modules are mentioned" would have let all of these through; each guard found real
+  breakage in a document or a test's own logic.
 - **Nothing here is reviewed.** The suite passing means the code does what its tests say; nine times out of ten when
   I measured against an independent reference, the reference disagreed with something.
 - **Every phone figure is a projection.** No phone has run the prover.
