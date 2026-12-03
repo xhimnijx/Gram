@@ -1,7 +1,24 @@
 # F-5 — Annual storage growth and the minimum full-node hardware
 
-**Status: measured and published; the honest conclusion is that a full node today is not viable
-for a year, and the first limit is not the disk.** Everything below is one transaction per
+**Status: measured and published, and CORRECTED on 2026-12-03 because two of its conclusions were overtaken by
+later work.** The original text below measured the JSON whole-file writer and found a hard viability wall at ~97 days.
+**S-1 replaced that writer with an incremental SQLite one** -- per-block persist is 11.0-12.4 ms FLAT across a 20x
+chain-size range, and 244 MB/day instead of 17.76 TiB/day -- so **the 97-day write wall no longer exists**, and
+**N-10** replaced the whole-chain `getchain` cap that this document also called a limit. What remains is the startup
+**load**: peak RSS still scales with chain size (S-1 measures 82.2 / 143.3 / 257.9 / 455.0 MiB at 100 / 400 / 1,000
+/ 2,000 blocks), which fits **0.1962 MiB per block** on those endpoints and gives, at 120 s blocks:
+
+| RAM | chain that fits at startup | at 262,800 blocks/year |
+|---|---|---|
+| 16 GB | ~82,900 blocks | ~0.32 year |
+| 32 GB | ~166,000 blocks | ~0.63 year |
+| **48 GB** | **~250,000 blocks** | **~0.95 year** |
+
+So a 48 GB machine now reaches about a year instead of 97 days -- roughly a **3.5x extension** -- and the wall is
+**load RAM, not the writer**. That is a projection from S-1's measured table, not a fresh year-size run, and it is
+labelled as one. The proper fix is S-1 section 7.1's lazy load model, which is not built.
+
+The original measurement follows, kept because it is the record of what was true of the JSON writer. Everything below is one transaction per
 120-second block — the *low* end of the 1–3 transactions-per-block design target in
 `docs/CONSENSUS.md` §1, so the storage figures here are a floor rather than the expected load.
 
@@ -58,6 +75,10 @@ implementation needs to start, validate and persist **continuously, from genesis
 viable for **at most ~97 days** at 1 tx/block. A 16 GB machine gets 39 days and a 32 GB machine
 79 days, limited by the startup peak-RSS fit, not by disk. After ~97 days the whole-file rewrite
 alone exceeds the 120 s block interval, and no hardware upgrade fixes a quadratic file writer.
+
+> **CORRECTED 2026-12-03:** the 97-day figure and the sentence above describe the JSON writer that no longer
+> ships. With the incremental writer the 48 GB machine reaches **~0.95 year** (see the status note at the top), and
+> the limit is startup RAM rather than write time. The 16/32 GB figures scale the same way: ~0.32 and ~0.63 year.
 
 **The first limit is not even the machine.** `handle_p2p` answers `getchain` with the **whole
 chain in one p2p message**, capped at `p2p.MAX_MESSAGE` = 64 MiB. At the measured 55.9 KB per
