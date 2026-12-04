@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**98 of 154 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**97 of 154 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
 Read it as a request list rather than an apology. Almost every entry has a named input that would turn it into
@@ -154,6 +154,23 @@ At K = 24 one proof goes from about **0.21 s** to about **0.9 s** on the measure
 **The question for the owner:** accept the measured channel, or pay ~3-4x proving time for constant-work proving? The
 project's position so far has been that a measured-negligible channel does not justify a 4x cost before the audit
 prices the threat model -- but this trades security margin for everyday usability, so it is the owner's call.
+
+### C-1's done-when needs restating before it can be ticked (recorded 2026-12-04)
+
+**What is blocked.** C-1 is reopened because its own evidence says the done-when is unmet while the plan's later
+paragraph says P0-1b met it. Both are partly right: P0-1b delivered *a written construction, a soundness argument and
+working proofs in both languages* -- for **public-amount value binding**. The research question C-1 actually asked was
+the **range proof / confidential amounts**, and D9 resolved that negatively rather than delivering it. The item's
+done-when does not distinguish the two, so the tick was reading one half and the report the other.
+
+**What was corrected around it:** the affordability argument used the 8.3 KB target D7 had withdrawn before D9 was
+recorded (operative row: 120 KB; the prototype is 1.78x, and the paper's own confidential transaction is inside the
+budget); "unreachable" was stronger than the evidence; the universal product-set lemma was stated as a theorem. All
+fixed in `docs/C-1-VALUE-BINDING.md` §4.4b and D9's correction note.
+
+**The decision needed:** restate C-1's done-when explicitly -- e.g. "value-binding binding construction delivered
+(P0-1b); confidential amounts resolved negatively by D9" -- or keep it open as a research item. Either is fine; the
+current state where the plan and the report disagree is not.
 
 ## 6. Needs legal, corporate and commercial work
 

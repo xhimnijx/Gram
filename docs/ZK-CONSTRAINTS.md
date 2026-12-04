@@ -120,14 +120,12 @@ diagonal only. So the bridge is missing *here*, not missing from lattice cryptog
    argument, a fresh estimator run (C-2), a fresh automorphism/structural analysis (C-17) for a more structured ring,
    and a rewrite of the soundness accounting. This is a hard fork of the proof system, not a flag.
 
-4. **The size budget.** The project's *derived* target is ≈8.3 KB on the wire (8,296 B in C-1's arithmetic). The
-   shipped 2-in/2-out spend is already **111,070 B on the wire** -- 13.4× over that target -- so the target is
-   aspirational, not met. Against the same target:
+4. **The size budget.** The 8.3 KB target was **withdrawn by D7**; the operative row is **≤ 120 KB wire per 2-in/2-out spend**, and the shipped envelope is already **2.05x** that row (D11). Against the operative budget:
    - the only in-system construction (amount in slot 0, `K = 30` binary planes per amount, `e`-weighted relations --
-     `radix_core/candidate_b/lattice/slot_amounts.py`) is **85,248 B of proof, ≈213 KB on the wire, 25.7×** the target
-     for 2-in/2-out;
-   - the paper's own confidential transaction is a **26.49 KB proof ≈66 KB on the wire, ≈8×**;
+     `radix_core/candidate_b/lattice/slot_amounts.py`) is **85,248 B of proof, ≈213 KB on the wire: 1.78x**;
+   - the paper's own confidential transaction is a **26.49 KB proof ≈66 KB on the wire, 0.55x** -- inside the budget;
    - the published ULP/range primitives cost ~11.8 KB for a 32-bit range proof on their own.
+   (The 25.7x figure in earlier revisions compared against the withdrawn 8.3 KB target; C-1's 2026-12-04 audit corrected it.)
 
 5. **The device, quantum and setup constraints, together.** The architecture decision (`docs/ARCHITECTURE-DECISION.md`)
    measured the transparent hash-based route: a monolithic STARK at production parameters is **2.49 GiB peak for a
@@ -178,7 +176,7 @@ So the confidential-amount problem splits cleanly:
 | half | status |
 |---|---|
 | **balance** | a public check on homomorphic commitments; no proof-system change needed |
-| **range / non-negativity** | needs the primitive §3.4 says is missing (ULP), or the slot-0 construction, which is sound but 25.7× over the wire budget |
+| **range / non-negativity** | needs the primitive §3.4 says is missing (ULP), or the slot-0 construction, which is conditional and 1.78x over the operative (120 KB) wire budget |
 
 **What R2 does not give you:** binding the value commitment to the note's key. A public balance check says the
 *committed values* sum correctly; it does not say a value commitment belongs to the note being spent. That is the
