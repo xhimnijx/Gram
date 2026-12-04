@@ -1,0 +1,86 @@
+# Confidential V2 — programme brief
+
+**Status: owner decision D15 (2026-12-04). Design and implementation are underway; nothing here is a claim.**
+This document is the contract for the programme: what is being built, why the two problems are one, what is known
+to be hard, how the work is split, and when a result may be believed. The policy decision is recorded in
+`docs/DECISIONS.md` D15; the research it replaces is `docs/C-1-VALUE-BINDING.md`.
+
+## 1. What the owner decided
+
+- **Private amounts.** Notes and spends must hide values; the ledger must not publish them.
+- **Fix the `1,024 -> n_V` anonymity gap.** The ring must not be filtered down by equal-value classes.
+- **Size and phone constraints are withdrawn.** Desktop-class nodes are the target; a large proof/wire is acceptable
+  if the privacy argument is sound.
+- **No launch claim.** No protocol change is activated, and no confidentiality claim is made, until the soundness
+  argument is written and independently reviewed.
+
+## 2. Why these are one problem
+
+Today's value binding is a *filter*: a ring member is openable only if the ledger records a note of the declared value
+under it, so the plausible set is `n_V` (members whose note holds that value), not the ring size. The filter exists
+because values are public. Hide the values, and the verifier cannot tell which members hold what: the filter
+disappears, and the plausible set becomes the ring (subject to pool size and decoy policy). So private amounts are not
+an add-on to the anonymity fix; they *are* the anonymity fix. The converse also holds: any design that hides values
+must still prove **value attachment** (the note really holds the declared amount) or inflation returns -- so the
+class row must be replaced, not merely deleted.
+
+## 3. The target architecture (to be confirmed by the design workstream)
+
+- **Note:** `(key, commitment C, hint)`. The ledger records `C` and the ring/tag state; values are never on chain.
+- **Spend proof:**
+  1. ring membership over **keys only** (1,024 members, no value filter);
+  2. linkable tag from the same witness (unchanged from the current design);
+  3. **coin binding**: the note's committed value is the value being spent (replaces the class row);
+  4. **balance**: committed inputs equal committed outputs plus the fee;
+  5. **range**: each output value lies in `[0, MAX_ATOM)`.
+- **Decoy selection:** over all eligible notes with a stated, measured policy; bootstrap rule for a young pool; no
+  value filtering. Effective anonymity must be measured, not asserted.
+- **Fork:** new protocol version and envelope, new genesis, new vectors, activation gated.
+
+## 4. The known obstacle and the two routes
+
+C-1 proved the central obstruction: coefficient-domain digit membership and integer balance are not product sets over
+the 32 quartic slots, so they cannot be stated in the current relation class without help. Options:
+
+1. **Slot-0 amounts.** Carry the amount in slot 0 with binary planes and `e`-weighted relations
+   (`slot_amounts.py`). The prototype's proof was ~85 KB and ~1.78x the old wire budget -- now affordable. Open:
+   coin binding to the ledger commitment, composition with extraction, alpha-slot accounting (A6), and the
+   relation-challenge mode's Python/Rust parity.
+2. **New relation class.** A fully-splitting modulus plus a `Z_q`-linear-relation proof (the paper's ULP route):
+   new extraction argument, estimator and C-17 re-runs, both implementations. Larger, but removes the slot-0 hack.
+
+The design workstream must pick one, justify it, and state what would falsify the choice.
+
+## 5. Hard problems to be solved (not assumed away)
+
+- **Coin binding.** The ledger commitment `C` and the proof's committed value must be tied to the same witness and
+  the same opening; the retired shift's failure was exactly a statement the attacker could influence. The new
+  binding must be derived from the ledger, not the spend.
+- **Range and balance soundness.** A commitment opening is not a range proof; the coefficient-domain obstruction is
+  real. The slot-0 construction's assumptions (A6/A7) must be written, not inherited silently.
+- **Extraction composition.** The relaxed relation `A_ext s* = c* E_iota` and the `c*`-unit event must be re-derived
+  for the new statement; a zero-divisor `c*` must not let a value escape.
+- **Anonymity accounting.** With values hidden, `n_V` should become the ring; this must be measured against decoy
+  selection, pool size, change patterns, and any value-correlated timing.
+- **Fee and reward leakage.** Mining rewards and fees are still visible in some form; what that reveals and how to
+  bound it is part of the design.
+- **No wrap / supply cap.** Range bounds must interact correctly with `MAX_ATOM` and the supply cap.
+
+## 6. Workstreams and done-when
+
+| Stream | Output | Done when |
+|---|---|---|
+| **A. Anonymity** | `docs/ANONYMITY-V2.md`, simulation under `experiments/confidential_v2/` | decoy policy stated; measured effective set on synthetic pools; bootstrap rule; no value filter remains |
+| **B. Construction** | `docs/CONFIDENTIAL-V2-DESIGN.md`, statement/commitment/range/balance/coin-binding spec, prototype sketch | every relation named with its matrix rows, transcript, and assumptions; route chosen with justification |
+| **C. Soundness/risk** | `docs/CONFIDENTIAL-V2-RISK.md` | adversarial review of A+B; each gap has a closure or a stated assumption; no unresolved critical |
+| **D. Implementation** | Python prototype; then Rust | private notes prove/verify end to end; balance/range/coin-binding negatives refused; Python/Rust parity |
+| **E. Fork** | version/envelope/genesis/vectors/activation | new genesis and vectors pinned; activation gated on review |
+| **F. Audit** | independent review of the new construction | review recorded; no confidentiality claim before it |
+
+PLAN items C-18..C-23 track these; BLOCKED records what is needed from outside.
+
+## 7. What is explicitly not claimed now
+
+No confidentiality, no anonymity improvement, no security level, no launch. The current shipped protocol remains
+P0-1b with public amounts and value-filtered rings until the new design is reviewed and activated. This brief is a
+plan; it is not evidence that the plan works.
