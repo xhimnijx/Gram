@@ -11,7 +11,7 @@ tags: [lesson, module-6]
 - Explain what a fast unit test, a differential harness, a mutation audit, an independent vector
   suite, a docs-truth gate and a slow real-proof suite can and cannot establish.
 - Read a test result and say whether it is a *gate* or decoration.
-- Reproduce the counts: 2,676 collected tests, and the 38/38, 48/48 and 46/46 vector checks.
+- Reproduce the counts: 2694 collected tests, and the 38/38, 48/48 and 46/46 vector checks.
 - State plainly what no test in this repository proves.
 
 ## Before you start

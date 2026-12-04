@@ -131,6 +131,13 @@ policy; not imported by any product path), and `experiments/confidential_v2/stat
 reconciliation:** the 24-row per-input relation is adopted; the design's 27-row statement and its §6 size estimate
 are provisional until recomputed. The toys prove nothing about security.
 
+**First code slices (same day, toy/experimental only):** `radix_testnet/v2_conservation.py` + 10 tests
+(block-reward identity, conservation residual, the exact no-wrap bound and shape limits, and the D16
+supply-schedule status as data); `radix_core/candidate_b/lattice/v2_statement.py` + 8 tests (the 24-row
+layout at real parameters: four blocks, 34 witness components per input, derived `z` width 49, inherited
+`z'` width, 30 range planes). Both modules are experimental, are not imported by any product path (an AST
+test proves it), and change no consensus rule.
+
 **Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;
 consensus-level no-wrap; the ZK simulation argument; then the Python prototype, with the "minimum evidence set" in the
 risk document as the acceptance bar.

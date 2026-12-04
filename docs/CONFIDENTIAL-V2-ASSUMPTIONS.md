@@ -235,3 +235,8 @@ Executable artifacts now exist and are toy-only:
 **None of this changes the evidence status in the tables above**: the load-bearing steps (CB-1/A8, A11, A9, A10, the
 c*-unit marginal, the parameter fixed point, the real extraction and the ZK simulator) remain unproven. The toys can
 refuse constructed negatives; they cannot show security.
+**Update.** The first real-parameter slices now exist (still toy/experimental and not wired):
+`radix_testnet/v2_conservation.py` (mint/conservation/no-wrap arithmetic and the D16 status as data) and
+`radix_core/candidate_b/lattice/v2_statement.py` (the adopted 24-row layout at real parameters; derived `z`
+width 49, inherited `z'` width 13, 34 witness components per input). Their tests prove counts and negative codes,
+not soundness; the assumption statuses in the tables above are unchanged.
