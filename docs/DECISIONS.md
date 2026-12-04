@@ -793,8 +793,9 @@ classes (where the Gaussian density is 2^-328 or lower), so it neither falsifies
 `docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`): `B0-V2-C1` is **2^122.06 classical / 2^149.06 MATZOV** (generic
 attacks only, ±15-bit band), 5.9 bits below 2^128; `B0-V2-1x1` is 2^131.98 / 2^158.54; `B_c` and
 `[B_c;b_c]` remain unpriced pending the A11 norm. **Consequence: route (i) cannot support a 128-bit claim.**
-The prototype continues unclaimed; the next owner-delegated step is to cost route (ii) or record the
-no-claim outcome. No claim is made.
+The prototype continues unclaimed; the next owner-delegated step was to cost route (ii) or record the
+no-claim outcome — **completed as D19** (`docs/ROUTE-II-COSTING.md`): route (ii) is costed and not chosen, and
+the V2 claim track is stopped. No claim is made.
 
 **Why (b) and not (a) or (c).** Route (i) is cheap to keep alive and the CB-1 experiment plus pricing are the two
 artefacts that decide whether any claim is possible; they are bounded work. Route (ii) (ULP / fully-splitting
@@ -838,3 +839,22 @@ simulator remain unwritten, and the absorbing order must be implemented byte-for
 CB-1, A10, ZK or the F2 ceiling. It is a convergence decision so that one statement is priced, reviewed and
 implemented; D17 may still choose route (ii), which would retire this layout.
 
+## D19 — Route-(ii) costing outcome and the V2 claim track (2026-12-04; owner-delegated)
+
+The owner-delegated next step after D17 was to cost route (ii) or record the no-claim outcome. **Decision: the
+V2 claim track is stopped; route (ii) is recorded as costed-and-not-chosen.** The costing package
+(`docs/ROUTE-II-COSTING.md` + four component documents + five scripts) shows that route (ii) cannot support a
+128-bit claim on today's evidence: its product-proof bound is 2^-113.66 at [25]'s published parameters and a
+ceiling of ≈2^-121.66 under unpriced assumptions at `q≈2^32, k=4`; the fully-splitting modulus turns SMILE's
+`q^-4` slot marginal into `q^-1` and the shipped extraction theorem does not transfer; the 1,024-member ring is
+off the `l=128` ladder; the honest implementation/audit cost is 16–30 months plus a proof-budget renegotiation.
+
+**Consequences.** (1) No confidentiality, anonymity or value-binding claim is made for V2, ever, without a new
+construction and a new independent review. (2) Route (i) is kept only as D17's explicitly unclaimed research
+prototype. (3) A bounded no-code feasibility package (statement spec, modulus/C-17/C-2 checks, ULP-extraction +
+boost note, internal attack) is described with kill criteria but **not authorised**; it would need the owner's
+explicit go-ahead and would still target at most ~121 bits. (4) Nothing activates; the shipped protocol remains
+P0-1b with public amounts.
+
+Supporting artefacts: `experiments/route_ii/ulp_relation_model.py`, `splitting_modulus_check.py`,
+`ulp_claim_budget.py`, and the four `ROUTE-II-*` documents; reproducible by command.

@@ -39,6 +39,11 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`AUDITS/2026-12-04-confidential-v2-design-review-round2.md`](AUDITS/2026-12-04-confidential-v2-design-review-round2.md) | **The round-2 independent review of the remediation**: page-one fatal lines (A11 structural, E7 wrong equation, A6 203 roots), the Q1–Q7 answers, and the recommendation to pause the claim track |
 | [`CONFIDENTIAL-V2-CB1-EXPERIMENT.md`](CONFIDENTIAL-V2-CB1-EXPERIMENT.md) | The scaled CB-1 experiment (C-34): what was searched, the results and the honest limitation that it neither falsifies nor supports CB-1 at V2 |
 | [`CONFIDENTIAL-V2-ESTIMATOR-RUN.md`](CONFIDENTIAL-V2-ESTIMATOR-RUN.md) | The C-35 C-2 estimator run: B0-V2 estimates (2^122.06 classical for C-1), unpriced rows, commands and limitations |
+| [`ROUTE-II-COSTING.md`](ROUTE-II-COSTING.md) | **Route-(ii) costing and D19**: the ULP/fully-splitting-modulus verdict, the component summaries, and why the V2 claim track is stopped |
+| [`ROUTE-II-ULP.md`](ROUTE-II-ULP.md) | The ULP proof-system component: primitives, what the current relation cannot express, toy evidence, size order |
+| [`ROUTE-II-MODULUS.md`](ROUTE-II-MODULUS.md) | The fully-splitting modulus: candidate primes, extraction marginals, boost limits, C-2/C-17 re-runs |
+| [`ROUTE-II-IMPLEMENTATION.md`](ROUTE-II-IMPLEMENTATION.md) | Engineering/fork/audit cost: 13 workstreams, 16–30 months, budget supersession |
+| [`ROUTE-II-CLAIM-FEASIBILITY.md`](ROUTE-II-CLAIM-FEASIBILITY.md) | Claim-level arithmetic and go/no-go criteria: no 128-bit claim on either route |
 | [`CONFIDENTIAL-V2.md`](CONFIDENTIAL-V2.md) | **Owner decision D15: private amounts + unfiltered ring anonymity** -- the programme brief, contract and workstream tracking |
 | [`CONFIDENTIAL-V2-DESIGN.md`](CONFIDENTIAL-V2-DESIGN.md) | The V2 construction design (slot-0 route), with the 24-row layout reconciliation note |
 | [`CONFIDENTIAL-V2-ASSUMPTIONS.md`](CONFIDENTIAL-V2-ASSUMPTIONS.md) | The V2 assumptions/evidence ledger: 6 inherited + 6 new assumptions and the minimum evidence set |

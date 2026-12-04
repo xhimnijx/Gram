@@ -180,6 +180,17 @@ independent cryptographer: seven scopes (coin binding first), the construction i
 questions we most want answered (including "what is the cheapest way to kill this?"), the evidence and
 reproduction commands, and the statement that no audit, claim or activation exists.
 
+**Route-(ii) costing is complete (2026-12-04, D19).** Four workstreams produced
+[`ROUTE-II-COSTING.md`](ROUTE-II-COSTING.md), [`ROUTE-II-ULP.md`](ROUTE-II-ULP.md),
+[`ROUTE-II-MODULUS.md`](ROUTE-II-MODULUS.md), [`ROUTE-II-IMPLEMENTATION.md`](ROUTE-II-IMPLEMENTATION.md) and
+[`ROUTE-II-CLAIM-FEASIBILITY.md`](ROUTE-II-CLAIM-FEASIBILITY.md), plus five executable scripts under
+`experiments/route_ii/`. **Outcome: route (ii) is costed and not chosen** — it cannot support a 128-bit claim on
+today's evidence (ceiling ≈121.66 bits under unpriced assumptions; 2^-113.66 at [25]'s own parameters; the
+fully-splitting modulus destroys SMILE's extraction theorem; the ring-size ladder breaks; 16–30 months and a
+budget renegotiation). **The V2 claim track is stopped.** Route (i) remains D17's explicitly unclaimed
+prototype; the only optional next spend is the bounded no-code feasibility package in `ROUTE-II-COSTING.md` §4,
+which is not authorised. No claim is made anywhere.
+
 **Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;
 consensus-level no-wrap; the ZK simulation argument; then the Python prototype, with the "minimum evidence set" in the
 risk document as the acceptance bar.
