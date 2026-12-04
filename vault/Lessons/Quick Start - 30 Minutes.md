@@ -5,7 +5,7 @@ tags: [lesson, course-map, quickstart]
 
 # Quick start: the whole system in 30 minutes
 
-If the 38-lesson course feels like too much — it is a semester of material, not a sitting — read only this page.
+If the 39-lesson course feels like too much — it is a semester of material, not a sitting — read only this page.
 It gives you the mental model, five five-minute stops that between them touch the whole system, and a map of where to
 go next when one of them makes you curious.
 
@@ -69,8 +69,9 @@ head.
 - Confidence and evidence: [[34 - The Testing Pyramid]] → [[35 - Reproducing Everything]] → [[37 - Reading the
   Soundness Proof]].
 
-The full course map, with learning paths for "just the maths", "just the security argument", and "just run it", is
-[[00 - Course Map]].
+The full course map, with learning paths for "just the maths", "just the security argument", "just run it" and
+"just judge the coin", is [[00 - Course Map]]. If you want the blunt comparison with Bitcoin/Monero/Zcash, go
+straight to [[39 - The Coin Itself - Stats, Wins and Losses]].
 
 ## If your brain hurts
 

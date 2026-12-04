@@ -6,7 +6,7 @@ tags: [lesson, course-map, index]
 # Course map: from A-Level maths to the whole system
 
 This folder is a **course**, not a reference. The rest of the vault (`C:\Radix\vault`) is the reference library:
-each note goes deep on one mechanism. The 38 lessons here are sequenced so that someone who has finished A-Level
+each note goes deep on one mechanism. The 39 lessons here are sequenced so that someone who has finished A-Level
 Maths — and remembers roughly what a logarithm is — can build the entire system in their head, one honest step at a
 time, ending able to explain and defend every design decision and to say precisely what is proven, what is
 implemented, and what is merely believed.
@@ -48,7 +48,7 @@ Try these five. Answers are at the end of [[01 - Numbers and Clocks]]. If you ca
 4. A fair coin is flipped 10 times. What is the probability of exactly 10 heads?
 5. If an algorithm takes $2^{10}$ steps per second, how long is $2^{40}$ steps?
 
-## The six modules
+## The seven modules
 
 | Module | Lessons | You finish able to… | Time |
 |---|---|---|---|
@@ -59,6 +59,7 @@ Try these five. Answers are at the end of [[01 - Numbers and Clocks]]. If you ca
 | **4. Value binding and the class row** | 22–26 | Explain why value binding was broken once, how P0-1b fixes it, what the proof assumes, its error terms, and what the fourth review found | 10–14 h |
 | **5. The system** | 27–33 | Explain notes, transactions, the chain, the node, wallets, addresses, transport, privacy limits, SDKs and governance | 12–16 h |
 | **6. Assurance and capstones** | 34–38 | Reproduce every claim with a command, stage attacks, read the soundness proof, and explain the system from memory | 8–12 h |
+| **7. The coin as a coin** | 39 | Judge it against Bitcoin, Monero and Zcash with the real stats, the genuine wins and the honest losses | 1 h |
 
 Total: roughly **75–105 hours** for a careful first pass. Nobody finishes this in a weekend; the design is not a
 weekend design either.
@@ -117,6 +118,10 @@ weekend design either.
 - [[37 - Reading the Soundness Proof]] — a guided pass through `docs/SOUNDNESS-PROOFS.md`.
 - [[38 - Capstone - Explain the System]] — teach-back checklist, ten questions, and the final self-assessment.
 
+### Module 7 — The coin as a coin
+- [[39 - The Coin Itself - Stats, Wins and Losses]] — the stats sheet, the head-to-head against Bitcoin/Monero/Zcash,
+  the genuine wins, the genuine losses, and the honest scorecard.
+
 ## How each lesson is built
 
 Every lesson has the same shape, so you can trust the structure:
@@ -161,6 +166,8 @@ Every lesson has the same shape, so you can trust the structure:
   `docs/SOUNDNESS-PROOFS.md` and `docs/AUDITS/2026-12-04-independent-cryptographer.md` directly.
 - **I want to use or integrate it:** 22, 27, 28, 30, 31, 33, 34, 35 — then `docs/EXCHANGE-INTEGRATION.md`.
 - **I want to run it today:** [[35 - Reproducing Everything]] first; the rest of the course explains what you ran.
+- **I just want to judge the coin:** [[39 - The Coin Itself - Stats, Wins and Losses]], then dip into lessons 22–31
+  for the privacy-and-money details.
 
 ## Rules of the course
 
