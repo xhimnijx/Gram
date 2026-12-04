@@ -8,7 +8,8 @@
 //   * the canonical transaction encoding and the transaction id;
 //   * the sorted-leaf Merkle roots (leaf/node/empty domain prefixes);
 //   * the block header bytes and the block hash;
-//   * the genesis hash from the committed genesis header.
+//   * the genesis hash from the committed genesis header;
+//   * the note frame (`Output.encode`) and the height-scoped coinbase output id.
 //
 // **What the review of the first version forced (2026-12-03).** It was right about three things, all fixed here:
 //
@@ -145,6 +146,59 @@ function canonicalJson(value) {
 
 function transactionId(payload) {
   return sha256(TXID_DOMAIN, Buffer.from(canonicalJson(payload), "utf8"));
+}
+
+// ------------------------------------------------------------------------------ the note codec
+//
+// `Output.encode`: SPEND_TAG || u16be(len(key_bytes)) || key_bytes || u16be(8) || u64be(value) [|| hint].
+// A ring key component is 128 little-endian u32 coefficients; a note key is the matrix's rows of them.
+const SPEND_TAG = Buffer.from("radix/b/spend/v1", "utf8");
+
+function u64beBig(value) {
+  const buffer = Buffer.alloc(8);
+  buffer.writeBigUInt64BE(BigInt(value), 0);
+  return buffer;
+}
+
+function u64leBig(value) {
+  const buffer = Buffer.alloc(8);
+  buffer.writeBigUInt64LE(BigInt(value), 0);
+  return buffer;
+}
+
+function ringKeyBytes(key, ringDegree) {
+  if (!Array.isArray(key) || key.length === 0) throw new CheckerError("note key is empty");
+  const parts = [];
+  for (const poly of key) {
+    if (!Array.isArray(poly) || poly.length !== ringDegree) {
+      throw new CheckerError(`note key component is not ${ringDegree} coefficients`);
+    }
+    const encoded = Buffer.alloc(ringDegree * 4);
+    poly.forEach((coefficient, index) => {
+      if (!Number.isInteger(coefficient) || coefficient < 0 || coefficient > 0xffffffff) {
+        throw new CheckerError(`note key coefficient ${coefficient} is out of range`);
+      }
+      encoded.writeUInt32LE(coefficient, index * 4);
+    });
+    parts.push(encoded);
+  }
+  return Buffer.concat(parts);
+}
+
+function u16beLength(buffer) {
+  const prefix = Buffer.alloc(2);
+  prefix.writeUInt16BE(buffer.length, 0);
+  return prefix;
+}
+
+function noteFrame(key, value, hint, ringDegree) {
+  const keyBytes = ringKeyBytes(key, ringDegree);
+  const parts = [SPEND_TAG, u16beLength(keyBytes), keyBytes, u16beLength(Buffer.alloc(8)), u64beBig(value)];
+  if (hint) {
+    const hintBytes = Buffer.from(hint, "hex");
+    parts.push(u16beLength(hintBytes), hintBytes);
+  }
+  return Buffer.concat(parts);
 }
 
 // --------------------------------------------------------------------------------------- merkle
@@ -301,6 +355,15 @@ function main() {
       for (const [index, entry] of vectors.header.entries()) {
         check("block_hash", `header[${index}]`, entry.block_hash, blockHash(entry.fields).toString("hex"));
         fileCoverage.checked += 1;
+      }
+      if (vectors.coinbase_output_ids !== undefined) {
+        const ringDegree = vectors.constants?.ring_degree ?? 128;
+        for (const entry of vectors.coinbase_output_ids) {
+          const encoded = noteFrame(entry.key, entry.value, entry.hint, ringDegree);
+          const identifier = sha256(encoded, Buffer.from("coinbase", "utf8"), u64leBig(entry.height));
+          check("note", entry.name, entry.id, identifier.toString("hex"));
+          fileCoverage.checked += 1;
+        }
       }
       if (vectors.genesis !== undefined) {
         const genesis = vectors.genesis;
