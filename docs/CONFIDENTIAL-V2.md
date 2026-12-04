@@ -84,3 +84,27 @@ PLAN items C-18..C-23 track these; BLOCKED records what is needed from outside.
 No confidentiality, no anonymity improvement, no security level, no launch. The current shipped protocol remains
 P0-1b with public amounts and value-filtered rings until the new design is reviewed and activated. This brief is a
 plan; it is not evidence that the plan works.
+
+## 8. Workstream outputs (2026-12-04, first pass)
+
+The first pass landed three documents and two executable sketches. They are **design/analysis, not results**:
+
+- `docs/CONFIDENTIAL-V2-DESIGN.md` (workstream B): chooses the **slot-0 route with a new coin-binding layer**,
+  specifies the note format (key + commitment + hint), the proved statement's blocks and equations, the hard cases
+  (relaxed extraction, c* units, coin binding, balance, range, no-wrap), a fork plan, a size estimate, and a
+  "what would falsify this" list. Companion: `experiments/confidential_v2/statement_sketch.py`.
+- `docs/ANONYMITY-V2.md` (workstream A): quantifies the value-filter leak, proposes the **unfiltered ring policy**
+  (ring = min(1024, |eligible pool|), value-blind decoys, bootstrap rule, retirement of the deterministic
+  never-used decoys), states the leaks that remain, and defines acceptance targets.
+  Companion: `experiments/confidential_v2/anonymity_simulation.py` (synthetic pools only -- not chain data).
+- `docs/CONFIDENTIAL-V2-RISK.md` (workstream C): the adversarial review. Its critical findings are the next design
+  tasks: (1) **coin binding has no construction yet** -- the existing slot-0 prototype does not bind amount messages
+  to coins, and a uniform-blinding commitment would be vacuously closed; (2) the **mint side is outside every
+  proof** (coinbase/fees) and must gain a rule; (3) **no-wrap is a caller invariant**, not consensus; (4) retiring
+  the class row leaves **index-to-note binding** unowned; (5) the anonymity policy's "coin binding must be
+  one-of-ring" constraint must be reconciled with the design (a binding that dereferences the input commitment makes
+  the effective set 1); (6) the **ZK/simulation argument is unowned**.
+
+**Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;
+consensus-level no-wrap; the ZK simulation argument; then the Python prototype, with the "minimum evidence set" in the
+risk document as the acceptance bar.
