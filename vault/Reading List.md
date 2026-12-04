@@ -5,7 +5,8 @@ tags: [lecturers, references]
 
 # Reading list
 
-What to read to check this work, in order of usefulness.
+What to read to check this work, in order of usefulness. If you are learning rather than checking,
+start with the course: [[00 - Course Map]].
 
 ## Primary
 
@@ -16,6 +17,14 @@ verifier; the parameter table is §6; the security argument is in the appendices
 
 Read it with one correction: the `e₁` term in Fig. 9 line 12 is printed at order `c`
 but must be at order `c²` for the honest prover's check to pass ([[What Reviewers Found]], Q2). The code follows the correct version.
+
+## The project's own security writing
+
+- `docs/SOUNDNESS-PROOFS.md` -- the assumptions, lemmas, error terms, and the §8 list of what is not proven.
+- `docs/AUDITS/2026-12-04-independent-cryptographer.md` -- Scope A/B review, findings F1-F8, and the
+  list of what it did not cover. Readable summary: [[The Fourth Review]].
+- `docs/C-17-STRUCTURAL.md` -- the structural analysis, including the reopened automorphism premise.
+- `docs/BLOCKED.md` -- every open item with its stated blocker.
 
 ## Background, if lattices are new
 
