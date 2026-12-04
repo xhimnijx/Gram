@@ -16,6 +16,10 @@ implemented, and what is merely believed.
 > vault and every Python package still say **Radix** (`radix_core`, `radix_testnet`). Same project; the rename is a
 > public-identity change, not a protocol change. This course uses "Gram" in prose and the real path names in code.
 
+> [!tip] Short on time?
+> Read [[Quick Start - 30 Minutes]] first: the mental model plus five five-minute stops that touch the whole
+> system. Then pick a path below.
+
 > [!warning] What this course is not
 > It is not a security claim. Gram is a research prototype with no audit certification, no value, and no deployment.
 > As of 2026-12-04 an independent cryptographer reviewed Scope A (value binding) and Scope B (SMILE and transcript)
