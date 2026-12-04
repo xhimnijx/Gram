@@ -18,8 +18,8 @@ programme.
 Why (i):
 
 1. **It moves no parameter the current soundness rests on.** `q`, `d`, the 32 irreducible quartic slots,
-   the `q^-4` extraction term, the M-SIS instances `A` (2^158.0) and `B0` (2^153.9) -- generic lattice
-   attacks only, with the project's ±15-bit band, since the estimator does not model structure -- and the project's
+   the `q^-4` extraction term, the M-SIS instances `A` (2^158.0) and `B0` (2^153.9) — generic-attack
+   estimates only, in the project's ±15-bit band, not a soundness proof — and the project's
    knowledge-error floor (≈2^-120.6, `docs/SOUNDNESS-PROOFS.md` §7) are unchanged. Route (ii) changes the
    modulus to a fully-splitting one, re-opening C-2 and C-17, and needs a new extraction argument (weak
    opening plus Galois amplification) and two new implementations. That is a larger unproven surface, not
@@ -29,8 +29,8 @@ Why (i):
    reuses the existing range/carry row machinery unchanged. Its measured cost (85,248-byte proof for
    2-in/2-out) is affordable now that size is withdrawn.
 3. **Coin binding is a statement-layer problem in both routes.** The per-opened-member selection that
-   makes it hard is answered here by extra matrix rows with per-member components — the same device as the
-   tag. Route (ii) does not remove that problem; it re-prices it.
+   makes it hard is answered here by extra matrix rows with per-member components, the tag's device.
+   Route (ii) does not remove the problem; it re-prices it.
 4. **The wallet wart is bounded:** slot-0 semantics means one amount per amount message and 31
    non-semantic padding slots — a wallet rule, written down in §2.
 
@@ -42,7 +42,7 @@ What would falsify the choice:
 - **F2.** The note-commitment parameter search cannot find `(κ_c, λ_c)` meeting both the binding and
   hiding margins at the final witness width; the feedback loop (wider witness ⇒ larger β' ⇒ stronger
   binding needed ⇒ more coin rows ⇒ wider witness) may have no fixed point.
-- **F3.** Verification exceeds ~2 s desktop, or the fork's caps cannot be raised safely. (Estimate: 1.2 s.)
+- **F3.** Verification exceeds ~2 s desktop, or the fork's caps cannot be raised safely. (Estimate: 1.15 s.)
 - **F4.** The α-slot accounting cannot be extended to 60 β checks and 3 relation challenges at ≈120 bits.
 
 **Reused unchanged:** the BDLOP commitment and its M-SIS binding; SMILE Fig. 7/8/9 prover and verifier;
@@ -75,7 +75,7 @@ hint = ML-KEM-768 ct (1,088 B) + AES-256-GCM seal of (v, note salt)   <= 2,048 B
 `rho_coin` is not transmitted: it is `KDF(shared_secret, note salt)` from the ML-KEM secret, so sender and
 recipient derive the same opening and the hint's size is unchanged from C-8. What is committed is a
 *value*, not a bit decomposition: `A = v·e` is the same slot-0 amount message the range and balance
-relations consume, which makes the coin and the amount layer one object instead of two that need a bridge.
+relations consume, which makes the coin and the amount layer one object, not two needing a bridge.
 The 31 padding slots are never read; a wallet MUST take an amount from slot 0 only.
 
 **Ledger.** Per note: `(id, P, C, hint)`, with `id = SHA256(SPEND_TAG || u16(2048) || P || u16(9728) || C
@@ -109,7 +109,7 @@ bytes. This new rule is what makes an output's committed amount and its coin the
 
 ### 3.2 Matrix blocks and rows
 
-28 rows, one block list for both rings; a ring's relation zeroes the rows belonging to the other input's
+27 rows, one block list for both rings; a ring's relation zeroes the rows belonging to the other input's
 coin (a zero row with a zero component is a trivial equation — the device the retired class row used,
 harmless here because nothing is filtered).
 
@@ -122,10 +122,9 @@ harmless here because nothing is filtered).
 | `R_out` | 2 | `t'_{a_out,j} − u_out,j` | `r_comm, rho_out_j` | output coin binding (constant form) |
 
 27 rows. Witness `w = (s_1, s_2, rho_in1, rho_in2, rho_out1, rho_out2, r_comm)`, `r_comm ∈ R_q^52`.
-Width 162; W = 52; `z'` is 162 components, `z` is 52. There is deliberately **no** row carrying the
-coin's message part `u_j` on its own: `u_j` enters only through the recommit rows, because a row
-`b_c·rho = u_j` would fail honestly (the amount is a committed message, not a witness coordinate) — the
-cancellation in (E4)/(E5) is what replaces it.
+Width 162; W = 52; `z'` is 162 components, `z` is 52. There is deliberately **no** row carrying `u_j`
+alone: it enters only through the recommit rows, because `b_c·rho = u_j` would fail honestly (the amount
+is a committed message, not a witness coordinate) — the (E4)/(E5) cancellation replaces it.
 
 ### 3.3 The relations
 
@@ -135,7 +134,7 @@ Let `e` be the CRT idempotent of slot 0. For each input `i` with ring `E^(i)` pr
 M_i · w = E^(i)_{iota_i}        (honest)      extracted:  M_i · w* = c_i* · E^(i)_{iota_i}
 ```
 
-`M_1` and `M_2` share the 28-row block list and differ in which `R_in` row is live and in the member
+`M_1` and `M_2` share the 27-row block list and differ in which `R_in` row is live and in the member
 vectors. Both recursions run with independent challenge streams (one fresh challenge per equation, drawn
 after the commitments and before `psi`, as the independent-relation mode does). The witness is shared,
 which is what ties the two key secrets, the coin openings and `r_comm` together; the two relaxation
@@ -185,8 +184,8 @@ design's key observation and the one place it had to invent something.
 because the member component was a constant. Here (E4)/(E5) are homogeneous and the conclusion is an
 equality of two ring elements; it is exact iff `c*` is a unit in every slot. `c* = 0` is excluded by the
 extractor; `c*` a zero divisor is the event that already bounds the tag argument (heuristic
-`32/q^4 ≈ 2^-123`, floor ≈2^-120.6). The design keeps the existing `_is_unit(c)` and `_is_unit(c')` checks
-and requires them for both relations; the coin-binding lemma is only as strong as that event.
+`32/q^4 ≈ 2^-123`, floor ≈2^-120.6). The design keeps `_is_unit(c)` and `_is_unit(c')` for both
+relations; the lemma is only as strong as that event.
 
 **A zero-divisor `c*`.** Where `c*` vanishes every row is vacuous in that slot, so committed amount and
 coin message may disagree there. A value is a slot-0 quantity, so disagreement confined to other slots is
@@ -200,8 +199,8 @@ member-component constancy (the components are arbitrary coins). What survives i
 steer them.
 
 **Commitment binding (M-SIS instances).** Existing: `A` (512×1664, 2^158.0) and `B0` (1280×3968,
-2^153.9) -- generic-attack estimates only, ±15-bit band, not a soundness proof. `B0` **changes**: the
-commitment is now 10×53, so the instance is 1280×6784 and must be
+2^153.9) — generic-attack estimates only, ±15-bit band. `B0` **changes**: the
+commitment is now 10×52, so the instance is 1280×6656 and must be
 re-priced (C-2). New: the note coin key `[B_c; b_c]` is (18+1)×21 ring = 2432×2688 integers, not in the
 estimator. Its binding argument is not the standard BDLOP reduction: the message `A = v·e` is a full-size
 ring element, so binding concerns the opening only — no short `h` in `ker B_c` with a non-zero functional
@@ -218,12 +217,11 @@ challenges. A6 is written but unaudited for the current 2-per-amount layout; the
 
 **Witness and index binding.** Two relations share a witness, so the two index vectors must be
 independent one-hots and extraction must not mix them (A9). The ring digest must cover the coins: the
-statement data per input grows from 2.6 MB to 14.7 MB, and prover, verifier and Rust must hash identical
-bytes or the implementations silently verify different statements — the defect class F1/F5c in the
-2026-12-04 audit.
+statement data per input grows from 2.6 MB to 14.2 MB, and prover, verifier and Rust must hash identical
+bytes or the implementations silently verify different statements — the F1/F5c defect class.
 
-**Fee.** Public, subtracted as `fee·e` in (E6). A public fee plus hidden amounts reveals an upper bound on
-size and, with change, some structure: a stated leak.
+**Fee.** Public, subtracted as `fee·e` in (E6). A public fee plus hidden amounts leaks an upper bound on
+size and, with change, some structure.
 
 ---
 
@@ -245,8 +243,8 @@ adversary commits (it is a fork difference), so the right side must hit a specif
 gap:* the reduction is not to M-SIS but to an inhomogeneous "short preimage of a random target under a
 linear functional" problem whose kernel is large (≈20 ring elements), so the counting argument must be
 over the adversary's commitment order, not over solution existence. This is assumption **A8**, the single
-load-bearing unproven step. If it fails, falsifier F1 fires. The layer costs four extra matrix rows, 18
-matrix components, 150 response components, one new verifier rule, and it forces the
+load-bearing unproven step. If it fails, falsifier F1 fires. The layer costs 22 extra matrix rows and
+components (18 coin-head + 4 recommit), 149 response components, one new verifier rule, and it forces the
 one-proof-per-transaction shape.
 
 ---
@@ -268,9 +266,9 @@ withdrawn 8,296 B target it is ~39×, which is why that target is not used. Veri
 55,296 set-matrix ring multiplications at the repo-measured 19.5 µs plus 28.3 MB of ring digest at
 ~370 MB/s → **≈1.15 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
 
-Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (proposal 262,144; 111.2 KiB <
+Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (proposal 262,144; 110.2 KiB <
 256 KiB). At 1 MB blocks the envelope allows 3 transactions → 0.025 tx/s, so `MAX_BLOCK_BYTES` must rise
-(proposal 4,000,000 → ~12 tx/block → 0.1 tx/s). Both are consensus parameter changes in the fork.
+(proposal 4,000,000 → ~12 tx/block → 0.1 tx/s). Both are fork changes.
 
 ---
 
@@ -303,11 +301,9 @@ Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (propo
 3. **F3** (§1): verification cost or the caps make the chain unusable.
 4. **F4** (§1): α-slot accounting cannot cover 63 constraint challenges at ≈120 bits.
 5. **F5** (§1): the two-ring composition breaks the extraction argument.
-6. **An attack re-opening a coin to a different value** within the admissible response bound would mint;
-   the margin in §4 is the target.
+6. **An attack re-opening a coin within the admissible bound** would mint; the §4 margin is the target.
 7. **Anonymity:** if the measured effective set is not the ring — pool maturity, decoy policy, or a new
-   value-correlated leak (coin sizes are uniform; fee and change are not) — the goal is unmet even if the
-   construction is sound.
+   value-correlated leak (coin sizes are uniform; fee and change are not) — the goal is unmet.
 
 ## 9. What is not yet proven
 
@@ -318,12 +314,12 @@ Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (propo
    rewards, future emission) can inject an unproven coin.
 4. **The note commitment's parameters:** M-SIS and M-LWE estimates for `[B_c; b_c]` and the revised `B0`;
    the C-2 estimator re-run has not been done.
-5. **The re-derived extraction argument** for a 28-row, two-relation statement; the paper's theorem is
+5. **The re-derived extraction argument** for a 27-row, two-relation statement; the paper's theorem is
    for one ring and every row-wise extension is an argument, not a printed theorem.
 6. **A6 extended** to 60 β checks and 3 relation challenges.
 7. **No-wrap for all reachable configurations**, including fee and any future emission change.
 8. **Zero knowledge** of the extended witness (the `r_comm` block and the coin openings are new secret
-   coordinates) and of the shared-witness two-relation proof; unwritten, as ZK already is today.
+   coordinates) and of the shared-witness two-relation proof; unwritten, as ZK is today.
 9. **The `c*`-unit distribution** for the new equations (existing open item 9, now used twice).
 10. **Python/Rust parity** for the two-ring transcript, the digest over coins and the new verifier rule.
 11. **Anonymity measurement**, decoy policy, fee/change leakage (workstream A).
@@ -339,8 +335,8 @@ python experiments/confidential_v2/statement_sketch.py
 ```
 
 prints the block/row layout, commitment and witness widths, relation symbols, all 20 arithmetic checks,
-the estimate table and the risk flags. It builds no proof, samples nothing, measures nothing; a green run
-means the layout is dimensionally self-consistent. It quotes four measured anchors — 23,296 B
+the estimate table and the risk flags. It builds no proof and measures nothing; a green run means the
+layout is dimensionally self-consistent. It quotes four measured anchors — 23,296 B
 (`docs/PROOF-BUDGET.md` §2.2), 85,248 B (`docs/C-1-VALUE-BINDING.md` §4.5), 19.5 µs and 370 MB/s
-(`docs/PROOF-BUDGET.md` §2.4) — each with provenance, and cross-checks its transcribed constants against
-`radix_core/candidate_b/lattice/params.py` and `docs/CONSENSUS-SPEC.md`, refusing to run on drift.
+(`docs/PROOF-BUDGET.md` §2.4) — each with provenance, and cross-checks its constants against
+`radix_core/candidate_b/lattice/params.py` and `docs/CONSENSUS-SPEC.md`.

@@ -358,7 +358,7 @@ def run_checks() -> dict:
     note_key_bytes = K * FULL_ELEMENT
     hint_bytes = 2_048
     note_bytes = note_key_bytes + note_coin_bytes + hint_bytes
-    ring_polys = K + TAG_ROWS + COIN_HEAD_ROWS + 1 + N_INPUTS + N_OUTPUTS
+    ring_polys = matrix_height()   # one member-vector polynomial per proved matrix row
     ring_bytes_per_input = RING * ring_polys * FULL_ELEMENT
     digest_bytes = 2 * ring_bytes_per_input
     # docs/PROOF-BUDGET.md measures 5,120 ring multiplications for a rows=5 set matrix,
@@ -560,7 +560,7 @@ def main() -> int:
           f"  (key {K * FULL_ELEMENT:,} + coin {result['note_coin_bytes']:,}"
           f" + hint {2_048:,})")
     print(f"   ring statement data per input    {result['ring_bytes_per_input'] / 1e6:.1f} MB"
-          f"  ({K + TAG_ROWS + COIN_HEAD_ROWS + 1 + N_INPUTS + N_OUTPUTS} polys/member)")
+          f"  ({matrix_height()} polys/member)")
     print(f"   ring digests (2 inputs)          {result['digest_bytes'] / 1e6:.1f} MB hashed")
     print(f"   set-matrix products (estimate)   {result['set_matrix_mults']:,}")
     print(f"   verify per spend (estimate)      ~{result['verify_seconds']:.2f} s desktop"
