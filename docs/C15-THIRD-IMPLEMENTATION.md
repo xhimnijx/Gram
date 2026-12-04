@@ -20,10 +20,12 @@ An independent JavaScript implementation (Node's `crypto`, no dependencies) of:
 * **sorted-leaf Merkle roots**, with the leaf/node/empty domain prefixes and odd-node promotion (not duplication);
 * **block header bytes** (little-endian integer fields, 32-byte hashes, the coinbase, the transaction root, the state
   root) and the **block hash**;
-* **the genesis hash**, from the committed genesis header bytes.
+* **the genesis hash**, from the committed genesis header bytes;
+* the **note frame** (`Output.encode`: tag, length-prefixed key bytes, big-endian value) and the
+  height-scoped **coinbase output id**, through the `coinbase_output_ids` vectors.
 
-**34 checks over two committed vector files:** 4 canonical encodings + 4 transaction ids + 5 Merkle roots + 2 block
-hashes + 1 genesis hash from `consensus-v1.json`, and 9 canonical-encoding cases × 2 checks from
+**38 checks over two committed vector files:** 4 canonical encodings + 4 transaction ids + 5 Merkle roots + 2 block
+hashes + 1 genesis hash + 4 coinbase note ids from `consensus-v1.json`, and 9 canonical-encoding cases × 2 checks from
 `canonicalisation-v1.json`. The checker refuses to run on a file missing its sections, refuses to report a pass for
 zero checks, and validates hex inputs rather than letting Node truncate them.
 

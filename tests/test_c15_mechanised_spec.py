@@ -53,15 +53,15 @@ def test_the_third_implementation_agrees_with_every_vector():
     completed = run_script()
     assert completed.returncode == 0, completed.stderr[-4000:]
     assert "agree" in completed.stdout, completed.stdout
-    assert "34/34" in completed.stdout, completed.stdout
+    assert "38/38" in completed.stdout, completed.stdout
 
 
 def test_it_reports_what_it_covered_and_what_each_file_contributed():
     completed = run_script("--json")
     assert completed.returncode == 0, completed.stderr[-4000:]
     report = json.loads(completed.stdout)
-    assert set(report["kinds"]) == {"block_hash", "canonical", "genesis", "merkle", "txid"}
-    assert report["checks"] == 34
+    assert set(report["kinds"]) == {"block_hash", "canonical", "genesis", "merkle", "note", "txid"}
+    assert report["checks"] == 38
     assert report["failed"] == 0
     coverage = report["coverage"]
     assert len(coverage) == 2
