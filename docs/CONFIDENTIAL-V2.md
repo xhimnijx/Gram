@@ -192,6 +192,12 @@ budget renegotiation). **The V2 claim track is stopped.** Route (i) remains D17'
 prototype; the only optional next spend is the bounded no-code feasibility package in `ROUTE-II-COSTING.md` §4,
 which is not authorised. No claim is made anywhere.
 
+**AI-only experiment package (2026-12-04, D20):** the owner-authorised experiment produced the auditor, cryptographer,
+legal, genesis and release/ops reports plus the launch-readiness review under `docs/experiment/`; D21 records the
+published claim level (≥121-bit P0-1b soundness, 121–124 band, no 128/confidentiality claim, amounts public,
+anonymity n_V) and D22 defines the experiment's "launch" as a monitored value-free research network with the
+mainnet gate closed. No value launch is approved and the real audit/ceremony/legal/ops work remains open.
+
 **Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;
 consensus-level no-wrap; the ZK simulation argument; then the Python prototype, with the "minimum evidence set" in the
 risk document as the acceptance bar.

@@ -858,3 +858,59 @@ P0-1b with public amounts.
 
 Supporting artefacts: `experiments/route_ii/ulp_relation_model.py`, `splitting_modulus_check.py`,
 `ulp_claim_budget.py`, and the four `ROUTE-II-*` documents; reproducible by command.
+
+## D20 — The AI-only experiment: every role, internal assumption (2026-12-04, by the owner)
+
+**What the owner asked for.** The experiment the project exists for: see what one AI can build by itself. The
+owner asked the AI to take every role — owner, cryptographer, auditor, lawyer, release engineer, ops, comms — and
+to act on the assumption that the project's own analyses are correct, as an informed person would act on their own
+conclusions. The experiment is for capability, not for pretending the missing humans exist.
+
+**Authorised:** the AI may act as all of those roles for internal decisions, produce the launch-candidate package
+under `docs/experiment/` and `experiments/ai_only/`, and record the resulting owner decisions as D21 (published
+claim level) and D22 (genesis/launch parameters and activation gate).
+
+**Hard rules.** (1) Every artifact is labelled "AI role-play experiment — no human/independent review, no
+third-party audit, no security guarantee"; simulated roles are never presented as real people. (2) No token
+sale, custody, exchange or financial return; the "not a currency, do not move money" warning stays. (3) No claim
+is upgraded without an explicit recorded decision; D20 itself upgrades nothing. (4) The documents' limitations
+(C-3/C-4 audit, E-3 real ceremony, E-5 legal advice, X-5 ops staffing, the SMILE extraction assumption, the F1
+floor, the D17/D19 V2 outcome) remain published wherever they matter.
+
+**What this is not.** Not an audit, not legal advice, not a real ceremony, not a security guarantee, not a
+launch of a currency. The experiment's success criterion is an honest, reproducible package plus the stated gap
+to the human work it names; its failure mode is an invented external fact or an upgraded claim without a record.
+
+## D21 — Published claim level under the AI-only experiment (2026-12-04; owner-delegated, D20)
+
+**Decision (AI-recorded under D20; no external review has signed it).** The project may publish **at least
+121-bit soundness for the shipped P0-1b value binding**, conditional on assumptions A1–A7 and bounded by the
+proof system's F1 knowledge-error floor (≈2^-120.6; the project's 121–124-bit band, **not 128**). The estimator's
+2^158.0 / 2^153.9 figures are **generic-attack prices with a ±15-bit band, not a security level**. Amounts are
+public; the effective sender anonymity set is n_V (the ring members whose note holds the declared value, not
+1,024); **no confidentiality claim is made**. This is **unaudited**; a real cryptographer's review (C-3) is
+required before any external claim. **AI role-play experiment — no human/independent review, no third-party
+audit, no security guarantee.**
+
+**Prohibited wording (claim-suspending if used):** any 128-bit or 127-bit claim; "audited", "independently
+reviewed" or "verified" as a status; confidential/shielded/private amounts for V2; 1,024-member anonymity;
+absolute security language; the superseded estimator figures as current; any claim before C-3.
+
+**Sensitivity (treat as claim-suspending):** F1 floor materially worse; A3 extraction assumption fails; a
+structural break (C-17) appears; parameters change without re-pricing (C-2); the two implementations disagree.
+The full decision, exact README/site wording and report are in `docs/experiment/CLAIM-LEVEL-DECISION.md`.
+
+
+## D22 — Launch-candidate parameters and activation gate under the AI-only experiment (2026-12-04)
+
+**Decision (AI-recorded under D20).** Under this experiment, "launch" means a **monitored, value-free research
+network** running the shipped P0-1b protocol (protocol version 3, envelope version 6), not a currency. The
+genesis-ceremony rehearsal produced the candidate identity
+`e9e0674114d9735cde80dcfe0ff841e368de3d1f1670fdddf6226dabb8ff2224` from seed fingerprint
+`2061820153ffe2d608c0ae6860e6ad76cba7ffc1db9d71adc20a34ea7e19f77b` and reproduced the published testnet genesis
+(`1101e0d5…`) for conformity; **that candidate is a rehearsal artefact, not adopted** — a real ceremony (E-3)
+or an explicitly labelled temporary public-seed research genesis is still required. The per-network magic is to be
+fixed at that ceremony under the per-network scheme (`docs/CONFIDENTIAL-V2-FORK-PLAN.md` §2); the activation gate
+(`MAINNET_SWITCH`) **stays closed** with empty reviewer keys until the P0 conditions in
+`docs/experiment/LAUNCH-READINESS-REVIEW.md` are met. No token sale, custody, exchange or return marketing; the
+"do not move money" warning stays. Real genesis work remains E-3/X-2.
