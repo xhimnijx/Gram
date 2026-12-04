@@ -168,9 +168,16 @@ def test_unit_execstart_is_a_real_cli_invocation():
     raw = unit.get("Service", "ExecStart")
     tokens = shlex.split(raw.replace("\\\n", " "))
     assert tokens, "ExecStart is empty"
-    assert tokens[0].endswith("python"), f"expected a python interpreter, got {tokens[0]!r}"
-    assert tokens[1:3] == ["-m", "radix_testnet.cli"], tokens[:4]
-    cli_tokens = tokens[3:]
+    if tokens[0].endswith("python"):
+        assert tokens[1:3] == ["-m", "radix_testnet.cli"], tokens[:4]
+        cli_tokens = tokens[3:]
+    else:
+        # The product entry point: the venv's `gram` console script. Its global
+        # flags (--data-dir/--backend) and node flags are the same shape the CLI
+        # parser accepts, so the parse below still proves the unit starts a real
+        # node and not a typo.
+        assert tokens[0].endswith("gram"), f"expected the gram console script, got {tokens[0]!r}"
+        cli_tokens = tokens[1:]
 
     # The global --data-dir is top-level: it must come before the subcommand, which is exactly
     # the bug the old unit's comment warned about.
