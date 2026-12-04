@@ -131,7 +131,11 @@ assert NODES == 100, "G-5's done-when names 100 nodes; the topology must not be 
 #: Seconds any single wait for the asynchronous network may take before the test fails.
 #: Generous: the waits are condition polls, so this is a failure bound, not a sleep. The
 #: slowest single wait in the measured run was well under a second.
-WAIT_TIMEOUT = 120.0
+#: How long a propagation/reorg wait may take before the test fails. This was 120 s, but the
+#: `-m "not slow"` push gate runs several of these 100-loopback-node tests alongside other jobs, and
+#: the 98-node remainder of a resync exceeded 120 s three times on CI (passed on every rerun).
+#: 300 s still fails loudly on a real hang; it removes a load-dependent false red.
+WAIT_TIMEOUT = 300.0
 
 #: The common chain every node starts from: three real blocks on the burned genesis. It is
 #: mined once in the module fixture and synchronised over the listeners, so the four
