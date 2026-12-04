@@ -97,6 +97,16 @@ The first pass landed three documents and two executable sketches. They are **de
   (ring = min(1024, |eligible pool|), value-blind decoys, bootstrap rule, retirement of the deterministic
   never-used decoys), states the leaks that remain, and defines acceptance targets.
   Companion: `experiments/confidential_v2/anonymity_simulation.py` (synthetic pools only -- not chain data).
+- `docs/CONFIDENTIAL-V2-COIN-BINDING.md` (coin-binding workstream): the one-of-ring construction. Each note
+  carries a coin `C=(t_0,u)=(B_c·rho, <b_c,rho>+v·e)`; per coin the proof adds 18 zero-message `B_c` rows and
+  one `b_c` row carrying the amount message, publishing fresh anchors `T_0=B_c·rho_tilde`, `t'=<b_c,rho_tilde>+A`;
+  the 24-row relation proves ring/tag/coin-opening together and the slot-0 relations prove range/balance. Named-input
+  binding is rejected because it collapses the effective set to 1 (and repeats D14's attacker-chosen statement).
+  Companion `experiments/confidential_v2/coin_binding.py`: 33 toy checks (honest/relaxed extraction pass;
+  substitutions refused; named-coin leak detector vs one-of-ring permutation-equivariance). New assumptions are
+  named, not hidden: **CB-1** (short-kernel-target binding, not an M-SIS reduction), **A11** (extraction extension),
+  the `c*`-unit marginal now load-bearing for value, A6 for 60 β checks plus 7 relation challenges, and parameter
+  re-pricing for `[B_c;b_c]`, `A`, `B0` and the F2 width fixed point (A9 two-relation composition assumed).
 - `docs/CONFIDENTIAL-V2-MINT.md` (mint/fee workstream): the mint rule (one creation path: genesis + one derived
   reward note per block, public emission and fees, committed coinbases), the fee decision (fees stay public -- a
   stated leak), the block conservation identity, the exact no-wrap inequality (`n_in·(M-1) < q` and
