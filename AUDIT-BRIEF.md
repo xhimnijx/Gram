@@ -10,7 +10,8 @@ own position is that the value-binding construction is original, unreviewed, and
 tree. That is the reason to send this brief.
 
 **Repository:** `https://github.com/xhimnijx/Gram` (MIT licence). The state audited should be pinned by commit; CI is
-green on `main` at the time of sending.
+green on `main` at the time of sending. A print-ready copy of this brief is [`AUDIT-BRIEF.pdf`](AUDIT-BRIEF.pdf),
+generated from this file by `scripts/make_audit_brief_pdf.py`.
 
 ---
 
