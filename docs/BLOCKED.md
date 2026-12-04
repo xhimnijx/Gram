@@ -89,6 +89,10 @@ heights 0..1,000,103, but `SUPPLY_CAP_ATOMS` is **570,100,000**, so the cap rule
 height 1,000,070 (34 tail blocks before `TAIL_END_BLOCKS`). The old "schedule fits" test summed only the
 decay phase. **Decision needed:** raise the cap to 570,102,000 (activate at height 1,000,070 in the next
 hard fork) or change the terminal emission; either is a consensus change and needs the owner's signature. |
+| **G-5 / N-5 (network-scale tests)** | The 100-loopback-listener suite is **load-dependent on 2-core CI**: on
+2026-12-04 two of its tests timed out at 120 s and then at 300 s while passing locally and on other reruns. The
+tests are now marked slow (nightly/slow suite) rather than blocking merges. The underlying relay tail at 100
+nodes should be measured before the marker is removed; it is not a claimed code defect. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
 | **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
 | **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |
