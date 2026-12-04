@@ -97,6 +97,15 @@ The first pass landed three documents and two executable sketches. They are **de
   (ring = min(1024, |eligible pool|), value-blind decoys, bootstrap rule, retirement of the deterministic
   never-used decoys), states the leaks that remain, and defines acceptance targets.
   Companion: `experiments/confidential_v2/anonymity_simulation.py` (synthetic pools only -- not chain data).
+- `docs/CONFIDENTIAL-V2-MINT.md` (mint/fee workstream): the mint rule (one creation path: genesis + one derived
+  reward note per block, public emission and fees, committed coinbases), the fee decision (fees stay public -- a
+  stated leak), the block conservation identity, the exact no-wrap inequality (`n_in·(M-1) < q` and
+  `(n_out+1)·(M-1) < q`, i.e. `n_in <= 3`, `n_out <= 2`), and the D16 finding that the shipped emission schedule
+  (570,102,000 atoms) exceeds the declared cap (570,100,000).
+- `docs/CONFIDENTIAL-V2-ZK.md` (ZK workstream): the privacy target, the Fiat-Shamir-with-aborts simulator outline
+  (Rej1 responses, hidden messages, programmed challenges, back-substituted first move), nine leakage channels,
+  the evidence checklist, and the explicitly unproven steps (H4 first-move reconstruction, G-RS1 Rej1/FS
+  interaction). No theorem is claimed.
 - `docs/CONFIDENTIAL-V2-RISK.md` (workstream C): the adversarial review. Its critical findings are the next design
   tasks: (1) **coin binding has no construction yet** -- the existing slot-0 prototype does not bind amount messages
   to coins, and a uniform-blinding commitment would be vacuously closed; (2) the **mint side is outside every

@@ -207,9 +207,14 @@ ring element, so binding concerns the opening only — no short `h` in `ker B_c`
 value within the admissible response bound. The sketch's Gaussian-heuristic margin (λ₁ ≈ 2^27.4 against
 2β' ≈ 2^21.2, 6.2 bits) is a check on the parameter arithmetic, not a security estimate.
 
-**`MAX_ATOM` / supply-cap no-wrap.** `MAX_ATOM_V2 = 2^30` (a tightening from `q//2`); supply cap
-570,100,000 < 2^30; at most 4 amounts; worst-case balance difference `3·2^30 < q` with ~25% margin. The
-supply cap stays the consensus check; the range proof keeps any prover inside it.
+**`MAX_ATOM` / supply-cap no-wrap.** `MAX_ATOM_V2 = 2^30` (a tightening from `q//2`). The shape must be
+bounded in consensus, and the earlier "at most 4 amounts, 3·2^30 < q" sentence was **not sufficient**:
+it omitted the fee term. The exact condition (derived in `docs/CONFIDENTIAL-V2-MINT.md` section 4) is
+`n_in·(M-1) < q` **and** `(n_out+1)·(M-1) < q` with `M = 2^30`, i.e. `n_in <= 3` and `n_out <= 2`;
+the recommended shape is 2-in/2-out with `MAX_INPUTS_V2 = 2` / `MAX_OUTPUTS_V2 = 2`. Withdrawing the
+old size cap makes this a consensus bound rather than a size side-effect. Separately, the supply cap
+and the emission schedule do not currently match (schedule 570,102,000 vs cap 570,100,000; D16, found
+2026-12-04) — a V2 fork must settle that before vectors freeze.
 
 **Range soundness and alpha-slot accounting (A6).** 60 β checks (2 outputs × 30 planes) plus 3 relation
 challenges. A6 is written but unaudited for the current 2-per-amount layout; the union bound changes from
