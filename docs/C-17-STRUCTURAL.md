@@ -492,8 +492,10 @@ whether generic module lattices have isometry group exactly `⟨T⟩`, then on t
 lattices with the same structure -- `R_q = Z_q[X]/(X^n+1)` with `ord_2n(q) = 4` (quartic slots), a random module matrix,
 and `L⊥(A)` -- and runs Sage's Plesken–Souvignier automorphism enumeration on them. For **every one of the nine
 computed instances** -- n = 8 at lattice dimensions 16 and 24 (six instances), and n = 16 at dimension 32 (three
-instances, q = 7) -- the automorphism group order is **exactly 2n**, the order of the rotation group `⟨T⟩`: the premise
-`Aut(L⊥(A)) = ⟨T⟩` holds in these analogues, including a dimension-32 instance. Artifact:
+instances, q = 7) -- the computed group is **exactly `⟨T⟩`**, and this is an equality check rather than an order
+comparison: the rotation is verified to be an orthogonal lattice automorphism, and **every generator of the computed group,
+conjugated back into ambient coefficient coordinates, is an exact power of `T`**. So the premise `Aut(L⊥(A)) = ⟨T⟩`
+holds in these analogues, including a dimension-32 instance. Artifact:
 `experiments/c17-isometry-analogue/results.json`; pinned by `tests/test_c17_isometry_analogue.py`. The n = 16,
 rows = 2 lattice (dimension 48) **exceeded a twenty-five-minute enumeration budget and was stopped** -- it is not evidence
 either way, and the real 1664-dimensional lattice remains infeasible. So this supports, and does not prove, the 8-bit

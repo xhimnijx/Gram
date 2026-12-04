@@ -1,7 +1,7 @@
 {
- "what": "Exact automorphism-group orders for scaled analogues of L-perp(A), computed with Sage's Plesken-Souvignier enumeration, compared with the order-2n rotation T that the C-17 argument assumes is the whole automorphism group.",
- "how": "experiments/c17_isometry_analogue.py, run in the estimator environment: MAMBA_ROOT_PREFIX=/opt/mamba /opt/bin/micromamba run -n est python experiments/c17_isometry_analogue.py",
- "structure": "R_q = Z_q[X]/(X^n+1) with ord_{2n}(q) = 4 (quartic slots, as in the real ring), a random rows x cols matrix over it, and the q-ary kernel lattice L-perp(A).",
+ "what": "Exact automorphism groups of scaled analogues of L-perp(A), compared with the order-2n rotation T that the C-17 argument assumes is the whole automorphism group. This is an *equality* check, not an order comparison: the rotation is verified orthogonal and integral in lattice coordinates (so it is an automorphism), and every generator of the computed group is conjugated back into ambient coefficient coordinates and checked to be an exact power of the rotation.",
+ "how": "experiments/c17_isometry_analogue.py, run in the estimator environment: C17_LARGE=1 MAMBA_ROOT_PREFIX=/opt/mamba /opt/bin/micromamba run -n est python experiments/c17_isometry_analogue.py",
+ "structure": "R_q = Z_q[X]/(X^n+1) with ord_{2n}(q) = 4 (quartic slots, as in the real ring), a random rows x cols matrix over it, and the q-ary kernel lattice L-perp(A). The rotation is the signed shift, i.e. multiplication by X.",
  "instances": [
   {
    "n": 8,
@@ -11,8 +11,11 @@
    "seed": 1,
    "lattice_dim": 16,
    "aut_order": 16,
-   "rotation_order": 16,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 16,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 8,
@@ -22,8 +25,11 @@
    "seed": 2,
    "lattice_dim": 16,
    "aut_order": 16,
-   "rotation_order": 16,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 16,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 8,
@@ -33,8 +39,11 @@
    "seed": 3,
    "lattice_dim": 16,
    "aut_order": 16,
-   "rotation_order": 16,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 16,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 8,
@@ -44,8 +53,11 @@
    "seed": 1,
    "lattice_dim": 24,
    "aut_order": 16,
-   "rotation_order": 16,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 16,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 8,
@@ -55,8 +67,11 @@
    "seed": 2,
    "lattice_dim": 24,
    "aut_order": 16,
-   "rotation_order": 16,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 16,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 8,
@@ -66,8 +81,11 @@
    "seed": 3,
    "lattice_dim": 24,
    "aut_order": 16,
-   "rotation_order": 16,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 16,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 16,
@@ -77,8 +95,11 @@
    "seed": 1,
    "lattice_dim": 32,
    "aut_order": 32,
-   "rotation_order": 32,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 32,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 16,
@@ -88,8 +109,11 @@
    "seed": 2,
    "lattice_dim": 32,
    "aut_order": 32,
-   "rotation_order": 32,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 32,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   },
   {
    "n": 16,
@@ -99,10 +123,13 @@
    "seed": 3,
    "lattice_dim": 32,
    "aut_order": 32,
-   "rotation_order": 32,
-   "aut_is_exactly_rotation": true
+   "rotation_order_in_ambient": 32,
+   "aut_is_exactly_rotation": true,
+   "rotation_orthogonal": true,
+   "rotation_in_group": true,
+   "generators_are_rotations": true
   }
  ],
- "not_computed": "The n=16, rows=2, cols=3 analogue (lattice dimension 48) exceeded a twenty-five-minute enumeration budget and was stopped; it is not evidence either way. The real 1664-dimensional instance remains infeasible.",
- "result": "For all nine computed instances -- n=8 (dimensions 16 and 24) and n=16 (dimension 32) -- the automorphism group order equals 2n exactly, the order of the rotation group <T>. So in these analogues the premise 'Aut(L-perp(A)) = <T>' holds, supporting (not proving) the C-17 8-bit bound."
+ "not_computed": "The n=16, rows=2, cols=3 analogue (lattice dimension 48) does not finish inside a practical budget (a twenty-five-minute run was stopped); it is not evidence either way. The real 1664-dimensional instance remains infeasible.",
+ "result": "For all nine computed instances -- n=8 (dimensions 16 and 24) and n=16 (dimension 32), three seeds each -- the computed automorphism group is *exactly* the rotation group <T>: its order is 2n, the rotation is an orthogonal lattice automorphism, and every generator is an exact power of it. So the premise 'Aut(L-perp(A)) = <T>' holds in these analogues, supporting (not proving) the C-17 8-bit bound."
 }
