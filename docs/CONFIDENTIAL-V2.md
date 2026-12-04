@@ -128,7 +128,11 @@ The first pass landed three documents and two executable sketches. They are **de
 **Implementation workstream (same day, toy-only):** `docs/CONFIDENTIAL-V2-ASSUMPTIONS.md` (the assumptions/evidence
 ledger, 6 inherited + 6 new assumptions), `radix_testnet/ring_policy_v2.py` + 47 tests (experimental unfiltered-ring
 policy; not imported by any product path), and `experiments/confidential_v2/statement.py` + 20 tests (toy statement:
-24-row relation, seven negative codes, relaxed-extraction shape, named-input leak detector). **Layout
+24-row relation, seven negative codes, relaxed-extraction shape, named-input leak detector) and
+`experiments/confidential_v2/transaction_statement.py` + 18 tests (the 2-in/2-out toy transaction:
+48-row stacked relation, witness 68, four pad blocks, 60 range rows, balance including the fee, the
+§3.7 size arithmetic, and 13 distinct refusal codes; A9's single-proof composition is assumed, not
+modelled). **Layout
 reconciliation:** the 24-row per-input relation is adopted; the design's 27-row statement and its §6 size estimate
 are provisional until recomputed. The toys prove nothing about security.
 

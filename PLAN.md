@@ -174,7 +174,9 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 - [ ] **C-21** (L) **Python prototype of Confidential V2.** Private notes prove/verify end to end; balance, range and
   coin-binding negatives are refused; the existing tag/double-spend properties still hold. *Done when:* the prototype
   and its tests run, with the old public-amount path still passing. **Toy prototype 2026-12-04:** `experiments/confidential_v2/statement.py` + 20 tests exercise the 24-row
-  relation and negative codes; it is not a real prover/verifier (no SMILE, commitments or transcript). **Slices 2026-12-04:** experimental mint/conservation rules and the real-parameter 24-row layout module
+  relation and negative codes, plus a transaction-level toy (`transaction_statement.py`, 18 tests: 2-in/2-out
+  48 rows, witness 68, pads, range, fee balance, size arithmetic, 13 refusal codes); none of it is a real
+  prover/verifier (no SMILE, commitments or transcript), and A9 composition is assumed. **Slices 2026-12-04:** experimental mint/conservation rules and the real-parameter 24-row layout module
   landed with tests (`v2_conservation.py`, `v2_statement.py`); no prover/verifier yet, and neither is wired.
 - [ ] **C-22** (L) **Rust implementation and differential parity for V2.** *Done when:* the Rust path proves/verifies
   the V2 statement, the Python/Rust differential passes both directions, and the class-component/statement handling is
