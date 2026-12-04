@@ -18,7 +18,8 @@ programme.
 Why (i):
 
 1. **It moves no parameter the current soundness rests on.** `q`, `d`, the 32 irreducible quartic slots,
-   the `q^-4` extraction term, the M-SIS instances `A` (2^158.0) and `B0` (2^153.9), and the project's
+   the `q^-4` extraction term, the M-SIS instances `A` (2^158.0) and `B0` (2^153.9) -- generic lattice
+   attacks only, with the project's ±15-bit band, since the estimator does not model structure -- and the project's
    knowledge-error floor (≈2^-120.6, `docs/SOUNDNESS-PROOFS.md` §7) are unchanged. Route (ii) changes the
    modulus to a fully-splitting one, re-opening C-2 and C-17, and needs a new extraction argument (weak
    opening plus Galois amplification) and two new implementations. That is a larger unproven surface, not
@@ -49,13 +50,13 @@ the set-matrix recursion and ring digest; the same-witness tag rows; the α/β `
 range/carry rows and `LinearRelation` with independent challenges; the Gaussian sampler and rejection
 step; the Fiat–Shamir transcript discipline (and its Python/Rust parity requirement).
 
-**Changed shape (same code, new parameters):** matrix height 6 → 28; masking width W 31 → 53; response
-`z'` 13 → 163 components; commitment components 21 → 112.
+**Changed shape (same code, new parameters):** matrix height 6 → 27; masking width W 31 → 52; response
+`z'` 13 → 162 components; commitment components 21 → 111.
 
 **New:** the two-ring composition (one proof, two set-matrix relations, one shared witness); the note
-value commitment and its parameters; the four recommit rows; the coin-binding lemma; the "output coin is
-the proof's commitment bytes" rule; the ledger note record, wallet scanning, and the parameter/fork
-changes.
+value commitment and its parameters; the 22 recommit/coin-head rows; the coin-binding lemma; the "output
+coin is the proof's commitment bytes" rule; the ledger note record, wallet scanning, and the
+parameter/fork changes.
 
 ---
 
@@ -117,12 +118,14 @@ harmless here because nothing is filtered).
 | `A` | 4 | `P_j` | `s_1, s_2` | ring membership over keys only |
 | `A'` | 1 | `T` (same for all) | `s_1, s_2` | linkable tag, same witness |
 | `B_c` | 18 | `t_{0,j}` | `rho_in1, rho_in2` | opened coin head bound to the opening |
-| `b_c` | 1 | `u_j` | `rho_in_i, r_comm` | coin message defined by the committed amount |
 | `R_in` | 2 | `t'_{a_in,i} − u_j` | `r_comm, rho_in_i` | input coin binding (invented, §5) |
 | `R_out` | 2 | `t'_{a_out,j} − u_out,j` | `r_comm, rho_out_j` | output coin binding (constant form) |
 
-Witness `w = (s_1, s_2, rho_in1, rho_in2, rho_out1, rho_out2, r_comm)`, `r_comm ∈ R_q^53`. Width 163;
-W = 53; `z'` is 163 components, `z` is 53.
+27 rows. Witness `w = (s_1, s_2, rho_in1, rho_in2, rho_out1, rho_out2, r_comm)`, `r_comm ∈ R_q^52`.
+Width 162; W = 52; `z'` is 162 components, `z` is 52. There is deliberately **no** row carrying the
+coin's message part `u_j` on its own: `u_j` enters only through the recommit rows, because a row
+`b_c·rho = u_j` would fail honestly (the amount is a committed message, not a witness coordinate) — the
+cancellation in (E4)/(E5) is what replaces it.
 
 ### 3.3 The relations
 
@@ -197,7 +200,8 @@ member-component constancy (the components are arbitrary coins). What survives i
 steer them.
 
 **Commitment binding (M-SIS instances).** Existing: `A` (512×1664, 2^158.0) and `B0` (1280×3968,
-2^153.9). `B0` **changes**: the commitment is now 10×53, so the instance is 1280×6784 and must be
+2^153.9) -- generic-attack estimates only, ±15-bit band, not a soundness proof. `B0` **changes**: the
+commitment is now 10×53, so the instance is 1280×6784 and must be
 re-priced (C-2). New: the note coin key `[B_c; b_c]` is (18+1)×21 ring = 2432×2688 integers, not in the
 estimator. Its binding argument is not the standard BDLOP reduction: the message `A = v·e` is a full-size
 ring element, so binding concerns the opening only — no short `h` in `ker B_c` with a non-zero functional
@@ -250,19 +254,19 @@ one-proof-per-transaction shape.
 ## 6. Size and performance estimate (2-in/2-out, ESTIMATE)
 
 ```
-components = 10 head + 28 matrix + 5 descent/aux + 4 second-ring + 60 range + 4 carry + 1 psi = 112
-z' = 163 x 256 B,  z = 53 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
-proof = 112*512 + 216*256 + 1,024 + 256 = 113,920 B          (~111.2 KiB)
-wire  = proof*2.5 + 2*1024 refs*16 + keys/hints/tags (base64url) + 256 B  ~= 330,111 B  (~322 KiB)
+components = 10 head + 27 matrix + 5 descent/aux + 4 second-ring + 60 range + 4 carry + 1 psi = 111
+z' = 162 x 256 B,  z = 52 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
+proof = 111*512 + 214*256 + 1,024 + 256 = 112,896 B          (~110.2 KiB)
+wire  = proof*2.5 + 2*1024 refs*16 + keys/hints/tags (base64url) + 256 B  ~= 327,551 B  (~320 KiB)
 ```
 
 Reasoning: the 2.5× is `docs/PROOF-BUDGET.md`'s measured JSON/hex envelope growth (lower end); references
 are 12-byte hashes as 16 base64url characters (32,768 B for two rings); keys, tags and hints are
-base64url at 4/3. The proof is **4.89× the current tagged proof** (23,296 B, measured), **1.34× the
-slot-0 prototype** (85,248 B, measured), and **2.75× D7's operative 120 KB wire row**; against the
-withdrawn 8,296 B target it is ~40×, which is why that target is not used. Verification: 2 × 1,024 × 28 =
-57,344 set-matrix ring multiplications at the repo-measured 19.5 µs plus 29.4 MB of ring digest at
-~370 MB/s → **≈1.2 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
+base64url at 4/3. The proof is **4.85× the current tagged proof** (23,296 B, measured), **1.32× the
+slot-0 prototype** (85,248 B, measured), and **2.73× D7's operative 120 KB wire row**; against the
+withdrawn 8,296 B target it is ~39×, which is why that target is not used. Verification: 2 × 1,024 × 27 =
+55,296 set-matrix ring multiplications at the repo-measured 19.5 µs plus 28.3 MB of ring digest at
+~370 MB/s → **≈1.15 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
 
 Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (proposal 262,144; 111.2 KiB <
 256 KiB). At 1 MB blocks the envelope allows 3 transactions → 0.025 tx/s, so `MAX_BLOCK_BYTES` must rise
