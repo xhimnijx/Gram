@@ -162,6 +162,42 @@ All corrected, and the docs-truth gate gained a **retired-prefix rule** (`rtx`/`
 current document; dated records keep theirs), so this cannot silently recur. A stale comment about where the
 zero-knowledge masks come from was corrected too (they come from `derive_nonce`; the generator only picks decoys).
 
+### Third pass, same day: C-17, the structural analysis
+
+A cryptographer audited **C-17** (structural cryptanalysis of the module lattice), the last closed crypto item that had
+not been attacked. Result: **the security conclusion survives; the tick does not.**
+
+**Reproduced (all four shipped scripts pass):** q = 4,294,966,337 is prime; q ≡ 1 (mod 64) and `ord_256(q) = 4`; the
+32 irreducible quartic factorisation and the CRT; `Aut(R_q) ≅ (Z/4)^32 ⋊ S_32` (order 2^181.663); the order-128 group
+`G`, the order-256 rotation `T`, and `Aut(Λ⊥(A)) ∩ H = ⟨T⟩` for the actual A; the lift gap (2^35.5 against the
+2^17.56 target). The auditor also extended the stabiliser check to the actual P0-1b matrix `[A; A'; 0]`: rank 5 per
+slot, the zero class row preserved, `T` acts, `σ_k` stabiliser `{1}` -- no member-count or slot-route saving, as the
+document argues.
+
+**Findings, and what was done:**
+
+1. **HIGH -- the done-when's first clause is unmet.** The item says the *automorphism group of `Λ⊥(A)`* is written
+   down; the document writes down `Aut(Λ⊥(A)) ∩ H` and says explicitly that the full isometry group was not
+   computed. The 8-bit bound also relies on the unproven premise that orbit pruning cannot save more than `|Aut|`.
+   **Reopened**, with the closing action stated (`docs/C-17-STRUCTURAL.md` §6.1).
+2. **HIGH -- this item's own closure arithmetic was stale and the docs gate could not see it.** The plan said
+   `2^154.8 → 2^146.8, still 18.8 bits`; the current figures are `2^153.9 → 2^145.9, 17.9 bits`. The gate's
+   `HISTORICAL_LINE` exemption matched the bare word "recorded" (and later "delta model"/arrows), so the line exempted
+   itself. **Fixed, and the exemption tightened**: `record`, `dated`, arrows and `delta model` no longer excuse a line
+   by themselves; a probe case now pins that "recorded 2026-12-01" does not hide a superseded figure.
+3. **MEDIUM -- the "decisive number" was not the best decomposition output.** The experiment minimises slot norm; an MDS
+   kernel codeword (weight 5; 0/715 rank-deficient 4-subsets) lifted and optimised reaches `2^33.46`, i.e. **15.9 bits**
+   over the bound, not 18. The document's own multiplier row (17.1 over) already contradicted "every output is
+   17.9-18.0". **Corrected to 15.9-18.0 with the margin restated as ~16 bits.**
+4. **MEDIUM -- arithmetic:** `2^153.9 − 15 = 2^139.8` should be `2^138.9`. **Corrected.**
+5. **MEDIUM -- publication incomplete:** `ESTIMATOR.md` never received the unmodelled-isometry qualifier the document's
+   §7 explicitly delegated. **Applied**, and `SECURITY-NOTES.md` keeps its "provisional pending C-17" wording as the
+   dated record it is.
+
+Net: C-17 joins C-13 and C-14 as reopened-with-a-stated-reason, and the plan's closed count drops by one more. The
+security conclusion -- the slot decomposition is not the attack, and no saving scales with the ring size -- was
+confirmed, which is what the item was for; the group it named is still not written down.
+
 ## What this review did not settle
 
 * C-3/C-4 (independent audits) — external, unchanged.
