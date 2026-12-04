@@ -94,6 +94,13 @@ A note whose `C` does not verify is a burn, not something the chain can detect. 
 
 ## 3. The proved statement
 
+> **Layout reconciliation (2026-12-04).** This section's first pass listed a **27-row** statement. The
+> executable prototype (`experiments/confidential_v2/statement.py`) and the coin-binding layer use a
+> **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` + 1 `b_c`, witness 34 components), and that is
+> now the reference layout. The 27-row figures later in this document (matrix height, 111 components, the
+> §6 size estimate) are **superseded and provisional** until the size/verification estimate is recomputed
+> from the 24-row layout.
+
 One proof per transaction, not per input: property (4) is about the transaction's amounts, so two
 independent proofs would need a cross-proof equality rule. This is a deliberate change from today's shape
 and matches the paper's confidential transaction (`docs/CONFIDENTIAL-TRANSACTIONS.md` §2).
@@ -256,6 +263,9 @@ one-proof-per-transaction shape.
 
 ## 6. Size and performance estimate (2-in/2-out, ESTIMATE)
 
+> **Provisional.** These figures were computed on the earlier 27-row layout; the adopted 24-row layout
+> changes the component count. Recompute before any vector or budget uses them (open task C-18/C-21).
+
 ```
 components = 10 head + 27 matrix + 5 descent/aux + 4 second-ring + 60 range + 4 carry + 1 psi = 111
 z' = 162 x 256 B,  z = 52 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
@@ -299,6 +309,10 @@ Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (propo
 ---
 
 ## 8. What would falsify this design
+
+> **Label note.** The `F1`-`F4` labels below are local to this document; they are not the 2026-12-04
+> audit's findings F1-F8 (`docs/AUDITS/2026-12-04-independent-cryptographer.md`). Where a cross-reference
+> says "design F2" it means the falsifier here; the audit's F2 is the tag reduction.
 
 1. **F1** (§1): the coin-binding lemma fails — the c*-relaxed recommit equation admits a message
    difference. The decisive one.

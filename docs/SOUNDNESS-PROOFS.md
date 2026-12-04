@@ -306,7 +306,12 @@ does not call.
     the wrapper is the only defence, so the raw binary must not be exposed to untrusted input. (This corrects an
     earlier statement that the Rust entry points accept arbitrary components: the wrappers do enforce constancy; the
     raw binary cannot.)
-11. **This document has been reviewed once, not audited.** An independent cryptographer reviewed it on 2026-12-04
+11. **Confidential V2 is a different statement, and none of this covers it.** Owner decision D15 replaces
+    the class-row value binding with commitment-based binding and unfiltered rings; that construction has
+    its own assumptions (CB-1/A8, A9, A10, A11) and its own unproven steps, recorded in
+    `docs/CONFIDENTIAL-V2-ASSUMPTIONS.md`. The shipped protocol described by this document remains P0-1b with
+    public amounts until V2 is designed, reviewed and activated; do not extend these lemmas to V2 by analogy.
+12. **This document has been reviewed once, not audited.** An independent cryptographer reviewed it on 2026-12-04
     (Scope A/B), could not break S1/S2, and filed findings F1-F8 (`docs/AUDITS/2026-12-04-independent-cryptographer.md`);
     F1/F2/F4 are corrected in place above. C-5's done-when (a written-soundness review by an external cryptographer)
     is met by that review; certification is not, and C-3/C-14 remain open.

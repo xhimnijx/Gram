@@ -497,7 +497,7 @@ comparison: the rotation is verified to be an orthogonal lattice automorphism, a
 conjugated back into ambient coefficient coordinates, is an exact power of `T`**. So the premise `Aut(L⊥(A)) = ⟨T⟩`
 holds in these analogues, including a dimension-32 instance. Artifact:
 `experiments/c17-isometry-analogue/results.json`; pinned by `tests/test_c17_isometry_analogue.py`. The n = 16,
-rows = 2 lattice (dimension 48) **exceeded a twenty-five-minute enumeration budget and was stopped** -- it is not evidence
+rows = 2 lattice (dimension 48) **exceeded a twenty-five-minute enumeration budget; a later ninety-minute attempt was also stopped** -- it is not evidence
 either way, and the real 1664-dimensional lattice remains infeasible. So this supports, and does not prove, the 8-bit
 bound; C-17 stays open until a larger analogue and either the full group or a conditional statement exist.
 

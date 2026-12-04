@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Tests for the toy Confidential V2 statement object (``statement.py``).
+
+Run from the repository root::
+
+    python -m pytest -q experiments/confidential_v2/test_statement.py -o addopts=""
+
+These tests are toy arithmetic checks, not a proof, a security test or a measurement.
+They assert that:
+
+* an honest toy 2-in/2-out statement is accepted by every acceptance predicate;
+* the seven named negatives (ring, tag, coin head, coin binding, balance, range,
+  no-wrap) are each refused, with seven *distinct* stable error codes;
+* a unit c* scaling of the extracted witness still accepts (the relaxed-extraction shape
+  of ``docs/SOUNDNESS-PROOFS.md`` L1; the extraction itself is assumed A3/A11, only the
+  relaxation algebra is exercised), and the simulated extraction recovers the note;
+* the named-input (Alt-B) variant is detected as an anonymity leak, refused by the
+  one-of-ring policy, and is not equivalent to the honest one-of-ring statement, even
+  though its algebra is valid;
+* the toy dimensions agree with the design's counts as transcribed in
+  ``statement_sketch.py``.
+
+No optional dependency is used beyond pytest itself.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import sys
+from pathlib import Path
+
+import pytest
+
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+import statement as v2  # noqa: E402  (path set above so this works from the repo root)
+import statement_sketch as sketch  # noqa: E402
+
+PARAMS = v2.V2Params.toy()
+RING = PARAMS.ring()
+MATRICES = v2.toy_matrices(PARAMS)
+
+
+# --------------------------------------------------------------------------------------
+# Fixtures and mutation helpers.
+# --------------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def honest():
+    """An honest toy 2-in/2-out statement and its witness-side proof data."""
+    return v2.prove_toy(PARAMS, seed=20261204)
+
+
+def _failure(statement: v2.V2Statement, proof: v2.V2ToyProof, **kwargs) -> v2.V2Error:
+    verdict = v2.verify_toy(statement, proof, **kwargs)
+    assert not verdict.ok, "expected the toy verifier to refuse this statement"
+    assert verdict.failure is not None
+    return verdict.failure.code
+
+
+def _replace_input(proof: v2.V2ToyProof, input_index: int,
+                   **changes) -> v2.V2ToyProof:
+    inputs = list(proof.inputs)
+    inputs[input_index] = dataclasses.replace(inputs[input_index], **changes)
+    return dataclasses.replace(proof, inputs=tuple(inputs))
+
+
+def _replace_member(statement: v2.V2Statement, input_index: int, member_index: int,
+                    note: v2.Note) -> v2.V2Statement:
+    rings = list(statement.rings)
+    members = list(rings[input_index])
+    members[member_index] = note
+    rings[input_index] = tuple(members)
+    return dataclasses.replace(statement, rings=tuple(rings))
+
+
+def _ring_negative(statement: v2.V2Statement,
+                   proof: v2.V2ToyProof) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """The opened member's public key is altered: the forged membership row fails."""
+    index = proof.inputs[0].index
+    note = statement.rings[0][index]
+    key = list(note.key)
+    key[0] = RING.add(key[0], RING.one)
+    forged = dataclasses.replace(note, key=tuple(key))
+    return _replace_member(statement, 0, index, forged), proof
+
+
+def _tag_negative(statement: v2.V2Statement,
+                  proof: v2.V2ToyProof) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """The public tag row is altered: the same-witness tag equation fails."""
+    tag = list(statement.tags[0])
+    tag[0] = RING.add(tag[0], RING.one)
+    altered = dataclasses.replace(statement, tags=(tuple(tag),) + statement.tags[1:])
+    return altered, proof
+
+
+def _coin_head_negative(statement: v2.V2Statement,
+                        proof: v2.V2ToyProof) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """The ledger coin head t_0 of the opened member is altered (E3 fails)."""
+    index = proof.inputs[0].index
+    note = statement.rings[0][index]
+    coin_head = list(note.coin.t_0)
+    coin_head[0] = RING.add(coin_head[0], RING.one)
+    coin = dataclasses.replace(note.coin, t_0=tuple(coin_head))
+    return _replace_member(statement, 0, index,
+                           dataclasses.replace(note, coin=coin)), proof
+
+
+def _binding_negative(statement: v2.V2Statement,
+                      proof: v2.V2ToyProof) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """Claim input amount v+1 while keeping the exact anchor equation: the b_c row fails."""
+    amount = RING.add(proof.amount_messages[0], RING.idempotent(0))
+    anchor = RING.add(RING.dot(MATRICES.b_c[0], proof.pad_openings[0]), amount)
+    messages = list(proof.amount_messages)
+    messages[0] = amount
+    anchors = list(proof.amount_anchors)
+    anchors[0] = anchor
+    bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
+                                    amount_anchors=tuple(anchors))
+    return statement, bad_proof
+
+
+def _balance_negative(statement: v2.V2Statement,
+                      proof: v2.V2ToyProof) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """Inflate an output's amount message and its derived coin: balance must fail."""
+    n_in = statement.n_inputs
+    amount = RING.add(proof.amount_messages[n_in], RING.idempotent(0))
+    anchor = RING.add(proof.amount_anchors[n_in], RING.idempotent(0))
+    messages = list(proof.amount_messages)
+    messages[n_in] = amount
+    anchors = list(proof.amount_anchors)
+    anchors[n_in] = anchor
+    bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
+                                    amount_anchors=tuple(anchors))
+    coins = list(statement.output_coins)
+    coins[0] = v2.NoteCoin(t_0=coins[0].t_0, u=anchor)  # still the proof-derived coin
+    return dataclasses.replace(statement, output_coins=tuple(coins)), bad_proof
+
+
+def _range_negative(statement: v2.V2Statement,
+                    proof: v2.V2ToyProof) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """A range digit is set to the non-binary constant 2: b^2 != b."""
+    digits = list(proof.range_digits[0])
+    digits[0] = RING.constant(2)
+    bad_proof = dataclasses.replace(
+        proof, range_digits=(tuple(digits),) + proof.range_digits[1:])
+    return statement, bad_proof
+
+
+def _no_wrap_negative() -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """A parameter set on which a reachable wrap exists, with a wrapping amount tuple.
+
+    ``MAX_ATOM_V2 = 2^15`` with q_toy = 65,537 makes ``(n_out+1)*(M-1) = 98,301 > q``,
+    so the shape rule must refuse.  The amounts are chosen so that the field congruence
+    holds while the integer residual is exactly ``-q`` (mint doc W2 arithmetic):
+
+        in = [32,764, 0], out = [32,767, 32,767], fee = 32,767
+        residual = 32,764 - 32,767 - 32,767 - 32,767 = -65,537 = -q_toy
+    """
+    broken = dataclasses.replace(PARAMS, max_atom_v2=1 << 15, range_bits=15)
+    return v2.prove_toy(
+        broken,
+        seed=7,
+        input_values=(32_764, 0),
+        output_values=(32_767, 32_767),
+        fee=32_767,
+        require_balance=False,  # negative-test constructor only; see prove_toy's docstring
+    )
+
+
+# --------------------------------------------------------------------------------------
+# Positive path.
+# --------------------------------------------------------------------------------------
+
+def test_honest_statement_accepted(honest):
+    statement, proof = honest
+    assert statement.n_inputs == 2 and statement.n_outputs == 2
+    verdict = v2.verify_toy(statement, proof)
+    assert verdict.ok
+    assert verdict.failure is None
+    for check_name in v2.CHECK_ORDER:
+        assert getattr(statement, check_name)(proof) is None, check_name
+    assert statement.check_one_of_ring(proof) is None
+
+
+def test_honest_relation_is_the_24_row_system(honest):
+    statement, proof = honest
+    for input_index in range(statement.n_inputs):
+        residual = statement.relation_residual(proof, input_index)
+        assert len(residual) == 24
+        assert all(RING.is_zero(value) for value in residual)
+        assert len(statement.relation_vector(proof, input_index)) == 24
+        assert len(statement.relation_target(proof, input_index)) == 24
+
+
+def test_simulated_extraction_recovers_the_ledger_coin(honest):
+    statement, proof = honest
+    for input_index in range(statement.n_inputs):
+        extraction = v2.extract_coin_opening(statement, proof, input_index)
+        assert extraction.unit_ok
+        assert extraction.head_ok
+        assert extraction.message_ok
+        assert extraction.ok
+        assert extraction.rho_coin == proof.inputs[input_index].note_opening
+        assert extraction.member_index == proof.inputs[input_index].index
+
+
+# --------------------------------------------------------------------------------------
+# The seven named negatives, each with its own error code.
+# --------------------------------------------------------------------------------------
+
+def test_ring_negative_refused(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _ring_negative(statement, proof)
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.RING
+
+
+def test_tag_negative_refused(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _tag_negative(statement, proof)
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.TAG
+
+
+def test_coin_head_negative_refused(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _coin_head_negative(statement, proof)
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.COIN_HEAD
+
+
+def test_coin_binding_negative_refused(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _binding_negative(statement, proof)
+    # The exact anchor equations and the coin-head rows still pass; only the b_c row fails.
+    assert bad_statement.check_anchor_commitments(bad_proof) is None
+    assert bad_statement.check_coin_head_relation(bad_proof) is None
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.COIN_BINDING
+
+
+def test_balance_negative_refused(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _balance_negative(statement, proof)
+    # Everything up to the amount layer still passes; balance is what refuses.
+    assert bad_statement.check_output_derivation(bad_proof) is None
+    assert bad_statement.check_anchor_commitments(bad_proof) is None
+    assert bad_statement.check_coin_binding_relation(bad_proof) is None
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.BALANCE
+
+
+def test_range_negative_refused(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _range_negative(statement, proof)
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.RANGE
+
+
+def test_no_wrap_negative_refused():
+    statement, proof = _no_wrap_negative()
+    # Shape, balance congruence and toy range all pass; the no-wrap shape rule refuses.
+    assert statement.check_shape(proof) is None
+    assert statement.check_range_relation(proof) is None
+    assert statement.check_balance_relation(proof) is None
+    assert v2.integer_balance_residual(statement, proof) == -statement.params.q_toy
+    failure = statement.check_no_wrap(proof)
+    assert failure is not None and failure.code is v2.V2Error.NO_WRAP
+    assert _failure(statement, proof) is v2.V2Error.NO_WRAP
+
+
+def test_negative_error_codes_are_distinct(honest):
+    statement, proof = honest
+    cases = (
+        (_ring_negative(statement, proof), v2.V2Error.RING),
+        (_tag_negative(statement, proof), v2.V2Error.TAG),
+        (_coin_head_negative(statement, proof), v2.V2Error.COIN_HEAD),
+        (_binding_negative(statement, proof), v2.V2Error.COIN_BINDING),
+        (_balance_negative(statement, proof), v2.V2Error.BALANCE),
+        (_range_negative(statement, proof), v2.V2Error.RANGE),
+        (_no_wrap_negative(), v2.V2Error.NO_WRAP),
+    )
+    observed = []
+    for (bad_statement, bad_proof), expected in cases:
+        code = _failure(bad_statement, bad_proof)
+        assert code is expected
+        observed.append(code)
+    assert len(set(observed)) == len(observed) == 7
+
+
+def test_anchor_tamper_and_output_rebinding_refused(honest):
+    """Two extra shape rules: the anchor commitment is exact, outputs are derived."""
+    statement, proof = honest
+    anchors = list(proof.head_anchors)
+    tampered = list(anchors[0])
+    tampered[0] = RING.add(tampered[0], RING.one)
+    anchors[0] = tuple(tampered)
+    bad_proof = dataclasses.replace(proof, head_anchors=tuple(anchors))
+    assert _failure(statement, bad_proof) is v2.V2Error.ANCHOR
+
+    rebound = v2.NoteCoin(t_0=statement.output_coins[0].t_0,
+                          u=RING.add(statement.output_coins[0].u, RING.one))
+    bad_statement = dataclasses.replace(
+        statement, output_coins=(rebound,) + statement.output_coins[1:])
+    assert _failure(bad_statement, proof) is v2.V2Error.OUTPUT_COIN
+
+
+# --------------------------------------------------------------------------------------
+# Relaxed extraction: the homogeneous relation survives a unit c* scaling.
+# --------------------------------------------------------------------------------------
+
+def test_relaxed_extraction_unit_scale_still_accepts(honest):
+    statement, proof = honest
+    c_star = RING.from_slots((2, 3, 5, 7))  # non-zero in every toy slot -> a unit
+    assert RING.is_unit(c_star)
+    scaled = v2.relax_toy_proof(proof, RING, (c_star,) * statement.n_inputs)
+    verdict = v2.verify_toy(statement, scaled)
+    assert verdict.ok
+    for input_index in range(statement.n_inputs):
+        residual = statement.relation_residual(scaled, input_index)
+        assert all(RING.is_zero(value) for value in residual)
+        extraction = v2.extract_coin_opening(statement, scaled, input_index)
+        assert extraction.ok
+        # Extraction divides the c* relaxation back out and recovers the ledger opening.
+        assert extraction.rho_coin == proof.inputs[input_index].note_opening
+
+
+def test_non_unit_relaxation_refused(honest):
+    """A zero-divisor c* makes the relaxed equation vacuous in a slot: refuse it."""
+    statement, proof = honest
+    c_bad = RING.from_slots((1, 0, 1, 1))
+    assert not RING.is_unit(c_bad)
+    scaled = v2.relax_toy_proof(proof, RING, (c_bad,) * statement.n_inputs)
+    assert _failure(statement, scaled) is v2.V2Error.RELAXATION_UNIT
+
+
+# --------------------------------------------------------------------------------------
+# Named-input (Alt-B) variant: detected as an anonymity leak, not accepted as equivalent.
+# --------------------------------------------------------------------------------------
+
+def test_named_input_variant_detected_as_anonymity_leak():
+    statement, proof = v2.prove_toy(PARAMS, seed=99, named_input=True)
+    verdict = v2.verify_toy(statement, proof)
+    assert not verdict.ok
+    assert verdict.failure is not None
+    assert verdict.failure.code is v2.V2Error.ANONYMITY
+
+    # The algebra is valid: only the one-of-ring policy refuses the named variant.
+    assert v2.verify_toy(statement, proof, enforce_one_of_ring=False).ok
+    for check_name in v2.CHECK_ORDER:
+        assert getattr(statement, check_name)(proof) is None, check_name
+
+    # The detector names exactly the opened member of each input.
+    expected = tuple((input_index, proof.inputs[input_index].index)
+                     for input_index in range(statement.n_inputs))
+    assert statement.one_of_ring_leaks(proof) == expected
+    for input_index, member_index in expected:
+        component = statement.member_components(proof, input_index)[member_index]
+        assert all(RING.is_zero(value) for value in component.coin_head)
+        assert RING.is_zero(component.coin_message)
+
+
+def test_honest_statement_does_not_single_out_a_member(honest):
+    statement, proof = honest
+    assert statement.one_of_ring_leaks(proof) == ()
+
+
+def test_named_variant_is_not_equivalent_to_the_honest_statement(honest):
+    honest_statement, honest_proof = honest
+    named_statement, named_proof = v2.prove_toy(PARAMS, seed=99, named_input=True)
+    # Different anonymity signature and different public anchors (fresh vs. ledger-derived).
+    assert honest_statement.one_of_ring_leaks(honest_proof) == ()
+    assert named_statement.one_of_ring_leaks(named_proof) != ()
+    assert honest_proof.head_anchors != named_proof.head_anchors
+    # The statement that verifies the honest proof refuses the named one.
+    assert v2.verify_toy(honest_statement, honest_proof).ok
+    assert not v2.verify_toy(named_statement, named_proof).ok
+
+
+# --------------------------------------------------------------------------------------
+# Dimension / count cross-checks against statement_sketch.py, and the mint-doc inequality.
+# --------------------------------------------------------------------------------------
+
+def test_count_and_dimension_cross_checks_against_statement_sketch(honest):
+    statement, proof = honest
+
+    # Structural widths are transcribed from the design, not downsized, so they must equal
+    # statement_sketch.py's constants.
+    assert PARAMS.key_rows == sketch.K == 4
+    assert PARAMS.key_width == sketch.ELL == 13
+    assert PARAMS.tag_rows == sketch.TAG_ROWS == 1
+    assert PARAMS.coin_head_rows == sketch.COIN_HEAD_ROWS == 18
+    assert PARAMS.coin_width == sketch.COIN_OPEN_WIDTH == 21
+
+    # The 24-row system is A + A' + B_c + the b_c amount row (coin-binding doc section 3.3).
+    block_rows = [rows for _name, rows in v2.relation_blocks(PARAMS)]
+    assert block_rows == [sketch.K, sketch.TAG_ROWS, sketch.COIN_HEAD_ROWS, 1]
+    expected_rows = sketch.K + sketch.TAG_ROWS + sketch.COIN_HEAD_ROWS + 1
+    assert expected_rows == v2.relation_row_count(PARAMS) == v2.REAL_RELATION_ROWS == 24
+    # statement_sketch's 27-row layout is the superseded R_in/R_out form: the coin-binding
+    # document replaces its 2+2 recommit rows with the single b_c row.
+    assert sketch.matrix_height() == 27
+    assert expected_rows == sketch.matrix_height() - sketch.N_INPUTS - sketch.N_OUTPUTS + 1
+
+    expected_witness = sketch.ELL + sketch.COIN_OPEN_WIDTH
+    assert expected_witness == v2.relation_witness_width(PARAMS) == 34
+    assert v2.REAL_RELATION_WITNESS == 34
+
+    # Real reference constants copied into statement.py match the sketch.
+    assert v2.REAL_Q == sketch.Q
+    assert v2.REAL_D == sketch.D
+    assert v2.REAL_SLOTS == sketch.SLOTS
+    assert v2.REAL_RING_SIZE == sketch.RING
+    assert v2.REAL_MAX_ATOM_V2 == sketch.MAX_ATOM_V2
+    assert v2.REAL_RANGE_BITS == sketch.RANGE_BITS
+    assert v2.REAL_MAX_INPUTS == sketch.N_INPUTS
+    assert v2.REAL_MAX_OUTPUTS == sketch.N_OUTPUTS
+
+    # The downsized dimensions really are smaller than the real reference.
+    assert PARAMS.q_toy < v2.REAL_Q
+    assert PARAMS.d_toy < v2.REAL_D
+    assert PARAMS.ring_size < v2.REAL_RING_SIZE
+    assert PARAMS.max_atom_v2 < v2.REAL_MAX_ATOM_V2
+    assert PARAMS.range_bits < v2.REAL_RANGE_BITS
+
+    # The proof-side dimensions agree with the statement's counts.
+    assert len(proof.head_anchors) == statement.n_coins == statement.n_inputs + statement.n_outputs
+    assert len(proof.amount_anchors) == statement.n_coins
+    assert len(proof.amount_messages) == statement.n_coins
+    assert len(proof.pad_openings) == statement.n_coins
+    assert len(proof.inputs) == statement.n_inputs
+    assert len(statement.rings) == statement.n_inputs
+    assert all(len(members) == PARAMS.ring_size for members in statement.rings)
+    assert all(len(tag) == PARAMS.tag_rows for tag in statement.tags)
+
+
+def test_no_wrap_inequality_matches_the_mint_doc():
+    # toy shape is inside the rule
+    assert PARAMS.no_wrap_ok(PARAMS.max_inputs, PARAMS.max_outputs)
+    # real constants: n_in <= 3 and n_out <= 2 (mint doc section 4.2)
+    assert v2.no_wrap_holds(v2.REAL_Q, v2.REAL_MAX_ATOM_V2, 3, 2)
+    assert not v2.no_wrap_holds(v2.REAL_Q, v2.REAL_MAX_ATOM_V2, 4, 2)
+    assert not v2.no_wrap_holds(v2.REAL_Q, v2.REAL_MAX_ATOM_V2, 2, 3)
+    assert v2.no_wrap_holds(v2.REAL_Q, v2.REAL_MAX_ATOM_V2, 2, 2)
+
+
+# --------------------------------------------------------------------------------------
+# Toy ring invariant used by every predicate: the CRT slots and the slot-0 idempotent.
+# --------------------------------------------------------------------------------------
+
+def test_toy_ring_crt_invariants():
+    for name, ok, detail in RING.self_check():
+        assert ok, (name, detail)
+    assert RING.slots(RING.idempotent(0)) == (1, 0, 0, 0)
+    assert RING.slots(RING.one) == (1, 1, 1, 1)
+    assert RING.slots(RING.amount_element(5)) == (5, 0, 0, 0)
+    for value in (RING.zero, RING.one, RING.amount_element(3)):
+        assert RING.from_slots(RING.slots(value)) == value
