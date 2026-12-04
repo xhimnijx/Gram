@@ -484,7 +484,7 @@ can mean the transaction is in the mempool. Re-read `/rpc/v1/mempool` / `/rpc/v1
 | per-address chain scan / view keys / watch-only | attribution is limited to the node wallet's accounts (plus explicitly configured W-5 watch keys in the A-7 push feed) | W-5 |
 | webhooks / indexer | **implemented but off by default** (A-7): enable with `webhooks.json`; polling is still required for reconciliation | A-7 (done, opt-in) |
 | unlimited derived deposit addresses from one node | 4 accounts in the shipped wallet | W-5, W-2 |
-| amount confidentiality | every value is public | D9 (closed as unreachable here) |
+| amount confidentiality | every value is public | D9: scope-and-cost decision, not a proof of impossibility (see C-1) |
 | proof-of-work finality / signed checkpoints deployed | weak subjectivity only | no (S-7 mechanism exists, deployment does not) |
 | offline signing / hardware wallet / multisig | hot key lives on the node host; an OS-keystore passphrase and a separate signing **process** exist since W-4, hardware and air-gapped signing do not | W-4 (partial), W-7, W-10 |
 | fee market / priority | a higher fee buys no inclusion | none (by design) |

@@ -26,7 +26,8 @@ binding, which is original and unreviewed.
 
 | Document | What it covers |
 |---|---|
-| [`VALUE-BINDING.md`](VALUE-BINDING.md) | **The novel construction.** How a spend is bound to a real note, its assumptions, what it does not prove |
+| [`SOUNDNESS-PROOFS.md`](SOUNDNESS-PROOFS.md) | **The novel construction.** How a spend is bound to a real note: assumptions, lemmas, and the eight things it does not prove |
+| [`VALUE-BINDING.md`](VALUE-BINDING.md) | The **superseded** design note of the retired public-shift construction (kept as history) |
 | [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
 | [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) | **Three adversarial reviews**: what they found, what was fixed, what a human should look at next |
 | [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |

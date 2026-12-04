@@ -477,10 +477,10 @@ spend is admitted and unconditionally when a block is applied.
 
 > This is the rule that binds a declared input value to a note. It changes no signed byte; it changes
 > the **statement** the verifier derives and checks the signature against, and the proved matrix's
-> height. `docs/VALUE-BINDING.md` is the design note and the soundness argument; this section is
+> height. `docs/SOUNDNESS-PROOFS.md` is the design note and the soundness argument; this section is
 > normative.
 
-**The proved matrix.** `M = [ A ; A' ; 0 ]`: the ring matrix `A` (`k = 4` rows), the tag matrix `A'`
+**The proved matrix.** `M = [ A ; A' ; 0 ]` (the retired public-shift design note is kept as a superseded record in `docs/VALUE-BINDING.md`): the ring matrix `A` (`k = 4` rows), the tag matrix `A'`
 (`k' = 1` row), and **one identically zero row**. `MAX_ATOM = q // 2`. At depth 2 the masking width
 is `W = kappa + lambda + (k + k' + 1) + 2m + 1 = 31`, and one encoded proof is **23,296 bytes**.
 
@@ -554,7 +554,7 @@ which is why the distinct-tag rule is load-bearing here and not a tidy-up.
 **What it proves.** The adjusted member for a value the real note does not hold has no obtainable
 short preimage, so the declared value must be the value of the note that is being opened. The
 security assumptions and the remaining gap (amount commitments, range proofs, balance as a proven
-relation) are stated in `docs/VALUE-BINDING.md` §§4–5.
+relation) are stated in `docs/SOUNDNESS-PROOFS.md` §§4–5.
 
 **Invalidation.** The statement for a version 3 transaction was derived without the shift, so no
 version 3 signature verifies under this rule. That is the whole reason the envelope version moved
@@ -1035,7 +1035,7 @@ genesis or state root changes. The soundness argument is §8.2's per-input state
 times: each declared input value is bound to a note of that value, the distinct-tag rule makes the
 inputs open distinct keys, and the balance relation sums declared values that are each proven. Tests:
 `tests/test_testnet_multi_input.py` (fast rules; real prover/verifier in both backends, slow) and
-`docs/VALUE-BINDING.md` §2.6.
+`docs/SOUNDNESS-PROOFS.md` §2.6.
 
 **U. The transaction envelope is version 5, the compact encoding (PLAN F-2; WIRE FORMAT CHANGE).**
 Same fields, same meaning, different spelling: every large field is canonical unpadded base64url of
