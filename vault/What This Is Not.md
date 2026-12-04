@@ -16,15 +16,18 @@ requires a signed audit manifest that does not exist.
 
 ## It is not audited
 
-Two independent cryptographers reviewed the cryptography informally. That is not an
-audit. Neither the Rust port, the testnet, nor the app has been reviewed at all.
-[[What Reviewers Found]] lists what they did and did not do.
+Several independent reviews have examined the cryptography informally, including an independent cryptographer's
+Scope A/B review on 2026-12-04 (`docs/AUDITS/2026-12-04-independent-cryptographer.md`). That is not an audit
+certification. Transport (C-14) and the structural analysis (C-17) remain unaudited, and the app packaging has
+not been reviewed. [[What Reviewers Found]] and [[The Fourth Review]] list what they did and did not do.
 
 ## It is not 128-bit secure
 
 The lattice estimator **has** been run (2026-12-01; reproduced 2026-12-03): the binding relation B0 is 2^153.9 classical / 2^179.5 MATZOV, but only for **generic** lattice attacks -- the module structure is not modelled, which is why the root-Hermite margins below remain a heuristic. The measured margins (~3.6–3.8 bits of root-Hermite
-slack) are inputs to that analysis, not its conclusion. `STATUS.md` says: *nothing in
-this repository may claim 128-bit security.*
+slack) are inputs to that analysis, not its conclusion. The 2026-12-04 review also found the proof system's own
+knowledge-error floor (≈2^-120.6), so "128-bit security" is not supported: the proven floor is about 121–124 bits,
+and the claim is an open owner decision (`docs/BLOCKED.md` §5). `STATUS.md` says: *nothing in this repository may
+claim 128-bit security.*
 
 ## It is not anonymous in the way Monero is
 
