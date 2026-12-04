@@ -208,6 +208,19 @@ def test_a_stale_closed_count_is_caught(tmp_path):
     assert module.find_stale_closed_count(tmp_path), "a stale PLAN header was accepted"
 
 
+def test_retired_construction_prose_in_a_normative_document_is_caught(tmp_path):
+    """The 2026-12-04 audit found the retired P0-1 shift text still in the normative consensus spec (F3)."""
+    module = _checker()
+    (tmp_path / "docs").mkdir()
+    spec = tmp_path / "docs" / "CONSENSUS-SPEC.md"
+    spec.write_text("# Spec\n\nThe forged input's own member is shifted and has no witness.\n", encoding="utf-8")
+    problems = module.find_retired_construction_prose(tmp_path)
+    assert problems and problems[0][0] == "docs/CONSENSUS-SPEC.md", problems
+
+    spec.write_text("# Spec\n\nThe member stamped `1` has no obtainable witness.\n", encoding="utf-8")
+    assert not module.find_retired_construction_prose(tmp_path)
+
+
 def test_a_retired_address_prefix_is_caught(tmp_path):
     """`rtx`/`rdv`/`rst`/`rmn` were the public identity before the 2026-12-03 rename to Gram.
 

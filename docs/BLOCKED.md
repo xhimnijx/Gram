@@ -15,7 +15,7 @@ construction, and nobody outside this session has examined it.
 
 | Item | Blocker |
 |---|---|
-| **C-5** (send [`AUDIT-BRIEF.md`](../AUDIT-BRIEF.md) with the repository) | Written soundness proofs reviewed by an **external cryptographer**. The value binding (`docs/SOUNDNESS-PROOFS.md`; `docs/VALUE-BINDING.md` is the superseded record of the retired shift) is original to this project and unreviewed. **Two days of a cryptographer is the single highest-value input available.** |
+| **C-5** (send [`AUDIT-BRIEF.md`](../AUDIT-BRIEF.md) with the repository) | The value-binding argument, SMILE transcription and tag argument were **independently reviewed 2026-12-04** (Scope A/B; `docs/AUDITS/2026-12-04-independent-cryptographer.md`, findings F1-F8). Remaining for the literal done-when: the **range/carry/balance layer's proofs** (L4/S3) were outside that review and are still unwired, so the owner must either get them reviewed or re-scope the item. The review is not an audit certification: C-3/C-14 remain open, and F1 (below) is a claim-level decision. |
 | **C-14** | **Reopened 2026-12-03**: specified, implemented, tested and vectorised (15 transport tests pass), but the done-when's *audited* conjunct has not happened and the item's own note says so. Needs T-9/T-10 or a formal amendment of the done-when. |
 | **C-3** (send [`AUDIT-BRIEF.md`](../AUDIT-BRIEF.md) with the repository) | Independent audit #1 of the protocol and proof system. Needs an audit firm and a budget. |
 | **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
@@ -171,6 +171,22 @@ fixed in `docs/C-1-VALUE-BINDING.md` §4.4b and D9's correction note.
 **The decision needed:** restate C-1's done-when explicitly -- e.g. "value-binding binding construction delivered
 (P0-1b); confidential amounts resolved negatively by D9" -- or keep it open as a research item. Either is fine; the
 current state where the plan and the report disagree is not.
+
+### F1: the security-claim decision (recorded 2026-12-04)
+
+**What is blocked.** The 2026-12-04 independent review found that SMILE's own knowledge-error floor at these parameters
+is `32·p^{d/ell} ≈ 2^-120.6` (per-challenge term ≈2^-124), so the *proven* soundness of the proof system is on the
+order of **121-124 bits, not 128**. The theorem in `docs/SOUNDNESS-PROOFS.md` §7 now states the term rather than
+omitting it; the claim has not been re-worded and the parameters have not changed.
+
+**The decision needed:** either (a) restate the security level as "≈121-124 bits proven by the paper's analysis, with
+the generic lattice prices at 2^158.0/2^153.9 (±15-bit band)" -- a documentation and positioning change -- or (b)
+change parameters to restore a 128-bit proven floor, which is a hard fork that reopens C-2 (estimator), C-17
+(structural) and every pinned vector. The project convention is that the owner signs this, not that the claim is
+quietly widened.
+
+**Interim wording:** documents must not say "128-bit secure"; they may say "a 121-124-bit proven floor, with the
+generic lattice prices far above it, and the parameters otherwise unchanged".
 
 ## 6. Needs legal, corporate and commercial work
 

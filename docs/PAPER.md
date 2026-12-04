@@ -16,7 +16,7 @@ is not new cryptography. It is a **second, independent implementation** of the s
 in Rust, cross-verified against the Python reference in both directions, together with the
 measurements and the defects that arrangement surfaced.
 
-Three things we report: proofs of **21,760 bytes** at ring size 1024, a 33.1% reduction from
+Three things we report: proofs of **23,296 bytes** (23,808 with the published tag) at ring size 1024, a 33.1% reduction from
 the initial implementation by bounding and packing the responses; prover and verifier costs
 of **475 ms** and **105.8 ms** in Rust against one to two minutes and twenty seconds in
 Python; and **four defects** found by differential testing, none of which reading or review
@@ -92,8 +92,8 @@ exactly. This is what turned the port from "a rewrite" into "a test".
 | `d, l` | 128, 32 |
 | `k, ell, kappa` | 4, 13, 10 |
 | Ring size | 1024 (`32^2`) |
-| `s, s'` | 2665.5, 1673.0 (discrete Gaussian, 12σ truncation) |
-| `beta, beta'` | 244,992, 96,512 |
+| `s, s'` | 2583.4, 1673.0 (discrete Gaussian, 12σ truncation; shipped tagged proof width 31) |
+| `beta, beta'` | 230,144, 96,512 |
 | `k'` | 1 |
 
 The modulus choice is load-bearing: at `ord_256(q) = 4` each slot is a field, which closes
@@ -190,7 +190,7 @@ Stated plainly, because a paper that hides these is not credible.
 - **Value is bound to notes; amounts are public by decision (P0-1, D9).** The inflation
   defect this study measured — a spend declaring 1,000,000,000 atoms against a 4,000-atom note
   was built by the real prover, accepted by the real verifier and mined — is closed. Each input
-  signature is now checked against a **value-adjusted ring statement** derived from the anchor
+  signature is now checked against a **class-row statement** derived from the anchor
   state, so a declared input value must be the value of a note the spender can actually open
   (`docs/SOUNDNESS-PROOFS.md`; `docs/CONSENSUS-SPEC.md` §8.2). That is **binding, not hiding**:
   amounts remain public, an output's range is a public integer bound rather than a range proof,

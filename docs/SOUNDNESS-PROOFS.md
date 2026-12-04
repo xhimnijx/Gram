@@ -109,11 +109,15 @@ cryptographer would have to write or refute. This document does not reduce it to
 
 ## 3. Lemma L1 — extraction yields a witness relation (corrected form)
 
-**Statement (as the paper states it).** SMILE's Theorem B.1 is a forking lemma over *two* pairs of accepting transcripts: the
-pairs share the final challenge `c` and differ in `c'` (with `c − c~` invertible), and a second pair with different `c'`
-values gives `A(z'−z~̂') = (c'−c*)pk_ι`. The extractor also aborts on its heavy-row/non-invertible events, and it
-outputs **either** the relation below **or** a solution to M-SIS for the commitment (the paper's B0 branch). This document
-uses the relation branch and A1 excludes the M-SIS branch; the repository does not re-prove either.
+**Statement (as the paper states it).** SMILE's Theorem B.1 is a forking lemma over pairs of accepting transcripts
+that **share the first challenge `c'` and differ in the final challenge `c`**; the relation is scaled by the
+*first*-challenge difference `c* = c' − c~'`, and the extractor also has to handle the invertibility of the
+final-challenge difference `c − c~` (pp. 37-38) and its heavy-row events. It outputs **either** the relation below
+**or** a solution to M-SIS for the commitment B0. This document uses the relation branch, and A1 excludes the
+M-SIS branch; the repository does not re-prove either. Extending the argument to the extended statement
+`[A; A'; 0]` is a row-wise extension of the paper, not a printed theorem; the added unit checks on `c`/`c'`, the
+ring digest inside the `c'` hash, and the extra l-infinity checks are the project's additions and sit outside
+the paper's theorems. (This paragraph corrects an earlier description that had the forking pairs backwards.)
 
 ```
 A_ext · s* = c* · E_ι
@@ -179,11 +183,19 @@ some slot -- the tag can differ in those slots, and the earlier version of this 
 1. The tag rows are appended to the matrix (`A'`), and every member carries `T` in the same position. L1 gives one `s*`
    satisfying the whole block, so the same `s*` satisfies both the `A` block and the `A'` block (relaxed by the same
    `c*`).
-2. **The tag is determined only where `c*` is invertible.** Suppose a second accepted spend opens the same `pk_ι` with a
-   different tag `T' ≠ T`. Subtracting the two relations gives `A'·(s* − c*·s) = c*·(T' − T)`, where `s` is the honest
-   secret (`pk_ι = A·s`). If `s* = c*·s` then `T' = T` in every slot where `c*` is invertible; a differing tag therefore
-   requires either `c*` vanishing in some slot, or `s* − c*·s ≠ 0` -- a solution to M-SIS on the tag rows, which A1 rules
-   out.
+2. **The tag is determined only where `c*` is invertible; a differing tag has two shapes.** Suppose a second accepted
+   spend opens the same `pk_ι` with a different tag `T' ≠ T`. Subtracting the two relations gives
+   `A'·(s* − c*·s) = c*·(T' − T)`, where `s` is the honest secret (`pk_ι = A·s`). This is *inhomogeneous*, so it is not
+   an M-SIS instance in that form, and `A'` alone is a weak 1×13 instance. The two cases:
+   * **against an honest tag:** `y = s* − c*·s ∈ ker A` with
+     `‖y‖ ≤ ‖s*‖ + ‖c*·s‖ ≤ 2β' + 128·mu·sqrt(ell·d) ≈ 2^17.72`. The priced A instance was computed for
+     `2β' = 2^17.56`, so it covers this to within ~0.16 bits -- a bound, not an exact instance;
+   * **both spends forged** (no honest tag to compare against): `x = c2·s1 − c1·s2 ∈ ker A` with
+     `‖x‖ ≤ 128(‖s1‖+‖s2‖) ≤ 128·2β' = 2^7·2^17.56 ≈ 2^24.56` worst case (typical challenge spectral radius gives ~2^22-2^23). The
+     committed instance was priced at `2β'`, so extrapolating the estimator's sensitivity (~0.3 bits of cost per bit
+     of target) this is up to ~2.4 bits lower (≈2^155.6) -- still far above 128, but **not covered by the exact
+     priced instance**. The earlier text said "M-SIS on the tag rows"; that was the wrong matrix and it was too
+     strong.
 3. **Opening uniqueness needs the `A` instance, not B0.** A second opening of `pk_ι` with a *different short secret*
    is `A·(s − s') = 0`: an M-SIS solution for the key rows `A` (512×1664, **2^158.0**), not for the BDLOP commitment
    B0 (1280×3968, **2^153.9**). The earlier version quoted the B0 figure for both.
@@ -198,8 +210,10 @@ relaxed by it. Two events must be excluded, not one:
 * `c* ≠ 0` but a **zero divisor** -- it vanishes in at least one of the 32 slots, and the tag is unconstrained there.
   The exact probability depends on SMILE's challenge-space marginal, which the project has **not derived**. Under the
   uniform-slot heuristic the union bound is `32/q^4 ≈ 2^-123` -- the same accounting this project already uses for
-  class-component unit checks (`REVIEW-FINDINGS.md:263`, `docs/C-1-VALUE-BINDING.md:327`). That is an estimate, not a
-  proof, and it is now listed as an open item in §8.
+  class-component unit checks (`REVIEW-FINDINGS.md:263`, `docs/C-1-VALUE-BINDING.md:327`). The 2026-12-04 review
+  found the paper's own knowledge-error floor at these parameters is `32·p^{d/ell} ≈ 2^-120.6` (with `p ≈ 2^-31.4`),
+  so a `2^-123` figure is slightly optimistic and the relevant floor is ~`2^-120` to `2^-124`. Either way this is an
+  estimate, not a proof, and it is open item 9 in §8.
 
 **What this does not give.** It does not hide *which* key was spent from the ledger (the tag is public); it makes the
 repeat detectable without revealing the spender, which is the design, and the effective anonymity set is `n_V`
@@ -240,9 +254,20 @@ wired.
 
 **Theorem.** Let A1, A3 and A4 hold. Then an accepted spend satisfies S1 and (with the ledger's registry) S2, up to
 the extractor's `c* = 0` event (≈2^-181, used by L2's class row), the event that `c*` is a non-unit (≈2^-123 under the
-uniform-slot heuristic; the exact value needs the challenge-space marginal -- open item 9 below), and the forging
-probability of M-SIS at the two declared instances (`A` 2^158.0, B0 2^153.9). A5 is not used: soundness has no
-rejection sampling.
+uniform-slot heuristic; the exact value needs the challenge-space marginal -- open item 9 below), the forging
+probability of M-SIS at the two declared instances (`A` 2^158.0, B0 2^153.9; generic-attack estimates only, with a
+±15-bit band), and **the proof system's own knowledge-error floor**, `32·p^{d/ell} ≈ 2^-120.6` with a per-challenge
+soundness term of about `2·p^{d/ell} + q^{-d/ell} ≈ 2^-124 .. 2^-123`. **The earlier version of this theorem omitted
+that floor.** A5 is not used: soundness has no rejection sampling.
+
+**The floor, honestly (2026-12-04 audit, finding F1).** SMILE's extraction needs the prover's advantage to exceed
+`32·p^{d/ell}`; at the paper's `p ≈ 2^-31.4` (Lemma A.1, for `q ≈ 2^32`) and `d/ell = 4`, that is
+`32·(2^-31.4)^4 ≈ 2^-120.6`. So the **proven** soundness of this proof system is on the order of **121-124 bits, not
+128**, and `SECURITY_BITS = 128` / the "128-bit" phrasing are not supported by the paper's analysis as it stands.
+Whether this caps practical security or is looseness in the paper's proof cannot be settled without the
+Fiat-Shamir loss accounting, which neither the paper's sketch nor this repository does -- that absence is itself
+part of the open item. The resolution is an owner decision: restate the claim, or change the parameters (a hard
+fork that reopens C-2 and C-17).
 
 **Proof.** L1 gives the relaxed relation. L2 forces the class component of the extracted member to be 0, hence the
 member to be one the ledger records at the declared value — S1 (given A1 excludes the extractor's M-SIS branch). L3
@@ -260,14 +285,8 @@ does not call.
 2. **A6, the α-slot accounting.** Written in `ALPHA-SLOTS.md`, not audited, and it is what turns V6 into a
    per-slot soundness claim.
 3. **The relation-challenge mode is Python-only.** `proof_rust` still has the summed semantics; nothing is wired until
-   both agree. The mode is opt-in precisely so the byte streams stay identical in the meantime.
-9. **The `c*`-unit distribution in L3.** The tag-uniqueness error term depends on the probability that a SMILE challenge
-   difference vanishes in some of the 32 slots. The project has only the uniform-slot heuristic (`32/q^4 ≈ 2^-123`);
-   the true marginal for the paper's challenge space is an audit item, not a theorem here.
-10. **The Rust verifier does not enforce the class-component constant.** `verify_tagged_spend`/`prove_tagged` accept
-    arbitrary class components; the Python boundary now rejects non-constants, and the chain stays safe because
-    `tagged.py` re-derives them. Same-item list: enforce it in the Rust entry points too (see the 2026-12-03 review
-    record).
+   both agree. The mode is opt-in precisely so the byte streams stay identical in the meantime. The range/carry
+   transcript absorption is also Python-only today (2026-12-04 audit, F5c).
 4. **No-wrap depends on consensus state** (supply cap, `MAX_ATOM`). It is proven for the shipped parameters, not for an
    arbitrary future emission schedule.
 5. **L4 has no coin binding**, so it is a range/balance layer, not a confidential transaction.
@@ -275,7 +294,22 @@ does not call.
    one would output. A mechanised extraction test would be a strong addition.
 7. **Zero knowledge is not proven here** (that is the simulation argument for Z1, not soundness). It is believed and
    unwritten; `ZK-CONSTRAINTS.md` §1 says so.
-8. **This document has not been reviewed.** It is the writing C-5 asks for, and C-5 is not closed by it.
+8. **The proof system's error floor (F1).** The theorem now quotes it, but the claim-level decision it forces --
+   restate the security level as ~121-124 bits or change parameters -- is open and belongs to the owner.
+9. **The `c*`-unit distribution in L3.** The tag-uniqueness error term depends on the probability that a SMILE challenge
+   difference vanishes in some of the 32 slots. The project has only the uniform-slot heuristic (`32/q^4 ≈ 2^-123`),
+   which the 2026-12-04 review showed is slightly optimistic against the paper's own floor; the true marginal for the
+   paper's challenge space is an audit item, not a theorem here.
+10. **Class-component constancy at the Rust boundary.** The Python wrapper (`rust_backend.verify_tagged_spend`) and the
+    Python verifier reject non-constant class components, and the chain re-derives the bits from the ledger. The **raw
+    Rust verifier** has no class-row concept and accepts arbitrary components (the 2026-12-04 review reproduced this);
+    the wrapper is the only defence, so the raw binary must not be exposed to untrusted input. (This corrects an
+    earlier statement that the Rust entry points accept arbitrary components: the wrappers do enforce constancy; the
+    raw binary cannot.)
+11. **This document has been reviewed once, not audited.** An independent cryptographer reviewed it on 2026-12-04
+    (Scope A/B), could not break S1/S2, and filed findings F1-F8 (`docs/AUDITS/2026-12-04-independent-cryptographer.md`);
+    F1/F2/F4 are corrected in place above. C-5's done-when (a written-soundness review by an external cryptographer)
+    is met by that review; certification is not, and C-3/C-14 remain open.
 
 ---
 

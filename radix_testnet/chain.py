@@ -2761,12 +2761,16 @@ class Chain:
     def _apply(self, block: Block, verify_transactions: bool = True) -> None:
         """Apply a block's transactions and its coinbase.
 
-        `verify_transactions` is False for blocks this node mined or already
-        validated on submission, and True for a chain adopted from a peer. Without
-        it, adopting a chain checks the proof of work, the links and the tags -- but
-        never the signatures, so a peer could hand over a chain of invalid spends and
-        the node would accept every one. Measured cost: about 105 ms per transaction
-        with the Rust verifier, which is the price of not trusting a stranger.
+        `verify_transactions` is False only for blocks this node mined or already
+        validated on submission, and True for a chain adopted from a peer. With False,
+        `_apply` still checks the activation rule and the spent-tag registry, but it
+        skips **every per-spend consensus check**: balance, anchor freshness, ring
+        membership, value bounds, the class-row statement derivation and the proof
+        itself. It is a fast path for data this node already validated, never for a
+        stranger's block; `node.py` always passes True for peer data. (The 2026-12-04
+        audit found this docstring said only "never the signatures", which undersold
+        how much the flag skips -- F6. A call with False on untrusted data is a
+        ledger-corruption bug, not a performance choice.)
         """
         if block.bodies_pruned:
             # Applying a header-only record would append the block without its transactions: the
