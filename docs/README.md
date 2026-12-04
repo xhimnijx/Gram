@@ -33,6 +33,9 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
 | [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) | **Three adversarial reviews**: what they found, what was fixed, what a human should look at next |
 | [`AUDITS/2026-12-04-independent-cryptographer.md`](AUDITS/2026-12-04-independent-cryptographer.md) | **The 2026-12-04 independent review** of value binding and the SMILE/transcript path (Scope A/B): findings F1-F8, answers to the audit brief's seven questions, and what was not audited |
+| [`CONFIDENTIAL-V2.md`](CONFIDENTIAL-V2.md) | **Owner decision D15: private amounts + unfiltered ring anonymity** -- the programme brief, contract and workstream tracking |
+| [`CONFIDENTIAL-V2-DESIGN.md`](CONFIDENTIAL-V2-DESIGN.md) | The V2 construction design (slot-0 route), with the 24-row layout reconciliation note |
+| [`CONFIDENTIAL-V2-ASSUMPTIONS.md`](CONFIDENTIAL-V2-ASSUMPTIONS.md) | The V2 assumptions/evidence ledger: 6 inherited + 6 new assumptions and the minimum evidence set |
 | [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
 | [`DESKTOP.md`](DESKTOP.md) | The three desktop applications -- wallet, node and miner -- as three separate programs |
 | [`ZK-CONSTRAINTS.md`](ZK-CONSTRAINTS.md) | **Why confidential amounts are blocked here**: the obstruction, the five constraints, and what a researcher must show to overturn it |

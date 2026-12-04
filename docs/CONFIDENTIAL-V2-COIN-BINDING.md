@@ -1,5 +1,10 @@
 # Confidential V2 — the coin-binding layer, under one-of-ring
 
+> **Layout (2026-12-04).** The construction below is a **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` +
+> 1 `b_c`, witness 34 components) and is implemented as the toy reference in
+> `experiments/confidential_v2/statement.py` (20 tests). It supersedes the earlier 27-row sketch in
+> `docs/CONFIDENTIAL-V2-DESIGN.md` §3; the design's §6 size estimate is provisional until recomputed.
+
 **Status: design specification and adversarial analysis, workstream B of `docs/CONFIDENTIAL-V2.md`. Nothing here is
 implemented, activated, reviewed or claimed.** It closes finding O3 and attack 11 of `docs/CONFIDENTIAL-V2-RISK.md`
 for the note format of `docs/CONFIDENTIAL-V2-DESIGN.md`. It is not a soundness proof: every assumption is named, the

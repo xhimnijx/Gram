@@ -158,17 +158,23 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
   with commitment-based value attachment: notes carry value commitments, spends prove coin binding, balance over
   commitments and range per output, while ring membership is over keys only. *Done when:* `docs/CONFIDENTIAL-V2-DESIGN.md`
   names every relation with its matrix rows, the transcript, the assumptions, and a chosen route (slot-0 vs new
-  relation class) with what would falsify it; the statement is derived from the ledger, not the spend.
+  relation class) with what would falsify it; the statement is derived from the ledger, not the spend. **First outputs 2026-12-04:** design, coin-binding, mint/fee, anonymity and risk documents landed; the 24-row
+  per-input relation is the reference layout (design's 27-row figures provisional). Statement arbitration and
+  vector freeze remain open.
 - [ ] **C-19** (L) **Write the V2 soundness/risk case.** Re-derive extraction composition, coin binding, balance,
   range and the `c*`-unit event for the new statement; state every inherited assumption (A3, A6/A7, M-SIS); get it
   adversarially reviewed. *Done when:* the argument is written, an adversarial review is recorded, and every gap has
-  a closure plan or a stated assumption — no unresolved critical.
+  a closure plan or a stated assumption — no unresolved critical. **First outputs 2026-12-04:** adversarial risk review and the assumptions/evidence ledger
+  (`docs/CONFIDENTIAL-V2-ASSUMPTIONS.md`: 6 inherited, 6 new assumptions; CB-1/A11/A9/A10 still unproven).
 - [ ] **C-20** (L) **Fix the anonymity accounting.** Decoy selection over all eligible notes, no value filter, stated
   bootstrap rule; measure the effective set on synthetic pools. *Done when:* `docs/ANONYMITY-V2.md` states the policy
-  and the measured effective set, and the value filter is gone from the chosen design.
+  and the measured effective set, and the value filter is gone from the chosen design. **First output 2026-12-04:** experimental policy module `radix_testnet/ring_policy_v2.py` with 47 tests
+  (unfiltered, value-blind, bootstrap rule); not wired to consensus, and it cannot fix anonymity until the
+  coin binding is real.
 - [ ] **C-21** (L) **Python prototype of Confidential V2.** Private notes prove/verify end to end; balance, range and
   coin-binding negatives are refused; the existing tag/double-spend properties still hold. *Done when:* the prototype
-  and its tests run, with the old public-amount path still passing.
+  and its tests run, with the old public-amount path still passing. **Toy prototype 2026-12-04:** `experiments/confidential_v2/statement.py` + 20 tests exercise the 24-row
+  relation and negative codes; it is not a real prover/verifier (no SMILE, commitments or transcript).
 - [ ] **C-22** (L) **Rust implementation and differential parity for V2.** *Done when:* the Rust path proves/verifies
   the V2 statement, the Python/Rust differential passes both directions, and the class-component/statement handling is
   tested at the boundary.

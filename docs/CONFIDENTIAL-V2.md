@@ -124,6 +124,13 @@ The first pass landed three documents and two executable sketches. They are **de
   one-of-ring" constraint must be reconciled with the design (a binding that dereferences the input commitment makes
   the effective set 1); (6) the **ZK/simulation argument is unowned**.
 
+**Implementation workstream (same day, toy-only):** `docs/CONFIDENTIAL-V2-ASSUMPTIONS.md` (the assumptions/evidence
+ledger, 6 inherited + 6 new assumptions), `radix_testnet/ring_policy_v2.py` + 47 tests (experimental unfiltered-ring
+policy; not imported by any product path), and `experiments/confidential_v2/statement.py` + 20 tests (toy statement:
+24-row relation, seven negative codes, relaxed-extraction shape, named-input leak detector). **Layout
+reconciliation:** the 24-row per-input relation is adopted; the design's 27-row statement and its §6 size estimate
+are provisional until recomputed. The toys prove nothing about security.
+
 **Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;
 consensus-level no-wrap; the ZK simulation argument; then the Python prototype, with the "minimum evidence set" in the
 risk document as the acceptance bar.
