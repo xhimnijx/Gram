@@ -41,6 +41,15 @@ renegotiation). **The V2 claim track is stopped.** Route (i) remains an explicit
 bounded no-code feasibility package is described but not authorised. See `docs/DECISIONS.md` D17/D19 and
 `docs/ROUTE-II-COSTING.md`.
 
+## AI-only experiment (2026-12-04, owner-authorised, D20)
+
+The owner asked the AI to take every role and drive the project toward a mainnet-candidate launch on the
+assumption that its own analyses are correct — the capability experiment this project exists for. Contract:
+[`docs/EXPERIMENT-AI-ONLY.md`](docs/EXPERIMENT-AI-ONLY.md). All deliverables (auditor, cryptographer/claim-level,
+legal, genesis rehearsal, release/ops) are labelled AI role-play: **no third-party audit, no security guarantee,
+no value**. Claim upgrades require recorded D21; launch parameters require D22. Nothing here changes the
+published limitations.
+
 ## What changed since 2026-11-09
 
 The previous status said the netowrk was "a network that has more than one node" short. That is no longer the shape

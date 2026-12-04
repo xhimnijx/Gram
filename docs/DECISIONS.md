@@ -858,3 +858,25 @@ P0-1b with public amounts.
 
 Supporting artefacts: `experiments/route_ii/ulp_relation_model.py`, `splitting_modulus_check.py`,
 `ulp_claim_budget.py`, and the four `ROUTE-II-*` documents; reproducible by command.
+
+## D20 — The AI-only experiment: every role, internal assumption (2026-12-04, by the owner)
+
+**What the owner asked for.** The experiment the project exists for: see what one AI can build by itself. The
+owner asked the AI to take every role — owner, cryptographer, auditor, lawyer, release engineer, ops, comms — and
+to act on the assumption that the project's own analyses are correct, as an informed person would act on their own
+conclusions. The experiment is for capability, not for pretending the missing humans exist.
+
+**Authorised:** the AI may act as all of those roles for internal decisions, produce the launch-candidate package
+under `docs/experiment/` and `experiments/ai_only/`, and record the resulting owner decisions as D21 (published
+claim level) and D22 (genesis/launch parameters and activation gate).
+
+**Hard rules.** (1) Every artifact is labelled "AI role-play experiment — no human/independent review, no
+third-party audit, no security guarantee"; simulated roles are never presented as real people. (2) No token
+sale, custody, exchange or financial return; the "not a currency, do not move money" warning stays. (3) No claim
+is upgraded without an explicit recorded decision; D20 itself upgrades nothing. (4) The documents' limitations
+(C-3/C-4 audit, E-3 real ceremony, E-5 legal advice, X-5 ops staffing, the SMILE extraction assumption, the F1
+floor, the D17/D19 V2 outcome) remain published wherever they matter.
+
+**What this is not.** Not an audit, not legal advice, not a real ceremony, not a security guarantee, not a
+launch of a currency. The experiment's success criterion is an honest, reproducible package plus the stated gap
+to the human work it names; its failure mode is an invented external fact or an upgraded claim without a record.

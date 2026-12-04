@@ -48,6 +48,11 @@ cryptographer reviewed it on 2026-12-04 and the result is on the table, not buri
 - The mint/fork rules are fixed where the review proved them wrong; the composition is now specified
   ([A9](docs/CONFIDENTIAL-V2-A9-COMPOSITION.md)).
 
+**AI-only experiment (2026-12-04):** owner-authorised and explicitly labelled — the AI takes every role and
+builds the mainnet-candidate package itself ([contract](docs/EXPERIMENT-AI-ONLY.md)). It is **not** a
+third-party audit, legal advice, a real ceremony or a security guarantee; no token is sold and no value is
+created. Claim upgrades require decisions D21/D22.
+
 A **second independent review** then attacked the remediation itself and recommended **pausing the claim
 track**: E7 was the wrong canonical-output equation, the A6 budget is ≈2^-119.5 (no 2^-120), the tree had not
 converged on one statement, and the A11 exactness gap is structural. Those mechanical findings are being

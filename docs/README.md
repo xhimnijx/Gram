@@ -40,6 +40,7 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`CONFIDENTIAL-V2-CB1-EXPERIMENT.md`](CONFIDENTIAL-V2-CB1-EXPERIMENT.md) | The scaled CB-1 experiment (C-34): what was searched, the results and the honest limitation that it neither falsifies nor supports CB-1 at V2 |
 | [`CONFIDENTIAL-V2-ESTIMATOR-RUN.md`](CONFIDENTIAL-V2-ESTIMATOR-RUN.md) | The C-35 C-2 estimator run: B0-V2 estimates (2^122.06 classical for C-1), unpriced rows, commands and limitations |
 | [`ROUTE-II-COSTING.md`](ROUTE-II-COSTING.md) | **Route-(ii) costing and D19**: the ULP/fully-splitting-modulus verdict, the component summaries, and why the V2 claim track is stopped |
+| [`EXPERIMENT-AI-ONLY.md`](EXPERIMENT-AI-ONLY.md) | **The owner-authorised AI-only experiment**: take every role, drive toward a mainnet-candidate launch under the D20 rules, and label every artifact as AI role-play |
 | [`ROUTE-II-ULP.md`](ROUTE-II-ULP.md) | The ULP proof-system component: primitives, what the current relation cannot express, toy evidence, size order |
 | [`ROUTE-II-MODULUS.md`](ROUTE-II-MODULUS.md) | The fully-splitting modulus: candidate primes, extraction marginals, boost limits, C-2/C-17 re-runs |
 | [`ROUTE-II-IMPLEMENTATION.md`](ROUTE-II-IMPLEMENTATION.md) | Engineering/fork/audit cost: 13 workstreams, 16–30 months, budget supersession |
