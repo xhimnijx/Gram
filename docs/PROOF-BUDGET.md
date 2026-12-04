@@ -296,7 +296,7 @@ process start, request read/parse, and proof decode):
 
 | Shape | start | read+parse | decode+bounds | `w` + ring digest + `c'` | remaining algebra | total | in-process |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| untagged `rows=4`, 21,760 B | 7.1 ms | 2.3 ms | 0.1 ms | 11.9 ms | 85.9 ms | **107.4 ms** | 97.9 ms |
+| **Pre-P0-1b** untagged `rows=4`, 21,760 B | 7.1 ms | 2.3 ms | 0.1 ms | 11.9 ms | 85.9 ms | **107.4 ms** | 97.9 ms |
 | **tagged `rows=5`, 23,808 B (shipped)** | 6.4 ms | 4.5 ms | 0.0 ms | 12.9 ms | 107.2 ms | **130.9 ms** | **120.0 ms** |
 | `rows=8` (old `k'=4`), 24,832 B | 6.3 ms | 6.9 ms | 0.3 ms | 17.9 ms | 170.8 ms | 202.3 ms | 188.8 ms |
 
@@ -718,8 +718,8 @@ verifier in `proof_rust/src/verifier.rs` does **not** absorb them at all (the ab
   (0.8 s in, at the `c'` comparison) but **accepted by the shipped Rust verifier** — the
   fixture predates the `t-range` absorbs, so the two implementations each accept a
   different generation of proof and neither accepts the other's.
-- A **freshly generated Python proof (21,760 B, accepted by Python) is rejected by the
-  shipped Rust verifier** (exit 1).
+- A **pre-P0-1b** freshly generated Python proof (21,760 B, accepted by Python) is rejected by the
+  shipped Rust verifier (exit 1).
 
 So at HEAD the cross-language verification claim does not hold for any proof shape. The
 range/carry edits landed in Python and the Rust port was not brought along. This affects
@@ -745,10 +745,11 @@ reproducible; the bridge is not.
 
 `ring_signature.size_bytes(2)` used to return **32,512** -- the pre-compression element-count
 formula, which priced both packed responses at four bytes per coefficient -- while the encoder
-wrote 21,760. `RS.tagged_size_bytes` was missing entirely although
+wrote 21,760 (pre-P0-1b). `RS.tagged_size_bytes` was missing entirely although
 `tests/test_candidate_b_tagged_ring.py` called it. Both helpers are now measured from
 `Proof.encode` by building a proof of the requested shape, so they cannot drift from the wire
-format again: `size_bytes(2)` = 21,760 B, `tagged_size_bytes(2, 1, rows=4)` = 23,808 B and
+format again: `size_bytes(2)` = 21,760 B (the legacy **untagged** shape, no class row),
+`tagged_size_bytes(2, 1, rows=4, class_rows=1)` = 23,808 B (the shipped tagged proof, tag included) and
 `tagged_size_bytes(2, 4, rows=4)` = 26,880 B. The slow tests pin all three, and
 `tests/test_candidate_b_ring_signature.py` also asserts `size_bytes == spend.encoded_proof_bytes`,
 the value the chain's input limit is derived from.

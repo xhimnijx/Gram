@@ -195,6 +195,18 @@ def test_a_stale_closed_count_is_caught(tmp_path):
     )
     assert module.find_stale_closed_count(tmp_path), "a wrong count was accepted"
 
+    # PLAN's own header is checked too: the 2026-12-04 audit found the plan header stale while BLOCKED was right.
+    blocked.write_text(
+        "# Blocked\n\n**1 of 2 tracked items are closed** (plus 2 milestones, 1 of which is met).\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "PLAN.md").write_text(
+        "# Plan\n\n**Status:** **2 of 2 tracked items are closed** (plus 1 milestones, 2 of which are met).\n\n"
+        "- [x] **A-1** done\n- [ ] **A-2** open\n- [x] **M0** met\n- [ ] **M1** open\n",
+        encoding="utf-8",
+    )
+    assert module.find_stale_closed_count(tmp_path), "a stale PLAN header was accepted"
+
 
 def test_a_retired_address_prefix_is_caught(tmp_path):
     """`rtx`/`rdv`/`rst`/`rmn` were the public identity before the 2026-12-03 rename to Gram.

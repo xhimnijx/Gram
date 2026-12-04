@@ -44,7 +44,7 @@ The hard part is not the privacy. The hard part is making that proof small and f
 | **Quantum-safe** | Yes — module-SIS/module-LWE lattices; no elliptic curves anywhere in the proof |
 | **Speed** | **228 ms to prove, 60 ms to verify** (Rust, measured); ~2 s total for a 2-input spend |
 | **Runs on** | Windows, macOS, Linux desktop app with a wallet UI, or a command line |
-| **Tested** | 2,350+ automated tests, plus two independent implementations that cross-check each other |
+| **Tested** | 2,600+ collected checks, plus independent implementations of the hashing, wire and consensus-arithmetic layers |
 
 Two implementations exist — one in Python (readable, slow, the reference) and one in Rust (fast). **Each verifies the
 other's proofs.** That cross-check has caught real bugs that neither implementation's own tests found.
@@ -62,7 +62,7 @@ python -m pip install -e .
 python -m radix_testnet
 ```
 
-That starts a single node on your machine and opens the wallet. You need Python 3.12+. The first send takes a minute
+That starts a single node on your machine and opens the wallet. You need Python 3.11+. The first send takes a minute
 or two with the reference backend; the Rust backend brings it to about two seconds, and the build instructions are in
 [`TESTNET.md`](TESTNET.md).
 
@@ -108,8 +108,9 @@ what stayed, and the complete inventory of remaining `radix` identifiers.
 
 ## Contributing
 
-**A review is worth more than code.** The most useful single thing anyone could do is look hard at
-`docs/VALUE-BINDING.md`. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+**A review is worth more than code.** The most useful single thing anyone could do is look hard at the
+class-row value binding in [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md). See
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Licence
 

@@ -237,6 +237,40 @@ Net: the plan's closed count dropped to 97 of 154, and the docs-truth gate now *
 checkboxes -- the reopening of C-1 immediately made the old number fail, which is the first time that check caught a
 change in the plan itself.
 
+### Fifth pass, same day: the front door
+
+An auditor read the documents a newcomer meets first. The docs-truth gate was green; everything found lives in prose
+the gate does not scan.
+
+**The high finding:** the **cryptographer brief and the public site still asked reviewers to study the retired, broken
+public-shift construction.** `cryptographer.md` described `K_j = P_j - g*V` and "inhomogeneous module-SIS" as the
+project's original construction, and the site's footer called it "the most valuable thing anyone could do" — while
+`docs/VALUE-BINDING.md` is marked SUPERSEDED, the review that broke it is of record, and the shipped rule is the class
+row in `CONSENSUS-SPEC.md` §8.2. A reader following the front door would spend their scarcest resource on dead
+cryptography. **The brief was rewritten** around the shipped construction (zero row, relaxed extraction, L1/L2/L3,
+assumptions, the reopened C-17 premise, and the open `c*`-unit item); the site footer and `README` now point at
+`docs/SOUNDNESS-PROOFS.md`.
+
+Also fixed:
+
+* **PLAN's own header was stale** — "100 of 160 checkboxes, 21 half done, 159 tracked" while the checkboxes said 97 of
+  154 tracked. It now states the derived sentence, and the docs-truth gate **checks PLAN's header as well as BLOCKED's**
+  (so the number cannot drift silently in either place).
+* **STATUS's "security position"** described the retired shift; it now describes the class row, points at
+  `SOUNDNESS-PROOFS.md` (with `VALUE-BINDING.md` kept as the superseded record), fixes the 2,300+/24.3 MiB/42x figures,
+  and replaces the open list with the current one (reopened C-1/C-13/C-14/C-17 included).
+* **`PLAIN-ENGLISH.md` was wholesale stale** — 404 checks (2,620 collected), 32.5 KB/20 s proofs (23,296 B/228 ms),
+  "No wallet for this design" (there is a desktop wallet), a broken "What we do NOT have" section, and estimator
+  figures missing the band. Rewritten against the current tree.
+* **Smaller:** the docs index said "Sixty documents" (91), listed retired `WIRE-V5.md` as current, and called 100
+  loopback listeners "a real 100-node network"; `android/README.md` still offered a withdrawn prebuilt APK; `PERFORMANCE.md`
+  contradicted itself about the Rust port and quoted 21,760 B; `README`/site said Python 3.12+ when `pyproject.toml`
+  allows 3.11. All corrected, and `21,760` is now a stale token in the gate.
+
+What this pass confirms: the gate's limits are real — it checks numbers, sites and named claims, not whether the
+front page still describes the shipped system. The next stale front door it finds should be caught by a human reading
+it, which is why this pass exists.
+
 ## What this review did not settle
 
 * C-3/C-4 (independent audits) — external, unchanged.

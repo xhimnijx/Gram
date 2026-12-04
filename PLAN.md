@@ -1,6 +1,8 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-02. **100 of 160 checkboxes are closed**, 21 half done (P0-7, L-4, C-2, W-2, C-10, S-8, A-1, E-1, T-3, O-6, A-4, A-8, N-5, T-4, F-4, S-3, F-2, S-5, X-2, X-4, O-2). C-3 is now **partly** satisfied by three independent-context audits (`audit/AUDIT-1..3`), which is not the same as a professional audit and does not close it. 159 tracked checkboxes across 17 sections.
+**Status:** 2026-12-04. **97 of 154 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
+and exactly what would unblock each are in [`docs/BLOCKED.md`](docs/BLOCKED.md); the closed count is checked by
+`scripts/check_docs_truth.py` against these checkboxes, so this line cannot drift silently.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
 **Purpose:** the complete list of work between this commit and a mainnet launch. Every actionable line is a checkbox. Tick only when the *done when* condition is true and a test or artifact proves it.
 

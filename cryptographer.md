@@ -1,151 +1,97 @@
-# A review request: is this value-binding construction sound?
+# A review request: is the class-row value binding sound?
 
-**For:** a cryptographer.
-**Ask:** one question, answered honestly. Estimated **one to two days**.
-**What you get out of it:** a concrete, self-contained construction with a stated new assumption, some evidence it
-behaves, and a project that will implement whatever you say.
+**For:** a cryptographer with a few days, or an audit firm scoping one.
 
----
+**What changed (2026-12-04).** This brief used to ask for review of a **public-shift** construction (`K_j = P_j − g·V`)
+and an inhomogeneous-module-SIS assumption. That construction was reviewed, **broken** the same day, and retired: a
+planted key let a spend declare any amount with a genuine proof the real verifier and chain accepted
+([`docs/VALUE-BINDING-REVIEW.md`](docs/VALUE-BINDING-REVIEW.md),
+[`docs/VALUE-BINDING.md`](docs/VALUE-BINDING.md) — now a superseded record). The shipped construction is different: a
+**zero row** in the proved matrix, with one constant class component per ring member. This brief describes that one.
 
-## What this is, in two sentences
+## What you are being asked to check
 
-Gram is a research prototype for a **post-quantum private payment system**: a spend proves *"I own one of 1,024
-keys"* using a lattice ring signature (SMILE, ePrint 2021/564) over `R_q = Z_q[X]/(X^128+1)` with
-`q = 4,294,966,337`.
+One question, with two halves:
 
-**Everything in it is a careful transcription of published work except one thing:** the value binding, below. That is
-the only original cryptographic construction in the project, and nobody has reviewed it.
+> **S1 — spend authority.** If a spend is accepted, was it produced by someone holding the opened member's secret, and is
+> that member one the anchor ledger records at the declared value?
+>
+> **S2 — one spend per key.** Is the tag a function of that same secret, so the ledger's spent-tag registry refuses a
+> second spend of that key?
 
----
+The written argument is [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md) — assumptions → lemma → lemma → theorem,
+with the exact code and paper citation each step uses, and a list of what is **not** proven (§8). It is the primary
+document; this brief is the map.
 
-## The defect it fixes
+## The construction, in one page
 
-A ring signature proves knowledge of a secret opening *one key in a ring*. It says nothing about **value**. Without
-extra structure, a spender can present a genuine, valid proof and simply declare a larger input value than the note
-they actually hold. The ledger's conservation identity (`sum(inputs) == sum(outputs) + fee`) is exact arithmetic over
-**declared** numbers, so it balances perfectly while coins are created from nothing.
+**Scheme.** The ring signature is a careful transcription of SMILE (ePrint 2021/564) over
+`R_q = Z_q[X]/(X^128+1)`, with `q = 4,294,966,337`. `q ≡ 1 (mod 64)` and `q ≢ 1 (mod 128)`, so `ord_256(q) = 4` and
+`R_q ≅ ∏_{s=1..32} F_{q^4}` — 32 quartic slots. A ring has 1,024 = 32² members (`depth = 2`).
 
-That is the inflation defect. It is closed by the construction below.
-
-## The construction
-
-**A public, nothing-up-my-sleeve shift vector.** `g` is a vector of `k = 4` polynomials derived from
-
-```
-SHAKE256(b"radix/b/value-shift/v1" || u64le(q) || u32le(d) || u32le(k))
-```
-
-read as little-endian 32-bit words reduced mod `q`. No setup, no trapdoor, every node derives the same bytes.
-
-**Value-adjusted ring statement.** At the block's anchor state the ledger knows, for every key `P`, the set of values
-of notes ever paid to it. Let `has_note_value(P, V)` mean "the ledger records a note of value `V` under `P`". For an
-input declaring value `V`, the verifier constructs an **adjusted ring**
+**The one original piece.** The proved matrix is
 
 ```
-K_j = P_j             if has_note_value(P_j, V)
-K_j = P_j - g * V     otherwise
+A_ext = [ A ; A' ; 0 ]      (k0 = 4 key rows, k' = 1 tag row, class_rows = 1)
 ```
 
-and verifies the spend signature against `(K_1, …, K_n)` instead of `(P_1, …, P_n)`. The tag block is untouched
-(`A' * s`), so double-spend behaviour and linkability are unchanged.
+and each member is `pk_j ‖ T ‖ b_j`, where `b_j` is the member's **class component**: the constant `0` if the anchor
+ledger records that key at the declared value, `1` otherwise. `b_j` is derived from the ledger, never from the spend's own
+claim, and the lane refuses any non-constant component. The third block is identically zero, so a member stamped `1`
+cannot be opened by any witness.
 
-Both sides derive `K` from public data only; the chain **ignores** any ring the prover claims and recomputes the
-statement itself.
+**Why that works.** SMILE's rewinding extractor gives the *relaxed* relation `A_ext · s* = c* · E_ι` (not
+`A_ext · w = E_ι`), where `c* = c' − c~'` is the challenge difference. On the zero row this reads `0 = c* · b_ι`. Since
+`b_ι` is a **constant**, `b_ι = 1` forces `c* = 0`, which the extractor excludes; so the extracted member's class
+component is `0`, i.e. the ledger records that member at the declared value.
 
-**Why the author believes it binds the value.** An accepting proof yields a short `s` and an index `j` with `A * s =
-K_j` and `A' * s = T`. If `has_note_value(P_j, V)` holds, `s` opens a real key whose note the ledger records at
-exactly `V`. If it does not, then writing `p` for the (possibly unknown) short preimage of `P_j`, `x = s - p` solves
+**The tag.** The same extracted `s*` satisfies the tag block, so the tag is determined by the opened key **where `c*` is
+a unit**. A second accepted spend with a different tag would require either `c*` to vanish in some slot (a zero divisor)
+or a solution to M-SIS on the tag rows. The non-unit event is estimated at `32/q^4 ≈ 2^-123` under a uniform-slot
+heuristic — **the exact marginal for SMILE's challenge space is an open item (§8 item 9), not a derived bound.**
 
-```
-A * x = -g * V        and        A' * x = 0
-```
+## What that claim depends on, honestly
 
-— an **inhomogeneous module-SIS instance with a fixed public target**. That is the new assumption. An honest spender
-never needs such an `x`; a cheater claiming a value their note does not hold must produce one.
+| Assumption | State |
+|---|---|
+| SMILE knowledge soundness (**A3**) | **Not proven in this repository.** The load-bearing external assumption; every lemma is conditional on it. |
+| M-SIS binding (**A1**) at two instances | `A` (512×1664, **2^158.0** classical) for opening uniqueness; the BDLOP commitment B0 (1280×3968, **2^153.9** classical / 2^179.5 MATZOV) for commitment binding. Generic-attack estimates only, ±15-bit band. |
+| Fiat–Shamir (**A4**) | Random-oracle model, SHAKE256. |
+| Rejection sampling (**A5**) | ZK only; the verifier never samples. |
+| The `c*`-unit marginal in L3 | **Open.** Heuristic only (§8 item 9). |
+| Structural risk | [`docs/C-17-STRUCTURAL.md`](docs/C-17-STRUCTURAL.md): the module rotation group is an isometry the estimator does not model, worth at most 8 bits under an unproven premise. **C-17 is reopened** because the full automorphism group was not computed (§6.1). |
 
-**The ledger half.** `has_note_value(P, V)` is true iff some output ever paid `P` the amount `V`. A key can be spent
-only once (the tag is per key), so while a key is spendable, every note ever paid to it is unspent — "was paid `V` at
-some point" and "holds an unspent note of `V`" coincide. This is what lets the ring permit the real member to be a key
-holding the value without the verifier tracking per-note spends, which a ring signature cannot support.
+**What is claimed:** a spend cannot invent value, and cannot be spent twice. **What is not claimed:** anonymity beyond
+the effective set `n_V` ([`docs/ANONYMITY.md`](docs/ANONYMITY.md)), hidden amounts (D9 keeps amounts public; C-1 is
+reopened because its closure was ambiguous — see [`docs/C-1-VALUE-BINDING.md`](docs/C-1-VALUE-BINDING.md) §4.4b), or any
+security level against structure.
 
-## The assumption, stated plainly
+## Where to look
 
-> **Inhomogeneous module-SIS.** No efficient algorithm finds a short `x` with `A * x = -g * V` and `A' * x = 0`, for
-> the public `g` and any `V` in `(0, MAX_ATOM)`.
+1. [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md) — the argument, its assumptions, and §8's eight open items.
+2. [`docs/CONSENSUS-SPEC.md`](docs/CONSENSUS-SPEC.md) §8.2 — the rule the chain actually enforces.
+3. The code: `radix_core/candidate_b/lattice/ring_signature.py` (`_members`, `_prove_once`, `verify`),
+   `proof_rust/src/prover.rs` / `verifier.rs`, and `radix_testnet/tagged.py` (how the chain derives the class bits).
+4. [`docs/REVIEWS-2026-12-03.md`](docs/REVIEWS-2026-12-03.md) and
+   [`docs/C-SECTION-REVIEW-2026-12-03.md`](docs/C-SECTION-REVIEW-2026-12-03.md) — what earlier adversarial passes
+   found and what was fixed; do not re-report a fixed item without saying why the fix is wrong.
+5. The vectors and the differential evidence: `docs/vectors/`, `tools/spec/hash_vectors.mjs` (independent hashing
+   implementation), `tools/spec/consensus_math.mjs` (independent consensus arithmetic), `tools/spec/wire_vectors.mjs`
+   (independent wire codec), and `tests/test_differential_rust.py`.
 
-Parameters are the ring signature's existing ones: `q ~ 2^32`, `d = 128`, `k = 4`, `ell = 13`, challenge dimension
-`10`, `MAX_ATOM = q/2 = 2,147,483,168`, secrets bounded by the proof's response bound. This is **a new assumption
-layered on the ring signature's**, not a consequence of it. The author believes it holds at the same level as the
-M-SIS instance the ring signature already relies on — same matrix, now with a known target — but that belief is
-exactly what needs checking.
+## What a review that finds nothing must still do
 
----
+An audit that checks the code matches the paper will not find the next HAWK-style break, because HAWK's break was
+mathematics, not implementation. The useful questions here are:
 
-## What we would like you to tell us
+* Does A3 really give `A_ext · s* = c* · E_ι` with the stated preconditions, and is the M-SIS branch covered by A1?
+* Is the `c*`-unit marginal in L3 actually bounded below `2^-128` for SMILE's challenge space, or is `32/q^4` too
+  optimistic?
+* Is the class-row filter exact, or can a zero-divisor `c*` hide a nonzero class component in a slot?
+* Is the tag really a function of the opened key, or only of the same witness relation?
+* Does the module rotation group do more than the 8-bit enumeration saving assumes? (C-17's reopened premise.)
 
-Answer each with **yes / no / cannot-determine**, a reason, and what would change your mind.
+If a finding is real, the project's convention is to record it, reproduce it with a command, and fix or reopen the item —
+see [`docs/BLOCKED.md`](docs/BLOCKED.md) for the current list.
 
-1. **The reduction.** Does an accepting, value-adjusted signature really yield a short `x` solving `A x = -gV` and
-   `A' x = 0` whenever the real member does not hold value `V`? In particular, does the `A'` part follow, or does the
-   tag structure let a cheater avoid it?
-2. **Is assumption 2 genuine hardness, or is it easy?** Is inhomogeneous M-SIS with a *known* target actually hard at
-   these parameters, or is there a trapdoor/shortcut from the fact that `g` is public, from `V` being a small integer,
-   or from many acceptable `V` values?
-3. **Is the claimed security level right?** Does it really match the ring signature's M-SIS instance, or does adding
-   the target weaken it?
-4. **Is the ledger argument sound?** Does the "spendable key ⇒ every note paid to it is unspent" equivalence hold
-   across all reachable states — including reorgs, checkpoint restore and multi-input spends?
-5. **Edge cases.** `V = 0` makes the shift the identity (every key opens); `V = q` makes `gV = 0`; the bound is
-   `MAX_ATOM = q/2`. Are these bounds actually sufficient to stop field/integer disagreement?
-6. **The known malleability.** Because the map is not injective in the raw ring (`P2 = P1 + gV` can collide), a relay
-   can re-spell a ring reference so that the signature stays valid while the transaction id changes. The author
-   believes this is transaction-identity malleability only — not a soundness break. Is that right?
-7. **The open one.** Is there any way to claim more value than a note holds that the author has not considered?
-
-If the honest answer to any is "this is broken", **that is the most useful possible outcome** and we will say so
-publicly rather than reframe it.
-
----
-
-## What has already been done (so you do not redo it)
-
-- **A forgery built as a genuine proof over the lie is refused**, by the real verifier, in **both** implementations
-  (Python and Rust), through the node's real authenticated p2p transport. Tests:
-  `tests/test_testnet_consensus_real_proofs.py::test_a_block_that_forges_its_input_value_is_refused`,
-  `tests/test_differential_rust.py::test_the_two_verifiers_agree_that_a_forged_input_value_is_refused`.
-- **The regression is proved load-bearing by mutation**: reverting the binding makes those tests fail.
-- **The accounting identity alone provably cannot catch this** —
-  `tests/test_ledger_properties.py::test_the_accounting_identity_alone_cannot_catch_a_forged_input` — which is why
-  the binding exists.
-- **The binding relation has been priced with a lattice estimator** (`malb/lattice-estimator`, commit `67e4e7d`,
-  classical ADPS16): **2^153.9** (+/-15-bit band). That prices **generic** attacks on an unstructured lattice; it does not model this
-  ring's module structure, and it says nothing about assumption 2 specifically.
-
-**None of that is a review.** It is evidence the code does what its author intended, which is a different claim.
-
-## Deliverable
-
-A short report — a few pages is plenty:
-
-- a verdict per question above;
-- for anything you believe is wrong, the attack or the gap in the argument;
-- explicitly: **what you did not look at**;
-- the commit you reviewed, dated and signed, so the project can record it as the review of record.
-
-## Practical
-
-- The construction: `radix_core/candidate_b/lattice/value_binding.py` (203 lines).
-- Where consensus uses it: `radix_testnet/tagged.py` (`value_bound`) and `radix_testnet/chain.py`.
-- The design note with the full argument: **`docs/VALUE-BINDING.md`** — start here.
-- Parameters: `radix_core/candidate_b/lattice/params.py`.
-- Run the evidence: `python -m pytest -q tests/test_ledger_properties.py tests/test_testnet_consensus_real_proofs.py`
-  (the second is slow — real proofs, a minute or two each).
-
-## Honest context
-
-This is a prototype with **no value, no audit and no security claim**. The author of the construction is not a
-cryptographer — that is the entire reason for this request. There is no launched network and no user money anywhere
-near it, so a finding that it is broken costs nothing today and is worth a great deal tomorrow.
-
-If it helps: the one-line version of what we are asking is *"is this inhomogeneous M-SIS assumption, used this way,
-sound at these parameters?"*
+**Contact:** open an issue on the repository, or reply to the review request in [`REVIEW-REQUEST.md`](REVIEW-REQUEST.md).
