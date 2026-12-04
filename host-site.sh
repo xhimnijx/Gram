@@ -163,7 +163,7 @@ if [ "${CHECK_ONLY}" -eq 1 ]; then
     info "would copy ${SITE_SRC}/ -> ${WEB_ROOT}/ and set root:root 755"
 else
     install -d -m 0755 "${WEB_ROOT}"
-    # Copy the three files the site is made of, and nothing else: a stray draft in site/ must not become
+    # Copy exactly the two files the site serves, and nothing else: a stray draft in site/ must not become
     # public because it happened to be in the directory.
     for file in index.html style.css; do
         install -m 0644 "${SITE_SRC}/${file}" "${WEB_ROOT}/${file}"
@@ -210,11 +210,11 @@ ${TLS_BLOCK}
     index index.html;
 
     charset utf-8;
-    charset_types text/html text/css application/javascript;
+    charset_types text/css application/javascript;
 
     # The site is three files. gzip is worth it for the HTML and CSS; images are already compressed.
     gzip on;
-    gzip_types text/html text/css application/javascript text/plain image/svg+xml;
+    gzip_types text/css application/javascript text/plain image/svg+xml;
     gzip_min_length 1024;
 
     # A long cache for the stylesheet is wrong: style.css changes with the page. Cache the page briefly and
@@ -257,9 +257,28 @@ fi
 # --------------------------------------------------------------------------------------------------------
 step 5 8 "Validating and starting"
 if [ "${CHECK_ONLY}" -eq 1 ]; then
-    if command -v nginx >/dev/null 2>&1; then
+    # Validate the config we just generated, NOT whatever is currently installed in /etc/nginx:
+    # `nginx -t` alone would test the old system config and could pass while the template is broken.
+    if command -v nginx >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
+        TEST_DIR="$(mktemp -d)"
+        trap 'rm -rf "${TEST_DIR}"' EXIT
+        {
+            printf 'events {}\n'
+            printf 'http {\n'
+            printf '    include /etc/nginx/mime.types;\n'
+            printf '    access_log off;\n'
+            printf '    error_log %s/test-error.log;\n' "${TEST_DIR}"
+            sed 's/^/    /' "${CONFIG}"
+            printf '}\n'
+        } > "${TEST_DIR}/nginx.conf"
+        if nginx -t -c "${TEST_DIR}/nginx.conf" -p "${TEST_DIR}/"; then
+            info "nginx accepts the generated configuration"
+        else
+            fail "nginx rejected the generated configuration (see above); nothing was installed"
+        fi
+    elif command -v nginx >/dev/null 2>&1; then
+        warn "running --check without root: validating the installed system config, not the generated one"
         nginx -t
-        info "nginx accepts the configuration"
     else
         info "nginx not installed; configuration not compiled (that is what a real run adds)"
     fi
