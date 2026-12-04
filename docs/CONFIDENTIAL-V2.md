@@ -1,5 +1,12 @@
 # Confidential V2 — programme brief
 
+> **Status update (2026-12-04):** the independent design review is in and recorded at
+> [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
+> V2 remains unproven, with specific reproducible findings (off-slot amounts, pad-choice anonymity break,
+> c*-scaled extraction unable to close). Findings are opened as PLAN C-25..C-33. No claim anywhere moves; the
+> shipped protocol remains P0-1b.
+
+
 **Status: owner decision D15 (2026-12-04). Design and implementation are underway; nothing here is a claim.**
 This document is the contract for the programme: what is being built, why the two problems are one, what is known
 to be hard, how the work is split, and when a result may be believed. The policy decision is recorded in

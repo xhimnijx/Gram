@@ -60,7 +60,8 @@ already exercises. What it *rests on*, and does not itself supply:
    knowledge;
 2. M-SIS binding of the BDLOP commitment at the declared parameters;
 3. ``2^bits <= q/2`` and a consensus supply cap: ``bits=30`` covers the whole emission
-   schedule (570,093,820 < 2^30) and ``q/2 = 2,147,483,168``;
+   minted schedule (570,100,000 < 2^30; the emission function's total including the unminted
+   genesis block is 570,102,000) and ``q/2 = 2,147,483,168``;
 4. the **new** independent-challenge relation mode in `setmembership` (see
    `docs/C-1-VALUE-BINDING.md`): the legacy mode checks only the sum of relation
    residuals, and this construction has ``n_amounts + 1`` relations, so without the
@@ -104,7 +105,7 @@ from radix_core.candidate_b.lattice.params import SMILE, SmileParameters
 #: CRT slots in one ring element (128 coefficients / 4 per quartic slot).
 SLOTS = 32
 
-#: Bits per amount: the emission schedule totals 570,093,820 < 2^30, and 2^30 < q/2.
+#: Bits per amount: the minted emission totals 570,100,000 < 2^30, and 2^30 < q/2.
 DEFAULT_BITS = 30
 
 #: Proof size of the same statement with no range or amount components, in bytes. The

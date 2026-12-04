@@ -754,3 +754,12 @@ without help. Two routes are on the table:
   set approaches the ring size whenever the pool allows it. Change output is itself a commitment; amount leakage
   through timing/change patterns is analysed explicitly.
 - Hard fork: new protocol version, new envelope, new genesis, new vectors; the class row is retired or repurposed.
+
+## D16 — The supply schedule exceeds the cap (2026-12-04): RETRACTED the same day
+
+The original note claimed the emission schedule summed to 570,102,000 atoms against the 570,100,000 cap, so
+the cap would halt the chain at height 1,000,070. That was a misreading: it counted height 0's emission,
+which genesis never mints. The **minted** path (heights 1..1,000,103) sums to exactly **570,100,000 = the
+cap**; `check_supply` refuses only `>`, so the cap is reached on the last tail block and the chain is
+immortal. No consensus change is needed. Recorded because the retraction must be discoverable from the
+decision log, not only from `docs/BLOCKED.md` and the review record.

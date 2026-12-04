@@ -1,5 +1,12 @@
 # CONFIDENTIAL-V2-ZK — the simulation argument for private amounts
 
+> **Independent review (2026-12-04): this document quantifies a superseded statement.** The adopted layout is
+> `z = 157`, `z' = 68`, so `B0 = 1280×20096` (2-in/2-out) / `1280×11648` (1-in/1-out), not the 162/52 and
+> `1280×6656` used below; and the simulator's programming order conflicts with the transcript. The document is
+> kept as the plan it is, with these corrections tracked as PLAN C-33 (and C-29 for A6). See
+> [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
+
+
 **Status: analysis only, 2026-12-04. Not a simulator, proof, review or confidentiality claim; no measurements.** This is
 the ZK workstream output that `docs/CONFIDENTIAL-V2-RISK.md` §5 A.4 records as unowned and
 `docs/CONFIDENTIAL-V2-DESIGN.md` §9.8 calls unwritten. It fixes the V2 privacy target, the

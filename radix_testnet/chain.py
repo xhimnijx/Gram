@@ -810,7 +810,8 @@ class Block:
 #: integer difference is a multiple of `q`; it is zero only if both totals stay below `q/2`.
 #: With `q = 2^32`, that means the whole supply must be under 2^31 atoms.
 #:
-#: The schedule reaches 570,093,820 atoms by the end of the decay and after, which is 2^29.1 --
+#: The minted schedule reaches 570,100,000 atoms (genesis mints nothing; the emission function's total
+#: including height 0 is 570,102,000), which is 2^29.1 --
 #: a factor of 7.5 below `q/2`, so the argument is comfortable rather than marginal. A documented
 #: cap that the chain does not enforce is not a proof, which is why `check_supply` exists and is
 #: called on every block.
