@@ -327,3 +327,11 @@ carry/`R` term cannot be booked separately.
 
 A finding that survives reproduction should become a review record and a regression test, as the 2026-12-03
 reviews did. This document is the draft those findings are supposed to be filed against.
+
+## U1 draft (2026-12-04)
+
+The non-degeneracy claim U1 now has a draft: `docs/ALPHA-SLOTS-V2-U1.md` + `alpha_u1_model.py`. It proves the
+single-check reduction and per-constraint root counts at toy scale (F1–F5) and books the inherited α family as
+additive, giving **147/209 roots** and totals **2^-119.70 / 2^-119.44** (0.02 bit worse than this document's
+141/203). It leaves open **F6**: under U1′ as stated the composition over constraints is worst-case, giving 19
+roots and 2^-120.45; resolving F6 is the reviewer's highest-value question. No 2^-120 claim.

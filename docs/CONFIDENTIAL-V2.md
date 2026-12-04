@@ -145,8 +145,9 @@ The first pass landed three documents and two executable sketches. They are **de
 
 **Implementation workstream (same day, toy-only):** `docs/CONFIDENTIAL-V2-ASSUMPTIONS.md` (the assumptions/evidence
 ledger, 6 inherited + 6 new assumptions), `radix_testnet/ring_policy_v2.py` + 66 tests (experimental unfiltered-ring
-policy; not imported by any product path), and `experiments/confidential_v2/statement.py` + 26 tests (toy statement:
-24-row relation, seven negative codes, relaxed-extraction shape, named-input leak detector) and
+policy; not imported by any product path), and `experiments/confidential_v2/statement.py` + 30 tests (toy statement:
+24-row relation, nine negative codes, canonical-amount and zero-component rules, relaxed-extraction shape,
+named-input leak detector) and
 `experiments/confidential_v2/transaction_statement.py` + 18 tests (the 2-in/2-out toy transaction:
 48-row stacked relation, witness 68, four pad blocks, 60 range rows, balance including the fee, the
 §3.7 size arithmetic, and 13 distinct refusal codes; A9's single-proof composition is assumed, not
@@ -157,7 +158,7 @@ The toys prove nothing about security.
 
 **First code slices (same day, toy/experimental only):** `radix_testnet/v2_conservation.py` + 10 tests
 (block-reward identity, conservation residual, the exact no-wrap bound and shape limits, and the corrected
-supply arithmetic after the D16 retraction); `radix_core/candidate_b/lattice/v2_statement.py` + 17 tests (C-1
+supply arithmetic after the D16 retraction); `radix_core/candidate_b/lattice/v2_statement.py` + 21 tests (C-1
 layout at real parameters: one relation 24 rows × 34 columns, 2-in/2-out 48×68 with witness 68, four pads,
 `W_0` 78, `z` 162, `z'` 68, 60 range rows, 204 components, 165,632 B proof / 414,080 B wire; formula
 arithmetic). Both modules are experimental, are not imported by any product path (an AST

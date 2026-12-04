@@ -23,12 +23,19 @@ They assert that:
   toy executes the range, balance and E8/E9 relations (the four anchor zero-sum relations
   are counted but not modelled; the exact anchor equations are checked instead, A11
   assumed);
+* the round-2 review P1 pad zero-component consensus check is exercised: an honest
+  statement and a fresh random pad are accepted; the canonical ``rho_tilde = rho_iota``
+  statement (``named_input``) is refused with the distinct code
+  ``zero-member-component``; the rule is index-blind (a zero component forced onto a decoy
+  position is refused the same way, and the predicate ignores the witness's claimed index);
+  and it is blind to zero, constant, affine-with-public-delta and reused pads, which is what
+  remains the wallet rule (``docs/CONFIDENTIAL-V2-PAD-RULE.md`` §3-§5);
 * a unit c* scaling of the extracted witness still accepts (the relaxed-extraction shape
   of ``docs/SOUNDNESS-PROOFS.md`` L1; the extraction itself is assumed A3/A11, only the
   relaxation algebra is exercised), and the simulated extraction recovers the note;
-* the named-input (Alt-B) variant is detected as an anonymity leak, refused by the
-  one-of-ring policy, and is not equivalent to the honest one-of-ring statement, even
-  though its algebra is valid;
+* the named-input (Alt-B) variant is refused by the consensus zero-component check, and the
+  retained ``check_one_of_ring`` policy predicate still classifies it as an anonymity leak
+  (``ANONYMITY``), with the algebra otherwise valid;
 * the toy dimensions agree with the design's counts as transcribed in
   ``statement_sketch.py``.
 
@@ -38,6 +45,7 @@ No optional dependency is used beyond pytest itself.
 from __future__ import annotations
 
 import dataclasses
+import random
 import sys
 from pathlib import Path
 
@@ -65,8 +73,8 @@ def honest():
     return v2.prove_toy(PARAMS, seed=20261204)
 
 
-def _failure(statement: v2.V2Statement, proof: v2.V2ToyProof, **kwargs) -> v2.V2Error:
-    verdict = v2.verify_toy(statement, proof, **kwargs)
+def _failure(statement: v2.V2Statement, proof: v2.V2ToyProof) -> v2.V2Error:
+    verdict = v2.verify_toy(statement, proof)
     assert not verdict.ok, "expected the toy verifier to refuse this statement"
     assert verdict.failure is not None
     return verdict.failure.code
@@ -86,6 +94,41 @@ def _replace_member(statement: v2.V2Statement, input_index: int, member_index: i
     members[member_index] = note
     rings[input_index] = tuple(members)
     return dataclasses.replace(statement, rings=tuple(rings))
+
+
+def _with_input_pad(statement: v2.V2Statement, proof: v2.V2ToyProof,
+                    input_index: int, pad_opening: v2.RingVec
+                    ) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """Rebuild one input's pad, anchors and relation witness consistently.
+
+    The ledger note is untouched; ``T_0 = B_c*pad``, ``t' = <b_c,pad> + A`` and
+    ``rho_w = rho_iota - pad`` are re-derived exactly as an honest prover would, so the
+    24-row relation and the exact anchor equations stay satisfied.  This isolates a pad
+    choice from the rest of the algebra (the toy witnesses are visible; A3/A11 assumed).
+    """
+    witness = proof.inputs[input_index]
+    inputs = list(proof.inputs)
+    inputs[input_index] = dataclasses.replace(
+        witness,
+        pad_opening=pad_opening,
+        relation_opening=RING.vec_sub(witness.note_opening, pad_opening),
+    )
+    head_anchors = list(proof.head_anchors)
+    amount_anchors = list(proof.amount_anchors)
+    pad_openings = list(proof.pad_openings)
+    head_anchors[input_index] = RING.mat_vec(MATRICES.B_c, pad_opening)
+    amount_anchors[input_index] = RING.add(
+        RING.dot(MATRICES.b_c[0], pad_opening),
+        proof.amount_messages[input_index],
+    )
+    pad_openings[input_index] = pad_opening
+    return statement, dataclasses.replace(
+        proof,
+        head_anchors=tuple(head_anchors),
+        amount_anchors=tuple(amount_anchors),
+        pad_openings=tuple(pad_openings),
+        inputs=tuple(inputs),
+    )
 
 
 def _ring_negative(statement: v2.V2Statement,
@@ -293,6 +336,8 @@ def test_honest_statement_accepted(honest):
     assert verdict.failure is None
     for check_name in v2.CHECK_ORDER:
         assert getattr(statement, check_name)(proof) is None, check_name
+    assert statement.zero_component_members(proof) == ()
+    assert statement.check_no_zero_member_component(proof) is None
     assert statement.check_one_of_ring(proof) is None
 
 
@@ -545,6 +590,8 @@ def test_negative_error_codes_are_distinct(honest):
         (_range_negative(statement, proof), v2.V2Error.RANGE),
         (_no_wrap_negative(), v2.V2Error.NO_WRAP),
         (_off_slot_input_negative(statement, proof), v2.V2Error.CANONICAL_INPUT),
+        (v2.prove_toy(PARAMS, seed=99, named_input=True),
+         v2.V2Error.ZERO_MEMBER_COMPONENT),
     )
     observed = []
     for (bad_statement, bad_proof), expected in cases:
@@ -552,10 +599,12 @@ def test_negative_error_codes_are_distinct(honest):
         assert code is expected
         observed.append(code)
     # The off-slot *output* negative shares the range code (E7 is the range relation), so it
-    # is checked separately rather than counted as a ninth distinct code.
+    # is checked separately rather than counted as a tenth distinct code.
     output_statement, output_proof = _off_slot_output_negative(statement, proof)
     assert _failure(output_statement, output_proof) is v2.V2Error.RANGE
-    assert len(set(observed)) == len(observed) == 8
+    assert len(set(observed)) == len(observed) == 9
+    # The new consensus pad code is distinct from the retained anonymity classification.
+    assert v2.V2Error.ZERO_MEMBER_COMPONENT is not v2.V2Error.ANONYMITY
 
 
 def test_anchor_tamper_and_output_rebinding_refused(honest):
@@ -605,46 +654,220 @@ def test_non_unit_relaxation_refused(honest):
 
 
 # --------------------------------------------------------------------------------------
-# Named-input (Alt-B) variant: detected as an anonymity leak, not accepted as equivalent.
+# Round-2 review P1: the pad zero-component consensus check.
 # --------------------------------------------------------------------------------------
 
-def test_named_input_variant_detected_as_anonymity_leak():
+def test_canonical_pad_leak_refused_with_zero_component_code(honest):
+    """P1: ``rho_tilde_in = rho_iota`` is refused by the consensus check, with a new code.
+
+    Setting the input pad to the note opening makes ``T_0 = t_0,iota`` and
+    ``t' = u_iota``, so the true member's verifier-derived component
+    ``(t_0,iota - T_0, u_iota - t')`` is identically zero.  A verifier needs no witness to
+    see that, so the statement is refused.  The algebra is otherwise valid -- every other
+    acceptance predicate passes -- which is why the earlier toy accepted the leak as a mere
+    anonymity-policy matter.  The policy classification remains a separate method/code.
+    """
+    statement, proof = honest
+    signer = proof.inputs[0].index
+    bad_statement, bad_proof = _with_input_pad(
+        statement, proof, 0, proof.inputs[0].note_opening)
+
+    # The true member's component is identically zero, and the anchors are the ledger coin's.
+    assert bad_statement.zero_component_members(bad_proof) == ((0, signer),)
+    component = bad_statement.member_components(bad_proof, 0)[signer]
+    assert all(RING.is_zero(value) for value in component.coin_head)
+    assert RING.is_zero(component.coin_message)
+    assert bad_proof.head_anchors[0] == statement.rings[0][signer].coin.t_0
+    assert bad_proof.amount_anchors[0] == statement.rings[0][signer].coin.u
+
+    # Every other predicate passes: the refusal is the new consensus rule alone.
+    for check_name in v2.CHECK_ORDER:
+        if check_name == "check_no_zero_member_component":
+            continue
+        assert getattr(bad_statement, check_name)(bad_proof) is None, check_name
+    failure = bad_statement.check_no_zero_member_component(bad_proof)
+    assert failure is not None and failure.code is v2.V2Error.ZERO_MEMBER_COMPONENT
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.ZERO_MEMBER_COMPONENT
+
+    # The retained policy predicate classifies the same statement as an anonymity leak.
+    policy = bad_statement.check_one_of_ring(bad_proof)
+    assert policy is not None and policy.code is v2.V2Error.ANONYMITY
+
+
+def test_fresh_random_pad_accepted(honest):
+    """P1 positive control: a fresh random pad is accepted and singles out no member."""
+    statement, proof = honest
+    rng = random.Random("radix/confidential-v2/tests/fresh-pad")
+    fresh = tuple(RING.random_short(rng, 2) for _ in range(PARAMS.coin_width))
+    fresh_statement, fresh_proof = _with_input_pad(statement, proof, 0, fresh)
+
+    assert fresh_statement.zero_component_members(fresh_proof) == ()
+    assert fresh_statement.check_no_zero_member_component(fresh_proof) is None
+    verdict = v2.verify_toy(fresh_statement, fresh_proof)
+    assert verdict.ok and verdict.failure is None
+    # A fresh pad is not the shortest response: rho_w != 0, and the 24-row relation holds.
+    assert not all(RING.is_zero(value) for value in fresh_proof.inputs[0].relation_opening)
+    for input_index in range(fresh_statement.n_inputs):
+        residual = fresh_statement.relation_residual(fresh_proof, input_index)
+        assert all(RING.is_zero(value) for value in residual), input_index
+
+
+def test_zero_component_check_is_index_blind(honest):
+    """P1 index-blindness: the rule rejects on the component being zero, not on the member.
+
+    **Index-blind** here means the predicate is computed from the public per-member
+    components alone.  It scans every ring position, never reads ``proof.inputs[i].index``,
+    needs neither the witness nor an extraction, and applies the same rejection wherever a
+    zero component sits.  It does not mean the check hides *where* the zero is: that
+    position is public arithmetic.  Tested consequences:
+      * a zero component forced onto a decoy position (not the opened member) is refused
+        with the same code;
+      * changing every witness's claimed index leaves the detector's answer unchanged;
+      * rotating the ring moves the reported position and the refusal persists.
+    """
+    statement, proof = honest
+
+    # (1) A zero component at a decoy position: refused although the opened member's
+    #     component is nonzero and untouched.
+    decoy = (proof.inputs[0].index + 1) % PARAMS.ring_size
+    assert decoy != proof.inputs[0].index
+    note = statement.rings[0][decoy]
+    forced = v2.NoteCoin(t_0=proof.head_anchors[0], u=proof.amount_anchors[0])
+    bad_statement = _replace_member(statement, 0, decoy,
+                                    dataclasses.replace(note, coin=forced))
+    assert bad_statement.zero_component_members(proof) == ((0, decoy),)
+    true_component = bad_statement.member_components(proof, 0)[proof.inputs[0].index]
+    assert not (all(RING.is_zero(value) for value in true_component.coin_head)
+                and RING.is_zero(true_component.coin_message))
+    failure = bad_statement.check_no_zero_member_component(proof)
+    assert failure is not None and failure.code is v2.V2Error.ZERO_MEMBER_COMPONENT
+    assert _failure(bad_statement, proof) is v2.V2Error.ZERO_MEMBER_COMPONENT
+
+    # (2) The detector ignores the prover's claimed index entirely: spoofing every witness
+    #     index (same anchors, same statement) changes nothing.
+    def _shifted_witnesses(target_proof, shift):
+        return tuple(
+            dataclasses.replace(witness,
+                                index=(witness.index + shift) % PARAMS.ring_size)
+            for witness in target_proof.inputs)
+
+    spoofed = dataclasses.replace(proof, inputs=_shifted_witnesses(proof, 1))
+    assert (statement.zero_component_members(spoofed)
+            == statement.zero_component_members(proof) == ())
+    named_statement, named_proof = v2.prove_toy(PARAMS, seed=99, named_input=True)
+    expected_named = tuple((input_index, named_proof.inputs[input_index].index)
+                           for input_index in range(named_statement.n_inputs))
+    assert named_statement.zero_component_members(named_proof) == expected_named
+    spoofed_named = dataclasses.replace(named_proof,
+                                        inputs=_shifted_witnesses(named_proof, 1))
+    assert named_statement.zero_component_members(spoofed_named) == expected_named
+
+    # (3) Rotating the ring moves the zero component's position; the refusal persists.
+    #     ``rotated[k] = original[k + shift]``, so original position p moves to p - shift.
+    shift = 1
+    rotated_rings = tuple(
+        tuple(members[shift:] + members[:shift]) for members in named_statement.rings)
+    rotated_statement = dataclasses.replace(named_statement, rings=rotated_rings)
+    rotated_proof = dataclasses.replace(
+        named_proof, inputs=_shifted_witnesses(named_proof, -shift))
+    rotated_expected = tuple(
+        (input_index, (named_proof.inputs[input_index].index - shift) % PARAMS.ring_size)
+        for input_index in range(rotated_statement.n_inputs))
+    assert rotated_statement.zero_component_members(rotated_proof) == rotated_expected
+    rotated_verdict = v2.verify_toy(rotated_statement, rotated_proof)
+    assert rotated_verdict.failure is not None
+    assert rotated_verdict.failure.code is v2.V2Error.ZERO_MEMBER_COMPONENT
+
+
+def test_zero_component_check_blind_to_zero_constant_affine_and_reused_pads(honest):
+    """P2's evasions pass the verifier-visible check; the rest stays a wallet rule.
+
+    A zero pad publishes the amount message (``t' = A``), a constant pad has no entropy, an
+    affine pad ``rho_iota + public_delta`` lets anyone recover
+    ``t_0,iota = T_0 - B_c*delta``, and a reused pad links coins/amount differences.  None
+    makes a member's verifier-derived component zero, so the consensus check -- and the toy
+    verifier, which has no other pad rule -- accepts them.  That blindness is exactly why
+    PAD-RULE keeps the wallet/builder rule as defence in depth (PAD-RULE §3-§5).
+    """
+    statement, proof = honest
+    opening = proof.inputs[0].note_opening
+    coin_width = PARAMS.coin_width
+    zero_pad = tuple(RING.zero for _ in range(coin_width))
+    constant_pad = tuple(RING.constant(3) for _ in range(coin_width))
+    delta = tuple(RING.constant(5) for _ in range(coin_width))
+    affine_pad = tuple(RING.add(a, b) for a, b in zip(opening, delta))
+
+    for label, pad in (("zero", zero_pad), ("constant", constant_pad),
+                       ("affine-public-delta", affine_pad)):
+        bad_statement, bad_proof = _with_input_pad(statement, proof, 0, pad)
+        assert bad_statement.zero_component_members(bad_proof) == (), label
+        assert bad_statement.check_no_zero_member_component(bad_proof) is None, label
+        assert v2.verify_toy(bad_statement, bad_proof).ok, label
+
+    # A pad reused from the other input: same blindness.
+    reused_statement, reused_proof = _with_input_pad(
+        statement, proof, 1, proof.pad_openings[0])
+    assert reused_proof.pad_openings[1] == reused_proof.pad_openings[0]
+    assert reused_statement.zero_component_members(reused_proof) == ()
+    assert v2.verify_toy(reused_statement, reused_proof).ok
+
+    # Contrast: the canonical leak IS refused by the same check.
+    leak_statement, leak_proof = _with_input_pad(statement, proof, 0, opening)
+    assert _failure(leak_statement, leak_proof) is v2.V2Error.ZERO_MEMBER_COMPONENT
+
+
+# --------------------------------------------------------------------------------------
+# Named-input (Alt-B) variant: refused by the consensus check; policy classifies it.
+# --------------------------------------------------------------------------------------
+
+def test_named_input_variant_refused_by_consensus_zero_component_check():
+    """The named variant is the canonical leak; it is now refused with the consensus code."""
     statement, proof = v2.prove_toy(PARAMS, seed=99, named_input=True)
     verdict = v2.verify_toy(statement, proof)
     assert not verdict.ok
     assert verdict.failure is not None
-    assert verdict.failure.code is v2.V2Error.ANONYMITY
-
-    # The algebra is valid: only the one-of-ring policy refuses the named variant.
-    assert v2.verify_toy(statement, proof, enforce_one_of_ring=False).ok
-    for check_name in v2.CHECK_ORDER:
-        assert getattr(statement, check_name)(proof) is None, check_name
+    assert verdict.failure.code is v2.V2Error.ZERO_MEMBER_COMPONENT
 
     # The detector names exactly the opened member of each input.
     expected = tuple((input_index, proof.inputs[input_index].index)
                      for input_index in range(statement.n_inputs))
-    assert statement.one_of_ring_leaks(proof) == expected
+    assert statement.zero_component_members(proof) == expected
     for input_index, member_index in expected:
         component = statement.member_components(proof, input_index)[member_index]
         assert all(RING.is_zero(value) for value in component.coin_head)
         assert RING.is_zero(component.coin_message)
 
+    # The algebra is valid: every other predicate passes.
+    for check_name in v2.CHECK_ORDER:
+        if check_name == "check_no_zero_member_component":
+            continue
+        assert getattr(statement, check_name)(proof) is None, check_name
+
+    # The anonymity consequence is still classified separately, with its own code.
+    policy = statement.check_one_of_ring(proof)
+    assert policy is not None and policy.code is v2.V2Error.ANONYMITY
+
 
 def test_honest_statement_does_not_single_out_a_member(honest):
     statement, proof = honest
+    assert statement.zero_component_members(proof) == ()
     assert statement.one_of_ring_leaks(proof) == ()
+    assert statement.check_one_of_ring(proof) is None
 
 
 def test_named_variant_is_not_equivalent_to_the_honest_statement(honest):
     honest_statement, honest_proof = honest
     named_statement, named_proof = v2.prove_toy(PARAMS, seed=99, named_input=True)
     # Different anonymity signature and different public anchors (fresh vs. ledger-derived).
-    assert honest_statement.one_of_ring_leaks(honest_proof) == ()
-    assert named_statement.one_of_ring_leaks(named_proof) != ()
+    assert honest_statement.zero_component_members(honest_proof) == ()
+    assert named_statement.zero_component_members(named_proof) != ()
     assert honest_proof.head_anchors != named_proof.head_anchors
-    # The statement that verifies the honest proof refuses the named one.
+    # The statement that verifies the honest proof refuses the named one, with the new code.
     assert v2.verify_toy(honest_statement, honest_proof).ok
-    assert not v2.verify_toy(named_statement, named_proof).ok
+    named_verdict = v2.verify_toy(named_statement, named_proof)
+    assert not named_verdict.ok
+    assert named_verdict.failure is not None
+    assert named_verdict.failure.code is v2.V2Error.ZERO_MEMBER_COMPONENT
 
 
 # --------------------------------------------------------------------------------------

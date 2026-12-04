@@ -1,22 +1,27 @@
 # CONFIDENTIAL-V2-PAD-RULE — fresh, independent pads for coin anonymity
 
-**Status: normative wallet rule for the Confidential V2 programme (D15); design only, not implemented, not activated,
-not reviewed, not a claim.** It records finding D1 of the independent review
+**Status: normative wallet rule for the Confidential V2 programme (D15); design only, not adopted or activated, not
+reviewed, not a claim.** It records finding D1 of the independent review
 ([`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md) §2.D) and
 the round-2 corrections P1-P3 of
 [`docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md`](AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
 It constrains `docs/CONFIDENTIAL-V2-COIN-BINDING.md` §3 and serves `docs/ANONYMITY-V2.md` §2.1, whose anonymity criteria
-are **conditional** on a wallet obeying it.
+are **conditional** on a wallet obeying it. The one consensus-enforceable sub-rule in §3 has a **toy executable
+predicate** in [`experiments/confidential_v2/statement.py`](../experiments/confidential_v2/statement.py)
+(`zero_component_members`, `check_no_zero_member_component`, tests in
+[`test_statement.py`](../experiments/confidential_v2/test_statement.py)); nothing here is enforced by any node, wallet
+or consensus path, and this document adds no proof and no measurement.
 
 **Round-2 correction: "the verifier cannot enforce it" was too strong.** The canonical leak — `rho_tilde_in = rho_iota`
 with the honest amount message — makes the true member's verifier-derived component identically zero, and a verifier
 *can* refuse a statement containing such a component: one vector comparison per member per input, no witness, no lattice
-work, index-blind (§3). That consensus check is **recommended but not adopted, implemented or activated**, and it catches
-only the detectable class: zero, constant, affine-with-public-Δ and reused pads pass it, and freshness/independence/the
-sampling distribution are never checkable by a verifier that does not know `rho_iota` or `v_iota` (§3, §5). Anonymity
-therefore remains conditional on wallet behaviour *as well as* on the check: the check is one consensus-enforceable
-sub-rule, the rest is a wallet rule in defence in depth. Nothing here is enforced by consensus or the verifier today, and
-this document adds no proof and no measurement.
+work, index-blind (§3). That consensus check is **recommended but not adopted or activated**; it exists in this tree only
+as the toy predicate named above, never in a node or consensus path. It catches only the detectable class: zero,
+constant, affine-with-public-Δ and reused pads pass it (the toy tests demonstrate that blindness), and
+freshness/independence/the sampling distribution are never checkable by a verifier that does not know `rho_iota` or
+`v_iota` (§3, §5). Anonymity therefore remains conditional on wallet behaviour *as well as* on the check: the check is one
+consensus-enforceable sub-rule, the rest is a wallet rule in defence in depth. Nothing here is enforced by consensus or
+the verifier today, and the toy is not a verifier.
 
 ## 1. The pad, the amount-row randomness, and the rule
 
@@ -87,8 +92,8 @@ so the true member's verifier-derived component `(t_0,iota - T_0,in, u_iota - t'
 except with negligible probability, every other member's is not. Any observer recomputes this from the wire and the
 anchor: the index is published, the effective set is 1, entropy is 0 bits. The choice is natural — the shortest
 response, needing no randomness — which is why review D1 rates the gap HIGH. §3 gives the consensus check that refuses
-this statement class; the check is not adopted, so the leak remains live for any chain that activates the design
-without it.
+this statement class, and the toy statement object implements it as a predicate; it is **not adopted or activated**, so
+the leak remains live for any chain that activates the design without it.
 
 Two consequences make the prohibition a rule, not a preference. `rho_w = 0` is not the only leaking choice: any
 deterministic function of `rho_iota` landing on the same public components, or one an adversary who learns the opening
@@ -102,22 +107,40 @@ data shifted by a member-independent mask, and `t'` stops hiding `A`.
 **The canonical leak is verifier-detectable (review P1).** For an input with public ring coins `(t_0,j, u_j)` and
 published anchor components `T_0,in`, `t'_in`, the verifier derives `d_j = (t_0,j − T_0,in, u_j − t'_in)`. With the
 canonical pad and an honest amount message, `d_iota` is the zero vector. A consensus rule can therefore **reject a
-statement in which some input has a member `j` with `d_j ≡ 0`**: one vector comparison per member per input — the same
-order of work as deriving the member statement, no witness and no lattice computation — and **index-blind**, because it
-scans every member and never names or uses an index. Recommended wording: *"reject a spend if any member's
-verifier-derived coin component is identically zero."*
+statement in which some input has a member `j` with `d_j ≡ 0`**: one vector comparison per member per input (19 ring
+comparisons per member: 18 head coordinates plus the message coordinate), the same order of work as deriving the member
+statement, no witness and no lattice computation. Recommended wording: *"reject a spend if any member's verifier-derived
+coin component is identically zero."*
+
+**What "index-blind" means here.** The rule is evaluated on the public per-member components for every member position.
+It never reads the prover's claimed index (there is none on the wire; the toy predicate does not read
+`proof.inputs[i].index`), never needs the witness or an extraction, and rejects on the component being zero wherever it
+sits — a zero component on a decoy position is refused exactly as one on the true member. It does **not** mean the check
+hides *where* the zero is: that position is public arithmetic, and for the canonical leak it is the signer, which is the
+leak. Nothing about acceptance depends on which member carries it.
+
+**The executable predicate.** [`experiments/confidential_v2/statement.py`](../experiments/confidential_v2/statement.py)
+implements the recommendation at toy scale: `zero_component_members(proof)` returns the `(input, member)` positions whose
+`d_j` is identically zero, and `check_no_zero_member_component(proof)` refuses the statement with its own stable code
+`zero-member-component`. It is in the toy `CHECK_ORDER`; it needs only the statement rings and the published anchors, so
+it runs before the witness-dependent relation checks. Four tests in
+[`test_statement.py`](../experiments/confidential_v2/test_statement.py) cover the recommendation: (a) the honest
+statement is accepted; (b) the `rho_tilde = rho_iota` statement is refused with the new code while every other predicate
+passes; (c) a fresh random pad is accepted and singles out no member; (d) the check is index-blind — a zero component
+forced onto a decoy position is refused with the same code, and the predicate's answer is unchanged when the prover's
+claimed index is spoofed or the ring is rotated. This is a toy predicate, not a verifier and not an adopted consensus
+rule.
 
 Operationally the public cue is the **head**: a pad equal to a member's note opening, or to that opening plus a short
 kernel vector of `B_c`, makes `T_0,in` equal to that member's ledger coin head. Anyone can compare `T_0,in` against the
 public ring without any proof work, so the natural form of the check is "reject if `t_0,j = T_0,in` for some ring member
 `j`"; it has the same cost and also covers the head-only case that the full-vector test misses (a kernel-shift pad leaves
-the message component nonzero). An honest fresh pad makes this equality hold with negligible probability. The check is a
-recommendation for consensus: **not adopted, not implemented, not activated**, and no code in this tree exercises it —
-the model in §5 is evidence about the detector's arithmetic, not a verifier.
+the message component nonzero). An honest fresh pad makes this equality hold with negligible probability. The check
+remains a **recommendation for consensus**: not adopted, not activated, and implemented in no node.
 
-**What remains genuinely unenforceable.** The verifier does not know `rho_iota` or `v_iota`; it sees only `T_0` and `t'`,
-never the pad, and no relation binds the pad to its sampling distribution. So the check cannot establish freshness,
-independence or distribution, and four cheap evasions pass it:
+**What remains genuinely unenforceable.** The verifier does not know `rho_iota` or `v_iota`, sees only `T_0` and `t'`,
+never the pad, and no relation binds the pad to its sampling distribution. Against an unknown note opening and value,
+the check therefore cannot establish **freshness, independence or distribution**, and the following pass it:
 
 * an **affine pad** `rho_tilde = rho_iota + delta` with a public `delta`: the components are nonzero, but any observer
   computes `T_0 − B_c·delta = t_0,iota` and reads the index off the ring;
@@ -125,12 +148,18 @@ independence or distribution, and four cheap evasions pass it:
   zero-component test does not fire because the member vector is a hiding commitment, not zero;
 * a **constant pad**: deterministic, no entropy, and equal pads across coins publish amount differences; nonzero
   components pass the check;
-* a **pad reused from another proof or coin**: nonzero components, check passes, amount differences/commitments link.
+* a **pad reused from another proof or coin**: nonzero components, check passes, amount differences/commitments link;
+* a **pad that is a deterministic function of `rho_iota`** other than equality, or an opening shifted by an unknown
+  delta: nonzero components, and the verifier has no way to test independence;
+* a **non-fresh or wrongly distributed output pad**: the byte rule fixes the output pad to the recipient's `rho_out`
+  (KDF output or coinbase seed), not a fresh draw, and the verifier cannot check that the pad lies in the declared
+  KDF-output distribution, is one per note, or was not reused across proofs (§1, COIN-BINDING §3.5).
 
-A pad that is a deterministic function of `rho_iota` other than equality (or a shifted opening with an unknown shift)
-also passes: the verifier has no way to test independence. **Anonymity is therefore conditional on wallet behaviour even
-with the consensus check in force.** The check removes one detectable class (and the head-equality subclass); it does not
-make the pad rule a protocol property. Decoy selection has the same shape (`docs/ANONYMITY-V2.md` §2.4-§2.5).
+The toy tests demonstrate this blindness explicitly for the zero, constant, affine-with-public-Δ and reused input pads:
+all four are accepted by the toy verifier because none makes a member's component zero. **Anonymity is therefore
+conditional on wallet behaviour even with the consensus check in force.** The check removes one detectable class (and
+the head-equality subclass); it does not make the pad rule a protocol property. Decoy selection has the same shape
+(`docs/ANONYMITY-V2.md` §2.4-§2.5).
 
 ## 4. Where it must be implemented
 
@@ -146,14 +175,17 @@ make the pad rule a protocol property. Decoy selection has the same shape (`docs
    and KDF-derived output openings — MUST be documented with their bounds and shown to satisfy the same short `r_comm`
    norm assumption.
 3. **Verifier/consensus (recommended, not adopted).** Reject a statement whose input has an identically-zero member
-   component, operationally `t_0,j = T_0,in` for some ring member (§3). This is a consensus change; nothing in this tree
-   implements it.
+   component, operationally `t_0,j = T_0,in` for some ring member, or in full `(t_0,j − T_0,in, u_j − t'_in) ≡ 0` (§3).
+   This is a consensus change and is adopted nowhere; the toy statement object implements the predicate
+   (`zero_component_members` / `check_no_zero_member_component`, code `zero-member-component`) so the rule can be
+   exercised without lattice work, but that is a toy executable check, not a consensus implementation.
 4. **Frozen vectors and toys.** A frozen vector embedding an input pad must satisfy the rule; a vector whose pad equals
    the note opening — or is zero, constant, affine or reused — is a **leak fixture**, not a reference vector. The
    existing toy `experiments/confidential_v2/coin_binding.py` still runs the all-zero pad under an "honest" label
    (§4(i), review P2); that label is wrong under this rule and the toy must reclassify it as a leak/refusal fixture (the
    arithmetic is unaffected, the label and the checks around it need the fix). `anonymity_simulation.py`'s
-   `pad_rule_builder_flags` is the replacement model check (§5).
+   `pad_rule_builder_flags` is the replacement model check (§5), and `statement.py`'s predicate refuses the canonical
+   class at statement level; neither validates a pad's freshness or distribution.
 
 ## 5. How a test catches it (with the required negative controls)
 
@@ -163,7 +195,13 @@ reused pads still violate (review P2).
 
 * **Toy ring.** Per-member openings `rho_j`, public components `t_0,j = B_c·rho_j` and `u_j = <b_c,rho_j> + v_j·e` over a
   small field.
-* **Verifier-visible detector** (`pad_rule_leak_view`): set `rho_tilde = rho_iota`, compute
+* **Toy statement predicate (review P1).** `zero_component_members` and `check_no_zero_member_component` in
+  `experiments/confidential_v2/statement.py`, exercised by four tests in `test_statement.py`: (a) the honest statement
+  is accepted, (b) `rho_tilde = rho_iota` is refused with the code `zero-member-component` while every other predicate
+  passes, (c) a fresh random pad is accepted and singles out no member, (d) index-blindness — a zero component on a
+  decoy position is refused identically, the answer is unchanged when the prover's claimed index is spoofed, and it
+  follows the component when the ring is rotated. It is exact structural arithmetic, not a hiding or distribution test.
+* **Verifier-visible detector model** (`pad_rule_leak_view`): set `rho_tilde = rho_iota`, compute
   `T_0 = B_c·rho_tilde` and `t' = <b_c,rho_tilde> + v_iota`; the detector MUST return exactly `(iota,)`, `rho_w` MUST be
   all-zero, and the modelled effective set MUST be **1 (0 bits)** — this is the clause review P2 found untested. A fresh
   short pad MUST give an empty detector result, a non-zero `rho_w`, and the un-narrowed ring size (no effective-set
@@ -172,11 +210,12 @@ reused pads still violate (review P2).
   `rho_iota`, a pad equal to `rho_iota + public_delta`, and a pad reused from a previous proof MUST each be flagged; a
   fresh pad MUST NOT be. The verifier-visible detector alone MUST be shown blind to the zero, constant, affine and
   reused cases (it returns `()` for each) — that blindness is exactly why the wallet/builder rule remains necessary and
-  why the check of §3 is not sufficient.
-* The executable evidence is `pad_rule_leak_view` and `pad_rule_builder_flags` in
-  `experiments/confidential_v2/anonymity_simulation.py`, exercised by `tests/test_ring_policy_v2.py`. It is a model over
-  a toy field, not a lattice or statistical test: it shows the failure modes and that the intended construction avoids
-  them, not that any wallet obeyed the rule.
+  why the check of §3 is not sufficient. The toy statement tests demonstrate that blindness independently: all four
+  pads are accepted by the toy verifier because none makes a member's component zero.
+* The executable evidence is the `statement.py` predicate and the `pad_rule_leak_view` / `pad_rule_builder_flags` model
+  in `experiments/confidential_v2/anonymity_simulation.py`, exercised by `tests/test_ring_policy_v2.py`. The model is a
+  model over a toy field, not a lattice or statistical test: it shows the failure modes and that the intended
+  construction avoids them, not that any wallet obeyed the rule, and the toy statement predicate is not a verifier.
 
 ## 6. Residual leakage if a wallet breaks it
 
@@ -219,7 +258,9 @@ touch the fee channel, change/timing patterns or ring overlap.
 ## 9. What this rule does not establish
 
 It is a wallet convention plus a **recommended, unadopted** consensus check — not a protocol property — and it is not
-measured or proved. The check itself is implemented nowhere in this tree. Fresh pads leave the anonymity conclusion
-conditional on hiding commitments, on coin binding not naming the input coin, on the ring-selector trust actor and
-tag→key unlinkability (`docs/ANONYMITY-V2.md` §2.1 conditions 5-6), and on the caveats of `docs/ANONYMITY-V2.md` §2-§3.
-No anonymity claim is made here.
+measured or proved. The check is implemented only as the toy predicate
+`zero_component_members` / `check_no_zero_member_component` in `experiments/confidential_v2/statement.py`, never in a
+node, wallet or consensus path; it catches the canonical class and is blind to the evasions of §3. Fresh pads leave the
+anonymity conclusion conditional on hiding commitments, on coin binding not naming the input coin, on the ring-selector
+trust actor and tag→key unlinkability (`docs/ANONYMITY-V2.md` §2.1 conditions 5-6), and on the caveats of
+`docs/ANONYMITY-V2.md` §2-§3. No anonymity claim is made here.

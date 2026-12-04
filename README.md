@@ -41,8 +41,8 @@ cryptographer reviewed it on 2026-12-04 and the result is on the table, not buri
   parameters. [The analysis](docs/CONFIDENTIAL-V2-A11-ANALYSIS.md) names four repair routes; choosing one is
   an owner decision, not a patch.
 - The pad choice `rho_tilde = rho_iota` would reveal the index; freshness is now a normative **wallet rule**
-  (the canonical zero-component leak also has a cheap verifier check — recommended, not implemented;
-  [pad rule](docs/CONFIDENTIAL-V2-PAD-RULE.md)).
+  (the canonical zero-component leak also has a cheap, index-blind verifier check — toy-tested, recommended but
+  not yet a consensus rule; [pad rule](docs/CONFIDENTIAL-V2-PAD-RULE.md)).
 - The A6 alpha-slot argument was not actually written; the draft's own arithmetic does **not** support a
   `2^-120` claim ([ALPHA-SLOTS-V2](docs/ALPHA-SLOTS-V2.md)).
 - The mint/fork rules are fixed where the review proved them wrong; the composition is now specified

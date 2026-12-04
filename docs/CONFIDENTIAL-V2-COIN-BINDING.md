@@ -10,7 +10,7 @@
 
 > **Layout (2026-12-04).** The construction below is a **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` +
 > 1 `b_c`, witness 34 components; 48 rows / witness 68 for the 2-in/2-out composition) and is implemented as the toy
-> reference in `experiments/confidential_v2/statement.py` (20 tests). It supersedes the design's earlier first-pass
+> reference in `experiments/confidential_v2/statement.py` (30 tests). It supersedes the design's earlier first-pass
 > sketch in `docs/CONFIDENTIAL-V2-DESIGN.md` §3 (retired; see `docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`); the design's
 > §6 size estimate now carries the adopted figures and the G4 carry caveat.
 
@@ -384,8 +384,9 @@ surface (a reused pad would reintroduce the filter from outside the proof system
    **norm bound on the extracted commitment-opening blocks** (`rho_tilde*`) is not derived here; the short-`h` step
    (14) needs it, and without it the reduction does not go through. This is the sharpest technical gap.
 3. **The `c*`-unit distribution** for the new rows (open item 9 of `docs/SOUNDNESS-PROOFS.md` §8, now used for value).
-4. **A6 / alpha-slot accounting** for 60 beta checks and 9 relation challenges (7 before the canonical input
-   relations E8/E9; the challenge-weighted zero-sum relation in particular), and for the extended witness width.
+4. **A6 / alpha-slot accounting** for 60 beta checks (120 under the D18-mandated range-all-four shape) and 9
+   relation challenges (7 before E8/E9; the zero-sum relation in particular), and for the extended witness width;
+   the U1 draft (`docs/ALPHA-SLOTS-V2-U1.md`) books 147/209 roots and leaves F6 open, so no 2^-120 claim.
 5. **Parameters and estimates**: note-coin `(kappa_c, lambda_c)`, pad block widths, witness norm bounds, the `A`/`B0`
    M-SIS re-prices, the hiding instance for the input-amount anchor.
 6. **A9, the two-relation composition**, and its interaction with the shared `r_comm` and the pad blocks.
