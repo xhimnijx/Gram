@@ -239,4 +239,8 @@ refuse constructed negatives; they cannot show security.
 `radix_testnet/v2_conservation.py` (mint/conservation/no-wrap arithmetic and the corrected supply status) and
 `radix_core/candidate_b/lattice/v2_statement.py` (the reviewed layout at real parameters: one relation 24×34
 with W_0 = 49; 2-in/2-out 48×68, witness 68, `z` 157, `z'` 68, 60 range rows, 204 components, 163,328 B proof). Their tests prove counts and negative codes,
-not soundness; the assumption statuses in the tables above are unchanged.
+not soundness; the assumption statuses in the tables above are unchanged. There is also a **transaction-level
+toy** (`experiments/confidential_v2/transaction_statement.py`, 18 tests): two stacked relations (48 rows),
+witness 68, four pads, 60 range rows, fee-inclusive balance, the §3.7 size arithmetic and 13 refusal codes.
+A9's single-proof composition is *assumed and labelled*, not modelled -- stacking linear equations is not a
+proof that one SMILE proof realises the composition.
