@@ -785,6 +785,17 @@ same decision.
    committed as `docs/vectors/estimator-sis-v2.json` — PLAN C-35;
 4. a **new independent review** signs any revised claim level.
 
+**Prerequisite outcomes (2026-12-04).** (2) The scaled CB-1 experiment is committed and run
+(`experiments/confidential_v2/cb1_scaled.py`, `docs/CONFIDENTIAL-V2-CB1-EXPERIMENT.md`): the CB-1 analogue is
+falsified only at the smallest scaled points and loosest class; nothing was found at the 2^19.95/2^24.8
+classes (where the Gaussian density is 2^-328 or lower), so it neither falsifies nor supports CB-1 at V2.
+(3) The C-2 estimator run is committed (`docs/vectors/estimator-sis-v2.json`,
+`docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`): `B0-V2-C1` is **2^122.06 classical / 2^149.06 MATZOV** (generic
+attacks only, ±15-bit band), 5.9 bits below 2^128; `B0-V2-1x1` is 2^131.98 / 2^158.54; `B_c` and
+`[B_c;b_c]` remain unpriced pending the A11 norm. **Consequence: route (i) cannot support a 128-bit claim.**
+The prototype continues unclaimed; the next owner-delegated step is to cost route (ii) or record the
+no-claim outcome. No claim is made.
+
 **Why (b) and not (a) or (c).** Route (i) is cheap to keep alive and the CB-1 experiment plus pricing are the two
 artefacts that decide whether any claim is possible; they are bounded work. Route (ii) (ULP / fully-splitting
 modulus) is the fallback if that evidence says route (i) cannot claim, and it must be costed before adoption;

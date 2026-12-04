@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**98 of 173 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**100 of 173 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 **99 of 162 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
@@ -96,7 +96,11 @@ fix the round-2 mechanical findings; implement and run the scaled-down CB-1 expe
 pricing (`B0` 1280x20736/11648, `B_c`, `[B_c;b_c]`) and commit `docs/vectors/estimator-sis-v2.json`; then a
 new independent review must sign a revised claim level. Today's honest maximum is ~2^-119.5, below `2^-120`;
 route (ii) is the costed fallback if the evidence says route (i) cannot claim. **Both reviews' recommendation
-(pause the claim track) is accepted; the unclaimed prototype work continues.** Background: |
+(pause the claim track) is accepted; the unclaimed prototype work continues.** **Prerequisites done 2026-12-04:**
+scaled CB-1 experiment neither falsifies nor supports CB-1 at V2 (`docs/CONFIDENTIAL-V2-CB1-EXPERIMENT.md`);
+estimator prices `B0-V2-C1` at **2^122.06 classical / 2^149.06 MATZOV** (5.9 bits below 2^128), so route (i)
+cannot support a 128-bit claim (`docs/vectors/estimator-sis-v2.json`). Next owner-delegated step: cost route
+(ii), or record the no-claim outcome. Background: |
 The round-2 review records that A11's exactness gap is structural (the pad must live in the commitment
 randomness and SMILE extracts only weak, challenge-scaled openings), the A6 budget is ≈`2^-119.46` under the
 mandatory range-all-four shape (no `2^-120`), and C-1 is specified but unproved. **Decision needed:** choose

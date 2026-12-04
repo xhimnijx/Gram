@@ -6,7 +6,10 @@
 > The mechanical findings are being fixed (E7, C-1 convergence, A6 counts, pad/ZK claims). **D17 is decided:
 > option (b), an explicitly unclaimed prototype**, with the scaled-down CB-1 experiment and C-2 pricing as the
 > prerequisites for any future claim decision (PLAN C-34/C-35); **D18** records the design-record choices
-> (C-1 adopted, range-all-four mandatory). No claim. Original status: The independent design review is recorded at
+> (C-1 adopted, range-all-four mandatory). **D17 prerequisites are done (2026-12-04):** the scaled CB-1
+experiment neither falsifies nor supports CB-1 at V2, and the C-1 mask's generic-SIS estimate is 2^122.06
+classical (5.9 bits below 2^128) — route (i) cannot support a 128-bit claim and continues only as an unclaimed
+prototype; route (ii) costing is the next step. No claim. Original status: The independent design review is recorded at
 > [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
 > V2 remains unproven; the decisive blocker is **A11** (the `c*`-scaled extraction cannot close at these
 > parameters — [`CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md)), and the owner route/claim-level

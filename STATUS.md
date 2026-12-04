@@ -31,7 +31,11 @@ tree had not converged on one statement (C-1 is now adopted, DECISIONS D18). Rec
 **D17 is decided (owner-delegated, 2026-12-04): option (b).** Route (i) continues as an **explicitly unclaimed**
 prototype. No claim track; the prerequisites are the round-2 mechanical fixes, the scaled-down CB-1 experiment,
 and the C-2 estimator pricing, followed by a new independent review before any revised claim level. Route (ii)
-is the costed fallback if the evidence says route (i) cannot claim. See `docs/DECISIONS.md` D17.
+is the costed fallback if the evidence says route (i) cannot claim. **The prerequisites are now done**
+(scaled CB-1 experiment + C-2 pricing): the CB-1 experiment neither falsifies nor supports CB-1 at V2, and the
+C-1 mask's generic-SIS estimate is **2^122.06** classical — 5.9 bits below 2^128 — so **route (i) cannot claim
+128 bits**; it continues only as an unclaimed prototype. Next: cost route (ii) or record the no-claim outcome.
+See `docs/DECISIONS.md` D17 and `docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`.
 
 ## What changed since 2026-11-09
 

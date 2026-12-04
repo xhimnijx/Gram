@@ -1,0 +1,175 @@
+{
+  "artifact": "docs/vectors/estimator-sis-v2.json",
+  "band_bits": 15,
+  "command": "wsl -d Ubuntu -e bash -c \"cd /mnt/c/Radix && MAMBA_ROOT_PREFIX=/opt/mamba PYTHONPATH=/mnt/c/Radix:/opt/lattice-estimator /opt/bin/micromamba run -n est python experiments/estimate_sis_v2.py\"",
+  "complete": true,
+  "conventions": {
+    "length_bound": "the norm-2 bound on the solution vector",
+    "log2_rop": "log2 of the estimated ROP count of the minimum-log2 attack. ADPS16 = classical 0.292*b; MATZOV = quantum 0.265*b",
+    "m": "columns = solution-lattice dimension, unrolled (columns * ring degree)",
+    "n": "rows of the SIS matrix, unrolled integer dimensions (rows * ring degree)",
+    "q": "the SMILE prototype modulus (SMILE.modulus)",
+    "status": "per row: estimated = both model calls returned a result (finite or infinite); timed_out/error are shown honestly and are never dropped. per model: ok = finite cost, infinite = rop = +infinity (no attack to price at this target), timed_out/error/no_attack are shown with a detail string"
+  },
+  "date": "2026-12-04",
+  "environment": "WSL2 Ubuntu; micromamba at /opt/mamba, env 'est' (conda-forge SageMath 10.10 + fpylll); lattice-estimator checkout at /opt/lattice-estimator",
+  "estimator_commit": "67e4e7d",
+  "estimator_path": "/opt/lattice-estimator",
+  "instances": [
+    {
+      "ADPS16_classical": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": 122.06
+        },
+        "elapsed_seconds": 0.03,
+        "log2_rop": 122.06,
+        "status": "ok"
+      },
+      "MATZOV_quantum": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": 149.06
+        },
+        "elapsed_seconds": 0.0,
+        "log2_rop": 149.06,
+        "status": "ok"
+      },
+      "label": "B0-V2-C1",
+      "length_bound": 1231552512,
+      "log2_length_bound": 30.2,
+      "m": 20736,
+      "n": 1280,
+      "note": "the C-1 2-in/2-out mask over the full response width",
+      "object": "V2 BDLOP mask, C-1 2-in/2-out",
+      "q": 4294966337,
+      "ring_dimensions": "10x162",
+      "status": "estimated",
+      "target_formula": "8*d*beta'(162)",
+      "target_is_placeholder": false,
+      "target_provenance": "v2_statement.b0_layout(inputs=2, outputs=2): the shipped full-mask convention 8*d*beta'(z) at the adopted C-1 response width (D18; docs/CONFIDENTIAL-V2-PRICING.md sections 2, 6)"
+    },
+    {
+      "ADPS16_classical": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": 131.98
+        },
+        "elapsed_seconds": 0.0,
+        "log2_rop": 131.98,
+        "status": "ok"
+      },
+      "MATZOV_quantum": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": 158.54
+        },
+        "elapsed_seconds": 0.0,
+        "log2_rop": 158.54,
+        "status": "ok"
+      },
+      "label": "B0-V2-1x1",
+      "length_bound": 691798016,
+      "log2_length_bound": 29.37,
+      "m": 11648,
+      "n": 1280,
+      "note": "the single-descent 1-in/1-out mask over the full response width",
+      "object": "V2 BDLOP mask, 1-in/1-out",
+      "q": 4294966337,
+      "ring_dimensions": "10x91",
+      "status": "estimated",
+      "target_formula": "8*d*beta'(91)",
+      "target_is_placeholder": false,
+      "target_provenance": "v2_statement.b0_layout(inputs=1, outputs=1): the single-descent response width, unchanged by C-1 (docs/CONFIDENTIAL-V2-PRICING.md sections 2, 6)"
+    },
+    {
+      "ADPS16_classical": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": "infinity"
+        },
+        "detail": "rop = +infinity: the modelled lattice reduction cannot reach the target norm at any block size up to the solution-lattice dimension (the target is far below the Gaussian-heuristic shortest vector), so there is no finite attack cost to report. This is a regime boundary of the generic model, not a security level and not a claim.",
+        "elapsed_seconds": 0.0,
+        "log2_rop": null,
+        "status": "infinite"
+      },
+      "MATZOV_quantum": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": "infinity"
+        },
+        "detail": "rop = +infinity: the modelled lattice reduction cannot reach the target norm at any block size up to the solution-lattice dimension (the target is far below the Gaussian-heuristic shortest vector), so there is no finite attack cost to report. This is a regime boundary of the generic model, not a security level and not a claim.",
+        "elapsed_seconds": 0.0,
+        "log2_rop": null,
+        "status": "infinite"
+      },
+      "label": "B_c",
+      "length_bound": 1009664,
+      "log2_length_bound": 19.95,
+      "m": 2688,
+      "n": 2304,
+      "note": "the 18-row note-coin head: the decisive CB-1 short-kernel instance B_c*h = 0 (review A1). Priced against a placeholder norm, so it is a sensitivity check, not a price",
+      "object": "note-coin head key",
+      "q": 4294966337,
+      "ring_dimensions": "18x21",
+      "status": "estimated",
+      "target_formula": "2*beta'(68) [placeholder]",
+      "target_is_placeholder": true,
+      "target_provenance": "PLACEHOLDER, not a bound: the A11 extraction step has not supplied the opening/witness norm (PLAN C-27); 2*beta'(68) is the pricing plan's labelled sensitivity target (docs/CONFIDENTIAL-V2-PRICING.md section 2)"
+    },
+    {
+      "ADPS16_classical": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": "infinity"
+        },
+        "detail": "rop = +infinity: the modelled lattice reduction cannot reach the target norm at any block size up to the solution-lattice dimension (the target is far below the Gaussian-heuristic shortest vector), so there is no finite attack cost to report. This is a regime boundary of the generic model, not a security level and not a claim.",
+        "elapsed_seconds": 0.0,
+        "log2_rop": null,
+        "status": "infinite"
+      },
+      "MATZOV_quantum": {
+        "attack": "lattice",
+        "attacks": {
+          "lattice": "infinity"
+        },
+        "detail": "rop = +infinity: the modelled lattice reduction cannot reach the target norm at any block size up to the solution-lattice dimension (the target is far below the Gaussian-heuristic shortest vector), so there is no finite attack cost to report. This is a regime boundary of the generic model, not a security level and not a claim.",
+        "elapsed_seconds": 0.0,
+        "log2_rop": null,
+        "status": "infinite"
+      },
+      "label": "[B_c;b_c]",
+      "length_bound": 1009664,
+      "log2_length_bound": 19.95,
+      "m": 2688,
+      "n": 2432,
+      "note": "the 18+1-row combined kernel: a kernel vector has <b_c,h> = 0 by definition, so this run is NOT the extraction-path target (CB-1 needs <b_c,h>_0 != 0); priced because the published heuristic margin cites the 19-row form (review A1; PLAN C-26)",
+      "object": "note-coin key plus amount row",
+      "q": 4294966337,
+      "ring_dimensions": "19x21",
+      "status": "estimated",
+      "target_formula": "2*beta'(68) [placeholder]",
+      "target_is_placeholder": true,
+      "target_provenance": "PLACEHOLDER, not a bound: the A11 extraction step has not supplied the opening/witness norm (PLAN C-27); 2*beta'(68) is the pricing plan's labelled sensitivity target (docs/CONFIDENTIAL-V2-PRICING.md section 2)"
+    }
+  ],
+  "pinned_by": "docs/CONFIDENTIAL-V2-PRICING.md sections 2 and 6",
+  "script": "experiments/estimate_sis_v2.py",
+  "script_sha256": "90f0073e25b6eb20f68fef2f05ed8a0432ab23d466b0968d612044a2d3aae385",
+  "summary": {
+    "errors": [],
+    "instances": 4,
+    "timed_out": [],
+    "with_finite_cost": [
+      "B0-V2-C1",
+      "B0-V2-1x1"
+    ],
+    "with_no_finite_cost": [
+      "B_c",
+      "[B_c;b_c]"
+    ]
+  },
+  "timeout_seconds_per_model_call": 900,
+  "warning": "Generic attacks on an unstructured lattice only. This is not a soundness proof, not a security level and not a claim; quote it with the project's +/-15-bit band.",
+  "what": "Generic-attack cost estimates for the Confidential V2 M-SIS instances (PLAN C-35; the D17 prerequisite in PLAN C-35 and docs/CONFIDENTIAL-V2-PRICING.md)"
+}
