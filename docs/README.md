@@ -28,6 +28,7 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | Document | What it covers |
 |---|---|
 | [`../AUDIT-BRIEF.md`](../AUDIT-BRIEF.md) | **Start here for an audit.** Scope, assumptions, open items, reproduction commands, and what a useful report looks like |
+| [`../AUDIT-BRIEF-V2.md`](../AUDIT-BRIEF-V2.md) | **The V2 design review brief** (D15): what an independent cryptographer should attack in the confidential-amounts construction, its stated assumptions, and how to reproduce the toys |
 | [`SOUNDNESS-PROOFS.md`](SOUNDNESS-PROOFS.md) | **The novel construction.** How a spend is bound to a real note: assumptions, lemmas, and the eight things it does not prove |
 | [`VALUE-BINDING.md`](VALUE-BINDING.md) | The **superseded** design note of the retired public-shift construction (kept as history) |
 | [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
