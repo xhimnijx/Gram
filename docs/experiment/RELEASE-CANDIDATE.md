@@ -16,7 +16,7 @@ directory, answers `/api/status`, `/api/blocks` and `/rpc/v1`, and stops **grace
 `RESULT: PASS - 34 passed, 0 failed, 1 skipped, 1 warning` in 304.6 s wall time, exit code 0. The one
 remaining warning is release-relevant and is not buried: the **sdist is not byte-reproducible** (the
 wheel rebuilt from it is byte-identical, so installability is unaffected; gap #1 in §8). The measured
-tree was the productisation branch before its commit; the durable evidence is
+tree is the **clean commit `a03e715`** (dirty files: 0); the durable evidence is
 `docs/experiment/release-verify-2026-12-04.json` (§10).
 
 ---
@@ -207,10 +207,10 @@ product treats this as the documented "unattended" path and logs the correspondi
 
 | probe | result |
 | --- | --- |
-| `/api/status` | HTTP 200 after **17.4 s** (final run); `height: 0`, `tip: 1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`, `backend: "python"`, `blocks: 1`, `banner: "TESTNET - NO VALUE - NO SECURITY CLAIM"` |
+| `/api/status` | HTTP 200 after **5.7 s** (final clean run; 17.4 s on the loaded pre-commit run); `height: 0`, `tip: 1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`, `backend: "python"`, `blocks: 1`, `banner: "TESTNET - NO VALUE - NO SECURITY CLAIM"` |
 | `/api/blocks` | HTTP 200 |
 | `/rpc/v1` | HTTP 200 (descriptor; the node logs `rpc.auth_not_configured` — no bearer token is configured, so the versioned RPC serves only its descriptor) |
-| shutdown | node self-stopped through `--stop-after` after 70.3 s, **exit code 0**, and logged its own shutdown (`stopped cleanly at height 0; state persisted`) — graceful |
+| shutdown | node self-stopped through `--stop-after` after 61.6 s, **exit code 0**, and logged its own shutdown (`stopped cleanly at height 0; state persisted`) — graceful |
 | data directory | 8 entries written under the temp data dir |
 
 Caveats, stated rather than smoothed over. (1) The default peer port 8643 was already in use by another
@@ -325,12 +325,13 @@ that is the `scripts/verify_release.py` run recorded above.
   before the recorded run.
 - **Pre-productisation run:** 2026-12-04T20:08Z, 234.9 s, exit 0, `RESULT: PASS - 33 passed, 0 failed,
   1 skipped, 2 warnings` (sdist determinism + no graceful stop). Superseded by:
-- **Final productisation run:** 2026-12-04T20:57Z, 304.6 s, exit 0, `RESULT: PASS - 34 passed,
-  0 failed, 1 skipped, 1 warning`. The skipped check is `desktop.pyinstaller-binary` (a separate
-  artefact, not built by this gate). The one warning is sdist byte-non-determinism. Graceful shutdown
-  now PASSES (`--stop-after`, exit 0). Durable evidence committed at
-  `docs/experiment/release-verify-2026-12-04.json`; regenerate with
-  `python scripts/verify_release.py --check-sdist-determinism --json-out docs/experiment/release-verify-2026-12-04.json`.
+- **Final clean-tree run:** commit `a03e715`, dirty files 0, 2026-12-04T21:07Z, 173.8 s, exit 0,
+  `RESULT: PASS - 34 passed, 0 failed, 1 skipped, 1 warning`. The skipped check is
+  `desktop.pyinstaller-binary` (a separate artefact, not built by this gate). The one warning is sdist
+  byte-non-determinism. Graceful shutdown PASSES (`--stop-after`, exit 0); node `/api/status` answered
+  after 5.7 s. Durable evidence committed at `docs/experiment/release-verify-2026-12-04.json`;
+  regenerate with `python scripts/verify_release.py --check-sdist-determinism --json-out
+  docs/experiment/release-verify-2026-12-04.json`.
 
 ## 11. Reproducing
 

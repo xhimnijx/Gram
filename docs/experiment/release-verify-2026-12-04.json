@@ -1,16 +1,16 @@
 {
-  "branch": "main",
+  "branch": "work/ready-to-launch",
   "build": {
     "backend": "setuptools==84.2.1 (pinned backend, no build isolation needed)"
   },
   "build_toolchain": "setuptools==84.2.1 (pinned backend, no build isolation needed)",
-  "commit": "3775c75f96b5b3e17da6a6b3875e5d461af4de08",
+  "commit": "a03e7154de2f6c052b9ae773946a4fb0ecb35290",
   "desktop": {
     "build_desktop": "--all                 build all three | --skip-rust           use an existing release build",
     "build_driver": "allow an unpinned PyInstaller version (breaks | reproducibility; for debugging only)"
   },
-  "dirty_files": 26,
-  "dist_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\dist",
+  "dirty_files": 0,
+  "dist_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\dist",
   "env": {
     "machine": "AMD64",
     "pip": "26.2.1",
@@ -19,12 +19,12 @@
     "setuptools": "84.2.1",
     "source_date_epoch": 315532800
   },
-  "generated_at_utc": "2026-12-04T20:57:34Z",
+  "generated_at_utc": "2026-12-04T21:07:13Z",
   "install": {
     "command": "<venv>/python -m pip install --only-binary=:all: radix_core-0.1.0-py3-none-any.whl -r packaging\\requirements\\runtime.lock",
     "output": "Using cached pycparser-2.22-py3-none-any.whl (117 kB) | Using cached segno-1.6.6-py3-none-any.whl (76 kB) | Installing collected packages: segno, pycparser, cffi, cryptography, radix-core | Successfully installed cffi-2.1.1 cryptography-50.0.2 pycparser-2.22 radix-core-0.1.0 segno-1.6.6",
     "runtime_lock": "packaging\\requirements\\runtime.lock",
-    "seconds": 35.82
+    "seconds": 24.6
   },
   "installed": {
     "dist_files": 186,
@@ -32,9 +32,9 @@
     "entry_points": [
       "gram=radix_testnet.entry:main"
     ],
-    "import_radix_core": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Lib\\site-packages\\radix_core\\__init__.py",
-    "import_radix_testnet": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Lib\\site-packages\\radix_testnet\\__init__.py",
-    "prefix": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv",
+    "import_radix_core": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_core\\__init__.py",
+    "import_radix_testnet": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_testnet\\__init__.py",
+    "prefix": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv",
     "python": "3.12.10",
     "version_cffi": "2.1.1",
     "version_cryptography": "50.0.2",
@@ -42,13 +42,13 @@
     "version_segno": "1.6.6"
   },
   "node": {
-    "command": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Scripts\\gram.exe --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\node-data node --port 51944 --no-browser --backend python --stop-after 60 --wallet-passphrase-file C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\node-passphrase.txt",
+    "command": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Scripts\\gram.exe --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\node-data node --port 62399 --no-browser --backend python --stop-after 60 --wallet-passphrase-file C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\node-passphrase.txt",
     "exit_code": 0,
-    "log_path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\node.log",
+    "log_path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\node.log",
     "node_help": "stagenet/mainnet | --stop-after SECONDS  test/supervisor hook: stop cleanly after SECONDS | instead of waiting for a signal",
     "passphrase_source": "--wallet-passphrase-file (disposable temp file)",
-    "shutdown_seconds": 70.35,
-    "startup_seconds": 17.38,
+    "shutdown_seconds": 61.62,
+    "startup_seconds": 5.73,
     "status": {
       "anchor": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
       "backend": "python",
@@ -85,9 +85,9 @@
       },
       "faucet": {
         "accounts": 4,
-        "address": "gram1e5048110bb03d56e",
+        "address": "gram157ad40201b418c89",
         "balance": 0,
-        "full_address": "gramm11I8xIL7RYQil8ICbannatPlBnN10vRgxp6XFs8T10cQLgWjCEg4DOqjkpidWXJl1v5RLJJ3er5ZfCD_wlQOySerPgqlmXBA88b3D_WioWvu3AYdNDO26-rK227GQ9euA0S9ek2aIYj_AXxePk2d6tIWxvQbqJBb5-UIyGgtpah0kp-WfiGh4YhE6TmIV0QH6smpI8T2Sbwvbgz90OvFwfXkkwMwlldZrYACi-3IRDxm_rGBsiHuHnU9EpFVxpVnjK7-2UNxgtlnmhRZ6G37FejVgdAfCeFWzQobUWd6aQ1gubjFW7Y1PHqXJVD0o_rKlSGHWq-cDQgOK4swvXPYN-35AKH3MbWtR4_L3Eyg-QBz7Ejg92IfG-XRBbdvjLnjo6LvogDXEakyW-Zglg7iy-zURaCcubwa0zfAmEpVg1kW2ULBuA-fUZDEQw15ZF6uDlUfp2xd9GVULYzvDPVLmFyhNcp3yScoyB9f4Mww1Mh14ESpnKSvJHXfJvtmRgLdCpE7CqKgJK7YoieB2smC4KZ9gS7d2vtCDo2paF1HI-Njz8yNQaKmReceTTJr8qm9eNMkugA_JGGdA-V1pSHJjqpDm3ByRKpQgHmgDUxuX3X7fWLxthEMKyz965boM4uQb8K6r7DL17AfCX0mLnJ2wOn5L9CV5KUnYjsye7BVOf6Zx_o7eCsOEtsbCsOcnU-9uJNSq36Rf7G-1UkY3idxCC3WnBvTJqMthdD2fzNA7enqL-BEABCZ90ZyViMR184tHYAHBLfqKWSfIbPcJUxTlh8eTI8JTarJ2OXW5xuqgK0qWahm2m5O2CdXnIOYbHQKPTsMS_IQqHYD7qoub_psAPB3FHDHX1XjAYnqX040_yopRf9ftHenzNgHr2xTBgB6XjdiMnIyb92AcODNkTE2q6SwP-fqiyJaIEucA6mWSlIgyJMis5wn4OTd5dLO4VOeBt53YYNb5Mtq51_Y8wQ7ynJ_4cYXJ4MRo3wqHIZbY1NVqMAY1B_gt6XlqDPNE41ZjZUqo5RS_sOFbaXCRgVtP41eFLt6oJraJvQpU86vvp6oaxpMCkVW7zTvDXIImaecAuWOOx7xccV6z6u9mi1UdKHsOycZ7xxKmTADfAhgGY_D2HjCffxo7z1yyRTYN_Gj2V5956gtSk5D2vvGUuUWgTEfNnMjEQNZm-j6AxWkHwy7iJNhRw5lRYZi-218XdvAhEZT1fG1OjoJbf-E2TGTEkCLkPXN96QEGTCE_pvufS6_hw-_mb-EUE3XRUuehtBXEt71-yg7GZTDcp-CxmaNwLzncxeXlXZv83O5CV2yN3BN2L-Nct0nxUnRL1QzzLyLz-hxRPB604DC0JhEov_K6pH9yA2o8zZnDP4sse3Fm1gnhr5z5PB84tHEmS_uYPRy5qyzvLZE4nW9BmFXTnEyfiUX4qzXppS_8ruN4qDu3FmgsEsiJ5ZDgsTAbPY2Gjhv5iN8uoPOvdy8J5cb2aiv4dXA4PZq2HQQN0Do2xwjzmAWOgLHtNe41LM07Eh9s9PqA9O9Us59Ld88_nwsE0tsbUK2qGDMsvQMTBqxllKMUYU5OV2-pnMqUyEMroLAiLXNPeu-7zKpWOr4WotGEh0RCuxIkIQ39jTPxD8XyVI_t5YngYkQdTqwdV2XrJnWhsns3lxNGTE7VNViQgx6_PtYYgW--lZ9A1bwhHa7yLa8WYNT8QRwaYi96sYcYbUiiPl6YFQ9oPq8_2YQ8YP6BsjREAUAjeKk-t9svaxSLaJrZY9c-sXE40FvKq703-pk4nPCUvWbuiC4NpBVoToTICRJRjdaqczoUwfweWDtlaVr2RyTVOSNihYXg05B2LGgLnaCwIe1lVWC4r3VH3jiDKoAP1KeLFcgK4QLYvrTT5co-ni_qjA6XdGmX9bxNE3MS9KKhVB46ERbhcT-tU7WXPEH7mfKVbLNwvrO_m9-aiVVdnm5lgcm8VcXOQ8y9v8QSoeCIECtCJI4zWN1iGr915zs7dbVlkFAsYWunxcWcnzKLNankeca_XVW9u8soK7zzdy8FOLd7P-u0Q5XZ9ZOuIi1rBACSgd29N8TLp4TFQzNbQi9j4DuZUj5FzbZgn5evoaIzBiCiNGA_MqTFO-tLnbFi44KXIKrtc6zSAZvXp_DOqyl5J3-hiIm1qayABAow3Tza5nLqMqK5to79aGOWNTwqtWsJpIvCdtCIPveVXMQJ2rlQwOegSlPTG_3a_flLA5xxEB15AD_9t_NU21ikHCfIJEoSz95p3bHON9Ga6K1HsW6C4RwH2BDsWHYpx82GsJIwkQ1h1j8DgQMZE8qqtHJsvlVMesuJtI7a6s1fLg9PhwqQcXjBQ69SUPgV5k2qTx27HrLNN6MQfjlPRohYEzLoRCKx-nahZF7CfVwBYTwHlLymv07wb_98-FJEy9vgbZxc5Ix3y6LYMrJqCT9etu1kLAmLiu-XzU9FNL2D6Qg1nipq4blGND9YaNHh0cE6qKFYay-5TwD-dyymMPTsJZLnDo_X5ZF53alNF3mUhAoNDOkB2bvvkwOZAV0Oelmn8zm-PEbwftsu5VzxnLapnEepP38tbPioUU3x9O06iOVHj6WcAAj1MH3XqY2QQomGxBa0oLdgqNyl2Z-9-XvGAHI1ngrDtW686-AByH4t6lepWiUpQjn07umSGEk5VxHTcuK1G4VJDp3o9sMDjVdmHc5dXCH_2m1wcvXfqe-0PlTFgZltEaVV4gsvvqfykCqEaYLEZSm_zykm6Y3bLmqeKbz5Gp84jDnb_8G4DuM5G6VxLx262GB3cfbm901hLqyjbwi-Dof6lLslgaPBFj0hAirrAk67QGS2X_XEBcNlw2RaKEs-d53apMe0XLcel2cRcxRz8piQYax2pGgQRjVikZFwxk0h5R7a67J_EeiBK599PK17yCH7uW7lQVVff2eHg7hmQcrGk0PGhLMZNNKoeiErKVgAs6T3z_QWNXmcVoV-dMoxgpPkARuGRlDXyZCcJrAQs0B3ivfMg5DfBfnWUytqoIt3coMjSkzAsN2Buxs6lvoWOevOTIJDyRML5x-6ENguJEltvXlz8TvYAatZJTlN9elHCXVHfu96PFyWxIzgE6axbnBU1_XHe2L-vt79eVXmAgA1sypXeG5WFO5-a4cOnLKFpEtGjX_4OKqrIaAGVRAUqdR0QvvjzkPWVnTaMwqqjzXEbbHsLIDMDu-ZKIatCcF78kGPStnXRdQy7d5HaBv5fO0rK5X5ogzndEbDfgHeFpm-pzex05QZAUMEhD6ED0Mi5GVzH-K_1fDCPS7i_ccmqlj1d8IrZT0QIj8xM7d_8fpl2S489acs37uGPhUfe7on38im0zP-Lh_U3WoDO6eeW7qSJV_GV95eXOXq6kQbX43GVz4vA9GoYNko0ld8XkDNHehOkkWAVnig0x2gQTvG1M_tZxZAcuQ_1NtSkevaROGZohGq4sUj1XDxByZSqcUVpSH17apnmLuDKPougyoiTv5dgCw6ljYw2RqUgw2JYMjsSqI1RfryhXe9lcszlMR-7vGhAaQPxYaI5KiqbFxXCJsoTUWBFaAOSnh_VZ5OXPRnrYzp1xCDMq7pqdo7EJdiaWPyqw9_XSnPCZREoYOeWw3h6MEgaoDbnAZxlRCRVt5HpX-ZoJFqGRFX3ZL3xWhDpMMJbnZSiNPwBaA1yvfBMDmZBKwWBH2egFS9BfmkKwSODr0llPuUnFntFSkSDMBRQz19kMFSzBtUEf7JmNoN3L_5CDAhhHWaGQuiQuduAwLAmwxSsXX7bef5FlBnnmnW3cRZ6ua7yzvIyo0KSHXlKsRfRbI-En_5WRV8TXAnwoxibZJimKsumz4szHAUbZ-g3EXuqnUh6wdzUrRczttBDNWMKA541yl0wYhoccPOAkfZyCqcpBiooAkb6Q0bnjk_sE8ayNruKKTAps8x8SZRppTXVVFuaDyBnI7URVpO0lCQQclDqxk9SvBumPYYLg_JRHCZoVBchmWyVLJVmgG3BWNnyTMsJJLHMq3fIDj1bD4cobQUAKHf7LvsbgBfbpGpWe57zV2f2iOILFRsaDV9LSOnTU3wiHY5EjnGMmeAFYxAbvUipgEhFI1dkemBSr1obQezCCYQlJprsaRo7ToIHvOwEY6XLjKD5ytERHu3YN7ojHa8HarMqyQJEzrcHSRmnvSvBFvBjEomEJaFGmdNDOZZZFxtkrPVwc-9WoGn5ScZHk9bbbpiRb2UGQe0LPAJ0sBqRNxNMRTRSq87XhSi5PUYDTCw1LmpMkjuiMSnMpzUnqKGFVHqXd0ebVKdFKmtVMnDDS3uaBCkgrCejx601BSEpBAjsJ4BjL-pVNdZ5hI_lLKxAOtuHxTlCUtfKhtIVYqXaatvsAlqBqb3mHM5lBbvxXci7THR8QFeLfzw1gJi4rF7XqUfzGDNIxLlLEjcGXxrlTg7HRDtFM5iTBnWlHjCnRzS5D7goMiLxmxpQR61smO3xrrqjwEdbSPaHGd_lnbsWsvRCCa_TlVh6ykXYENZkS-3MtT_mDtEmPyxBOQp0IY5qcbn5m913lPWwGppoFJdsC-ClzBd7joeHlo6cjILDcAUxEJtrVwVRtD-Ss4OSf-CLkd1yJD9XyeLztMEyUIE2AaWSuqBaYISDKSmwQtnVjIkcYUOrVlCKKiDzveEAzTqwPwAHfmaqWYI6ojV6VyKlXmH7zBmEvyfLzPtnFdTckVnql8vRkWqXHarKpKT1m1rhcgNjfH_FTyXxuaagPEdgWRESDujjft82hXkTehNXcjGcYWSIh9Z1aZzodSsqkBbYVtGEl49YsRlMIFpZrgaqaFncopbkU496bezGS0cTTYknE4w7LgOSGWvmTCHCWcdKqA5iW7IsOzK7H2oHMSuMas_5xHakL7uVlehLqYrmP2PHmFJVA04ivsu5yjIaHvsAjD9KQpOwCDLCKSsfh81iuCiuQazzxGyyNTcy05-FSTQOgJc0xnYiqnIeSZn5v081Aif2",
+        "full_address": "gramm11h21oC66NAAGjfaiiOV1a5vd3I4Gv4oL1DfdWb8vhQkMrL9K5g0w8btnyEPymdAqhyT6Vby8BE6fhcFX9_AR5hoIQjznA_15Y7MC0cBSyHtXsaX-v4Mx0LD0G88XUdeol4zJ1AXXWv_gF0FUhq3Nipc5oGL08qUMcfMy_Auc-T2u9xVaeiIWSa3JKDrbzSrDUnSZnVe1FCBwGYnw-dhr56gGCsZ-FD7Ob2Og_2nUdHADIDT0ev7f7o17q2sjbAHLKUP-fEkRw3tpHAVfdRTc9TKS73JMEI5P-oD7lk04c4AyJg2qluP7dEvRawI1NaxJQbr8Lz6mX9F-USOWHfiLeBcTIZSk6rd_kptxB976t3cJvLkfoLhmoy4zc_at2wtFrVJeN5H-pB3dZdUYPB5A3A0evk9HHH9h0cee5lltllUgqaAhxSDpA6TInppHeO7v89GhZ_cnNlvMwDb4O1-NAV5UrCEFq3GqazDgD_sLMk7I8uOM4MbctOGOdo-pKH-39GVUE5I5M48rfRQL8Ut7wxehKOflVcz3TH3JAGEU-FkXOGPCJ2IING9Yx6yOwN3Gg3AUOsvx3qZkLGSRbjErnhozaR_tS-5r721JdWEZca3177S3pzIzUwiKcdjDi7aTXPausQN4kNeCJqB0WW6ipAZdKyt9iE7TG65T17-i3fDaVw1GjJqyObgB14ZdI5hcvFl6J2lnLvcoTcpuhZr-4lUGxDy-UUKG1DTJwMkv3aL5QSPon5HPAdu06YJMylachY0sKaRcdXXYuR0AneP6wXlV4R2LxGfjLMHuEnmERwtd4bo30IC3LNwo6NPsv2Nx97H7lupJwihJHl2J8vWlesoPdz7nMcU00TH6QrhI0-IvzRRKOhOvlgG9-KjRiR0fnYNzafV4YiDE54jdepc_yr68VaI3IQxPjsyTZSgJzl8bp2T_3TaE9qiuGBQHpz9SQ623e7j45ZUN7oUFX0XCiOggCUz1LkHZpfd3qArhGryf4UZf6isBBw49N1Cm7UC5_KqsmJ3Io5oXpt1yY3d4sDsGHZZbl39k5y5UskpJgxY7L-oP5R4DI6hFqZ3s_P_iBiil-Zj8HktX8tOF1PWeQo-1QdbvdeBM6WjovSF8ev4-RfaAdXV0MBhBOsEzfmXdxBwCwxaiRZyIHupIzVxFN8PAMYHfDfNBCTzB6cGiHnpD1Ie0e6mNPChAVN0r-zgfjfMlBz6AMOg_aU5KOcV88h0hUGI158vLuG1GSjzoxPRW3cYGV0X78ZXOUxSyGMF1DeTd0tUFhUz_tu2dDoOz5auxdRe6OxCp2eMYWt9GXsG8KQlATwA3vD3LvLLqPOgqBlbBxrGWCzDcc8_JYQNCjV65M6Kophejc_u8jsBGJ_KB5OGridDK-UAYlz56H65wij3uXNoQ7JZU5_Hu7GjLOSVYSGfnkhnBg-IUPV_qWTFf2IFiP5hxwaijxUPy0vYCD_3U7sed8jlIPomkKgRMRV0ymyYITvZmk5JSgLGm24XD-csSgnlewVjPJH1b87wG7mUYhY99M_y42Gi6SJwXb-aeSG_k3kikAwjaiZvF7O38jDPmDliFCsqTefC9dP2-6aPi95yiMQRU11OrMEv2-R5NWcfvgH9fX3L5jn1gz7DxwxAGTdGCRfb1uD85AucPrdk1HxKDjuQI70cbUbgybnbEt7bWBII2UNvT4VR6Gmw4A966heIynsxRjT2V7ziQL2urewmPURCSh50FrviiKlpFFSWgmwJ2AF9PYHaEHoh7WD3zaRe3Ko8mkXKuDjns5MYsWBrgiC_T3OxFEtdXOJ-i1BJJ37TYW-hzb06qc6gx0xWpI7gxSsXp8JPA1mpHDFft5e0Z7t6b5O6wmUHSmEbDXXzgUIQzuvOgjcOFAknSEPXx1QZiECsH-1RneQp9rpuX4GxHN2G_rtVSC7FupsCUWEvE8tO05mx-NP05r4Pvm6QqwMqBwUSGgvHGac5qabOrQQ0Wuuq7Q4FRljipRi5c-EbnuG7RGdHSWscSnSrWtSfUAaS6ypVUhSWbxcrwrXpgveqoQ_-9xQp1dX-CxX3HVM6p3sl8ncG6jp6qYlezVwhOltG-YDlKo1Q535QVX-udQyxsY-cG0lHRV7XP_c7hvAvoWnQZNq85qEUuglN-U_lvuhokvfOtxQaZWp9vIUeaf6ky9D0StH7ufxNGfbZQOLos_pBzCYc70er86-TFKWv4Ga6GY51OGh3IolLNNEcOBVVup_qiB1rMmp2t20ODD9vfDvCSrk6zRUxpC685tj1pcD8fyHMWsNL4FSUOCQZ_aGEA77yAKlJMX0EYDE_HbN63a98emfKquYsvzTSUKpAV5MIFLs4jASwbNFk1U78syTIKBR3nGuXo7Qn-L_NKQedX9w09gFyLsg5yZABymJ9XeWcTjrBcR_-GJtPhBOyBxAGRaUQq8l6dfxiH__kM24z8gm94p9W9Rb9ZamwB-PNu2asxPwH8XVFWWnn5ed6Tu424_0TQo51tewnNfOz7JSSnLLEcoikxISl6TWQ8mAXb3T9D2f55kkkMHRnGu4IKEBh8JJia2E1CkXQ-vbCgkaqOhXNrOYXAEEQPBghlzV-GA-4QBp8whHTEv4XEPTpiAWjPhoy6Iq8J4kad9r9VbuqBrKvD9slYzTivr6LrmYaGvUL9oaQtEIXsQqCzDaQHwyJhZbNnvgwCEvDSZXLsTELHoa-Jgd2Q55udgCkKvXeSwgJY7_FRfh69knlAcsEnUKcJk8x3K6n0pVLMLR-JjJoF3m1QZetSoY3uPThdaKMxAxFrEr_xHBiYWwpwHfRoFR5H9Sc6zU4BJZCAgkjGt56RqQJPhmrV6lz-dsZmT_x-H7RapDizHtpI_uZJ0k6IwncLVpnsZeK8dTVpSyNwBelYEnYkLppv8L8QNdLFXyRMDBw3n_RvWfbnjLqaB9ElRcKZP-W13tTCUMKPH5QufXgw08vi3vngWOkbyJp2EbE5qLv0TrPwx4xUmu9IJe-kAqRMxtmucm1lFienBoGO7JQaZIqLt2IPguSsMI2sO2ILHy_5pr6Ju9cRdnvrO4R0jZZ3enYsoD9AvRNwlGgFKS64S-H360RWZ7SEPFs8tCykgXoMaFF5MGbFoPAkLIcXay0kf2sQgF-u1PfuY9L_rcoJLJvl9SlXqL96edfo3Z6xgPJ1TpprrMTRCx3859Z3SmOdMbsyE3JvywfRO0suW1ZMq9fR7NbKehu4nC8YB6T0HJEAdGYp6pAISrzQTZHL4_jMPaUx5JDfLjmH5bUB7nkU0TX1i0nLH66ojbDvztNUvFU2NK86TUt61upHSunJhXm-C1lPGecbgpnDleRIUph2D5YRekqN9u1PvOrYHMscR0Z7goyzEmntm8QAM1nnDJ7HEV-MDH9Zi4_VmL3spkeVLgLZYi27xm7EBTzU0PhzGTA1Fsle3BXGLCTmXwWE6H7TGDmzoB_uMfnIVKhSpufnJhgxXObtnWrI0EPGZxRglv6yDVxI6YzSiJkmGaG04irjFKOdgDgAkntByn870H-V0fePiY1GWMmahsRiWa84kfh-Vfd84QQqVgxLqdb3SkLyRTki3ssU8yaa4Yn1JwUO1QnCnGNjwJpBJnzqZsz_1zNfgFDyWnGDwnFezukokM-_4Gq68yeYWMc3qO3DrLxtYGnrpKTD0WnoYm1OLu4icVjuGAjn8t43yM8UFQ9m0RQYCvURzxXzEuO-mXmG5LpfMkFD2IQ2kFDilMNbxFv3qk7sbB0QFoajlenqkG-sSAs1DTlHrJ9azgVs7FwqoGs7xiLEQe7TWmeOShzP8wDfQXeXBkOqlZ37kJ6AzDtMEHbcln1HIV3UrPeATBGLcU5-oYYRQZluVlzHoBRj3jdT7uqQQPuc8SL2UnHhsCGMqGYXlN0_qMoEleiMDGiWDNZB8zr3SPbdzoVcTiJH0SILFgH9DTM4hY9xBADGVC4JnKbrxZaIJPEeAk-RqtbjQU3oIdZzGcUnApY2GfC6AEbsWXCR8tGuMCijzLhZAlM4cQOvwAfZ4URpiujq4SYMcXcqRQylJHs9oz2yQP7pgqI9gHVCpKwOWC6bwluC4U7JCzFSyWFdlDOpnjn1xdm44YwiAr3xod36KGPXWFdPGoDvYPun7oYoCkWmYCq3Bt0TEZ3pDlIoRLOBKSbjBQ4njJJCQXEFoIeWaBfJhIf8QkZBTGEvcEsIQnLxHQSpWjUiUVnI7Y6jLYpc3TI1yAP98kW8Ccb4mtOYXkqBJfPZGfYEijr1jBR7YnpmmukVAsyU4V3rjC0bITlSAUa_bGV83OXQyHgUAdFEJOTW6wunLbCilivOyZ3R4LWT7eixDxUHUgQm7l9KTL7nkH2IWOYNrWedSwXJWX6_rIjXHstJ2ZmOMPqWJlKY1BFQRHvW3wYCgNmnJd-TVkqxCmNIjv-5LHe7qmeMAkLCEDin2mXV1bJvFuV5TSi8Gbw73D6Gibu6XlCJYpOOjtb8kZgZCtXhzwXgxaHdLLhmayb54KgB6MHkkQcRojD3ZH1x4hE5oPmYRuScoKD6aygX3oSHSXvWZziOwHYyLsAz7fW2wJF2yrMnbseqLAaF4exXItbmZm4JqEHV8K0nptRQxWd-ljqJLUx07RbkmqE7pGG1gwdvDwy5iSftsLDODl2nUJKq7f0JzUu1UXdr6Ua5sbBbzNKUmw6XHbfcsBbN0cgWot3-aYBwXKdfYHS6AASQZmQMjD5yQInr4MumAqD7gouBKbFPkCuKLQ7fZj52KRKGzvkHXXZtBAVXZuUTmjOzUtoKSpBgSgqV7ZbqTZCTajeqDv_kUBl_ZCxdckJ2jZwBmJUBlzAxlV3IKMYWCKc4ieDBWiJRYrK-7OkWnnr6kZ1PGQ7KaYyP3KED6BxmUIGJrMGmTihWyxxnlN3csC1GykV85DKX2VbLnvgpptCTMoAkFYS2IdxdJyqhKMBWhvfZjwrGcK7XTPAwfsYZcVoc91PrDrQ-nvsuU7HtP",
         "notes": 0,
         "role": "node wallet (historical name; not a disbursement service)"
       },
@@ -195,7 +195,7 @@
           "seen_txs": 0,
           "seen_txs_max": 4096
         },
-        "identity": "d71da10720f8f290d092281b108707ea40bf0812b1eb75c7b6807de2cfbb5d5f",
+        "identity": "d0ccda36d5b9785e0fb76abb87d81035defb9b9740ba2cd565c8e9dc7b5425c3",
         "identity_file": "node.key",
         "inbound_bytes": {
           "capacity_bytes": 67108864,
@@ -370,7 +370,7 @@
       "version": "0.1.0",
       "wallet": {
         "encrypted": true,
-        "fingerprint": "9ad041c6",
+        "fingerprint": "155ed037",
         "fresh": false,
         "keystore_file": "wallet.keystore",
         "legacy_phrase_file": "wallet.mnemonic",
@@ -389,8 +389,8 @@
   },
   "rebuilt_wheel": {
     "filename": "radix_core-0.1.0-py3-none-any.whl",
-    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\sdist-dist\\radix_core-0.1.0-py3-none-any.whl",
-    "seconds": 22.55,
+    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\sdist-dist\\radix_core-0.1.0-py3-none-any.whl",
+    "seconds": 18.44,
     "sha256": "edead2c5cd57905fcbdece2160648874acd941e62b7fd50e9c3593da67c97827",
     "size": 729516
   },
@@ -405,7 +405,7 @@
         "status": "PASS"
       },
       {
-        "detail": "CPython 3.12.10 on Windows-11-10.0.26300-SP0 (AMD64); commit 3775c75f96b5",
+        "detail": "CPython 3.12.10 on Windows-11-10.0.26300-SP0 (AMD64); commit a03e7154de2f",
         "fatal": true,
         "name": "env.host",
         "seconds": null,
@@ -415,18 +415,18 @@
         "detail": "radix_core-0.1.0-py3-none-any.whl 712.4 KiB sha256 edead2c5cd57905f... source 98 files sha256 d8342723517d58e9...",
         "fatal": true,
         "name": "build.wheel",
-        "seconds": 27.112928899994586,
+        "seconds": 3.5991196000250056,
         "status": "PASS"
       },
       {
-        "detail": "radix_core-0.1.0.tar.gz 673.1 KiB sha256 65fdf4ee7c0a7f87...",
+        "detail": "radix_core-0.1.0.tar.gz 673.1 KiB sha256 162d2481030c950f...",
         "fatal": true,
         "name": "build.sdist",
-        "seconds": 15.607527699990897,
+        "seconds": 2.501596999994945,
         "status": "PASS"
       },
       {
-        "detail": "two sdist builds of the same snapshot differ (65fdf4ee7c0a7f87... vs 43be7b6652705ef5...); the wheel rebuilt from the sdist is byte-identical, so installability is unaffected but the sdist file is not reproducible",
+        "detail": "two sdist builds of the same snapshot differ (162d2481030c950f... vs 9d7346d10c1530e2...); the wheel rebuilt from the sdist is byte-identical, so installability is unaffected but the sdist file is not reproducible",
         "fatal": false,
         "name": "build.sdist-determinism",
         "seconds": null,
@@ -492,21 +492,21 @@
         "detail": "wheel rebuilt from the sdist is byte-identical (sha256 edead2c5cd57905f...)",
         "fatal": true,
         "name": "sdist.rebuild-match",
-        "seconds": 22.55,
+        "seconds": 18.44,
         "status": "PASS"
       },
       {
-        "detail": "fresh venv with pip 25.0.1 from C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Lib\\site-packages\\pip (python 3.12)",
+        "detail": "fresh venv with pip 25.0.1 from C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\pip (python 3.12)",
         "fatal": true,
         "name": "venv.create",
-        "seconds": 49.44,
+        "seconds": 10.24,
         "status": "PASS"
       },
       {
         "detail": "wheel + pinned runtime closure installed",
         "fatal": true,
         "name": "install.wheel",
-        "seconds": 35.82,
+        "seconds": 24.6,
         "status": "PASS"
       },
       {
@@ -517,14 +517,14 @@
         "status": "PASS"
       },
       {
-        "detail": "import radix_core resolves inside the venv: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Lib\\site-packages\\radix_core\\__init__.py",
+        "detail": "import radix_core resolves inside the venv: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_core\\__init__.py",
         "fatal": true,
         "name": "install.radix_core",
         "seconds": null,
         "status": "PASS"
       },
       {
-        "detail": "import radix_testnet resolves inside the venv: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Lib\\site-packages\\radix_testnet\\__init__.py",
+        "detail": "import radix_testnet resolves inside the venv: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_testnet\\__init__.py",
         "fatal": true,
         "name": "install.radix_testnet",
         "seconds": null,
@@ -562,35 +562,35 @@
         "detail": "network           testnet | TESTNET \u2014 research prototype, no value, not audited, amounts public",
         "fatal": true,
         "name": "smoke.gram-version-subcommand",
-        "seconds": 3.609037200047169,
+        "seconds": 2.799439699971117,
         "status": "PASS"
       },
       {
         "detail": "[ok]   backend   python selected; the Rust prover is unavailable (the Rust prover is not built (proof_rust/target/release)), so proofs use the slow Python reference implementation (a first send takes about 2-3 minutes; build proof_rust for the ~1 s fast path) | result: PASS (4/4 required checks passed) | first coins: the genesis allocation is burned, so a fresh wallet starts with zero coins. Start `gram node`, then run `gram miner` in another terminal: on an empty mempool it mines coinbase-only blocks (consensus-valid; testnet/devnet only) and the coinbase reward is spendable after 100 blocks. Use `gram miner --no-empty` for strict mempool-only mining. | TESTNET \u2014 research prototype, no value, not audited, amounts public",
         "fatal": true,
         "name": "smoke.gram-doctor",
-        "seconds": 2.230731099960394,
+        "seconds": 2.140953599999193,
         "status": "PASS"
       },
       {
         "detail": "JSON keys ['backend', 'checks', 'config_file', 'data_dir', 'first_coins', 'gram', 'network', 'ok', 'python', 'safety']; covers python/install/data/port/rust",
         "fatal": true,
         "name": "smoke.gram-doctor-json",
-        "seconds": 2.149797700054478,
+        "seconds": 1.642708599974867,
         "status": "PASS"
       },
       {
         "detail": "--json                print the raw JSON reply instead of a formatted table | (for scripts) | --version             show program's version number and exit",
         "fatal": true,
         "name": "smoke.python-m-radix-testnet",
-        "seconds": 3.020671800011769,
+        "seconds": 0.6550859000417404,
         "status": "PASS"
       },
       {
-        "detail": "/api/status answered after 17.4s: height 0, tip 1101e0d5fe6b, version 0.1.0; started as `gram node --port 51944 --no-browser`",
+        "detail": "/api/status answered after 5.7s: height 0, tip 1101e0d5fe6b, version 0.1.0; started as `gram node --port 62399 --no-browser`",
         "fatal": true,
         "name": "node.probe",
-        "seconds": 17.37612310005352,
+        "seconds": 5.726694900018629,
         "status": "PASS"
       },
       {
@@ -608,10 +608,10 @@
         "status": "PASS"
       },
       {
-        "detail": "process stopped after 70.3s, exit code 0, no traceback in log",
+        "detail": "process stopped after 61.6s, exit code 0, no traceback in log",
         "fatal": true,
         "name": "node.shutdown",
-        "seconds": 70.35,
+        "seconds": 61.62,
         "status": "PASS"
       },
       {
@@ -654,14 +654,14 @@
   },
   "sdist": {
     "filename": "radix_core-0.1.0.tar.gz",
-    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\dist\\radix_core-0.1.0.tar.gz",
-    "seconds": 15.61,
-    "sha256": "65fdf4ee7c0a7f872a024b70bf4d151f29142a2bac7dc38e0347b29fd8cf96c4",
-    "size": 689262
+    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\dist\\radix_core-0.1.0.tar.gz",
+    "seconds": 2.5,
+    "sha256": "162d2481030c950fac77154b3a75d7e2040700b867511d27a5f2aacc97fd01ff",
+    "size": 689248
   },
   "sdist_again": {
-    "sha256": "43be7b6652705ef57f79bb1891bd58dfb805b1f7d352bb8827a4a869ee9ee0d3",
-    "size": 689242
+    "sha256": "9d7346d10c1530e24d09cb06f0f68d240d01251543e7d376f98c0a751d31feb4",
+    "size": 689264
   },
   "sdist_info": {
     "file_count": 107,
@@ -673,7 +673,7 @@
     ],
     "root": "radix_core-0.1.0"
   },
-  "seconds": 301.34,
+  "seconds": 173.48,
   "smoke": {
     "doctor_json": {
       "backend": {
@@ -694,7 +694,7 @@
           "required": true
         },
         {
-          "detail": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\doctor-data writable",
+          "detail": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\doctor-data writable",
           "name": "data-dir",
           "ok": true,
           "required": true
@@ -712,8 +712,8 @@
           "required": true
         }
       ],
-      "config_file": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\doctor-data\\config.json",
-      "data_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\doctor-data",
+      "config_file": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\doctor-data\\config.json",
+      "data_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\doctor-data",
       "first_coins": {
         "commands": [
           "gram node",
@@ -737,29 +737,29 @@
     "doctor_text": "[ok]   backend   python selected; the Rust prover is unavailable (the Rust prover is not built (proof_rust/target/release)), so proofs use the slow Python reference implementation (a first send takes about 2-3 minutes; build proof_rust for the ~1 s fast path) | result: PASS (4/4 required checks passed) | first coins: the genesis allocation is burned, so a fresh wallet starts with zero coins. Start `gram node`, then run `gram miner` in another terminal: on an empty mempool it mines coinbase-only blocks (consensus-valid; testnet/devnet only) and the coinbase reward is spendable after 100 blocks. Use `gram miner --no-empty` for strict mempool-only mining. | TESTNET \u2014 research prototype, no value, not audited, amounts public",
     "help": "the same hint at startup, and `gram doctor` reports it. | TESTNET \u2014 research prototype, no value, not audited, amounts public",
     "module_help": "--json                print the raw JSON reply instead of a formatted table | (for scripts) | --version             show program's version number and exit",
-    "script": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Scripts\\gram.exe",
+    "script": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Scripts\\gram.exe",
     "version": "gram 0.1.0",
     "version_subcommand": "network           testnet | TESTNET \u2014 research prototype, no value, not audited, amounts public"
   },
   "source": {
     "files": 98,
     "sha256": "d8342723517d58e90be311d36677a0865fe70d37790a792fafcb555f6a0b5536",
-    "source_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\source"
+    "source_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\source"
   },
   "source_after": {
     "files": 98,
     "sha256": "d8342723517d58e90be311d36677a0865fe70d37790a792fafcb555f6a0b5536"
   },
   "venv": {
-    "dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv",
-    "pip": "pip 25.0.1 from C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\venv\\Lib\\site-packages\\pip (python 3.12)",
-    "seconds": 49.44
+    "dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv",
+    "pip": "pip 25.0.1 from C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\pip (python 3.12)",
+    "seconds": 10.24
   },
   "verifier": "scripts/verify_release.py",
   "wheel": {
     "filename": "radix_core-0.1.0-py3-none-any.whl",
-    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-7y7mil9c\\dist\\radix_core-0.1.0-py3-none-any.whl",
-    "seconds": 27.11,
+    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\dist\\radix_core-0.1.0-py3-none-any.whl",
+    "seconds": 3.6,
     "sha256": "edead2c5cd57905fcbdece2160648874acd941e62b7fd50e9c3593da67c97827",
     "size": 729516
   },
