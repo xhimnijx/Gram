@@ -311,23 +311,30 @@ def test_public_api_has_no_value_amount_commitment_hint_or_secret_input():
         assert banned == [], f"public API name {name!r} looks value-carrying ({banned})"
 
 
-def test_selection_is_unchanged_when_the_same_keys_carry_different_labels():
-    """Same keys, different caller-side labels, same ring: the labels are unreachable.
+def test_selection_is_value_blind_by_api_shape_and_deterministic():
+    """The selector has no value parameter, and identical calls agree.
 
-    Values are not a parameter anywhere in this module, so there is no code path for a
-    caller's labels to reach the selector. The two mappings below stand in for different
-    note-value universes; the calls are identical because the API has nowhere to pass them
-    (`docs/ANONYMITY-V2.md` §4 item 4).
+    The earlier version of this test built two label dictionaries and never passed them,
+    so it would pass for any deterministic selector (review D2). The real evidence is the
+    API shape: `select_ring` takes an RNG, the spender key, the eligible keys, a ring size,
+    an optional decoy policy and optional ages — nothing value-like — plus determinism
+    for fixed inputs (`docs/ANONYMITY-V2.md` §4 item 4). A deterministic selector is not
+    a proof of value-blindness; the absence of a value channel is what the API can show.
     """
+    import inspect
+
+    parameters = set(inspect.signature(policy.select_ring).parameters)
+    assert parameters == {
+        "rng", "spender_key", "eligible", "ring_size", "decoy_policy", "ages",
+    }, parameters
+    banned = ("value", "amount", "class", "bound")
+    offending = [name for name in parameters if any(word in name.lower() for word in banned)]
+    assert offending == [], f"value-like selector parameter(s): {offending}"
+
     pool = _keys(512)
     spender = pool[11]
-    labels_a = {key: index for index, key in enumerate(pool)}
-    labels_b = {key: 1_000 + (index * 7_919) % 991 for index, key in enumerate(pool)}
-    assert labels_a != labels_b
-
     ring_a = _choose(pool, spender, 256, seed=123)
     ring_b = _choose(pool, spender, 256, seed=123)
-
     assert ring_a == ring_b
 
 

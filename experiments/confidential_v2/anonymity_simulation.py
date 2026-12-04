@@ -214,14 +214,25 @@ def select_v2_ring(keys: tuple[str, ...], spender_position: int, rng: random.Ran
 def value_blindness_check() -> bool:
     """An API-level check that the proposed selector cannot read note values.
 
-    `select_v2_ring` takes keys, a spender position and a random generator only. Two pools
-    identical except for the values attached to keys therefore select identical rings under
-    the same generator. This is a property of the model's selector, not a proof about a
-    future wallet implementation.
+    This is a “no such parameter” check plus determinism, not an equality check across
+    fabricated value labels (the earlier version called the same deterministic selector
+    three times with identical arguments, which passes for any deterministic selector —
+    review D2). `select_v2_ring` must take keys, a spender position and an RNG only, and
+    two identical calls must agree. This is a property of the model's selector, not a
+    proof about a future wallet implementation.
     """
+    import inspect
+
+    parameters = set(inspect.signature(select_v2_ring).parameters)
+    if parameters != {"keys", "spender_position", "rng"}:
+        return False
+    banned = ("value", "amount", "class", "bound")
+    if any(word in name.lower() for name in parameters for word in banned):
+        return False
     keys = tuple(f"key-{index}" for index in range(60))
-    rings = [select_v2_ring(keys, 7, random.Random(99)) for _ in range(3)]
-    return rings[0] == rings[1] == rings[2]
+    ring_a = select_v2_ring(keys, 7, random.Random(99))
+    ring_b = select_v2_ring(keys, 7, random.Random(99))
+    return ring_a == ring_b
 
 
 def monte_carlo_check(

@@ -66,7 +66,13 @@ def test_default_transaction_matches_coin_binding_3_7():
     assert transaction.range_rows == 60
     assert transaction.range_relations == 2
     assert transaction.components == 204
+    assert transaction.carries == 0
     assert transaction.proof_bytes == 163_328
+    carried = V2.transaction_layout(with_carries=True)
+    assert carried.components == 208
+    assert carried.carries == 4
+    assert carried.proof_bytes == 165_376
+    assert carried.wire_bytes == 413_440
     assert transaction.wire_bytes == 408_320
 
 
@@ -77,7 +83,9 @@ def test_1_in_1_out_widths_from_the_same_formulas():
     assert transaction.z_width == 91
     assert transaction.z_prime_width == 34
     assert transaction.range_rows == 30
-    assert transaction.components == 10 + 24 + 5 + 4 + 76 + 30 + 1
+    # G3: anchor components scale with inputs (38 per input), so 1-in/1-out is 112, not 150.
+    assert transaction.components == 10 + 24 + 5 + 4 + 38 * 1 + 30 + 1 == 112
+    assert transaction.proof_bytes == 90_624
 
 
 def test_size_estimate_matches_the_documented_figures():
@@ -87,6 +95,8 @@ def test_size_estimate_matches_the_documented_figures():
     assert estimate["wire_bytes_2_5x"] == 408_320
     assert abs(estimate["wire_bytes_2_5x"] - estimate["documented_2in2out_wire_bytes_approx"]) < 500
     assert estimate["ring_statement_bytes_per_input"] == 12_582_912
+    assert estimate["proof_bytes_with_carries"] == 165_376
+    assert estimate["components_with_carries"] == 208
     assert estimate["matches_coin_binding_3_7"] is True
 
 
