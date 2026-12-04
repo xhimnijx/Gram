@@ -5,6 +5,9 @@ tags: [honesty, status]
 
 # Status and honest limitations
 
+*Last updated 2026-12-04, after the independent review recorded in
+`docs/AUDITS/2026-12-04-independent-cryptographer.md`.*
+
 The one-page summary a supervisor should read. Everything here is also stated in the
 repository's `STATUS.md`, and none of it is softened for presentation.
 
@@ -27,8 +30,12 @@ A **research prototype** of a post-quantum, privacy-preserving cryptocurrency:
 > does not exist.
 
 > [!danger] No security claim
-> Not "128-bit secure". Not "secure". The parameters have **not** been priced by a
-> lattice estimator, and until they are, no security level may be asserted. **Since 2026-12-01 that run exists** (reproduced 2026-12-03): the binding relation B0 is **2^153.9** classical / 2^179.5 MATZOV, bounding **generic** lattice attacks only, with a +/-15-bit band -- the qualifier about structure stands. The
+> Not "128-bit secure". Not "secure". The parameters have been **priced against generic lattice attacks**
+> (C-2, 2026-12-01, reproduced 2026-12-03): relation A is **2^158.0** and the binding relation B0 is
+> **2^153.9** classical, with a ±15-bit band. But the 2026-12-04 review found that SMILE's own knowledge-error
+> floor at these parameters is about **2^-120.6**, so the *proven* soundness of the proof system is roughly
+> **121-124 bits, not 128** -- an open claim-level issue. And no estimator price, and no review, is a
+> certification audit.* classical / 2^179.5 MATZOV, bounding **generic** lattice attacks only, with a +/-15-bit band -- the qualifier about structure stands. The
 > measured margins (~3.7 bits of root-Hermite slack) are inputs to that analysis, not
 > its conclusion.
 
@@ -38,9 +45,9 @@ A **research prototype** of a post-quantum, privacy-preserving cryptocurrency:
 |---|---|---|
 | 1 | ~~**Lattice estimator run**~~ | **Done 2026-12-01** (commit `67e4e7d`; reproduced 2026-12-03): relation A 2^158.0, binding relation B0 **2^153.9** classical / 2^179.5 MATZOV, generic-lattice attacks only, +/-15-bit band. Evidence: `docs/ESTIMATOR.md`. |
 | 2 | **Discrete Gaussian sampler** | The mask rounding is `O(1/s)` from the paper's distribution. Negligible at `s ~ 2^11`, but not the same object. |
-| 3 | **Theorem B.1 restatement** | The paper's own analysis is written for the split modulus. Adopting the irreducible modulus moves outside it; the analysis must be redone with field residues. Expected to come out better, but it is unproven. |
-| 4 | **Verification performance** | 110 ms on desktop against a 100 ms target. Batch verification is the likely fix and is unmeasured. |
-| 5 | **One-time addressing (B2)** | Without it a wallet can spend each key once, so change moves between accounts rather than to fresh keys. |
+| 3 | **Theorem B.1 restatement and the A3 floor** | The paper's analysis is written for the split modulus; adopting the irreducible modulus moves outside it. The 2026-12-04 review also found A3's knowledge-error floor (≈2^-120.6) missing from the project's error terms. Both are open. |ith field residues. Expected to come out better, but it is unproven. |
+| 4 | ~~**Verification performance**~~ | Measured in Rust: **227.8 ms to prove, 60.4 ms to verify** (C-13's target is 100 ms to verify; the phone measurement is still missing). |
+| 5 | ~~**One-time addressing (B2)**~~ | Implemented end to end (receive, scan, claim, spend) and covered by the W-5/W-2 work. |
 
 ## Deliberate simplifications in the testnet
 
@@ -61,10 +68,12 @@ These are stated in `TESTNET.md` too:
 
 To balance the list above, these are not hedged:
 
-- The cryptographic transcription is correct and was confirmed by two reviewers.
+- The cryptographic transcription is correct and has been confirmed by several independent reviews, including
+  the 2026-12-04 review's paper-vs-code pass.
 - The Python and Rust implementations agree on **actual proofs**, in both directions.
 - Every layer of the port has a known-answer test from the reference.
-- The real defects found in review are fixed, with regression tests.
+- The real defects found in review are fixed, with regression tests -- except the findings the 2026-12-04
+  review filed, which are recorded and being worked.
 - The performance numbers are measured on a named machine with the build settings
   recorded.
 

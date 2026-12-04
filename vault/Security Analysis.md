@@ -3,6 +3,13 @@ title: Security Analysis
 tags: [security, mathematics]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # Security analysis
 
 What is being claimed, what each property requires, and the exact size of every number.
@@ -65,14 +72,17 @@ anything the honest prover produces. The masking is the engine:
 | M-SIS target, commitment rows | `8dβ ≈ 2^27.9` | paper's Lemma C.1 bound |
 | reachable norm at `δ = 1.0042` | `2^21.2` / `2^31.7` | heuristic |
 | margin | ~3.6 bits / ~3.8 bits | **root-Hermite slack, not a security level** |
-| proof size | 32,512 B | 38,656 B tagged |
+| proof size | 21,760 B untagged | 23,808 B tagged (23,296 + 512 tag) |
 
 ## What is *not* established
 
 - **Estimator run** (2026-12-01; reproduced 2026-12-03): B0 **2^153.9** classical / 2^179.5 MATZOV, generic lattice only, +/-15-bit band. The margins above are still heuristic inputs, not a conclusion: see [docs/ESTIMATOR.md](../docs/ESTIMATOR.md).
 - **No composition theorem.** The pieces are the paper's lemmas; their combination in
   this code is reviewed, not proved.
-- **No audit.** Two informal reviews; see [[What Reviewers Found]].
+- **No audit certification.** Several adversarial reviews and one independent cryptographer review
+  (Scope A/B, 2026-12-04); see [[What Reviewers Found]] and [[The Fourth Review]]. The 2026-12-04 review found
+  the proof-system error floor (≈2^-120.6) and the corrected tag reduction; both are now in
+  `docs/SOUNDNESS-PROOFS.md` §7.
 
 ## The honest sentence
 

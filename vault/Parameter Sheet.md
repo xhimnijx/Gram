@@ -3,6 +3,13 @@ title: Parameter Sheet
 tags: [reference]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # Parameter sheet
 
 A one-page reference. Nothing here is derived at runtime; all values are fixed in
@@ -19,7 +26,7 @@ ell             13                  matrix columns
 kappa           10                  B_0 rows / commitment head
 lambda          10                  extra mask components
 mu              5                   secret coefficient bound
-k'              4                   tag rows (this project)
+k'              1                   tag rows (this project; was 4, C2 priced k'=1)
 m               2                   recursion depth, ring = 32^2 = 1024
 ```
 
@@ -27,21 +34,21 @@ m               2                   recursion depth, ring = 32^2 = 1024
 
 ```
 W (untagged)    29     = kappa + lambda + k   + 2m + 1
-W (tagged)      33     = kappa + lambda + (k+k') + 2m + 1
-commitments     19     = kappa + k   + 2m + 1        (23 tagged)
-proof bytes     32,512 (36,608 tagged) + 2,048 tag
+W (tagged)      31     = kappa + lambda + (k+k'+class) + 2m + 1
+commitments     19     = kappa + k   + 2m + 1        (21 tagged)
+proof bytes     21,760 untagged; 23,296 tagged + 512 tag = 23,808 total
 ```
 
 ## Masking (measured, not chosen)
 
 ```
 coefficient var 627
-T_z             1701     99th percentile, W = 33
+T_z             1649     99th percentile, W = 31  (the old W=33 figure was 1701)
 T_z'            1081     99th percentile, ell = 13
-s = 1.567 T     2666 (2^11.4) for z,  1673 (2^10.7) for z'
+s = 1.567 T     2583 (2^11.3) for z,  1673 (2^10.7) for z'  (2666 was the old W=33 width)
 M               1.225    = sqrt(3/2)
 attempts        2M^2 ≈ 3 per rejection point; measured 9.75 total
-beta            2^17.9   = s sqrt(2Wd)
+beta            230,144 (2^17.81) = s sqrt(2Wd); the old W=33 figure was 244,992
 beta'           2^16.6   = s' sqrt(2 ell d)
 ```
 

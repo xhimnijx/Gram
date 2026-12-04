@@ -22,7 +22,8 @@ Read in this order. Each one assumes only the previous.
 ## 2. The security argument — and its holes
 
 **This is where a reviewer should start.** Everything else is a transcription of a published scheme except the value
-binding, which is original and unreviewed.
+binding, which is original to this project and was independently reviewed at Scope A/B on 2026-12-04 (findings
+recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certified by an audit.
 
 | Document | What it covers |
 |---|---|
@@ -31,6 +32,7 @@ binding, which is original and unreviewed.
 | [`VALUE-BINDING.md`](VALUE-BINDING.md) | The **superseded** design note of the retired public-shift construction (kept as history) |
 | [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
 | [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) | **Three adversarial reviews**: what they found, what was fixed, what a human should look at next |
+| [`AUDITS/2026-12-04-independent-cryptographer.md`](AUDITS/2026-12-04-independent-cryptographer.md) | **The 2026-12-04 independent review** of value binding and the SMILE/transcript path (Scope A/B): findings F1-F8, answers to the audit brief's seven questions, and what was not audited |
 | [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
 | [`DESKTOP.md`](DESKTOP.md) | The three desktop applications -- wallet, node and miner -- as three separate programs |
 | [`ZK-CONSTRAINTS.md`](ZK-CONSTRAINTS.md) | **Why confidential amounts are blocked here**: the obstruction, the five constraints, and what a researcher must show to overturn it |

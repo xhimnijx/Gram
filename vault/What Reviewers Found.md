@@ -5,11 +5,13 @@ tags: [reviews, security, honesty]
 
 # What reviewers found
 
-Two independent cryptographers reviewed this work. This note records what they found,
-including the defects, because a project that hides its bugs is not trustworthy.
+Several independent reviews have examined this work, and this note records what they found, including the
+defects, because a project that hides its bugs is not trustworthy. The first two were adversarial
+reviews in November 2026 (`REVIEW-FINDINGS.md`); three more ran in December 2026
+(`docs/REVIEWS-2026-12-03.md`); and on 2026-12-04 an independent cryptographer reviewed the value-binding
+argument and the SMILE transcription (`docs/AUDITS/2026-12-04-independent-cryptographer.md`).
 
-The full record is `REVIEW-FINDINGS.md` in the repository; this is the readable
-summary.
+The readable summaries are here and in [[The Fourth Review]]; the full records are the files above.
 
 ## The defects, in order of severity
 
@@ -83,10 +85,43 @@ be seen to be wrong.
   with no `B` block the constraint `⟨1, v_i⟩ = 1` is never proved at all.
 - The Rust port and the refusal of `--backend rust` when the binary is missing.
 
+## The 2026-12-04 independent review (Scope A and B)
+
+The reviewer could not break the value-binding argument (S1/S2), and confirmed that the extraction relation
+the code uses is the paper's actual relation. The findings, in their words:
+
+- **F1 -- the proof system's own error floor was missing from the soundness theorem.** SMILE's knowledge
+  error at these parameters is $32\cdot p^{d/\ell} \approx 2^{-120.6}$, and the per-challenge term is
+  about $2^{-124}$, so the *proven* soundness is roughly **121-124 bits, not 128**. Whether this caps
+  practical security or is looseness in the paper's proof needs Fiat-Shamir loss accounting; either way
+  the "128-bit" framing is an open claim-level issue, not an implementation bug.
+- **F2 -- the tag-uniqueness reduction was stated against the wrong matrix** ("M-SIS on the tag rows") and
+  was under-priced for the both-forged case. Corrected reductions keep it above 128 bits; the document is
+  being fixed.
+- **F3 -- the normative consensus spec still contained the retired public-shift text** in §8.2, and
+  `PAPER.md` quoted the old W=33 geometry ($\sigma = 2665.5$, $\beta = 244{,}992$ instead of
+  $\sigma \approx 2583.4$, $\beta = 230{,}144$). A documentation-currency defect; being fixed.
+- **F4 -- the M-relation is an extension of the paper, not printed in it**, and several verifier or
+  transcript deviations sit outside the paper's theorems; `SOUNDNESS-PROOFS.md` §3 described the forking
+  direction backwards.
+- **F5 -- latent Rust/Python divergences** (the $\ell_\infty$ boundary, `statement_rings`, range-layer
+  transcript absorption, raw-Rust class constancy): real, but unreachable on today's consensus path.
+- **F6/F7 -- local-trust shortcuts:** `Chain._apply(verify_transactions=False)` skips more than its docstring
+  said (not peer-reachable), and `TaggedSpend` did not type-check outputs (mining then refuses).
+- **F8 -- positive:** chain statement derivation, tag registry, reorg/persistence, and the estimator's two
+  M-SIS instances all checked out.
+
+Scope C (transport) and Scope D (structural) were **not** audited; A3 was not re-derived and no extractor
+exists. The review is evidence, not certification. Full record:
+`docs/AUDITS/2026-12-04-independent-cryptographer.md`.
+
 ## What no reviewer has done
 
-- Run a lattice estimator.
-- Audited the Rust port.
-- Reviewed the testnet, the app or the packaging.
+- Run a lattice estimator. **Now done** (C-2): A **2^158.0**, B0 **2^153.9** classical, generic attacks
+  only, ±15-bit band.
+- Audited the Rust port end-to-end. The 2026-12-04 review checked Rust/Python parity on the shipped tagged
+  path and found no consensus-breaking divergence (only the latent F5 items); the transport (C-14) and the
+  structural analysis (C-17) remain unaudited.
+- Reviewed the testnet, the app or the packaging. Still true.
 
 [[Status and Honest Limitations]] lists what that leaves open.

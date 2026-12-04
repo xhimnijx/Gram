@@ -10,10 +10,18 @@ piece does, why it is built that way, and **what has actually been verified vers
 what is only claimed**.
 
 > [!warning] Read this first
-> Radix is a **research prototype**. It has no value, is not deployed, and makes no
-> security claim. Two independent cryptographers reviewed it and found real defects;
-> those are documented in [[What Reviewers Found]] rather than hidden. The honest
-> summary is in [[Status and Honest Limitations]].
+> Radix (public name: **Gram**) is a **research prototype**. It has no value, is not deployed,
+> and has no audit certification. Independent reviews -- two adversarial reviews in November 2026,
+> three more in December 2026, and an independent cryptographer's review on 2026-12-04 -- found
+> real defects; those are documented in [[What Reviewers Found]] and [[The Fourth Review]] rather
+> than hidden. The honest summary is in [[Status and Honest Limitations]].
+
+## The course (start here if you are learning)
+
+This vault contains a structured 38-lesson course that starts from A-Level mathematics and ends with the whole
+system: [[00 - Course Map]]. Each lesson has worked examples, exercises with answers, code pointers, and a
+checkpoint. It is the fastest honest route through the material; the rest of this note is the reference map
+for when you want one mechanism explained in depth.
 
 ## Where to start
 
@@ -83,6 +91,7 @@ If you have A-Level Maths and Further Maths, read in this order:
 - [[The Android App]]
 
 ### For lecturers
+- [[00 - Course Map]]
 - [[Evidence Pack - Overview]]
 - [[Claim to Evidence Map]]
 - [[Test Inventory]]

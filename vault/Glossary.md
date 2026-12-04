@@ -23,6 +23,17 @@ explained properly.
 | **unit** | An invertible element; in a field every nonzero element is one |
 | **zero divisor** | A nonzero element that cannot be inverted |
 
+| **class row** | The identically zero row of the proved matrix in P0-1b; the value-binding filter lives on it | `docs/SOUNDNESS-PROOFS.md` §4 |
+| **class component** | The constant polynomial `0` or `1` on a ring member's class row, derived from the ledger | [[The Class Row]] |
+| **relaxed relation** | `A_ext·s* = c*·E_iota`, the relation extraction actually gives (not `A·w = E`) | [[20 - The Extraction Theorem]] |
+| **c\*** | Difference of two distinct first-challenge draws obtained by rewinding | [[The Extraction Theorem]] |
+| **S1 / S2** | Spend authority / one-spend-per-key: the two claims the value binding is argued for | `docs/SOUNDNESS-PROOFS.md` |
+| **A3** | SMILE's knowledge-soundness/extraction assumption; external, unproven here | `docs/SOUNDNESS-PROOFS.md` §1 |
+| **generic attack** | An attack the estimator models (BKZ/ADPS16 on the lattice); structural attacks are outside it | [[15 - Hardness and the Estimator]] |
+| **the ±15-bit band** | The recorded uncertainty around the estimator figures, not a confidence interval on security | [[The Parameters and Where Every Number Comes From]] |
+| **n_V** | The effective anonymity set: ring members whose note holds the declared value | [[Amount Confidentiality]] |
+| **error floor (F1)** | The proof system's own knowledge error, ≈2^-120.6 at these parameters, so "128-bit" is not proven | `docs/AUDITS/2026-12-04-independent-cryptographer.md` |
+
 ## Protocol
 
 | Term | Meaning |

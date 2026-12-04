@@ -3,6 +3,13 @@ title: Claim to Evidence Map
 tags: [lecturers, evidence]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # Claim to evidence map
 
 Every substantive claim in this project, the evidence for it, and where to look. If a
@@ -46,7 +53,8 @@ claim is not in this table, it is not claimed.
 
 ## How the "both directions" claim was actually established
 
-1. `experiments/produce_python_proof.py` writes a real 32,512-byte Python proof plus
+1. `experiments/produce_python_proof.py` writes a real Python proof (the size at the time was 32,512 B; the
+   shipped proof is 21,760 B untagged / 23,296 B tagged) plus
    the honest public key to `proof_rust/tests/fixtures/python_proof.bin`.
 2. `proof_rust/tests/python_proof.rs` rebuilds the keys and ring **from the same
    sampling convention** and asserts the Rust verifier accepts it.
