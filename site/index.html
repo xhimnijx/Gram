@@ -72,16 +72,21 @@
     <article class="card bad">
       <h3>Not working, or not proven</h3>
       <ul>
-        <li><strong>Anonymity is much smaller than it looks.</strong> The ring is 1,024 keys, but the
-          effective set is the ring members whose note holds the declared value — and that is public.
-          For an unusual amount it is <strong>1</strong>.</li>
-        <li><strong>Amounts are visible, and hiding them is blocked.</strong> The proof is
-          witness-hiding; the amounts are not hidden, and they cannot be in this proof system: every check
-          it can make on a committed message is diagonal in the 32 slots of the ring, while range and
-          balance are not. <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">The
-          attack brief</a> states the obstruction, the missing primitive, and what would overturn it. The
-          <em>balance</em> half turns out to be nearly free — it can be a public check on the homomorphic
-          commitments; the <em>range</em> half is the wall.</li>
+        <li><strong>Anonymity is much smaller than it looks.</strong> The ring is 1,024 keys, but in
+          the shipped protocol the effective set is the ring members whose note holds the declared value
+          — and that is public. For an unusual amount it is <strong>1</strong>. Owner decision D15
+          (2026-12-04) chose the replacement: unfiltered 1,024-key rings, value-blind decoys, and a
+          coin-binding layer so the set becomes the eligible pool. That is designed and reviewed as a
+          plan only — not activated, not proven, and not a claim about the shipped software.</li>
+        <li><strong>Amounts are visible in the shipped protocol.</strong> The proof is witness-hiding;
+          the amounts are not hidden, and the old class-row construction could not hide them: every check
+          it could make on a committed message was diagonal in the 32 slots of the ring, while range and
+          balance are not (<a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">the
+          attack brief</a> states that obstruction). Owner decision D15 (2026-12-04) selected a different
+          route: amounts are slot-0 committed values in a new statement, with a separate coin-binding
+          layer that attaches value to notes and unfiltered rings that no longer need the value bound.
+          The plan, its assumptions and its reviews are in the repository, and all of them say the same
+          thing: <strong>design work only — no code path, no activation, no confidentiality claim.</strong></li>
         <li><strong>No audit.</strong> Two informal reviews found real defects. That is not an audit.</li>
         <li><strong>The value binding is new.</strong> It is exact algebra, but the construction has
           never been reviewed by a cryptographer.</li>
@@ -163,14 +168,14 @@
     <thead><tr><th>Property</th><th>Where it stands</th></tr></thead>
     <tbody>
       <tr><td>Ring size</td><td>1,024 keys</td></tr>
-      <tr><td><strong>Effective anonymity set</strong></td><td><strong>the number of ring members whose note holds the declared value</strong> — public, and 1 for an amount only one key holds. Bounded by <code>supply / value</code>.</td></tr>
+      <tr><td><strong>Effective anonymity set</strong></td><td><strong>the number of ring members whose note holds the declared value</strong> — public, and 1 for an amount only one key holds. A D15 replacement (unfiltered rings with value-blind decoys and coin binding) is designed and reviewed as a plan, not activated and not proven.</td></tr>
       <tr><td>Recipient unlinkability</td><td>yes, and separate from the above</td></tr>
       <tr><td>Amounts</td><td>visible</td></tr>
       <tr><td>Proof size</td><td>23,296 bytes per input; a 2-in/2-out spend is ~111 KB</td></tr>
       <tr><td>Proving time</td><td>227.8 ms in Rust; ~28 s in the Python reference</td></tr>
       <tr><td>Verification</td><td>60.4 ms in Rust</td></tr>
       <tr><td>Estimator</td><td>2<sup>153.9</sup> classical / 2<sup>179.5</sup> MATZOV for the binding relation (generic attacks only; &plusmn;15-bit band)</td></tr>
-      <tr><td><strong>Confidential amounts</strong></td><td>blocked by an algebraic obstruction in this proof system; balance can be a public check, range cannot — <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">brief</a></td></tr>
+      <tr><td><strong>Confidential amounts</strong></td><td>not in the shipped protocol. A design route exists (slot-0 amounts + coin-binding layer, owner decision D15) but it is <strong>design only</strong>: unproven assumptions, no implementation, no activation — <a href="https://github.com/xhimnijx/Gram/blob/main/docs/CONFIDENTIAL-V2-DESIGN.md">the design</a>, <a href="https://github.com/xhimnijx/Gram/blob/main/docs/CONFIDENTIAL-V2-ASSUMPTIONS.md">the evidence ledger</a>, and <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ZK-CONSTRAINTS.md">the old obstruction</a></td></tr>
       <tr><td>Desktop applications</td><td>wallet, node and miner for Windows, macOS and Linux; separate programs, unsigned, no auto-update; installers are CI artifacts, not releases</td></tr>
       <tr><td>Audit</td><td>none</td></tr>
     </tbody>
@@ -213,6 +218,7 @@ python -m radix_testnet</code></pre>
     <a href="https://github.com/xhimnijx/Gram/blob/main/README.md">README — the plain-language version</a>
     <a href="https://github.com/xhimnijx/Gram/blob/main/STATUS.md">STATUS — dated, honest, what broke</a>
     <a href="https://github.com/xhimnijx/Gram/blob/main/docs/ANONYMITY.md">Anonymity — what 1,024 means and what it doesn't</a>
+    <a href="https://github.com/xhimnijx/Gram/blob/main/docs/CONFIDENTIAL-V2.md">D15 — private amounts and unfiltered rings, designed not activated</a>
     <a href="https://github.com/xhimnijx/Gram/blob/main/docs/VALUE-BINDING-REVIEW.md">The review that broke the money</a>
     <a href="https://github.com/xhimnijx/Gram/blob/main/docs/CONSENSUS-SPEC.md">Consensus specification</a>
     <a href="https://github.com/xhimnijx/Gram/blob/main/PLAN.md">PLAN — every item, done or blocked on what</a>
