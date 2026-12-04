@@ -218,10 +218,12 @@ value within the admissible response bound. The sketch's Gaussian-heuristic marg
 bounded in consensus, and the earlier "at most 4 amounts, 3·2^30 < q" sentence was **not sufficient**:
 it omitted the fee term. The exact condition (derived in `docs/CONFIDENTIAL-V2-MINT.md` section 4) is
 `n_in·(M-1) < q` **and** `(n_out+1)·(M-1) < q` with `M = 2^30`, i.e. `n_in <= 3` and `n_out <= 2`;
-the recommended shape is 2-in/2-out with `MAX_INPUTS_V2 = 2` / `MAX_OUTPUTS_V2 = 2`. Withdrawing the
-old size cap makes this a consensus bound rather than a size side-effect. Separately, the supply cap
-and the emission schedule do not currently match (schedule 570,102,000 vs cap 570,100,000; D16, found
-2026-12-04) — a V2 fork must settle that before vectors freeze.
+the recommended shape is 2-in/2-out (`RECOMMENDED_INPUTS = 2` in `radix_testnet/v2_conservation.py`), with
+the hard bound `n_in <= 3` / `n_out <= 2`. Withdrawing the old size cap makes this a consensus bound rather
+than a size side-effect. The supply arithmetic is consistent once the **minted path** is counted: heights
+1..1,000,103 sum to exactly the cap, so the chain reaches the cap on its last tail block; the earlier D16
+'2,000 excess / early halt' claim was retracted on 2026-12-04 (it counted the unminted genesis emission), and
+no fork change is needed for it.
 
 **Range soundness and alpha-slot accounting (A6).** 60 β checks (2 outputs × 30 planes) plus 3 relation
 challenges. A6 is written but unaudited for the current 2-per-amount layout; the union bound changes from

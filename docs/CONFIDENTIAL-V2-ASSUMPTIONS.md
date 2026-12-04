@@ -111,7 +111,7 @@ No row is externally reviewed **for V2**. "V1" is the shipped P0-1b scheme.
 | A4 Fiat–Shamir | Reviewed for V1; unproven for V2 | audit Q7/F5 | V2 transcript spec, absorb-order + parity |
 | A5 rejection sampling | Measured V1; unproven V2 | `docs/SOUNDNESS-PROOFS.md` §2; C-10 | V2 calibration, G-RS1, timing |
 | A6 α-slot accounting | Argued, unaudited | `docs/ALPHA-SLOTS.md` | Re-derivation for 60 β + V2 count |
-| A7 no-wrap | Argued; no consensus rule | `docs/CONFIDENTIAL-V2-MINT.md` §4 (W1–W3) | Mutation-tested shape negatives; D16 |
+| A7 no-wrap | Argued; no consensus rule | `docs/CONFIDENTIAL-V2-MINT.md` §4 (W1–W3) | Mutation-tested shape negatives; supply arithmetic (D16 retracted) |
 | CB-1 (= A8) | Unproven; toy-checked algebra | coin-binding §4.2; `python experiments/confidential_v2/coin_binding.py` | Written argument, recomputed margin, review |
 | A11 extraction | Unproven | coin-binding §7.2 | Written extension incl. `rho_tilde*` norm |
 | A9 two-relation | Unproven | design §3.3, §9.2 | Written composition/shared-witness lemma |
@@ -124,7 +124,7 @@ No row is externally reviewed **for V2**. "V1" is the shipped P0-1b scheme.
 | **P1** confidentiality | Unproven | `docs/CONFIDENTIAL-V2-ZK.md` | Simulator + negative-control toy test; hiding estimates |
 | **P2** sender ambiguity | Argued; synthetic-model only | `docs/ANONYMITY-V2.md` §1.2, §4; `python experiments/confidential_v2/anonymity_simulation.py` | Live-testnet effective set; pool-share sweep |
 | **P3** recipient unlinkability | Argued, inherited from C-8; not measured for V2 | `tests/test_testnet_stealth_end_to_end.py`; `docs/PRIVACY-MODEL.md` | V2 hint/scan measurement |
-| **No inflation** | Unproven for V2; V1 conservation is accounting | `docs/CONFIDENTIAL-V2-MINT.md`; audit V1 bottom line | Mint mutation tests; CB-1 closed; D16 |
+| **No inflation** | Unproven for V2; V1 conservation is accounting | `docs/CONFIDENTIAL-V2-MINT.md`; audit V1 bottom line | Mint mutation tests; CB-1 closed; D16 retracted |
 | **Fork safety** | Designed only | design §7; `docs/CONFIDENTIAL-V2-MINT.md` §5; `PLAN.md` C-23 | Pinned genesis/vectors; replay tests; apply-time gate |
 
 ## 5. What the 2026-12-04 audit's F1–F8 imply for V2
@@ -174,7 +174,7 @@ Ordered; none is satisfied today. Owners are the programme brief's workstreams A
 6. **Anonymity measured.** Owner A. Effective set = `min(1,024, |E(anchor)|)` on synthetic pools then a live testnet;
    adversary pool-share sweep; value-blind decoy policy; bootstrap and `log2(P)` disclosure; no value filter in either
    implementation. Acceptance: measured set equals target.
-7. **Mint and fork evidence.** Owners C, E. Derived coinbase rule mutation-tested; D16 signed; genesis/vectors pinned;
+7. **Mint and fork evidence.** Owners C, E. Derived coinbase rule mutation-tested; D16 retracted (minted path = cap); genesis/vectors pinned;
    replay refused; apply-time gate. Acceptance: no reachable mint; no replay.
 8. **Python/Rust parity.** Owner D. Byte-identical fixtures for the new transcript points, both challenge streams and the
    zero-sum relation; transcript-order test; adversarial-envelope differential corpus (C-22). Acceptance: both directions
@@ -198,7 +198,7 @@ Ordered; none is satisfied today. Owners are the programme brief's workstreams A
 4. **Parameter failure** (design F2; falsifier 3): no note-commitment fixed point, any estimator re-run below target,
    or a structural attack on the extended proved matrix.
 5. **A wrap, negative amount, or supply failure** (falsifiers 3–4): an accepted sum reaching `q`, an output at
-   `q−1`/negative, a `check_supply` bypass, or vectors frozen against a schedule that halts 34 blocks early (D16).
+   `q−1`/negative, a `check_supply` bypass, or vectors frozen against a wrong supply assumption (D16 was retracted: the minted path equals the cap).
 6. **A double spend** (falsifier 5): two accepted spends of one note, or a tag not a function of the opened witness.
 7. **A confidentiality break** (falsifier 8): a distinguisher between real and simulated transcripts, or any
    transcript/wire field revealing an amount or index beyond the stated leakage.
@@ -235,3 +235,8 @@ Executable artifacts now exist and are toy-only:
 **None of this changes the evidence status in the tables above**: the load-bearing steps (CB-1/A8, A11, A9, A10, the
 c*-unit marginal, the parameter fixed point, the real extraction and the ZK simulator) remain unproven. The toys can
 refuse constructed negatives; they cannot show security.
+**Update.** The first real-parameter slices now exist (still toy/experimental and not wired):
+`radix_testnet/v2_conservation.py` (mint/conservation/no-wrap arithmetic and the corrected supply status) and
+`radix_core/candidate_b/lattice/v2_statement.py` (the reviewed layout at real parameters: one relation 24×34
+with W_0 = 49; 2-in/2-out 48×68, witness 68, `z` 157, `z'` 68, 60 range rows, 204 components, 163,328 B proof). Their tests prove counts and negative codes,
+not soundness; the assumption statuses in the tables above are unchanged.

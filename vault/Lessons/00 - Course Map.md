@@ -112,7 +112,7 @@ weekend design either.
 - [[33 - Treasury, Governance and Exchange]] — emission, the burn, release discipline, and integrating with an exchange.
 
 ### Module 6 — Assurance and capstones
-- [[34 - The Testing Pyramid]] — 2,676 collected tests, the differential harness, mutation audits, independent vectors.
+- [[34 - The Testing Pyramid]] — 2,699 collected tests, the differential harness, mutation audits, independent vectors.
 - [[35 - Reproducing Everything]] — every command, expected output, and how to recompute the estimator.
 - [[36 - Attack Labs]] — six staged attacks with the code and the evidence that stops (or fails to stop) them.
 - [[37 - Reading the Soundness Proof]] — a guided pass through `docs/SOUNDNESS-PROOFS.md`.
