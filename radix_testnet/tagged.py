@@ -10,28 +10,31 @@ it, so that is what the testnet uses. `k' = 1 (the shipped TAG_ROWS; C2 priced k
 the untagged signer, so this module supplies the tagged equivalent rather than
 changing radix_core.
 
-Value binding (PLAN P0-1)
--------------------------
+Value binding (PLAN P0-1b)
+--------------------------
 A spend carries one declared ``input_value`` per input, and a ring signature hides which
-member is real, so the verifier cannot read a note's value off the member it opens. This
-module therefore keeps **two** ring tuples per spend:
+member is real, so the verifier cannot read a note's value off the member it opens. The
+shipped construction is the **class row**: the proved matrix is ``[A; A'; 0]`` and every
+ring member carries a *constant* class component on the zero row -- ``0`` if the anchor
+ledger records a note of the declared value under that member, ``1`` otherwise. Only a
+member stamped ``0`` is openable, which binds the declared value to a note the ledger
+actually records; the argument is in ``docs/SOUNDNESS-PROOFS.md``.
 
 * ``rings`` -- the ring members the transaction references, in the order the proof binds
   them. These are the keys in the ring pool; ``chain.spend_to_wire`` names them by key
   hash and the wire never carries anything else.
-* ``proof_rings`` -- the *value-adjusted* keys the signatures actually verify against
-  (``radix_core.candidate_b.lattice.value_binding``). They are derived from ``rings``,
-  ``input_values`` and the anchor-state ledger: a member that holds a note of the
-  declared value is unchanged, a member that does not is shifted by ``-g*V``. Only a
-  member holding the value keeps an openable key, so the declared value is bound to the
-  note by the proof.
+* ``class_bits`` -- the per-member class components, computed by ``value_bound`` from the
+  anchor snapshot for consensus; a spend's own copy is discarded and recomputed.
+* ``proof_rings`` -- an optional statement override for a direct verifier (derived state,
+  never wire data). The chain always clears it before verifying, so a peer cannot choose
+  the statement its signature is checked against.
 
-``proof_rings`` is derived state, never wire data: the chain recomputes it from the
-ledger before verifying (``Chain._check_spend``), and only a direct verifier that was
-handed a locally built spend falls back to the rings the builder recorded. A spend that
-never went through the ledger therefore carries ``proof_rings=None`` and verifies
-against ``rings`` unchanged -- the pre-P0-1 statement -- which is exactly why the chain
-must never rely on it.
+The retired public-shift construction that this module used to describe is kept as a
+superseded record in ``docs/VALUE-BINDING.md``; the shipped rule is the class row above.
+A direct verifier handed a locally built spend falls back to the rings the builder
+recorded when ``proof_rings`` is set; a spend that never went through the ledger carries
+``proof_rings=None`` and is checked against ``rings`` -- which is exactly why the chain
+always re-derives the statement and never relies on that fallback.
 """
 
 from __future__ import annotations
@@ -84,6 +87,14 @@ class TaggedSpend:
             raise SpendError("a spend needs at least one input")
         if len(self.anchor) != 32:
             raise SpendError("anchor must be 32 bytes")
+        # A duck-typed object can return one value during verification and a different one
+        # when the payload is serialized, so the spend a node verified would not be the
+        # spend it submitted (2026-12-04 audit, F7). Require the real note type.
+        if not all(isinstance(note, Output) for note in self.outputs):
+            raise SpendError(
+                "outputs must be Output notes; an object that only looks like one can differ "
+                "between verification and serialization"
+            )
         if self.proof_rings is not None:
             if len(self.proof_rings) != count:
                 raise SpendError("one proof ring per input is required")

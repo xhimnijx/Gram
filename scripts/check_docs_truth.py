@@ -420,6 +420,29 @@ def find_stale_closed_count(root: pathlib.Path | None = None) -> list[str]:
     return problems
 
 
+#: Prose that only makes sense for the retired public-shift construction (P0-1, replaced by P0-1b).
+#: A *normative* document that still contains it would lead an implementer to build the retired rule.
+RETIRED_CONSTRUCTION = re.compile(
+    r"value-adjusted ring|is shifted and has no witness|before the shift|public shift|inhomogeneous module-SIS",
+    re.IGNORECASE,
+)
+NORMATIVE_DOCUMENTS = ("docs/CONSENSUS-SPEC.md", "docs/PAPER.md")
+
+
+def find_retired_construction_prose(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
+    """A normative document still describes the retired construction as the shipped rule."""
+    root = ROOT if root is None else root
+    problems = []
+    for name in NORMATIVE_DOCUMENTS:
+        path = root / name
+        if not path.exists():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if RETIRED_CONSTRUCTION.search(line):
+                problems.append((name, number, line.strip()[:140]))
+    return problems
+
+
 def find_false_negations(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
     """Every current document that still says the estimator has not been run."""
     root = ROOT if root is None else root
@@ -460,6 +483,7 @@ def main() -> int:
     problems = find_stale() + find_stale_genesis() + find_stale_site()
     broken_links = find_broken_site_links()
     missing_tests = find_missing_test_paths()
+    retired_construction = find_retired_construction_prose()
     false_negations = find_false_negations()
     uncaveated = find_figure_without_caveat()
     retired = find_retired_prefix()
@@ -483,6 +507,12 @@ def main() -> int:
         )
         for path, label in uncaveated:
             print(f"  {path}: {label} is missing next to 2^153.9/2^158.0", file=sys.stderr)
+        return 1
+
+    if retired_construction:
+        print(f"{len(retired_construction)} retired-construction passage(s) in normative documents:", file=sys.stderr)
+        for name, number, text in retired_construction:
+            print(f"  {name}:{number}: {text}", file=sys.stderr)
         return 1
 
     if false_negations:

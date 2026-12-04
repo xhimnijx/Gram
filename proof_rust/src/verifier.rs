@@ -60,6 +60,14 @@ pub struct LinearRelation {
     pub constant: Option<Poly>,
 }
 
+/// True when the centered coefficient is within the infinity-norm bound *inclusive*.
+///
+/// Python's verifier accepts exactly `+/-limit`; this Rust version used to reject it, and the
+/// 2026-12-04 audit found the one-coefficient divergence (F5a). The boundary is part of the rule.
+pub(crate) fn within_infinity_bound(centered: i64, limit: i64) -> bool {
+    -limit <= centered && centered <= limit
+}
+
 pub fn verify(
     keys: &Keys,
     statement: &Statement,
@@ -135,9 +143,12 @@ fn verify_inner(
     trace("bounds");
     // The paper also requires an infinity-norm check on z, and the compact encoding
     // depends on it: a coefficient above 12*sigma would not fit in 16 bits.
-    let limit = (12.0 * crate::statement::mask_std(width)) as u64;
+    let limit = (12.0 * crate::statement::mask_std(width)) as i64;
     for poly in &proof.response {
-        if poly.iter().any(|value| crate::centered(*value) <= -(limit as i64) || crate::centered(*value) >= limit as i64) {
+        if poly
+            .iter()
+            .any(|value| !within_infinity_bound(crate::centered(*value), limit))
+        {
             return Ok(false);
         }
     }
@@ -148,10 +159,10 @@ fn verify_inner(
     }
     let limit_prime = (12.0 * crate::statement::mask_std(MATRIX_COLS)) as i64;
     for poly in &proof.response_prime {
-        if poly.iter().any(|value| {
-            let centred = crate::centered(*value);
-            centred <= -limit_prime || centred >= limit_prime
-        }) {
+        if poly
+            .iter()
+            .any(|value| !within_infinity_bound(crate::centered(*value), limit_prime))
+        {
             return Ok(false);
         }
     }
@@ -794,6 +805,17 @@ mod tests {
         .unwrap();
         assert!(again);
         assert_eq!(observed, traced);
+    }
+
+    #[test]
+    fn the_infinity_bound_is_inclusive() {
+        assert!(within_infinity_bound(31_001, 31_001));
+        assert!(within_infinity_bound(-31_001, 31_001));
+        assert!(within_infinity_bound(0, 31_001));
+        assert!(!within_infinity_bound(31_002, 31_001));
+        assert!(!within_infinity_bound(-31_002, 31_001));
+        assert!(within_infinity_bound(20_075, 20_075));
+        assert!(!within_infinity_bound(20_076, 20_075));
     }
 
     #[test]

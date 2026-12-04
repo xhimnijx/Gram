@@ -159,6 +159,22 @@ def _l2_squared(vector: tuple[Poly, ...], p: SmileParameters) -> int:
     return sum(ring.l2_squared(poly, p) for poly in vector)
 
 
+def within_infinity_bound(value: int, limit: int, modulus: int) -> bool:
+    """True when the centered representative of `value` is within `limit` *inclusive*.
+
+    The rule is ``|centered| <= limit``. The Rust verifier used a strict comparison here
+    (rejecting exactly ``+/-limit``), so one coefficient value disagreed between the two
+    implementations; the 2026-12-04 audit found it (F5a). This helper is the shared
+    statement of the boundary, and the Rust side has the same predicate with a unit test.
+    """
+    if type(value) is not int or type(limit) is not int or type(modulus) is not int:
+        return False
+    if not 0 <= value < modulus or limit < 0:
+        return False
+    centered = value if value <= modulus // 2 else value - modulus
+    return -limit <= centered <= limit
+
+
 def _inner(left: tuple[Poly, ...], right: tuple[Poly, ...], p: SmileParameters) -> int:
     total = 0
     for a, b in zip(left, right):
@@ -1017,13 +1033,13 @@ def verify(
         # encoding depends on: a coefficient above 12*sigma would not fit in 16 bits.
         limit = response_bound_infinity(width)
         for poly in proof.response:
-            if any(min(value, sm.modulus - value) > limit for value in poly):
+            if any(not within_infinity_bound(value, limit, sm.modulus) for value in poly):
                 return False
         if _l2_squared(proof.response, sm) > _response_bound(width, sm):
             return False
         limit_prime = response_bound_infinity(sm.matrix_cols)
         for poly in proof.response_prime:
-            if any(min(value, sm.modulus - value) > limit_prime for value in poly):
+            if any(not within_infinity_bound(value, limit_prime, sm.modulus) for value in poly):
                 return False
         if _l2_squared(proof.response_prime, sm) > _response_bound(sm.matrix_cols, sm):
             return False

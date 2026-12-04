@@ -491,6 +491,19 @@ def _class_components_are_constants(class_bits, ring_degree: int) -> bool:
     return True
 
 
+def _statement_rings(spend):
+    """The rings the signatures must be checked against.
+
+    ``TaggedSpend.statement_rings()`` returns the builder-recorded statement rings when a
+    direct verifier supplied them, and the referenced rings otherwise. The chain always
+    calls ``value_bound`` first, which clears ``proof_rings``, so on consensus input this is
+    the referenced ring and the class components come from the ledger. The Rust seam used to
+    pass ``spend.rings`` directly, so a spend with ``proof_rings != rings`` verified in Rust
+    and failed in Python (2026-12-04 audit, F5b).
+    """
+    return spend.statement_rings()
+
+
 def verify_tagged_spend(parameters, spend) -> bool:
     """The node's verifier, routed through Rust, for a tagged spend.
 
@@ -513,7 +526,7 @@ def verify_tagged_spend(parameters, spend) -> bool:
                 # Fail closed on a statement this system's proof was never sound for; the review is why.
                 return False
     for position, (ring_keys, tag, signature) in enumerate(
-        zip(spend.rings, spend.tags, spend.signatures)
+        zip(_statement_rings(spend), spend.tags, spend.signatures)
     ):
         if parameters.class_rows:
             bits = bits_per_input[position]

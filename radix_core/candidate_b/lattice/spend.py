@@ -5,8 +5,8 @@ authorises a spend and checks value balance, and it is the **untagged** half of 
 spend layer: `Spend` carries no linkable handle, so a ledger cannot tell a first
 spend from a second one. The live chain therefore does not use it. It uses
 `radix_testnet.tagged.TaggedSpend`, built on `ring_signature.sign_tagged`, which adds
-the same-witness tag that makes double spending detectable and the P0-1 value-adjusted
-rings that bind the declared input value to a real note.
+the same-witness tag that makes double spending detectable and the P0-1b class-row
+statement that binds the declared input value to a real note.
 
 The untagged path is still real, still tested, and still shipped as a reference: the
 `radix_testnet.prover` seam exposes it for the tests that exercise the untagged

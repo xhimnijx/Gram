@@ -290,7 +290,7 @@ irrelevant:
 | `ring_key_hashes` | list[list[base64url string (12 bytes)]] | one **ordered** tuple of `DECOYS` ring-member **references** per input; see section 7.3 |
 | `outputs` | list[{key, value[, hint]}] | `key` is the 2,048-byte encoded public key as base64url, `value` an int in `[0, MAX_ATOM)`, optional C-8 `hint` as base64url |
 | `fee` | int | atoms paid to the miner, in `[0, MAX_ATOM)` |
-| `signatures` | list[base64url string] | one encoded proof per input, each over the value-adjusted ring (§8.2) |
+| `signatures` | list[base64url string] | one encoded proof per input, each over the class-row statement (§8.2) |
 | `tags` | list[base64url string] | one tag per input, as the raw tag bytes (`k'` ring elements); the tags within one transaction MUST be distinct |
 
 **Exactly these eight fields, and no others.** A payload with an extra field is refused rather than
@@ -540,25 +540,27 @@ is affected.
 verifier MUST refuse the transaction. Otherwise one key's value could be claimed twice while the
 spent-tag set — being a set — recorded it once.
 
-**Several inputs are bound independently (PLAN W-1).** The rule is stated per input: input `i` with
-declared value `V_i` is checked against the value-adjusted ring derived from **its own** declared
-value and the anchor state. Nothing is aggregated before the shift, so an honest input cannot carry
-a forged one: the honest input's member is unchanged, but the forged input's own member is shifted
-and has no witness. The balance relation `sum(input_values) == sum(outputs) + fee` is over the whole
-transaction (all signatures sign that one message), and it is sound across inputs only because each
-summand is separately proven against a note: the tags being distinct means the inputs open distinct
-keys, hence distinct notes, so the sum is backed by real value rather than by arithmetic over
-declared numbers. A key that holds more than one note can still only ever be spent once (one tag),
-which is why the distinct-tag rule is load-bearing here and not a tidy-up.
+**Several inputs are bound independently (PLAN W-1).** The rule is per input: input `i` with declared
+value `V_i` is checked against the class components derived from **its own** declared value and the
+anchor state. Nothing is aggregated, so an honest input cannot carry a forged one: the honest input's
+member is stamped `b = 0` and opens, while a member for a value the note does not hold is stamped
+`b = 1` and cannot be opened. The balance relation `sum(input_values) == sum(outputs) + fee` is over
+the whole transaction (all signatures sign that one message), and it is sound across inputs only
+because each summand is separately proven against a note: the tags being distinct means the inputs
+open distinct keys, hence distinct notes, so the sum is backed by real value rather than by
+arithmetic over declared numbers. A key that holds more than one note can still only ever be spent
+once (one tag), which is why the distinct-tag rule is load-bearing here and not a tidy-up.
 
-**What it proves.** The adjusted member for a value the real note does not hold has no obtainable
-short preimage, so the declared value must be the value of the note that is being opened. The
-security assumptions and the remaining gap (amount commitments, range proofs, balance as a proven
-relation) are stated in `docs/SOUNDNESS-PROOFS.md` §§4–5.
+**What it proves.** A member stamped `1` (the ledger does not record the declared value under that
+key) has no obtainable witness: on the zero row the extracted relation forces `c* · b_iota = 0`, and a
+constant `b_iota = 1` would force `c* = 0`, which extraction excludes. So the declared value must be
+the value the ledger records for the opened note. The relaxed-extraction argument, its assumptions
+and the remaining gap (amount commitments, range proofs, balance as a proven relation) are stated in
+`docs/SOUNDNESS-PROOFS.md` §§4–8.
 
-**Invalidation.** The statement for a version 3 transaction was derived without the shift, so no
-version 3 signature verifies under this rule. That is the whole reason the envelope version moved
-even though no field changed.
+**Invalidation.** The statement for a version 3 transaction was derived under the retired public-shift
+rule, so no version 3 signature verifies under this rule. That is the whole reason the envelope
+version moved even though no field changed.
 
 ## 9. The state root
 
@@ -750,7 +752,7 @@ Applied in this order, and the order matters because fees must be known before t
       name a key with an immature reward. The tags within the transaction MUST be distinct, the
       input count MUST NOT exceed `MAX_INPUTS` (§7.1: the proof budget divided by one proof, 2 at
       this revision), the `fee` MUST be in `[0, MAX_ATOM)`, and the signatures MUST be checked
-      against the **value-adjusted ring statement** derived from the snapshot in step 1 (§8.2).
+      against the **class-row statement** derived from the snapshot in step 1 (§8.2).
       Decoding produces the referenced ring from its references, so there is no separate "declared
       ring equals resolved ring" comparison: the references are the only naming of the ring on the
       wire, and the adjusted statement is derived from them by the verifier;
@@ -989,7 +991,7 @@ accepted for correctness and still bounded by `MAX_BLOCK_BYTES`. **Superseded by
 form is now a 12-byte reference carried as base64url.
 
 **Q. The transaction envelope is version 4, and the payload is unchanged (PLAN P0-1).** The
-envelope version moved without a single field moving. P0-1 gives the verifier a value-adjusted ring
+envelope version moved without a single field moving. P0-1b gives the verifier a class-row statement
 statement (§8.2) derived from the anchor state, so a spend's declared input values are bound to
 notes that really hold them. A version 3 transaction's signatures were made against the unadjusted
 statement and cannot verify under the new rule, so version 3 joins 1 and 2 as retired and is
