@@ -1,6 +1,8 @@
-# Status — 2026-12-03
+# Status — 2026-12-04
 
-**One line:** the money is no longer forgeable, and three adversarial reviews say what that does **not** buy. The broken value-binding construction was replaced by a class-row statement that admits no witness for a key the ledger does not record at the declared value; the forgery that minted 999,999,999 atoms from a 1-atom note can no longer be built or verified, and the honest path still works end to end. The same day's reviews found a **critical** defect elsewhere -- the Rust prover's mask seed was passed on the command line and a captured seed recovers the spend secret (fixed), the Rust/Python differential suite had been dead for the whole P0-1b change (fixed), and the estimator was pricing a superseded matrix (re-run: 2^153.9, not 2^154.8). What the reviews also made impossible to keep saying: **the effective anonymity set is not 1,024** -- it is the number of ring members whose note holds the declared value, which is public (`docs/ANONYMITY.md`). See `docs/REVIEWS-2026-12-03.md`.
+**One line:** the money is no longer forgeable, the value binding is a class-row statement rather than a
+public shift, and several adversarial reviews say what that does **not** buy. The live plan state and the
+exact blockers are in [`PLAN.md`](PLAN.md) and [`docs/BLOCKED.md`](docs/BLOCKED.md).
 
 > Research prototype. No audit, no security claim, no value, not a currency.
 
@@ -24,27 +26,31 @@ of the gap.
 
 ## The security position, stated precisely
 
-**What is claimed:** a spend cannot invent value. A verifier derives a key from the public shift and the declared
-amount, and checks the signature against it. The soundness argument is **inhomogeneous module-SIS over
-`R_q = Z_q[X]/(X^128+1)`**.
+**What is claimed:** a spend cannot invent value. The proved matrix has a **zero row**, and every ring member
+carries a constant class component on it: `0` if the anchor ledger records that key at the declared value, `1`
+otherwise. SMILE's extraction gives the relaxed relation `A_ext · s* = c* · E_ι`; on the zero row
+this is `0 = c* · b_ι`, and a constant `b_ι = 1` forces `c* = 0`, which the extractor excludes.
+The soundness argument is written in [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md).
 
 **What that claim rests on, and this is the honest part:**
 
-1. **It is a construction invented for this project**, not a transcription of a published scheme. Everything else in
-   the system is a careful port of SMILE (ePrint 2021/564). This one piece is original, and **nobody has reviewed
-   it.** It is written up in `docs/VALUE-BINDING.md`, and it is the single highest-risk thing here.
+1. **It is a construction invented for this project**, not a transcription of a published scheme. Everything else
+   in the system is a careful port of SMILE (ePrint 2021/564). This one piece is original, and **nobody outside
+   the project has reviewed it.** It is written up in `docs/SOUNDNESS-PROOFS.md` (assumptions, lemmas, and the
+   eight things it does not prove); `docs/VALUE-BINDING.md` is the superseded record of the retired shift.
 2. **The estimator has been run** (commit `67e4e7d`, reproduced to the bit on 2026-12-03): relation A is
    **2^158.0** classical, and the binding relation B0 -- the weakest, and the one that matters -- is **2^153.9**
    classical / 2^179.5 MATZOV, with a +/-15-bit band. It bounds **generic** lattice attacks only: at
    `ord_256(q) = 4` the ring is partially split and the estimator does not model that structure (C-17). Evidence:
    `docs/ESTIMATOR.md` and `docs/vectors/estimator-sis.json`.
-3. **Amounts are public** (D9). Hiding the value of a transaction was investigated and does not work at these
-   parameters, because `R_q` decomposes into 32 independent slots and every provable relation is a product of
-   per-slot constraint sets. Hiding *who paid whom* does work.
+3. **Amounts are public** (D9, with its 2026-12-04 correction note). The paper's coefficient-domain encoding is
+   inexpressible in this relation class, and the in-system prototype is conditional and over the operative wire
+   budget; that is a scope-and-cost decision, not a proof that no construction exists. Hiding *who received*
+   does work, within the `n_V` effective anonymity set.
 
 ## What is implemented and tested
 
-- **2,300+ automated tests** on the push gate, plus a nightly real-crypto suite.
+- **2,600+ collected checks** (about 2,470 on the push gate), plus a nightly real-crypto suite.
 - **~90 Rust tests**, including a byte-identical differential oracle for the set matrix.
 - **Two implementations that verify each other's proofs**, in both directions. That cross-check has caught defects
   neither implementation's own tests found.
@@ -56,7 +62,7 @@ amount, and checks the signature against it. The soundness argument is **inhomog
 - **Not audited.** Two informal reviews found four real defects. That is not an audit, and the audit is the single
   outstanding item that no amount of work here substitutes for.
 - **The value binding is unreviewed** (above). This is the most important line in this document.
-- **A phone has never run the prover.** The memory floor is measured at 24.3 MiB, which fits with a 42x margin, and
+- **A phone has never run the prover.** The memory floor is measured at 28.5 MiB, which fits with a 36x margin, and
   the CPU multiplier is sourced — but every phone figure is a projection.
 - **No 24-hour soak, let alone four weeks.** The harness exists and refuses to report PASS below 86,400 s; the
   longest run so far is 45 minutes (3.12%), verdict `INCOMPLETE_SHORTENED`.
@@ -98,26 +104,32 @@ command that produced it, or it is a rumour.
 
 ## What is still open, and why
 
-- **C-3, T-9, W-11, T-10** -- independent audits and pen tests. Need firms and budget.
-- **C-5, G-2** -- written soundness proofs reviewed by an external cryptographer. The value binding is a
-  construction invented for this project and nobody has reviewed it. This is the largest remaining risk.
-- **F-1, F-6, W-9** -- a phone has never run the prover. Memory fits with a 42x margin and the CPU multiplier is
-  sourced, but every phone figure is a projection.
-- **F-7, T-5, T-7** -- 24-hour and multi-week soaks, and a public testnet. Wall clock, not work.
-- **N-5, F-4, G-5** -- 50-node and 100-node networks. Every network test here is loopback in one process.
-- **E-3, E-4, E-5, E-6, E-7, X-1, X-5** -- ceremony, legal, governance, exchanges, named owners, comms. People.
-- **O-5, O-6** -- rehearsals "by someone who did not write it", an on-call rota and a bug bounty.
-- **P0-7 and M1** -- P0-7's 10^9 conservation clause is **deliberately unsatisfiable** (an accounting identity
-  cannot catch a balanced lie, which is why value binding exists), so M1 can never close while it depends on it.
-  That needs an owner decision, not code.
+The live list with the exact unblocking condition is [`docs/BLOCKED.md`](docs/BLOCKED.md) section by section. The short
+version:
+
+- **External people:** C-3/C-4 (audits), C-5 (external review of the soundness proofs), T-9/T-10/W-11 (security audit and
+  pen tests), C-14 (the transport is implemented but not audited), C-2 (the estimator is committed and needs an audit to
+  cite it).
+- **Reopened because their own done-when was unmet:** **C-13** (needs a declared target device or an owner-signed budget
+  renegotiation), **C-17** (the full automorphism group was not computed; the 8-bit bound rests on an unproven premise),
+  **C-1** (the value-binding construction was delivered by P0-1b, but the confidential-amount research question was
+  resolved negatively, not delivered — the owner must restate which done-when the tick means).
+- **Owner decisions:** C-10 (accept the measured rejection-sampling timing channel, or pay ~3-4x proving time for
+  constant work), W-2 (one-time addressing for mining rewards needs a hard fork), A-4 (client-side signing as a light
+  wallet).
+- **Hardware and wall clock:** F-1/F-6/W-9 (a phone), F-7/T-5/T-7 (soaks and a public testnet), N-5/F-4/G-5 (real
+  multi-machine networks).
+- **Deliberately unsatisfiable:** P0-7's 10^9 conservation clause (an accounting identity cannot catch a balanced lie,
+  which is why value binding exists), so M1 stays open while it depends on it; that needs an owner decision.
 
 ## Pointers
 
 | Document | What |
 |---|---|
 | `PLAN.md` | Every task, what is done, what is blocked on what |
-| `docs/VALUE-BINDING.md` | **The one document a reviewer should read** |
+| `docs/SOUNDNESS-PROOFS.md` | **The one document a reviewer should read** |
+| `docs/VALUE-BINDING.md` | The superseded record of the retired public-shift construction (kept for history) |
 | `docs/DECISIONS.md` | Every architecture decision, with reasoning |
 | `docs/P0-REGRESSION-AUDIT.md` | Which security tests actually fail without their fix |
-| `PLAN.md` | 93 of 160 items closed; the rest are blocked on people, hardware or wall clock |
+| `PLAN.md` | 97 of 154 tracked items closed (plus 6 milestones, 1 met); each open item's blocker is stated in `docs/BLOCKED.md` |
 | `../docs/README.md` | The documentation index |

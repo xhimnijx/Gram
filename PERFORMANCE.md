@@ -1,9 +1,10 @@
 # Performance
 
 What a spend costs, measured where it can be measured and modelled where it cannot.
-The distinction matters: the proof has **not** been ported to Rust, so the Rust
-numbers below are a validated model, not an end-to-end timing. Everything in the
-first two tables is measured.
+**Dated record: this page describes the 2026-11 Python-reference run.** The Rust port has since become the real
+prover and verifier, so the Rust numbers below are no longer a model; the current measured figures are in
+[`docs/PROOF-BUDGET.md`](docs/PROOF-BUDGET.md) (228 ms prove, 60 ms verify) and the current proof is 23,296 B,
+not the pre-P0-1b 21,760 B quoted in the tables.
 
 ## Instrumentation
 
@@ -50,7 +51,7 @@ build, eight proofs:
 
 | | before the slot-domain set matrix | **current** |
 |---|---|---|
-| proof size | 21,760 bytes | **21,760 bytes** (unchanged) |
+| proof size | 21,760 bytes | **23,296 bytes** (23,808 tagged; P0-1b added the class row) |
 | **prove** | 496 ms | **227.8 ms** |
 | **verify** | 110 ms | **60.4 ms** (in process), **75.6 ms** through the binary |
 | attempts per proof | 9.75 | ~4 median (cap 64) |

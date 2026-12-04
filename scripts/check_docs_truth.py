@@ -112,7 +112,7 @@ EXEMPT_PATHS = ("docs/history/",)
 #: Lines that themselves mark the value as historical are fine inside a current document.
 HISTORICAL_LINE = re.compile(
     r"superseded|historical|retired|pre-P0-1b|before P0-1b|used to|no longer|was \d|"
-    r"withdrawn|archive|not 2\^|below the 2\^|rather than the|changed from|replaced|up from",
+    r"withdrawn|archive|not 2\^|below the 2\^|rather than the|changed from|replaced|up from|untagged shape",
     re.IGNORECASE,
 )
 
@@ -403,17 +403,21 @@ def find_stale_closed_count(root: pathlib.Path | None = None) -> list[str]:
     plan_text = plan_path.read_text(encoding="utf-8")
     blocked_text = blocked_path.read_text(encoding="utf-8")
     expected = plan_counts(plan_text)
-    match = CLOSED_COUNT.search(blocked_text)
-    if match is None:
-        return ["BLOCKED.md has no closed/open headline; the plan's state is unstated"]
-    stated = tuple(int(group) for group in match.groups())
-    if stated == expected:
-        return []
-    return [
-        f"BLOCKED.md says {stated[0]} of {stated[1]} tracked closed (plus {stated[2]} milestones, "
-        f"{stated[3]} met); PLAN's checkboxes say {expected[0]} of {expected[1]} "
-        f"(plus {expected[2]} milestones, {expected[3]} met)"
-    ]
+    problems: list[str] = []
+    for name, text in (("BLOCKED.md", blocked_text), ("PLAN.md header", plan_text)):
+        match = CLOSED_COUNT.search(text)
+        if match is None:
+            if name == "BLOCKED.md":
+                problems.append("BLOCKED.md has no closed/open headline; the plan's state is unstated")
+            continue
+        stated = tuple(int(group) for group in match.groups())
+        if stated != expected:
+            problems.append(
+                f"{name} says {stated[0]} of {stated[1]} tracked closed (plus {stated[2]} milestones, "
+                f"{stated[3]} met); PLAN's checkboxes say {expected[0]} of {expected[1]} "
+                f"(plus {expected[2]} milestones, {expected[3]} met)"
+            )
+    return problems
 
 
 def find_false_negations(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:

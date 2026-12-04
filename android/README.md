@@ -28,7 +28,9 @@ Plugin, which is why the APK is 24 KB.
 
 ## Install it on your phone
 
-The APK is attached to the GitHub release:
+There are **no prebuilt downloads**: the one historical release was withdrawn after a consensus hard fork, and
+the APK is not attached to it. Build the APK locally with the Gradle project in this directory and install it as
+below. (The wallet in the app holds no keys: same warning as everywhere else.)
 
 **<https://github.com/xhimnijx/Gram/releases>** → download `RadixTestnet-android.apk`
 

@@ -488,6 +488,16 @@ than `|Aut|`. The 2026-12-04 adversarial audit reopened the item on exactly that
 Plesken–Souvignier-style isometry enumeration on scaled-down module lattices (d = 16/32, small q, synthetic A) to test
 whether generic module lattices have isometry group exactly `⟨T⟩`, then on the actual 1664-dimensional lattice.
 
+**First computed result (2026-12-04, scaled analogues).** `experiments/c17_isometry_analogue.py` builds q-ary kernel
+lattices with the same structure -- `R_q = Z_q[X]/(X^n+1)` with `ord_2n(q) = 4` (quartic slots), a random module matrix,
+and `L⊥(A)` -- and runs Sage's Plesken–Souvignier automorphism enumeration on them. For every **n = 8** instance
+(six instances: two shapes times three seeds, lattice dimensions 16 and 24) the automorphism group order is **exactly
+2n = 16**, the order of the rotation group `⟨T⟩`: the premise `Aut(L⊥(A)) = ⟨T⟩` holds in these analogues.
+Artifact: `experiments/c17-isometry-analogue/results.json`; pinned by `tests/test_c17_isometry_analogue.py`. The n = 16
+analogues (dimensions 32 and 48) **exceeded a fifteen-minute enumeration budget and were stopped** -- they are not
+evidence either way, and the real 1664-dimensional lattice remains infeasible. So this supports, and does not prove, the
+8-bit bound; C-17 stays open until the larger analogue and either the full group or a conditional statement exist.
+
 ## 7. Effect on the published estimator figure
 
 The estimator run in [ESTIMATOR.md](ESTIMATOR.md) prices the **generic** q-ary lattice for both relations:

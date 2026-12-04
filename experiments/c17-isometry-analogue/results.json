@@ -1,0 +1,75 @@
+{
+ "what": "Exact automorphism-group orders for scaled analogues of L-perp(A), computed with Sage's Plesken-Souvignier enumeration, compared with the order-2n rotation T that the C-17 argument assumes is the whole automorphism group.",
+ "how": "experiments/c17_isometry_analogue.py, run in the estimator environment: MAMBA_ROOT_PREFIX=/opt/mamba /opt/bin/micromamba run -n est python experiments/c17_isometry_analogue.py",
+ "structure": "R_q = Z_q[X]/(X^n+1) with ord_{2n}(q) = 4 (quartic slots, as in the real ring), a random rows x cols matrix over it, and the q-ary kernel lattice L-perp(A).",
+ "instances": [
+  {
+   "n": 8,
+   "rows": 1,
+   "cols": 2,
+   "q": 5,
+   "seed": 1,
+   "lattice_dim": 16,
+   "aut_order": 16,
+   "rotation_order": 16,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 8,
+   "rows": 1,
+   "cols": 2,
+   "q": 5,
+   "seed": 2,
+   "lattice_dim": 16,
+   "aut_order": 16,
+   "rotation_order": 16,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 8,
+   "rows": 1,
+   "cols": 2,
+   "q": 5,
+   "seed": 3,
+   "lattice_dim": 16,
+   "aut_order": 16,
+   "rotation_order": 16,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 8,
+   "rows": 2,
+   "cols": 3,
+   "q": 5,
+   "seed": 1,
+   "lattice_dim": 24,
+   "aut_order": 16,
+   "rotation_order": 16,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 8,
+   "rows": 2,
+   "cols": 3,
+   "q": 5,
+   "seed": 2,
+   "lattice_dim": 24,
+   "aut_order": 16,
+   "rotation_order": 16,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 8,
+   "rows": 2,
+   "cols": 3,
+   "q": 5,
+   "seed": 3,
+   "lattice_dim": 24,
+   "aut_order": 16,
+   "rotation_order": 16,
+   "aut_is_exactly_rotation": true
+  }
+ ],
+ "not_computed": "The n=16 analogues (lattice dimension 32 and 48) exceeded a fifteen-minute enumeration budget and were stopped; they are not evidence either way. The real 1664-dimensional instance remains infeasible.",
+ "result": "For every n=8 instance the automorphism group order equals 2n exactly, the order of the rotation group <T> -- so in these analogues the premise 'Aut(L-perp(A)) = <T>' holds, supporting (not proving) the C-17 8-bit bound."
+}

@@ -1,6 +1,6 @@
 # Documentation index
 
-Sixty documents, which is too many to browse. This page puts them in the order a person actually needs them.
+Ninety-one documents, which is too many to browse. This page puts them in the order a person actually needs them.
 
 Start with the **[README](../README.md)**, then come back here.
 
@@ -81,7 +81,7 @@ binding, which is original and unreviewed.
 | Document | What it covers |
 |---|---|
 | [`WIRE-PROTOCOL.md`](WIRE-PROTOCOL.md) | Message formats |
-| [`WIRE-V5.md`](WIRE-V5.md) | The current wire format (v5) |
+| [`WIRE-V5.md`](WIRE-V5.md) | A dated record: wire v5 is retired (current: protocol 3, envelope 6) |
 | [`TRANSPORT-ENCRYPTION.md`](TRANSPORT-ENCRYPTION.md) | The hybrid X25519 + ML-KEM handshake and AES-GCM frames |
 | [`GOSSIP.md`](GOSSIP.md) | Inventory gossip and relay |
 | [`N-6-DISCOVERY.md`](N-6-DISCOVERY.md) | Bootstrap, peer store, and a **measured** eclipse defence |
@@ -90,7 +90,7 @@ binding, which is original and unreviewed.
 | [`N-10-SYNC.md`](N-10-SYNC.md) | Headers-first sync |
 | [`N-11-MEMORY.md`](N-11-MEMORY.md) | The memory bound, proved by RSS in a child process |
 | [`LATENCY.md`](LATENCY.md) | Propagation measurements |
-| [`G-5-NETWORK-SCALE.md`](G-5-NETWORK-SCALE.md) | Fork, partition, reorg and restart on a real 100-node network, and what it cost |
+| [`G-5-NETWORK-SCALE.md`](G-5-NETWORK-SCALE.md) | Fork, partition, reorg and restart with 100 loopback listeners in one process (not real hosts), and what it cost |
 | [`S-7-SIGNED-CHECKPOINTS.md`](S-7-SIGNED-CHECKPOINTS.md) | Signed checkpoints |
 
 ## 6. Storage and scale
