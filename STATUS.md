@@ -34,8 +34,12 @@ and the C-2 estimator pricing, followed by a new independent review before any r
 is the costed fallback if the evidence says route (i) cannot claim. **The prerequisites are now done**
 (scaled CB-1 experiment + C-2 pricing): the CB-1 experiment neither falsifies nor supports CB-1 at V2, and the
 C-1 mask's generic-SIS estimate is **2^122.06** classical — 5.9 bits below 2^128 — so **route (i) cannot claim
-128 bits**; it continues only as an unclaimed prototype. Next: cost route (ii) or record the no-claim outcome.
-See `docs/DECISIONS.md` D17 and `docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`.
+128 bits**; it continues only as an unclaimed prototype. **Route (ii) is now costed and not chosen (D19):** it cannot support a 128-bit claim on today's evidence
+(ceiling ≈2^-121.66 under unpriced assumptions, 2^-113.66 at [25]'s own parameters; the fully-splitting modulus
+destroys SMILE's extraction theorem; the 1,024 ring is off the `l=128` ladder; 16–30 months plus a budget
+renegotiation). **The V2 claim track is stopped.** Route (i) remains an explicitly unclaimed prototype; the
+bounded no-code feasibility package is described but not authorised. See `docs/DECISIONS.md` D17/D19 and
+`docs/ROUTE-II-COSTING.md`.
 
 ## What changed since 2026-11-09
 

@@ -1,6 +1,6 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-04. **100 of 173 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
+**Status:** 2026-12-04. **101 of 175 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
 and exactly what would unblock each are in [`docs/BLOCKED.md`](docs/BLOCKED.md); the closed count is checked by
 `scripts/check_docs_truth.py` against these checkboxes, so this line cannot drift silently.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
@@ -200,6 +200,16 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
   evidence-for-a-regime only). *Done when:* the experiment script, its parameters, its timeout, its result and
   its limitations are committed and reproduced by one command. **Done 2026-12-04:** `experiments/confidential_v2/cb1_scaled.py` + `docs/CONFIDENTIAL-V2-CB1-EXPERIMENT.md` (d=2/4/8, three seeds, both outcomes and limitations, reproduced by one command).
 - [x] **C-35** (M) **C-2 estimator run for the V2 instances (D17 prerequisite).** Run the estimator on `B0`
+- [x] **C-36** (L) **Cost route (ii) (ULP / fully-splitting modulus) and decide.** *Done 2026-12-04 (D19):*
+  four component documents + five scripts under `docs/ROUTE-II-*` and `experiments/route_ii/`; route (ii) is
+  costed-and-not-chosen (no 128-bit claim on today's evidence; ceiling ≈2^-121.66 under unpriced assumptions;
+  2^-113.66 at [25]'s parameters; SMILE extraction theorem does not transfer; 1,024 ring off the `l=128`
+  ladder; 16–30 months + budget renegotiation). The V2 claim track is stopped; nothing activates.
+- [ ] **C-37** (M) **Bounded no-code route-(ii) feasibility package (optional, owner-authorised only).** If the
+  owner ever wants a cheap decisive answer: statement spec, `q ≡ 1 mod 256` + C-17-style structural check, C-2
+  estimator, ULP-extraction + boost note with an internal attack, against the kill criteria in
+  `docs/ROUTE-II-COSTING.md` §4. *Done when:* the package is run (or explicitly declined), the outcome is
+  recorded with evidence, and no claim is made unless a new independent review signs one. **Not authorised.**
   (1280x20736 and 1280x11648), `B_c` (2304x2688) and `[B_c;b_c]` (2432x2688) with pinned labels and commit
   `docs/vectors/estimator-sis-v2.json` (do not overwrite the shipped `estimator-sis.json`); state the cost
   model, the target provenance and the estimator commit. *Done when:* the artifact exists, `docs/ESTIMATOR.md`

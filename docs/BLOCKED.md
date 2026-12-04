@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**100 of 173 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**101 of 175 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 **99 of 162 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
@@ -91,6 +91,12 @@ tests are now marked slow (nightly/slow suite) rather than blocking merges. The 
 nodes should be measured before the marker is removed; it is not a claimed code defect. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
 | **D17 (V2 route and claim level) — DECIDED (b), 2026-12-04** | **Decision (owner-delegated): keep route (i)
+| **D19 (route-(ii) costing) — DECIDED, 2026-12-04** | **The V2 claim track is stopped; route (ii) is
+costed-and-not-chosen.** Route (ii) cannot support a 128-bit claim on today's evidence (ceiling ≈2^-121.66 under
+unpriced assumptions, 2^-113.66 at [25]'s parameters; SMILE's extraction theorem does not transfer to a
+fully-splitting modulus; the 1,024 ring is off the `l=128` ladder; 16–30 months + budget renegotiation).
+Route (i) remains D17's unclaimed prototype; the bounded no-code feasibility package is NOT authorised. Full
+costing: `docs/ROUTE-II-COSTING.md`; no claim, no activation. |
 as an explicitly unclaimed prototype, not a claim track.** Prerequisites before any future claim decision:
 fix the round-2 mechanical findings; implement and run the scaled-down CB-1 experiment; run the C-2 estimator
 pricing (`B0` 1280x20736/11648, `B_c`, `[B_c;b_c]`) and commit `docs/vectors/estimator-sis-v2.json`; then a

@@ -56,7 +56,9 @@ prototype, with the scaled-down CB-1 experiment and C-2 pricing as the prerequis
 decision (`docs/DECISIONS.md` D17). The prerequisites are now done: the scaled CB-1 experiment neither
 falsifies nor supports CB-1 at V2, and the C-1 mask's generic-SIS estimate is 2^122.06 classical (5.9 bits below
 2^128), so route (i) cannot claim 128 bits and continues only as an unclaimed prototype; route (ii) is being
-costed next. Record:
+costed next. **That costing is done (D19): route (ii) is costed and not chosen** — it cannot support a
+128-bit claim on today's evidence, so the V2 claim track is stopped; route (i) remains an explicitly unclaimed
+prototype and no confidentiality/anonymity claim is made. Record:
 [round 2](docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
 
 **No confidentiality or anonymity claim is made.** The shipped software still has public amounts and the
