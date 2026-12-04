@@ -31,6 +31,7 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`SOUNDNESS-PROOFS.md`](SOUNDNESS-PROOFS.md) | **The novel construction.** How a spend is bound to a real note: assumptions, lemmas, and the eight things it does not prove |
 | [`VALUE-BINDING.md`](VALUE-BINDING.md) | The **superseded** design note of the retired public-shift construction (kept as history) |
 | [`VALUE-BINDING-REVIEW.md`](VALUE-BINDING-REVIEW.md) | **THE REVIEW THAT BROKE IT.** An independent review showing P0-1 does not bind value; the pin is now `tests/test_value_binding_is_fixed.py`, asserting the forgery is refused |
+| [`SITE-VISUALISATIONS.md`](SITE-VISUALISATIONS.md) | **Direction: the site as a live view of the network** -- real-time visualisations, the truth/privacy rules they must obey, and a phased path |
 | [`REVIEWS-2026-12-03.md`](REVIEWS-2026-12-03.md) | **Three adversarial reviews**: what they found, what was fixed, what a human should look at next |
 | [`AUDITS/2026-12-04-independent-cryptographer.md`](AUDITS/2026-12-04-independent-cryptographer.md) | **The 2026-12-04 independent review** of value binding and the SMILE/transcript path (Scope A/B): findings F1-F8, answers to the audit brief's seven questions, and what was not audited |
 | [`CONFIDENTIAL-V2.md`](CONFIDENTIAL-V2.md) | **Owner decision D15: private amounts + unfiltered ring anonymity** -- the programme brief, contract and workstream tracking |
