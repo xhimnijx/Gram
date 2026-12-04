@@ -191,7 +191,7 @@ some slot -- the tag can differ in those slots, and the earlier version of this 
      `‖y‖ ≤ ‖s*‖ + ‖c*·s‖ ≤ 2β' + 128·mu·sqrt(ell·d) ≈ 2^17.72`. The priced A instance was computed for
      `2β' = 2^17.56`, so it covers this to within ~0.16 bits -- a bound, not an exact instance;
    * **both spends forged** (no honest tag to compare against): `x = c2·s1 − c1·s2 ∈ ker A` with
-     `‖x‖ ≤ 128(‖s1‖+‖s2‖) ≤ 2^8·2β' ≈ 2^24.56` worst case (typical challenge spectral radius gives ~2^22-2^23). The
+     `‖x‖ ≤ 128(‖s1‖+‖s2‖) ≤ 128·2β' = 2^7·2^17.56 ≈ 2^24.56` worst case (typical challenge spectral radius gives ~2^22-2^23). The
      committed instance was priced at `2β'`, so extrapolating the estimator's sensitivity (~0.3 bits of cost per bit
      of target) this is up to ~2.4 bits lower (≈2^155.6) -- still far above 128, but **not covered by the exact
      priced instance**. The earlier text said "M-SIS on the tag rows"; that was the wrong matrix and it was too
