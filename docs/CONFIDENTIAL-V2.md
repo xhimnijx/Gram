@@ -140,6 +140,11 @@ relation 24 rows × 34 columns with W_0 = 49; the 2-in/2-out composition 48×68 
 documented ~408 KB wire is the rounded 2.5x figure). Both modules are experimental, are not imported by any product path (an AST
 test proves it), and change no consensus rule.
 
+**Review package (2026-12-04):** `AUDIT-BRIEF-V2.md` at the repository root is the engagement brief for an
+independent cryptographer: seven scopes (coin binding first), the construction in five minutes, the seven
+questions we most want answered (including "what is the cheapest way to kill this?"), the evidence and
+reproduction commands, and the statement that no audit, claim or activation exists.
+
 **Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;
 consensus-level no-wrap; the ZK simulation argument; then the Python prototype, with the "minimum evidence set" in the
 risk document as the acceptance bar.
