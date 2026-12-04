@@ -372,6 +372,50 @@ def find_figure_without_caveat(root: pathlib.Path | None = None) -> list[tuple[s
     return problems
 
 
+#: The closed/open headline in BLOCKED.md, and the PLAN checkboxes it must agree with.
+CLOSED_COUNT = re.compile(
+    r"(\d+) of (\d+) tracked items are closed\W*\(plus (\d+) milestones, (\d+) of which (?:is|are) met\)"
+)
+MILESTONE_LINE = re.compile(r"^- \[[ x]\] \*\*M\d+")
+
+
+def plan_counts(plan_text: str) -> tuple[int, int, int, int]:
+    """(tracked_closed, tracked_total, milestones, milestones_met) from PLAN's checkbox lines."""
+    lines = plan_text.splitlines()
+    items = [line for line in lines if re.match(r"^- \[[ x]\]", line)]
+    milestones = [line for line in items if MILESTONE_LINE.match(line)]
+    tracked = [line for line in items if not MILESTONE_LINE.match(line)]
+    return (
+        sum(1 for line in tracked if line.startswith("- [x]")),
+        len(tracked),
+        len(milestones),
+        sum(1 for line in milestones if line.startswith("- [x]")),
+    )
+
+
+def find_stale_closed_count(root: pathlib.Path | None = None) -> list[str]:
+    """The headline count does not match the plan it describes."""
+    root = ROOT if root is None else root
+    plan_path = root / "PLAN.md"
+    blocked_path = root / "docs" / "BLOCKED.md"
+    if not plan_path.exists() or not blocked_path.exists():
+        return []
+    plan_text = plan_path.read_text(encoding="utf-8")
+    blocked_text = blocked_path.read_text(encoding="utf-8")
+    expected = plan_counts(plan_text)
+    match = CLOSED_COUNT.search(blocked_text)
+    if match is None:
+        return ["BLOCKED.md has no closed/open headline; the plan's state is unstated"]
+    stated = tuple(int(group) for group in match.groups())
+    if stated == expected:
+        return []
+    return [
+        f"BLOCKED.md says {stated[0]} of {stated[1]} tracked closed (plus {stated[2]} milestones, "
+        f"{stated[3]} met); PLAN's checkboxes say {expected[0]} of {expected[1]} "
+        f"(plus {expected[2]} milestones, {expected[3]} met)"
+    ]
+
+
 def find_false_negations(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
     """Every current document that still says the estimator has not been run."""
     root = ROOT if root is None else root
@@ -415,6 +459,13 @@ def main() -> int:
     false_negations = find_false_negations()
     uncaveated = find_figure_without_caveat()
     retired = find_retired_prefix()
+    stale_count = find_stale_closed_count()
+    if stale_count:
+        print(f"{len(stale_count)} stale closed-count claim(s):", file=sys.stderr)
+        for problem in stale_count:
+            print(f"  {problem}", file=sys.stderr)
+        return 1
+
     if retired:
         print(f"{len(retired)} current document line(s) show a retired address prefix:", file=sys.stderr)
         for path, number, token in retired:

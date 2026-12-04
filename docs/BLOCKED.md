@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**102 of 155 tracked items are closed** (plus 5 milestones, 1 of which is met). This file records why each of the
+**98 of 154 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
 Read it as a request list rather than an apology. Almost every entry has a named input that would turn it into
