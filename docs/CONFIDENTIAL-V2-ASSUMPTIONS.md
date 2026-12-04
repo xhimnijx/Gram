@@ -122,7 +122,7 @@ No row is externally reviewed **for V2**. "V1" is the shipped P0-1b scheme.
 | A3 SMILE extraction | In-scope review; unproven in-repo | `docs/SOUNDNESS-PROOFS.md` §2–§3; audit Q1 | A11; mechanised extractor |
 | A4 Fiat–Shamir | Reviewed for V1; unproven for V2 | audit Q7/F5 | V2 transcript spec, absorb-order + parity |
 | A5 rejection sampling | Measured V1; unproven V2 | `docs/SOUNDNESS-PROOFS.md` §2; C-10 | V2 calibration, G-RS1, timing |
-| A6 α-slot accounting | **Unwritten** (review C1 corrected 'written, unaudited') | `docs/ALPHA-SLOTS.md` says so | Write it for 60 β + 9 η (+4 ω) |
+| A6 α-slot accounting | **Unwritten** (review C1 corrected 'written, unaudited'); U1 now has a draft (`docs/ALPHA-SLOTS-V2-U1.md`, 147/209-root account, F6 open) | `docs/ALPHA-SLOTS.md`, `docs/ALPHA-SLOTS-V2.md`, `docs/ALPHA-SLOTS-V2-U1.md` | Write the full argument for 60/120 β + 9 η (+4 ω) and resolve U1′/F6 |
 | A7 no-wrap | Argued; no consensus rule | `docs/CONFIDENTIAL-V2-MINT.md` §4 (W1–W3) | Mutation-tested shape negatives; supply arithmetic (D16 retracted) |
 | CB-1 (= A8) | Unproven; toy-checked algebra | coin-binding §4.2; `python experiments/confidential_v2/coin_binding.py` | Written argument, recomputed margin, review |
 | A11 extraction | Unproven | coin-binding §7.2 | Written extension incl. `rho_tilde*` norm |
@@ -240,8 +240,9 @@ is document-local and distinct from the 2026-12-04 audit's F2; both documents no
 
 Executable artifacts now exist and are toy-only:
 - `experiments/confidential_v2/coin_binding.py` — 33 toy checks for the binding equations;
-- `experiments/confidential_v2/statement.py` + `test_statement.py` — 20 tests: honest/relaxed acceptance, seven distinct
-  negative codes (ring, tag, coin head, coin binding, balance, range, no-wrap), unit-c* and zero-divisor cases, and a
+- `experiments/confidential_v2/statement.py` + `test_statement.py` — 30 tests: honest/relaxed acceptance, nine
+  distinct negative codes (ring, tag, coin head, coin binding, balance, range, no-wrap, canonical amount,
+  zero-component), unit-c* and zero-divisor cases, and a
   named-input leak detector;
 - `radix_testnet/ring_policy_v2.py` + `tests/test_ring_policy_v2.py` — 47 tests for the unfiltered-ring policy
   (experimental; not imported by any product path).

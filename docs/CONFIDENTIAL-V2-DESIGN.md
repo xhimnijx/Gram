@@ -61,8 +61,9 @@ step; the Fiat–Shamir transcript discipline (and its Python/Rust parity requir
 
 **Changed shape (same code, new parameters):** matrix height 6 → 24 per input relation (48 for the
 2-in/2-out composition); base masking width `W_0 = 78` (two descents, four pads included), so `z = 162`
-(1-in/1-out: `W_0 = 49`, `z = 91`); commitment response `z' = 68`; commitment components 21 → 204
-(208 with the four carries). This is C-1, adopted in DECISIONS D18 and pinned by
+(1-in/1-out: `W_0 = 49`, `z = 91`); commitment response `z' = 68`; commitment components 21 → **264
+(268 with the four carries)** under the D18-mandated range-all-four shape (output-only 204/208 is
+comparison-only). This is C-1, adopted in DECISIONS D18 and pinned by
 `radix_core/candidate_b/lattice/v2_statement.py`.
 
 **New:** the two-ring composition (one proof, two set-matrix relations, one shared witness); the note
@@ -287,8 +288,9 @@ linear functional" problem whose kernel is large (≈20 ring elements), so the c
 over the adversary's commitment order, not over solution existence. This is assumption **A8**, the single
 load-bearing unproven step. If it fails, falsifier F1 fires. The layer costs the 19 coin rows per relation
 (18 coin-head + 1 amount row; the class row is retired), a 34-column witness per relation (68 for
-2-in/2-out), a 157-component response (`z`; `z'` 68), one new verifier rule, and it forces the
-one-proof-per-transaction shape.
+2-in/2-out), a **162-component response** (`z`; `z'` 68), and **two new verifier rules**: the canonical
+amount rows (E7 e-weighted digits, E8/E9) and the zero-component rejection (`docs/CONFIDENTIAL-V2-PAD-RULE.md`
+§3), and it forces the one-proof-per-transaction shape.
 
 ---
 
@@ -297,40 +299,53 @@ one-proof-per-transaction shape.
 > **Formula arithmetic, not measurement.** These figures are the **adopted C-1 statement** (one SMILE
 > instance, two descents, one `c'`, one shared `c*`; `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` §2-§3) on the
 > 24-row per-input / 48-row 2-in/2-out composition, computed by
-> `radix_core/candidate_b/lattice/v2_statement.py`, with the review's G4 carry caveat stated.
+> `radix_core/candidate_b/lattice/v2_statement.py`, with the review's G4 carry caveat stated. **Range-all-four
+> is mandatory (DECISIONS D18)**, so the consensus-required figure is the mandated shape below; the
+> output-only arithmetic is kept for comparison only and **is not permitted in consensus**.
 
 ```
-components = 10 head + 2*29 descent messages + 76 anchor (4 coins x 19) + 60 range = 204
-  (208 / 167,680 B if the design's four carry components are kept; review G4)
+# Mandated range-all-four shape (DECISIONS D18; consensus-required)
+components = 10 head + 2*29 descent messages + 76 anchor (4 coins x 19) + 120 range = 264
+  (268 / 198,400 B if the design's four carry components are kept; review G4)
 z' = 68 x 256 B,  z = 162 x 256 B,  h + omega = 4 x 512 B,  challenges = 2 x 128 B
+proof = 264*512 + 230*256 + 2,048 + 256 = 196,352 B          (~191.8 KiB)
+wire  = 196,352*2.5 = 490,880 B                              (~479.4 KiB)
+  (198,400 B proof / 496,000 B wire if the design's four carry components are kept; review G4)
+
+# Output-only shape: comparison only, NOT permitted in consensus while the D18 mandate stands
+components = 10 head + 58 descent + 76 anchor + 60 range = 204  (208 with carries)
 proof = 204*512 + 230*256 + 2,048 + 256 = 165,632 B          (~161.8 KiB)
 wire  = 165,632*2.5 = 414,080 B                              (~404.4 KiB)
-  (167,680 B proof / 419,200 B wire if the design's four carry components are kept; review G4)
-# Adopted C-1 figures, formula arithmetic, not measurements; 204 is a lower bound. The 2.5x is the
+# Adopted C-1 figures, formula arithmetic, not measurements; 264 (mandated) is a lower bound. The 2.5x is the
 # measured whole-envelope/proof ratio (docs/PROOF-BUDGET.md §2.3): the ring references and the base64url
 # keys/tags/hints are inside it, not added again (review S4). Provenance:
 # radix_core/candidate_b/lattice/v2_statement.py and docs/CONFIDENTIAL-V2-A9-COMPOSITION.md §2.
 ```
-> **Composition — C-1 is adopted (2026-12-04).** The block above is the C-1 arithmetic: one instance, two
-> descents, one `c'`, one shared `c*` (`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` §2). The two descent message
-> families make `W_0 = kappa + lambda + 2(k + 2m + 1) = 78` and `z = 162`; the retired single-descent D0
+> **Composition — C-1 is adopted; range-all-four is mandatory (2026-12-04).** The block above is the C-1
+> arithmetic: one instance, two descents, one `c'`, one shared `c*` (`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`
+> §2). The two descent message families make `W_0 = kappa + lambda + 2(k + 2m + 1) = 78` and `z = 162`; the
+> range rows are commitment components, so mandating range-all-four adds 60 rows and **+30,720 B** without
+> changing the witness, `z` or `z'`. The **consensus-required** figure is therefore **196,352 B / 490,880 B**
+> (198,400 / 496,000 B with the four carries; figure ledger §1; DECISIONS D18); the output-only
+> 165,632 B / 414,080 B is comparison-only and **not permitted in consensus**. The retired single-descent D0
 > arithmetic (`W_0 = 73`, `z = 157`, 163,328 B / 408,320 B) mixed a two-descent component count with a
 > one-descent `W_0` and is not a current figure (figure ledger §2). The D2 fallback — two `c'` draws — is
-> 165,760 B and is not the statement. `MAX_PROOF_BYTES = 262,144` still fits.
+> 165,760 B and is not the statement. `MAX_PROOF_BYTES = 262,144` still fits the mandated proof
+> (191.8 KiB < 256 KiB).
 
 
 Reasoning: the 2.5× is `docs/PROOF-BUDGET.md`'s measured whole-envelope/proof growth (2.5-2.7×, lower
 end), so it already contains the two ring-reference vectors (12-byte hashes as 16 base64url characters =
 32,768 B for two rings) and the base64url keys/tags/hints; adding those to the product would double-count
-them, which is why the earlier wire line could not sum (review S4). The proof is **7.11× the current
-tagged proof** (23,296 B, measured) and **1.94× the slot-0 prototype** (85,248 B, measured); the wire row
-is **3.45× D7's operative 120 KB wire row** and ~50× the withdrawn 8,296 B target, which is why that
+them, which is why the earlier wire line could not sum (review S4). The mandated proof is **8.43× the current
+tagged proof** (23,296 B, measured) and **2.30× the slot-0 prototype** (85,248 B, measured); the wire row
+is **4.09× D7's operative 120 KB wire row** and ~59× the withdrawn 8,296 B target, which is why that
 target is not used. Verification: 2 × 1,024 × 24 = 49,152 set-matrix ring multiplications at the
 repo-measured 19.5 µs plus ~24 MiB of ring digest at ~370 MB/s → **≈1.03 s desktop per spend** (no phone
 claim; D7's phone row is withdrawn).
 
-Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (the adopted proof is
-165,632 B; the earlier 131,072 proposal rejects it — review G5; 161.8 KiB < 256 KiB). At 1 MB blocks the
+Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (the mandated proof is
+**196,352 B**; the earlier 131,072 proposal rejects it — review G5; 191.8 KiB < 256 KiB). At 1 MB blocks the
 envelope allows 2 transactions (the adopted wire row is ~414 KB; review G5), so `MAX_BLOCK_BYTES` must
 rise (proposal 4,000,000 → ~8 tx/block). Both are fork changes.
 

@@ -26,6 +26,18 @@ of ``docs/CONFIDENTIAL-V2-COIN-BINDING.md`` section 3:
   commitment equations for every coin's fresh amounts ``T_0,c = B_c * rho_tilde_c`` and
   ``t'_c = <b_c, rho_tilde_c> + A_c`` (coin-binding doc sections 3.2-3.6).
 
+* the **pad zero-component consensus check** of round-2 review P1
+  (``docs/CONFIDENTIAL-V2-PAD-RULE.md`` §3): per input, the verifier derives every ring
+  member's coin component ``(t_0,j - T_0,in, u_j - t'_in)`` and refuses the statement if
+  any of them is identically zero (``V2Error.ZERO_MEMBER_COMPONENT``).  The rule is cheap
+  (one vector equality per member per input: no witness, no lattice work) and
+  **index-blind** (it scans every member position and never reads the prover's claimed
+  index), and it catches the canonical ``rho_tilde_in = rho_iota`` leak at the true member.
+  It is **not** a pad rule: zero, constant, affine-with-public-``delta`` and reused pads
+  yield nonzero components and pass it, and no verifier check can test freshness,
+  independence or the sampling distribution.  ``test_statement.py`` exercises the refusal,
+  the honest/fresh-pad positive controls, index-blindness and those blind spots.
+
 The amount layer is modelled at toy scale, mirroring the slot-0 design's equations
 (``docs/CONFIDENTIAL-V2-DESIGN.md`` section 3.3, E6-E9)::
 
@@ -689,6 +701,7 @@ class V2Error(enum.Enum):
     BALANCE = "balance-relation"
     CANONICAL_INPUT = "canonical-input-amount"
     RANGE = "range-relation"
+    ZERO_MEMBER_COMPONENT = "zero-member-component"
     ANONYMITY = "one-of-ring-anonymity"
 
 
@@ -1197,33 +1210,98 @@ class V2Statement:
         return None
 
     # -- one-of-ring policy ------------------------------------------------------------
-    def one_of_ring_leaks(self, proof: V2ToyProof) -> tuple[tuple[int, int], ...]:
-        """(input index, member index) pairs whose per-member component is identically zero.
+    def zero_component_members(self, proof: V2ToyProof
+                               ) -> tuple[tuple[int, int], ...]:
+        """(input index, ring position) pairs whose verifier-derived component is zero.
 
-        A zero component means the verifier (or any observer) can find the opened member by
-        inspection, which is exactly the named-input / Alt-B anonymity leak rejected in
-        ``docs/CONFIDENTIAL-V2-COIN-BINDING.md`` section 2.  With fresh hiding anchors this
-        list is empty; naming the input coin makes it exactly the opened member.
+        For input ``i`` and ring member ``j`` the verifier derives the public coin component
+        of COIN-BINDING §3.3::
 
-        Toy only: this is a *structural* zero test.  Statistical hiding of ``T_0`` and ``t'``
-        is assumed (commitment hiding), not tested.
+            d_j = (t_0,j - T_0,in, u_j - t'_in)
+
+        and this returns the pairs for which ``d_j`` is identically zero.  Review P1: with
+        the canonical pad ``rho_tilde_in = rho_iota`` and an honest amount message,
+        ``T_0,in = t_0,iota`` and ``t'_in = u_iota``, so the true member's ``d_j`` is the
+        zero vector; the position is public and the effective set for that input is 1
+        (PAD-RULE §2).  A consensus rule can refuse any statement containing such a
+        component, at the cost of one vector equality per member per input.
+
+        **Index-blind** means the predicate is evaluated from public data only: it scans
+        every member position of every input and decides on the component being zero.  It
+        does not read ``proof.inputs[i].index``, needs no witness and no extraction, and a
+        zero component sitting on a decoy position is refused exactly as one on the true
+        member.  It does not mean the check hides *where* the zero is -- that position is
+        public arithmetic, and for the canonical leak it is the signer's.
+
+        The check is not a pad-distribution test: a zero, constant, affine-with-public-
+        ``delta`` or reused pad yields nonzero components and returns ``()``; those leaks
+        remain a wallet rule (PAD-RULE §3).  Toy only: exact structural arithmetic;
+        statistical hiding of ``T_0`` and ``t'`` for the other members is assumed
+        (commitment hiding) and not tested.
         """
         ring = self.ring()
-        leaks: list[tuple[int, int]] = []
+        zero_pairs: list[tuple[int, int]] = []
         for input_index in range(self.n_inputs):
             for component in self.member_components(proof, input_index):
                 if all(ring.is_zero(element) for element in component.coin_head) \
                         and ring.is_zero(component.coin_message):
-                    leaks.append((input_index, component.member_index))
-        return tuple(leaks)
+                    zero_pairs.append((input_index, component.member_index))
+        return tuple(zero_pairs)
+
+    def check_no_zero_member_component(self, proof: V2ToyProof) -> V2Rejection | None:
+        """Consensus-level refusal of a statement with an identically-zero member component.
+
+        Review P1 / PAD-RULE §3: reject a spend if any input has a ring member whose
+        verifier-derived coin component ``(t_0,j - T_0,in, u_j - t'_in)`` is identically
+        zero.  One vector comparison per member per input, no witness and no lattice work;
+        index-blind by construction (``zero_component_members``).  This catches the
+        canonical ``rho_tilde_in = rho_iota`` pad class; an honest fresh pad makes the
+        equality hold only with negligible probability.
+
+        It is the one pad-rule sub-rule a verifier can enforce.  It does **not** establish
+        freshness, independence or the sampling distribution, and it is blind to the
+        zero/constant/affine-with-public-``delta``/reused pads of PAD-RULE §3; those remain
+        the wallet/builder rule.  In this tree the predicate is toy-level evidence, not an
+        adopted consensus rule.
+        """
+        zero_pairs = self.zero_component_members(proof)
+        if not zero_pairs:
+            return None
+        described = ", ".join(
+            f"input {input_index} member {member_index}"
+            for input_index, member_index in zero_pairs
+        )
+        return V2Rejection(
+            V2Error.ZERO_MEMBER_COMPONENT,
+            f"verifier-derived coin component (t_0,j - T_0, u_j - t') is identically zero "
+            f"for {described}: a consensus rule refuses such a statement (cheap, "
+            "index-blind; PAD-RULE §3).  The canonical rho_tilde = rho_iota pad makes the "
+            "true member's component zero; a fresh pad does so only with negligible "
+            "probability",
+        )
+
+    def one_of_ring_leaks(self, proof: V2ToyProof) -> tuple[tuple[int, int], ...]:
+        """The structural condition of ``zero_component_members``, read as an anonymity leak.
+
+        Kept as the anonymity classification, not as an acceptance predicate: a zero
+        component means the verifier (or any observer) can find the opened member by
+        inspection, which is exactly the named-input / Alt-B anonymity leak rejected in
+        ``docs/CONFIDENTIAL-V2-COIN-BINDING.md`` §2.  ``verify_toy`` now refuses this
+        statement class earlier, with the consensus code
+        ``V2Error.ZERO_MEMBER_COMPONENT``; ``check_one_of_ring`` retains the separate
+        ``V2Error.ANONYMITY`` classification for callers that want the consequence named.
+        """
+        return self.zero_component_members(proof)
 
     def check_one_of_ring(self, proof: V2ToyProof) -> V2Rejection | None:
-        """Refuse a self-naming (Alt-B style) proof as an anonymity leak.
+        """Classify a self-naming (Alt-B style) proof as an anonymity leak.
 
-        This is a policy predicate, not a soundness predicate: the algebra of a named-input
-        proof can be valid, but the statement then singles out the member and the effective
-        anonymity set for that input is 1.  ``verify_toy(..., enforce_one_of_ring=False)``
-        skips it so the two questions stay separable.
+        This is a policy classification, not the acceptance gate: the consensus predicate
+        ``check_no_zero_member_component`` refuses the same structural condition in
+        ``verify_toy`` with its own stable code, so this method is not called on the
+        verifier path.  It remains to report the anonymity consequence separately (the
+        effective anonymity set for that input is 1) and for the analysis that distinguishes
+        "the algebra is valid" from "the statement singles out a member".
         """
         leaks = self.one_of_ring_leaks(proof)
         if not leaks:
@@ -1520,11 +1598,15 @@ def extract_coin_opening(statement: V2Statement, proof: V2ToyProof,
 
 
 #: Fix order of the acceptance predicates.  ``verify_toy`` returns the first refusal.
+#: ``check_no_zero_member_component`` is the round-2 review P1 consensus rule: it needs only
+#: the statement rings and the published anchors (no witness, no extraction), so it runs
+#: after the shape/output rules and before the witness-dependent relation checks.
 CHECK_ORDER: tuple[str, ...] = (
     "check_shape",
     "check_no_wrap",
     "check_relaxation_units",
     "check_output_derivation",
+    "check_no_zero_member_component",
     "check_anchor_commitments",
     "check_ring_relation",
     "check_tag_relation",
@@ -1536,21 +1618,18 @@ CHECK_ORDER: tuple[str, ...] = (
 )
 
 
-def verify_toy(statement: V2Statement, proof: V2ToyProof, *,
-               enforce_one_of_ring: bool = True) -> V2Verdict:
+def verify_toy(statement: V2Statement, proof: V2ToyProof) -> V2Verdict:
     """Check the toy statement; return the first refusal or acceptance.
 
     The toy verifier checks the *extracted* relation directly (A3/A11 assumed) and is not a
-    proof system.  ``enforce_one_of_ring`` adds the one-of-ring policy predicate last: a
-    self-naming Alt-B style proof is algebraically valid but collapses its own anonymity, so
-    it is refused by default and ``enforce_one_of_ring=False`` separates the two questions.
+    proof system.  It also applies the consensus-level zero-component pad check of round-2
+    review P1: a statement whose input has an identically-zero verifier-derived member
+    component is refused with ``V2Error.ZERO_MEMBER_COMPONENT``.  The one-of-ring anonymity
+    classification (``check_one_of_ring``) is not an acceptance gate any more: the
+    consensus predicate refuses that statement class first, with its own stable code.
     """
     for check_name in CHECK_ORDER:
         rejection = getattr(statement, check_name)(proof)
-        if rejection is not None:
-            return V2Verdict(ok=False, failure=rejection)
-    if enforce_one_of_ring:
-        rejection = statement.check_one_of_ring(proof)
         if rejection is not None:
             return V2Verdict(ok=False, failure=rejection)
     return V2Verdict(ok=True, failure=None)
@@ -1588,18 +1667,150 @@ def integer_balance_residual(statement: V2Statement, proof: V2ToyProof) -> int:
 # 8. Runnable self-report.  A green run is algebraic consistency at toy scale only.
 # --------------------------------------------------------------------------------------
 
-def _demo_named_leak(params: V2Params) -> tuple[bool, str]:
+def _with_input_pad(statement: V2Statement, proof: V2ToyProof,
+                    input_index: int, pad_opening: RingVec
+                    ) -> tuple[V2Statement, V2ToyProof]:
+    """Replace one input's pad and re-derive what an honest prover would change.
+
+    The ledger note is untouched; the published anchors become ``T_0 = B_c*pad`` and
+    ``t' = <b_c,pad> + A``, and the relation witness becomes ``rho_w = rho_iota - pad``, so
+    the 24-row relation and the exact anchor equations stay satisfied.  This isolates a pad
+    choice from the rest of the algebra (the witnesses are toy-visible; A3/A11 are assumed
+    throughout).  Toy helper for the pad-rule demonstrations and tests.
+    """
+    ring = statement.ring()
+    matrices = statement.matrices()
+    witness = proof.inputs[input_index]
+    inputs = list(proof.inputs)
+    inputs[input_index] = dataclasses.replace(
+        witness,
+        pad_opening=pad_opening,
+        relation_opening=ring.vec_sub(witness.note_opening, pad_opening),
+    )
+    head_anchors = list(proof.head_anchors)
+    amount_anchors = list(proof.amount_anchors)
+    pad_openings = list(proof.pad_openings)
+    head_anchors[input_index] = ring.mat_vec(matrices.B_c, pad_opening)
+    amount_anchors[input_index] = ring.add(
+        ring.dot(matrices.b_c[0], pad_opening),
+        proof.amount_messages[input_index],
+    )
+    pad_openings[input_index] = pad_opening
+    return statement, dataclasses.replace(
+        proof,
+        head_anchors=tuple(head_anchors),
+        amount_anchors=tuple(amount_anchors),
+        pad_openings=tuple(pad_openings),
+        inputs=tuple(inputs),
+    )
+
+
+def _demo_zero_component_leak(params: V2Params) -> tuple[bool, str]:
+    """Review P1: the canonical pad leak is refused, and the algebra is otherwise valid.
+
+    ``rho_tilde_in = rho_iota`` (the ``named_input`` constructor) makes the true member's
+    verifier-derived component identically zero.  The consensus predicate must refuse the
+    statement with its own code while every other predicate passes -- the toy would
+    otherwise accept a leak, because the algebra of the named statement is valid.  The
+    one-of-ring policy classification remains available with the separate ANONYMITY code.
+    Toy arithmetic only; no hiding or distribution property is tested.
+    """
     statement, proof = prove_toy(params, seed=99, named_input=True)
     verdict = verify_toy(statement, proof)
-    leaks = statement.one_of_ring_leaks(proof)
     expected = tuple((input_index, proof.inputs[input_index].index)
                      for input_index in range(statement.n_inputs))
+    zero = statement.zero_component_members(proof)
+    algebra_ok = all(getattr(statement, check_name)(proof) is None
+                     for check_name in CHECK_ORDER
+                     if check_name != "check_no_zero_member_component")
+    policy = statement.check_one_of_ring(proof)
     ok = (verdict.failure is not None
-          and verdict.failure.code is V2Error.ANONYMITY
-          and leaks == expected)
-    detail = (f"named-input verdict = "
+          and verdict.failure.code is V2Error.ZERO_MEMBER_COMPONENT
+          and zero == expected
+          and algebra_ok
+          and policy is not None
+          and policy.code is V2Error.ANONYMITY)
+    detail = (f"rho_tilde = rho_iota (named pad): verdict = "
               f"{verdict.failure.code.value if verdict.failure else 'ACCEPTED'}; "
-              f"leaks = {leaks}")
+              f"zero components = {zero}; algebra otherwise valid = {algebra_ok}; "
+              f"policy classification = "
+              f"{policy.code.value if policy else 'none'}")
+    return ok, detail
+
+
+def _demo_zero_component_limits(params: V2Params) -> tuple[bool, str]:
+    """What the consensus check cannot do: a fresh pad passes, and four evasions pass it.
+
+    (1) A fresh random pad is accepted and leaves no zero component.  (2) A zero component
+    forced onto a *decoy* member (not the opened one) is refused with the same code --
+    index-blind means the rule rejects on the component being zero, not on which position
+    carries it.  (3) Zero, constant, affine-with-public-delta and reused pads yield no zero
+    component and are accepted by the toy verifier, which is exactly why PAD-RULE keeps the
+    wallet rule as defence in depth.  Toy arithmetic only; not a hiding or distribution test.
+    """
+    ring = params.ring()
+    statement, proof = prove_toy(params, seed=20261204)
+    coin_width = params.coin_width
+    rng = random.Random("radix/confidential-v2/toy/pad-limits")
+
+    # (1) A fresh random pad: accepted, no zero component, rho_w non-zero.
+    fresh = tuple(ring.random_short(rng, 2) for _ in range(coin_width))
+    fresh_statement, fresh_proof = _with_input_pad(statement, proof, 0, fresh)
+    fresh_ok = (verify_toy(fresh_statement, fresh_proof).ok
+                and fresh_statement.zero_component_members(fresh_proof) == ()
+                and fresh_proof.inputs[0].relation_opening != ring.vec_zero(coin_width))
+
+    # (2) Index-blindness: force the zero component onto a decoy member.
+    input_index = 0
+    signer = proof.inputs[input_index].index
+    decoy = (signer + 1) % params.ring_size
+    note = statement.rings[input_index][decoy]
+    forced_coin = NoteCoin(t_0=proof.head_anchors[input_index],
+                           u=proof.amount_anchors[input_index])
+    rings = list(statement.rings)
+    members = list(rings[input_index])
+    members[decoy] = dataclasses.replace(note, coin=forced_coin)
+    rings[input_index] = tuple(members)
+    decoy_statement = dataclasses.replace(statement, rings=tuple(rings))
+    decoy_verdict = verify_toy(decoy_statement, proof)
+    decoy_zero = decoy_statement.zero_component_members(proof)
+    blind_ok = (decoy_verdict.failure is not None
+                and decoy_verdict.failure.code is V2Error.ZERO_MEMBER_COMPONENT
+                and decoy_zero == ((input_index, decoy),)
+                and decoy != signer)
+
+    # (3) The four evasions pass the verifier-visible check.
+    opening = proof.inputs[0].note_opening
+    zero_pad = tuple(ring.zero for _ in range(coin_width))
+    constant_pad = tuple(ring.constant(3) for _ in range(coin_width))
+    delta = tuple(ring.constant(5) for _ in range(coin_width))
+    affine_pad = tuple(ring.add(a, b) for a, b in zip(opening, delta))
+    evasions = {
+        "zero": zero_pad,
+        "constant": constant_pad,
+        "affine-public-delta": affine_pad,
+    }
+    evasion_details: list[str] = []
+    evasions_ok = True
+    for label, pad in evasions.items():
+        variant_statement, variant_proof = _with_input_pad(statement, proof, 0, pad)
+        variant_verdict = verify_toy(variant_statement, variant_proof)
+        variant_zero = variant_statement.zero_component_members(variant_proof)
+        passed = variant_verdict.ok and variant_zero == ()
+        evasions_ok = evasions_ok and passed
+        evasion_details.append(f"{label}={'pass' if passed else 'refused'}")
+    reused_statement, reused_proof = _with_input_pad(
+        statement, proof, 1, proof.pad_openings[0])
+    reused_ok = (verify_toy(reused_statement, reused_proof).ok
+                 and reused_statement.zero_component_members(reused_proof) == ()
+                 and reused_proof.pad_openings[1] == reused_proof.pad_openings[0])
+    evasions_ok = evasions_ok and reused_ok
+    evasion_details.append(f"reused={'pass' if reused_ok else 'refused'}")
+
+    ok = fresh_ok and blind_ok and evasions_ok
+    detail = (f"fresh pad accepted, no zero component = {fresh_ok}; "
+              f"decoy-position zero refused by the same code = {blind_ok}; "
+              f"blind to {', '.join(evasion_details)} = {evasions_ok}")
     return ok, detail
 
 
@@ -1788,12 +1999,18 @@ def main() -> int:
     print("   statement-level canonical-slot rule (the gap review A3 found in the toys).")
     print()
 
-    print("6. Named-input (Alt-B) anonymity-leak demonstration")
+    print("6. Pad zero-component consensus check (round-2 review P1; PAD-RULE sections 2-3)")
     print("-" * 78)
-    leak_ok, leak_detail = _demo_named_leak(params)
+    leak_ok, leak_detail = _demo_zero_component_leak(params)
     print(f"   [{'PASS' if leak_ok else 'FAIL'}] {leak_detail}")
-    print("   the algebra of the named variant is valid; the one-of-ring policy refuses it")
-    print("   because its per-member component reveals the opened member.")
+    print("   the canonical rho_tilde = rho_iota pad's true-member component is identically")
+    print("   zero; a consensus rule refuses it cheaply and index-blind, with a distinct code")
+    print("   (zero-member-component).  The algebra of the named statement is otherwise valid.")
+    limits_ok, limits_detail = _demo_zero_component_limits(params)
+    print(f"   [{'PASS' if limits_ok else 'FAIL'}] {limits_detail}")
+    print("   the check is NOT a pad rule: zero, constant, affine-with-public-delta and reused")
+    print("   pads pass it, and freshness/independence/the sampling distribution are")
+    print("   verifier-unenforceable -- those stay the wallet rule of PAD-RULE section 1.")
     print()
 
     print("7. No-wrap inequality (mint doc section 4.2)")
@@ -1816,17 +2033,21 @@ def main() -> int:
     print("   - no soundness: A3/A11 extraction, the c*-unit distribution, A6 alpha-slot")
     print("     accounting, A9 two-relation composition and A10 range induction are assumed;")
     print("   - no coin binding: A8/CB-1 is assumed and the toy kernel is trivially searchable;")
-    print("   - no privacy: commitment hiding, ZK/simulation, decoy policy and the named-input")
-    print("     structural detector are not statistical claims;")
+    print("   - no privacy: commitment hiding, ZK/simulation and decoy policy are not")
+    print("     statistical claims; the zero-component check is a structural statement rule,")
+    print("     not a hiding, freshness or distribution test (it is blind to zero, constant,")
+    print("     affine and reused pads -- demonstrated above);")
     print("   - no measurement: every count is formula arithmetic over toy constants.")
     print("   What it does establish: the equations as written are algebraically consistent")
-    print("   at toy scale, and the named mutations -- including the off-slot amount")
+    print("   at toy scale, the canonical pad leak is refused by the zero-component rule,")
+    print("   and the named mutations -- including the off-slot amount")
     print("   negatives of review A3 and the round-2 C1 binary off-slot-digit output --")
     print("   are refused by the relations themselves.")
     print()
-    success = verdict.ok and ring_ok and leak_ok and input_ok and output_ok
+    success = verdict.ok and ring_ok and leak_ok and limits_ok and input_ok and output_ok
     print(f"RESULT: honest toy statement {'accepted' if verdict.ok else 'REFUSED'}, "
-          f"named variant {'detected' if leak_ok else 'NOT detected'}, "
+          f"canonical pad leak {'refused' if leak_ok else 'NOT refused'}, "
+          f"pad-check limits {'demonstrated' if limits_ok else 'NOT demonstrated'}, "
           f"off-slot amounts {'refused' if input_ok and output_ok else 'NOT refused'}.  "
           "Toy arithmetic only; no security claim.")
     return 0 if success else 1

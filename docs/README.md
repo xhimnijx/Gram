@@ -50,6 +50,7 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md) | The decisive A11 analysis: why `c*`-scaled extraction cannot close, and the four repair routes |
 | [`CONFIDENTIAL-V2-A9-COMPOSITION.md`](CONFIDENTIAL-V2-A9-COMPOSITION.md) | The composition specification (one `c'`, shared `c*`, two descents) and its cost/attack model |
 | [`ALPHA-SLOTS-V2.md`](ALPHA-SLOTS-V2.md) | The draft A6 α-slot argument for V2; its own arithmetic rejects a 2^-120 claim |
+| [`ALPHA-SLOTS-V2-U1.md`](ALPHA-SLOTS-V2-U1.md) | The U1 non-degeneracy draft: what is proved at toy scale, the 147/209-root account, and the open F6 composition question |
 | [`CONFIDENTIAL-V2-PAD-RULE.md`](CONFIDENTIAL-V2-PAD-RULE.md) | Normative pad freshness rule, the index-revealing failure, and the pool-share effective set |
 | [`CONFIDENTIAL-V2-FORK-PLAN.md`](CONFIDENTIAL-V2-FORK-PLAN.md) | Activation records, per-network magic, block-hash-bound rewards, state-root completeness |
 | [`CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md) | What must be priced, which estimator run produces it, and the F2 ceiling |
