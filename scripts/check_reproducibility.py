@@ -39,7 +39,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = REPO_ROOT / "packaging" / "build.py"
 
-SOURCE_DIRS = ("radix_core", "radix_testnet", "packaging")
+SOURCE_DIRS = ("radix_core", "radix_testnet", "radix_desktop", "packaging")
 SOURCE_FILES = ("pyproject.toml", "TESTNET.md", "README.md", "LICENSE")
 IGNORED_DIR_NAMES = {"__pycache__", "build", "dist", ".pytest_cache"}
 IGNORED_SUFFIXES = {".pyc", ".pyo"}

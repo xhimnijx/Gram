@@ -538,7 +538,9 @@ Response:
 
 The node's existing mining behaviour, unchanged: every pending transaction is
 included in the next block this node mines, ordered by transaction id. There is no
-fee market and no priority. An **empty** mempool is refused with `400 rejected`
+fee market and no priority. On testnet/devnet `POST /api/mine` accepts `allow_empty` for a
+consensus-valid coinbase-only block (the product's first-coin path); without it an **empty**
+mempool is refused with `400 rejected`
 (`"nothing to mine"`): this route does not manufacture empty blocks. Mining is the
 node operator's action; it is exposed here because the bearer token authorises the
 whole node, and a local development node does not mine by itself.

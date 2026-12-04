@@ -1,0 +1,785 @@
+{
+  "branch": "work/ready-to-launch",
+  "build": {
+    "backend": "setuptools==84.2.1 (pinned backend, no build isolation needed)"
+  },
+  "build_toolchain": "setuptools==84.2.1 (pinned backend, no build isolation needed)",
+  "commit": "a03e7154de2f6c052b9ae773946a4fb0ecb35290",
+  "desktop": {
+    "build_desktop": "--all                 build all three | --skip-rust           use an existing release build",
+    "build_driver": "allow an unpinned PyInstaller version (breaks | reproducibility; for debugging only)"
+  },
+  "dirty_files": 0,
+  "dist_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\dist",
+  "env": {
+    "machine": "AMD64",
+    "pip": "26.2.1",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "setuptools": "84.2.1",
+    "source_date_epoch": 315532800
+  },
+  "generated_at_utc": "2026-12-04T21:07:13Z",
+  "install": {
+    "command": "<venv>/python -m pip install --only-binary=:all: radix_core-0.1.0-py3-none-any.whl -r packaging\\requirements\\runtime.lock",
+    "output": "Using cached pycparser-2.22-py3-none-any.whl (117 kB) | Using cached segno-1.6.6-py3-none-any.whl (76 kB) | Installing collected packages: segno, pycparser, cffi, cryptography, radix-core | Successfully installed cffi-2.1.1 cryptography-50.0.2 pycparser-2.22 radix-core-0.1.0 segno-1.6.6",
+    "runtime_lock": "packaging\\requirements\\runtime.lock",
+    "seconds": 24.6
+  },
+  "installed": {
+    "dist_files": 186,
+    "dist_version": "0.1.0",
+    "entry_points": [
+      "gram=radix_testnet.entry:main"
+    ],
+    "import_radix_core": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_core\\__init__.py",
+    "import_radix_testnet": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_testnet\\__init__.py",
+    "prefix": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv",
+    "python": "3.12.10",
+    "version_cffi": "2.1.1",
+    "version_cryptography": "50.0.2",
+    "version_pycparser": "2.22",
+    "version_segno": "1.6.6"
+  },
+  "node": {
+    "command": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Scripts\\gram.exe --data-dir C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\node-data node --port 62399 --no-browser --backend python --stop-after 60 --wallet-passphrase-file C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\node-passphrase.txt",
+    "exit_code": 0,
+    "log_path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\node.log",
+    "node_help": "stagenet/mainnet | --stop-after SECONDS  test/supervisor hook: stop cleanly after SECONDS | instead of waiting for a signal",
+    "passphrase_source": "--wallet-passphrase-file (disposable temp file)",
+    "shutdown_seconds": 61.62,
+    "startup_seconds": 5.73,
+    "status": {
+      "anchor": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+      "backend": "python",
+      "banner": "TESTNET - NO VALUE - NO SECURITY CLAIM",
+      "blocks": 1,
+      "burned": {
+        "atoms": 0,
+        "by_height": 0,
+        "policy": "burned",
+        "spendable": false,
+        "units": "0.00",
+        "what": "10% of every block's emission is booked to a treasury entry that NO RULE CAN SPEND and no key holds. It is a burn, not a fund: the atoms are counted in `supply.minted` and in the conservation identity, and they never become a note. This figure is the running total, exposed so it can be watched and audited, not so it can be claimed."
+      },
+      "checkpoint": {
+        "bytes": null,
+        "configured": false,
+        "file": "checkpoint.json",
+        "height": null,
+        "interval_blocks": 100,
+        "max_bytes": 8388608,
+        "refresh_skipped": null,
+        "signed": false,
+        "signers": 0,
+        "threshold": null
+      },
+      "disk": {
+        "degraded": false,
+        "errno": null,
+        "full": false,
+        "last_persisted_height": 0,
+        "mining": "allowed",
+        "persisted": true,
+        "recoveries": 0
+      },
+      "faucet": {
+        "accounts": 4,
+        "address": "gram157ad40201b418c89",
+        "balance": 0,
+        "full_address": "gramm11h21oC66NAAGjfaiiOV1a5vd3I4Gv4oL1DfdWb8vhQkMrL9K5g0w8btnyEPymdAqhyT6Vby8BE6fhcFX9_AR5hoIQjznA_15Y7MC0cBSyHtXsaX-v4Mx0LD0G88XUdeol4zJ1AXXWv_gF0FUhq3Nipc5oGL08qUMcfMy_Auc-T2u9xVaeiIWSa3JKDrbzSrDUnSZnVe1FCBwGYnw-dhr56gGCsZ-FD7Ob2Og_2nUdHADIDT0ev7f7o17q2sjbAHLKUP-fEkRw3tpHAVfdRTc9TKS73JMEI5P-oD7lk04c4AyJg2qluP7dEvRawI1NaxJQbr8Lz6mX9F-USOWHfiLeBcTIZSk6rd_kptxB976t3cJvLkfoLhmoy4zc_at2wtFrVJeN5H-pB3dZdUYPB5A3A0evk9HHH9h0cee5lltllUgqaAhxSDpA6TInppHeO7v89GhZ_cnNlvMwDb4O1-NAV5UrCEFq3GqazDgD_sLMk7I8uOM4MbctOGOdo-pKH-39GVUE5I5M48rfRQL8Ut7wxehKOflVcz3TH3JAGEU-FkXOGPCJ2IING9Yx6yOwN3Gg3AUOsvx3qZkLGSRbjErnhozaR_tS-5r721JdWEZca3177S3pzIzUwiKcdjDi7aTXPausQN4kNeCJqB0WW6ipAZdKyt9iE7TG65T17-i3fDaVw1GjJqyObgB14ZdI5hcvFl6J2lnLvcoTcpuhZr-4lUGxDy-UUKG1DTJwMkv3aL5QSPon5HPAdu06YJMylachY0sKaRcdXXYuR0AneP6wXlV4R2LxGfjLMHuEnmERwtd4bo30IC3LNwo6NPsv2Nx97H7lupJwihJHl2J8vWlesoPdz7nMcU00TH6QrhI0-IvzRRKOhOvlgG9-KjRiR0fnYNzafV4YiDE54jdepc_yr68VaI3IQxPjsyTZSgJzl8bp2T_3TaE9qiuGBQHpz9SQ623e7j45ZUN7oUFX0XCiOggCUz1LkHZpfd3qArhGryf4UZf6isBBw49N1Cm7UC5_KqsmJ3Io5oXpt1yY3d4sDsGHZZbl39k5y5UskpJgxY7L-oP5R4DI6hFqZ3s_P_iBiil-Zj8HktX8tOF1PWeQo-1QdbvdeBM6WjovSF8ev4-RfaAdXV0MBhBOsEzfmXdxBwCwxaiRZyIHupIzVxFN8PAMYHfDfNBCTzB6cGiHnpD1Ie0e6mNPChAVN0r-zgfjfMlBz6AMOg_aU5KOcV88h0hUGI158vLuG1GSjzoxPRW3cYGV0X78ZXOUxSyGMF1DeTd0tUFhUz_tu2dDoOz5auxdRe6OxCp2eMYWt9GXsG8KQlATwA3vD3LvLLqPOgqBlbBxrGWCzDcc8_JYQNCjV65M6Kophejc_u8jsBGJ_KB5OGridDK-UAYlz56H65wij3uXNoQ7JZU5_Hu7GjLOSVYSGfnkhnBg-IUPV_qWTFf2IFiP5hxwaijxUPy0vYCD_3U7sed8jlIPomkKgRMRV0ymyYITvZmk5JSgLGm24XD-csSgnlewVjPJH1b87wG7mUYhY99M_y42Gi6SJwXb-aeSG_k3kikAwjaiZvF7O38jDPmDliFCsqTefC9dP2-6aPi95yiMQRU11OrMEv2-R5NWcfvgH9fX3L5jn1gz7DxwxAGTdGCRfb1uD85AucPrdk1HxKDjuQI70cbUbgybnbEt7bWBII2UNvT4VR6Gmw4A966heIynsxRjT2V7ziQL2urewmPURCSh50FrviiKlpFFSWgmwJ2AF9PYHaEHoh7WD3zaRe3Ko8mkXKuDjns5MYsWBrgiC_T3OxFEtdXOJ-i1BJJ37TYW-hzb06qc6gx0xWpI7gxSsXp8JPA1mpHDFft5e0Z7t6b5O6wmUHSmEbDXXzgUIQzuvOgjcOFAknSEPXx1QZiECsH-1RneQp9rpuX4GxHN2G_rtVSC7FupsCUWEvE8tO05mx-NP05r4Pvm6QqwMqBwUSGgvHGac5qabOrQQ0Wuuq7Q4FRljipRi5c-EbnuG7RGdHSWscSnSrWtSfUAaS6ypVUhSWbxcrwrXpgveqoQ_-9xQp1dX-CxX3HVM6p3sl8ncG6jp6qYlezVwhOltG-YDlKo1Q535QVX-udQyxsY-cG0lHRV7XP_c7hvAvoWnQZNq85qEUuglN-U_lvuhokvfOtxQaZWp9vIUeaf6ky9D0StH7ufxNGfbZQOLos_pBzCYc70er86-TFKWv4Ga6GY51OGh3IolLNNEcOBVVup_qiB1rMmp2t20ODD9vfDvCSrk6zRUxpC685tj1pcD8fyHMWsNL4FSUOCQZ_aGEA77yAKlJMX0EYDE_HbN63a98emfKquYsvzTSUKpAV5MIFLs4jASwbNFk1U78syTIKBR3nGuXo7Qn-L_NKQedX9w09gFyLsg5yZABymJ9XeWcTjrBcR_-GJtPhBOyBxAGRaUQq8l6dfxiH__kM24z8gm94p9W9Rb9ZamwB-PNu2asxPwH8XVFWWnn5ed6Tu424_0TQo51tewnNfOz7JSSnLLEcoikxISl6TWQ8mAXb3T9D2f55kkkMHRnGu4IKEBh8JJia2E1CkXQ-vbCgkaqOhXNrOYXAEEQPBghlzV-GA-4QBp8whHTEv4XEPTpiAWjPhoy6Iq8J4kad9r9VbuqBrKvD9slYzTivr6LrmYaGvUL9oaQtEIXsQqCzDaQHwyJhZbNnvgwCEvDSZXLsTELHoa-Jgd2Q55udgCkKvXeSwgJY7_FRfh69knlAcsEnUKcJk8x3K6n0pVLMLR-JjJoF3m1QZetSoY3uPThdaKMxAxFrEr_xHBiYWwpwHfRoFR5H9Sc6zU4BJZCAgkjGt56RqQJPhmrV6lz-dsZmT_x-H7RapDizHtpI_uZJ0k6IwncLVpnsZeK8dTVpSyNwBelYEnYkLppv8L8QNdLFXyRMDBw3n_RvWfbnjLqaB9ElRcKZP-W13tTCUMKPH5QufXgw08vi3vngWOkbyJp2EbE5qLv0TrPwx4xUmu9IJe-kAqRMxtmucm1lFienBoGO7JQaZIqLt2IPguSsMI2sO2ILHy_5pr6Ju9cRdnvrO4R0jZZ3enYsoD9AvRNwlGgFKS64S-H360RWZ7SEPFs8tCykgXoMaFF5MGbFoPAkLIcXay0kf2sQgF-u1PfuY9L_rcoJLJvl9SlXqL96edfo3Z6xgPJ1TpprrMTRCx3859Z3SmOdMbsyE3JvywfRO0suW1ZMq9fR7NbKehu4nC8YB6T0HJEAdGYp6pAISrzQTZHL4_jMPaUx5JDfLjmH5bUB7nkU0TX1i0nLH66ojbDvztNUvFU2NK86TUt61upHSunJhXm-C1lPGecbgpnDleRIUph2D5YRekqN9u1PvOrYHMscR0Z7goyzEmntm8QAM1nnDJ7HEV-MDH9Zi4_VmL3spkeVLgLZYi27xm7EBTzU0PhzGTA1Fsle3BXGLCTmXwWE6H7TGDmzoB_uMfnIVKhSpufnJhgxXObtnWrI0EPGZxRglv6yDVxI6YzSiJkmGaG04irjFKOdgDgAkntByn870H-V0fePiY1GWMmahsRiWa84kfh-Vfd84QQqVgxLqdb3SkLyRTki3ssU8yaa4Yn1JwUO1QnCnGNjwJpBJnzqZsz_1zNfgFDyWnGDwnFezukokM-_4Gq68yeYWMc3qO3DrLxtYGnrpKTD0WnoYm1OLu4icVjuGAjn8t43yM8UFQ9m0RQYCvURzxXzEuO-mXmG5LpfMkFD2IQ2kFDilMNbxFv3qk7sbB0QFoajlenqkG-sSAs1DTlHrJ9azgVs7FwqoGs7xiLEQe7TWmeOShzP8wDfQXeXBkOqlZ37kJ6AzDtMEHbcln1HIV3UrPeATBGLcU5-oYYRQZluVlzHoBRj3jdT7uqQQPuc8SL2UnHhsCGMqGYXlN0_qMoEleiMDGiWDNZB8zr3SPbdzoVcTiJH0SILFgH9DTM4hY9xBADGVC4JnKbrxZaIJPEeAk-RqtbjQU3oIdZzGcUnApY2GfC6AEbsWXCR8tGuMCijzLhZAlM4cQOvwAfZ4URpiujq4SYMcXcqRQylJHs9oz2yQP7pgqI9gHVCpKwOWC6bwluC4U7JCzFSyWFdlDOpnjn1xdm44YwiAr3xod36KGPXWFdPGoDvYPun7oYoCkWmYCq3Bt0TEZ3pDlIoRLOBKSbjBQ4njJJCQXEFoIeWaBfJhIf8QkZBTGEvcEsIQnLxHQSpWjUiUVnI7Y6jLYpc3TI1yAP98kW8Ccb4mtOYXkqBJfPZGfYEijr1jBR7YnpmmukVAsyU4V3rjC0bITlSAUa_bGV83OXQyHgUAdFEJOTW6wunLbCilivOyZ3R4LWT7eixDxUHUgQm7l9KTL7nkH2IWOYNrWedSwXJWX6_rIjXHstJ2ZmOMPqWJlKY1BFQRHvW3wYCgNmnJd-TVkqxCmNIjv-5LHe7qmeMAkLCEDin2mXV1bJvFuV5TSi8Gbw73D6Gibu6XlCJYpOOjtb8kZgZCtXhzwXgxaHdLLhmayb54KgB6MHkkQcRojD3ZH1x4hE5oPmYRuScoKD6aygX3oSHSXvWZziOwHYyLsAz7fW2wJF2yrMnbseqLAaF4exXItbmZm4JqEHV8K0nptRQxWd-ljqJLUx07RbkmqE7pGG1gwdvDwy5iSftsLDODl2nUJKq7f0JzUu1UXdr6Ua5sbBbzNKUmw6XHbfcsBbN0cgWot3-aYBwXKdfYHS6AASQZmQMjD5yQInr4MumAqD7gouBKbFPkCuKLQ7fZj52KRKGzvkHXXZtBAVXZuUTmjOzUtoKSpBgSgqV7ZbqTZCTajeqDv_kUBl_ZCxdckJ2jZwBmJUBlzAxlV3IKMYWCKc4ieDBWiJRYrK-7OkWnnr6kZ1PGQ7KaYyP3KED6BxmUIGJrMGmTihWyxxnlN3csC1GykV85DKX2VbLnvgpptCTMoAkFYS2IdxdJyqhKMBWhvfZjwrGcK7XTPAwfsYZcVoc91PrDrQ-nvsuU7HtP",
+        "notes": 0,
+        "role": "node wallet (historical name; not a disbursement service)"
+      },
+      "fees": {
+        "atoms_per_unit": 100,
+        "decimals": 2,
+        "inclusion": "every transaction in the mempool is included in the next block this node mines; a fee above the minimum does not buy priority, because there is no priority ordering by fee",
+        "market": false,
+        "mempool": {
+          "eviction": "only when full, the worst fee rate is evicted",
+          "maximum": 64,
+          "size": 0
+        },
+        "minimum_fee_atoms": 1,
+        "ordering": "transaction id, not fee (L-2); there is no fee auction",
+        "recommended_fee_atoms": 1,
+        "replacement": {
+          "cancel": "a cancellation is a replacement that pays the note back to the sender through their own meta-address, less the higher fee. A pending transaction cannot be retracted from the chain: only a block spends a tag, and until then nothing has been spent",
+          "requires": "a strictly higher fee, exactly the same tags, and the same declared input values; the old payload is evicted and only one of the two can be mined",
+          "why": "the fee does not determine inclusion here, so a replacement changes the payload (fee, outputs, recipient, or a cancellation back to the owner); it does not outbid another transaction"
+        }
+      },
+      "finality": {
+        "depth": 100,
+        "finalized_hash": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+        "finalized_height": 0,
+        "policy": "weak subjectivity: a chain conflicting at or below the finalized height is refused. There is no proof-of-work finality; this is a node policy"
+      },
+      "height": 0,
+      "mempool": 0,
+      "outputs": 1,
+      "p2p": {
+        "allowed_keys": 0,
+        "bans": {
+          "active": 0,
+          "bans": [],
+          "capacity": 1024,
+          "duration_seconds": 3600.0,
+          "evicted": 0,
+          "file": "bans.json",
+          "persisted": true
+        },
+        "budgets": {
+          "data_burst_bytes": 8388608,
+          "data_node_tokens": 8388608,
+          "data_rate_bytes_per_s": 2097152,
+          "message_burst": 128,
+          "message_node_burst": 512,
+          "message_node_tokens": 512.0,
+          "peers_accounted": 0,
+          "top_peers_by_cpu": [],
+          "verify_node_tokens": 8.0,
+          "verify_per_peer_units_burst": 8,
+          "verify_per_peer_units_per_10s": 4.0,
+          "verify_units_burst": 8,
+          "verify_units_per_10s": 8.0
+        },
+        "discovery": {
+          "addresses_per_reply": 64,
+          "bucket_cap": 2,
+          "dials_per_reply": 8,
+          "outbound": [],
+          "outbound_slots": 8,
+          "seeds": {
+            "dns": [],
+            "sources": {
+              "dns": "default",
+              "static": "default"
+            },
+            "static": []
+          },
+          "store": {
+            "addresses": 0,
+            "anchor_slots": 2,
+            "anchors": 0,
+            "bucket_cap": 2,
+            "capacity": 512,
+            "dead": 0,
+            "file": "peers.json",
+            "inbound": 0,
+            "last_evicted": [],
+            "live": 0,
+            "outbound_slots": 8,
+            "persisted": true,
+            "refused": {
+              "bucket": 0,
+              "capacity": 0,
+              "inbound": 0,
+              "invalid": 0
+            },
+            "selected": [],
+            "tried": 0,
+            "tried_buckets": 0
+          }
+        },
+        "gossip": {
+          "getdata_max_blocks": 64,
+          "getdata_max_bytes": 4194304,
+          "getdata_max_txs": 128,
+          "inv_max_blocks": 64,
+          "inv_max_txs": 256,
+          "mempool_sync_max": 256,
+          "seen_blocks": 1,
+          "seen_blocks_max": 4096,
+          "seen_txs": 0,
+          "seen_txs_max": 4096
+        },
+        "identity": "d0ccda36d5b9785e0fb76abb87d81035defb9b9740ba2cd565c8e9dc7b5425c3",
+        "identity_file": "node.key",
+        "inbound_bytes": {
+          "capacity_bytes": 67108864,
+          "identities": 0,
+          "memory_bound_bytes": 201326592,
+          "peak_bytes": 0,
+          "per_identity_bytes": 16777216,
+          "refused": 0,
+          "used_bytes": 0
+        },
+        "limits": {
+          "inbound_inflight_bytes": 67108864,
+          "inbound_inflight_bytes_per_identity": 16777216,
+          "inbound_memory_bound": 201326592,
+          "max_inbound_connections": 64,
+          "max_inbound_per_identity": 4,
+          "max_inbound_per_prefix": 8
+        },
+        "listener": null,
+        "policy": "open-enrollment",
+        "protocol": 5,
+        "queues": {
+          "block_relay": {
+            "active": 0,
+            "byte_capacity": null,
+            "capacity": 32,
+            "cpu_ms_mean": null,
+            "cpu_ms_total": 0.0,
+            "depth": 0,
+            "failed": 0,
+            "held_bytes": 0,
+            "max_per_peer": null,
+            "name": "block-relay",
+            "peak_bytes": 0,
+            "peak_depth": 0,
+            "processed": 0,
+            "refused": 0,
+            "submitted": 0,
+            "top_peers_by_cpu": [],
+            "worker_threads": 0,
+            "workers": 3
+          },
+          "tx_relay": {
+            "active": 0,
+            "byte_capacity": null,
+            "capacity": 128,
+            "cpu_ms_mean": null,
+            "cpu_ms_total": 0.0,
+            "depth": 0,
+            "failed": 0,
+            "held_bytes": 0,
+            "max_per_peer": null,
+            "name": "tx-relay",
+            "peak_bytes": 0,
+            "peak_depth": 0,
+            "processed": 0,
+            "refused": 0,
+            "submitted": 0,
+            "top_peers_by_cpu": [],
+            "worker_threads": 0,
+            "workers": 4
+          },
+          "verification": {
+            "active": 0,
+            "byte_capacity": 16777216,
+            "capacity": 64,
+            "cpu_ms_mean": null,
+            "cpu_ms_total": 0.0,
+            "depth": 0,
+            "failed": 0,
+            "held_bytes": 0,
+            "max_per_peer": 4,
+            "name": "verify",
+            "peak_bytes": 0,
+            "peak_depth": 0,
+            "processed": 0,
+            "refused": 0,
+            "submitted": 0,
+            "top_peers_by_cpu": [],
+            "worker_threads": 0,
+            "workers": 1
+          }
+        },
+        "scoring": {
+          "banned_total": 0,
+          "decay_per_second": 0.1,
+          "scores": [],
+          "threshold": 100.0,
+          "tracked": 0,
+          "weights": {
+            "budget": 2.0,
+            "frame": 20.0,
+            "message": 10.0
+          }
+        }
+      },
+      "parameters": {
+        "depth": 2,
+        "q": 4294966337,
+        "ring": 1024,
+        "tag_rows": 1
+      },
+      "pool": 1025,
+      "privacy": {
+        "claim": "sender anonymity within a 1024-key ring; transaction amounts are public until the value-binding construction is complete",
+        "confidential": false,
+        "mode": "public-amounts",
+        "ring": 1024
+      },
+      "rpc": {
+        "bind": "127.0.0.1",
+        "replace": {
+          "enabled": true,
+          "refusal": null,
+          "route": "/api/replace"
+        },
+        "send": {
+          "enabled": true,
+          "refusal": null
+        }
+      },
+      "storage": {
+        "blocks": 1,
+        "bodies_pruned": 0,
+        "bodies_retained": 1,
+        "consensus_state_pruned": false,
+        "height": 0,
+        "ledger": {
+          "immature_rewards": 0,
+          "outputs": 1,
+          "ring_pool_keys": 1025,
+          "spent_tags": 0
+        },
+        "mode": "archival",
+        "policy": {
+          "block_bodies": "all",
+          "block_headers": "all (link, target, timestamp, coinbase, state root, tx root)",
+          "outputs": "all (consensus: value binding and the state root read every note)",
+          "ring_pool": "all distinct keys (consensus: a ring MAY name any key the pool holds, and a pruned key would make a valid proof unverifiable)",
+          "spent_tags": "all (consensus: a tag is checked forever against double spends)",
+          "why": "removing an output or a pool key changes the value-adjusted ring statement and the state root, so a node that pruned one would reject a proof the rest of the network accepts and fork off. Bounding that needs a ring window or note expiry -- a consensus change PLAN S-5 considered and rejected because it makes idle notes unspendable. Pruning is therefore limited to non-consensus block bodies."
+        },
+        "prune_depth": 0,
+        "pruned_through": -1,
+        "validation": "identical to archival mode; only historical body availability differs"
+      },
+      "supply": {
+        "burned": 0,
+        "circulating": 4000,
+        "consistent": true,
+        "genesis": 4000,
+        "minted": 0,
+        "notes_ever": 4000,
+        "spent": 0,
+        "treasury": 0
+      },
+      "sync": {
+        "block_batch": 64,
+        "checkpoint_max_bytes": 8388608,
+        "getchain_max_blocks": 256,
+        "getchain_max_bytes": 524288,
+        "header_batch": 256,
+        "headers_first": true,
+        "max_headers_per_call": 1000000
+      },
+      "testnet_faucet": {
+        "enabled": false,
+        "route": "/api/faucet",
+        "why": "no faucet.json with \"enabled\": true in the data directory; see docs/FAUCET.md"
+      },
+      "tip": "1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98",
+      "version": "0.1.0",
+      "wallet": {
+        "encrypted": true,
+        "fingerprint": "155ed037",
+        "fresh": false,
+        "keystore_file": "wallet.keystore",
+        "legacy_phrase_file": "wallet.mnemonic",
+        "passphrase_source": "provided",
+        "unattended": false
+      },
+      "webhooks": {
+        "enabled": false,
+        "why": "no webhooks.json with \"enabled\": true in the data directory; see docs/WEBHOOKS.md"
+      }
+    },
+    "stop_after_seconds": 60
+  },
+  "options": {
+    "allow_missing_cli": false
+  },
+  "rebuilt_wheel": {
+    "filename": "radix_core-0.1.0-py3-none-any.whl",
+    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\sdist-dist\\radix_core-0.1.0-py3-none-any.whl",
+    "seconds": 18.44,
+    "sha256": "edead2c5cd57905fcbdece2160648874acd941e62b7fd50e9c3593da67c97827",
+    "size": 729516
+  },
+  "repo_root": "C:\\Radix",
+  "result": {
+    "checks": [
+      {
+        "detail": "setuptools==84.2.1 (pinned backend, no build isolation needed)",
+        "fatal": true,
+        "name": "env.build-toolchain",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "CPython 3.12.10 on Windows-11-10.0.26300-SP0 (AMD64); commit a03e7154de2f",
+        "fatal": true,
+        "name": "env.host",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "radix_core-0.1.0-py3-none-any.whl 712.4 KiB sha256 edead2c5cd57905f... source 98 files sha256 d8342723517d58e9...",
+        "fatal": true,
+        "name": "build.wheel",
+        "seconds": 3.5991196000250056,
+        "status": "PASS"
+      },
+      {
+        "detail": "radix_core-0.1.0.tar.gz 673.1 KiB sha256 162d2481030c950f...",
+        "fatal": true,
+        "name": "build.sdist",
+        "seconds": 2.501596999994945,
+        "status": "PASS"
+      },
+      {
+        "detail": "two sdist builds of the same snapshot differ (162d2481030c950f... vs 9d7346d10c1530e2...); the wheel rebuilt from the sdist is byte-identical, so installability is unaffected but the sdist file is not reproducible",
+        "fatal": false,
+        "name": "build.sdist-determinism",
+        "seconds": null,
+        "status": "WARN"
+      },
+      {
+        "detail": "gram = radix_testnet.entry:main",
+        "fatal": true,
+        "name": "surface.console-script",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "radix-core 0.1.0 matches pyproject.toml",
+        "fatal": true,
+        "name": "wheel.metadata",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "py3-none-any (pure Python, installable on every OS)",
+        "fatal": true,
+        "name": "wheel.platform-tag",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "console_scripts gram = radix_testnet.entry:main",
+        "fatal": true,
+        "name": "wheel.entry-points",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "shipped (0 non-.py files)",
+        "fatal": true,
+        "name": "wheel.package.radix_core",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "shipped (2 non-.py files)",
+        "fatal": true,
+        "name": "wheel.package.radix_testnet",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "shipped (0 non-.py files)",
+        "fatal": true,
+        "name": "wheel.package.radix_desktop",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "pyproject.toml and packages ['radix_core', 'radix_testnet'] present (107 files)",
+        "fatal": true,
+        "name": "sdist.contents",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "wheel rebuilt from the sdist is byte-identical (sha256 edead2c5cd57905f...)",
+        "fatal": true,
+        "name": "sdist.rebuild-match",
+        "seconds": 18.44,
+        "status": "PASS"
+      },
+      {
+        "detail": "fresh venv with pip 25.0.1 from C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\pip (python 3.12)",
+        "fatal": true,
+        "name": "venv.create",
+        "seconds": 10.24,
+        "status": "PASS"
+      },
+      {
+        "detail": "wheel + pinned runtime closure installed",
+        "fatal": true,
+        "name": "install.wheel",
+        "seconds": 24.6,
+        "status": "PASS"
+      },
+      {
+        "detail": "radix-core 0.1.0, 186 files, python 3.12.10",
+        "fatal": true,
+        "name": "install.metadata",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "import radix_core resolves inside the venv: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_core\\__init__.py",
+        "fatal": true,
+        "name": "install.radix_core",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "import radix_testnet resolves inside the venv: C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\radix_testnet\\__init__.py",
+        "fatal": true,
+        "name": "install.radix_testnet",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "matches packaging/requirements/runtime.lock: cffi==2.1.1, cryptography==50.0.2, pycparser==2.22, segno==1.6.6",
+        "fatal": true,
+        "name": "install.runtime-closure",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "gram 0.1.0",
+        "fatal": true,
+        "name": "smoke.gram-version",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "help lists the expected global flags and subcommands",
+        "fatal": true,
+        "name": "smoke.gram-help",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "8 subcommand help pages exit 0: node, miner, wallet, gui, status, version, doctor, config",
+        "fatal": true,
+        "name": "smoke.gram-subcommands",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "network           testnet | TESTNET \u2014 research prototype, no value, not audited, amounts public",
+        "fatal": true,
+        "name": "smoke.gram-version-subcommand",
+        "seconds": 2.799439699971117,
+        "status": "PASS"
+      },
+      {
+        "detail": "[ok]   backend   python selected; the Rust prover is unavailable (the Rust prover is not built (proof_rust/target/release)), so proofs use the slow Python reference implementation (a first send takes about 2-3 minutes; build proof_rust for the ~1 s fast path) | result: PASS (4/4 required checks passed) | first coins: the genesis allocation is burned, so a fresh wallet starts with zero coins. Start `gram node`, then run `gram miner` in another terminal: on an empty mempool it mines coinbase-only blocks (consensus-valid; testnet/devnet only) and the coinbase reward is spendable after 100 blocks. Use `gram miner --no-empty` for strict mempool-only mining. | TESTNET \u2014 research prototype, no value, not audited, amounts public",
+        "fatal": true,
+        "name": "smoke.gram-doctor",
+        "seconds": 2.140953599999193,
+        "status": "PASS"
+      },
+      {
+        "detail": "JSON keys ['backend', 'checks', 'config_file', 'data_dir', 'first_coins', 'gram', 'network', 'ok', 'python', 'safety']; covers python/install/data/port/rust",
+        "fatal": true,
+        "name": "smoke.gram-doctor-json",
+        "seconds": 1.642708599974867,
+        "status": "PASS"
+      },
+      {
+        "detail": "--json                print the raw JSON reply instead of a formatted table | (for scripts) | --version             show program's version number and exit",
+        "fatal": true,
+        "name": "smoke.python-m-radix-testnet",
+        "seconds": 0.6550859000417404,
+        "status": "PASS"
+      },
+      {
+        "detail": "/api/status answered after 5.7s: height 0, tip 1101e0d5fe6b, version 0.1.0; started as `gram node --port 62399 --no-browser`",
+        "fatal": true,
+        "name": "node.probe",
+        "seconds": 5.726694900018629,
+        "status": "PASS"
+      },
+      {
+        "detail": "HTTP 200",
+        "fatal": true,
+        "name": "node.api/api/blocks",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "HTTP 200",
+        "fatal": true,
+        "name": "node.api/rpc/v1",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "process stopped after 61.6s, exit code 0, no traceback in log",
+        "fatal": true,
+        "name": "node.shutdown",
+        "seconds": 61.62,
+        "status": "PASS"
+      },
+      {
+        "detail": "the node logged its own shutdown and exited 0 (--stop-after clean-stop path)",
+        "fatal": true,
+        "name": "node.graceful-shutdown",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "8 entries written under the temp data dir",
+        "fatal": true,
+        "name": "node.data-dir",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "`python packaging/build.py --help` exits 0: allow an unpinned PyInstaller version (breaks | reproducibility; for debugging only)",
+        "fatal": true,
+        "name": "desktop.build-driver",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "`python scripts/build_desktop.py --help` exits 0: --all                 build all three | --skip-rust           use an existing release build",
+        "fatal": true,
+        "name": "desktop.build-script",
+        "seconds": null,
+        "status": "PASS"
+      },
+      {
+        "detail": "packaging/build-windows.ps1 is present; the 16 MB PyInstaller binary is a separate release artefact and is not built by this check",
+        "fatal": false,
+        "name": "desktop.pyinstaller-binary",
+        "seconds": null,
+        "status": "SKIP"
+      }
+    ],
+    "exit_code": 0
+  },
+  "sdist": {
+    "filename": "radix_core-0.1.0.tar.gz",
+    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\dist\\radix_core-0.1.0.tar.gz",
+    "seconds": 2.5,
+    "sha256": "162d2481030c950fac77154b3a75d7e2040700b867511d27a5f2aacc97fd01ff",
+    "size": 689248
+  },
+  "sdist_again": {
+    "sha256": "9d7346d10c1530e24d09cb06f0f68d240d01251543e7d376f98c0a751d31feb4",
+    "size": 689264
+  },
+  "sdist_info": {
+    "file_count": 107,
+    "filename": "radix_core-0.1.0.tar.gz",
+    "packages": [
+      "radix_core",
+      "radix_desktop",
+      "radix_testnet"
+    ],
+    "root": "radix_core-0.1.0"
+  },
+  "seconds": 173.48,
+  "smoke": {
+    "doctor_json": {
+      "backend": {
+        "requested": "auto",
+        "resolved": "python"
+      },
+      "checks": [
+        {
+          "detail": "3.12.10 (requires >= 3.11)",
+          "name": "python",
+          "ok": true,
+          "required": true
+        },
+        {
+          "detail": "radix-core 0.1.0 (installed wheel); static wallet assets present; parameters derive (4 matrix rows)",
+          "name": "runtime",
+          "ok": true,
+          "required": true
+        },
+        {
+          "detail": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\doctor-data writable",
+          "name": "data-dir",
+          "ok": true,
+          "required": true
+        },
+        {
+          "detail": "127.0.0.1:8642 in use (Only one usage of each socket address (protocol/network address/port) is normally permitted); peer 127.0.0.1:8643 in use (Only one usage of each socket address (protocol/network address/port) is normally permitted) (a node may already be running; not a failure on its own)",
+          "name": "ports",
+          "ok": false,
+          "required": false
+        },
+        {
+          "detail": "python selected; the Rust prover is unavailable (the Rust prover is not built (proof_rust/target/release)), so proofs use the slow Python reference implementation (a first send takes about 2-3 minutes; build proof_rust for the ~1 s fast path)",
+          "name": "backend",
+          "ok": true,
+          "required": true
+        }
+      ],
+      "config_file": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\doctor-data\\config.json",
+      "data_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\doctor-data",
+      "first_coins": {
+        "commands": [
+          "gram node",
+          "gram miner"
+        ],
+        "data_dir_has_chain": false,
+        "empty_block_mining_networks": [
+          "testnet",
+          "devnet"
+        ],
+        "maturity_blocks": 100,
+        "network_supports_empty_blocks": true,
+        "note": "the genesis allocation is burned, so a fresh wallet starts with zero coins. Start `gram node`, then run `gram miner` in another terminal: on an empty mempool it mines coinbase-only blocks (consensus-valid; testnet/devnet only) and the coinbase reward is spendable after 100 blocks. Use `gram miner --no-empty` for strict mempool-only mining."
+      },
+      "gram": "0.1.0",
+      "network": "testnet",
+      "ok": true,
+      "python": "3.12.10",
+      "safety": "TESTNET \u2014 research prototype, no value, not audited, amounts public"
+    },
+    "doctor_text": "[ok]   backend   python selected; the Rust prover is unavailable (the Rust prover is not built (proof_rust/target/release)), so proofs use the slow Python reference implementation (a first send takes about 2-3 minutes; build proof_rust for the ~1 s fast path) | result: PASS (4/4 required checks passed) | first coins: the genesis allocation is burned, so a fresh wallet starts with zero coins. Start `gram node`, then run `gram miner` in another terminal: on an empty mempool it mines coinbase-only blocks (consensus-valid; testnet/devnet only) and the coinbase reward is spendable after 100 blocks. Use `gram miner --no-empty` for strict mempool-only mining. | TESTNET \u2014 research prototype, no value, not audited, amounts public",
+    "help": "the same hint at startup, and `gram doctor` reports it. | TESTNET \u2014 research prototype, no value, not audited, amounts public",
+    "module_help": "--json                print the raw JSON reply instead of a formatted table | (for scripts) | --version             show program's version number and exit",
+    "script": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Scripts\\gram.exe",
+    "version": "gram 0.1.0",
+    "version_subcommand": "network           testnet | TESTNET \u2014 research prototype, no value, not audited, amounts public"
+  },
+  "source": {
+    "files": 98,
+    "sha256": "d8342723517d58e90be311d36677a0865fe70d37790a792fafcb555f6a0b5536",
+    "source_dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\source"
+  },
+  "source_after": {
+    "files": 98,
+    "sha256": "d8342723517d58e90be311d36677a0865fe70d37790a792fafcb555f6a0b5536"
+  },
+  "venv": {
+    "dir": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv",
+    "pip": "pip 25.0.1 from C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\venv\\Lib\\site-packages\\pip (python 3.12)",
+    "seconds": 10.24
+  },
+  "verifier": "scripts/verify_release.py",
+  "wheel": {
+    "filename": "radix_core-0.1.0-py3-none-any.whl",
+    "path": "C:\\Users\\FLIGHT~1\\AppData\\Local\\Temp\\radix-release-verify-ilks3z0x\\dist\\radix_core-0.1.0-py3-none-any.whl",
+    "seconds": 3.6,
+    "sha256": "edead2c5cd57905fcbdece2160648874acd941e62b7fd50e9c3593da67c97827",
+    "size": 729516
+  },
+  "wheel_info": {
+    "entry_points": {
+      "console_scripts:gram": "radix_testnet.entry:main"
+    },
+    "file_count": 95,
+    "filename": "radix_core-0.1.0-py3-none-any.whl",
+    "package_data": {
+      "radix_core": 0,
+      "radix_desktop": 0,
+      "radix_testnet": 2
+    },
+    "packages": [
+      "radix_core",
+      "radix_desktop",
+      "radix_testnet"
+    ],
+    "version": "0.1.0",
+    "wheel_tag": "py3-none-any"
+  }
+}

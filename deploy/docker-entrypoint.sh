@@ -62,8 +62,7 @@ fi
 case "${1:-}" in
     node)
         shift
-        exec /opt/venv/bin/python -m radix_testnet.cli \
-            --url "$STATUS_URL" \
+        exec /opt/venv/bin/gram \
             --data-dir "$DATA_DIR" \
             --backend "$BACKEND" \
             node \
@@ -74,8 +73,7 @@ case "${1:-}" in
             "$@"
         ;;
     ""|--*)
-        exec /opt/venv/bin/python -m radix_testnet.cli \
-            --url "$STATUS_URL" \
+        exec /opt/venv/bin/gram \
             --data-dir "$DATA_DIR" \
             --backend "$BACKEND" \
             node \
@@ -86,8 +84,7 @@ case "${1:-}" in
             "$@"
         ;;
     *)
-        exec /opt/venv/bin/python -m radix_testnet.cli \
-            --url "$STATUS_URL" \
+        exec /opt/venv/bin/gram \
             --data-dir "$DATA_DIR" \
             --backend "$BACKEND" \
             "$@"

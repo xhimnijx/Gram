@@ -473,7 +473,7 @@ def test_mining_does_not_block_on_a_stalled_peer(tmp_path, monkeypatch):
     block = node.chain.mine(
         timestamp=node.chain.tip.timestamp + C.TARGET_INTERVAL, allow_empty=True
     )
-    monkeypatch.setattr(node.chain, "mine", lambda: block)
+    monkeypatch.setattr(node.chain, "mine", lambda *args, **kwargs: block)
     stalled = StalledListener()
     node.peers = [stalled.address]
     try:

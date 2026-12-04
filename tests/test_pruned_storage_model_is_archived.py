@@ -126,7 +126,7 @@ def test_the_import_scan_catches_what_it_claims_to():
 
 def test_package_discovery_and_release_build_cannot_reach_the_archive():
     find = _pyproject()["tool"]["setuptools"]["packages"]["find"]
-    assert find["include"] == ["radix_core*"]
+    assert find["include"] == ["radix_core*", "radix_testnet*", "radix_desktop*"]
     assert "archive*" in find["exclude"]
     assert not ARCHIVE.resolve().is_relative_to((REPO / "radix_core").resolve())
 

@@ -504,9 +504,15 @@ routes require `Content-Type: application/json` and a JSON object body (an empty
 | GET | `/rpc/v1/settings` | yes | no | saved settings |
 | POST | `/rpc/v1/settings` | yes | no | merge settings: a JSON object of keys to values |
 | POST | `/rpc/v1/send` | yes | no | **build and sign a spend from this node's wallet** and submit it |
-| POST | `/rpc/v1/mine` | yes | no | mine the mempool into a block |
+| POST | `/rpc/v1/mine` | yes | no | mine the mempool into a block; optional body `{"allow_empty": true}` on testnet/devnet mines a coinbase-only block (result carries `coinbase_only`) |
 | POST | `/rpc/v1/tx` | yes | no | submit an already-built wire transaction |
 | POST | `/rpc/v1/replace` | yes | no | replace a pending transaction with a higher-fee one, or cancel it (PLAN W-8) |
+
+`POST /rpc/v1/mine` refuses an empty mempool by default (`400 rejected`, "nothing to
+mine"). On **testnet/devnet only**, `{"allow_empty": true}` mines a consensus-valid
+coinbase-only block -- the product's first-coin path (`gram miner`); the result reports
+`coinbase_only`. Stagenet/mainnet refuse the flag. The legacy `/api/mine` mirror accepts the
+same body, or `?allow_empty=1` for compatibility.
 
 `GET /rpc/v1/metrics` is the one route whose **successful** body is not JSON: it answers
 `text/plain; version=0.0.4; charset=utf-8`, the Prometheus exposition format. Refusals on it

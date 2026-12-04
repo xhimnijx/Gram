@@ -264,9 +264,46 @@ jobs:
           path: RadixTestnet-android.apk
           if-no-files-found: error
 
+  verify-release:
+    name: verify the release artefacts
+    needs: [preflight, wheel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade "pip==${PIP_VERSION}"
+          python -m pip install --only-binary=:all: \
+            -r packaging/requirements/runtime.lock \
+            -r packaging/requirements/build.lock
+
+      - name: Build, install and smoke the wheel + sdist (release gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/verify_release.py --check-sdist-determinism \
+            --json-out release-verify.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RadixTestnet-release-verify
+          path: release-verify.json
+          if-no-files-found: error
+
   publish:
     name: publish release
-    needs: [build, wheel, android]
+    needs: [build, wheel, android, verify-release]
+
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -290,6 +327,7 @@ jobs:
           cp artifacts/RadixTestnet-macos/build-manifest.json   release/RadixTestnet-macos.build-manifest.json
           cp artifacts/RadixTestnet-linux/build-manifest.json   release/RadixTestnet-linux.build-manifest.json
           cp artifacts/RadixTestnet-wheel/build-manifest.json   release/radix_core-0.1.0.build-manifest.json
+          cp artifacts/RadixTestnet-release-verify/release-verify.json release/release-verify.json
           cp sbom/*.cdx.json                                   release/
           chmod +x release/RadixTestnet-macos release/RadixTestnet-linux
           ls -la release

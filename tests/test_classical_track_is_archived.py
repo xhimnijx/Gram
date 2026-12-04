@@ -193,7 +193,7 @@ def test_the_release_build_cannot_reach_the_archive():
 
 def test_package_discovery_is_scoped_to_radix_core_and_excludes_the_archive():
     find = _pyproject()["tool"]["setuptools"]["packages"]["find"]
-    assert find["include"] == ["radix_core*"]
+    assert find["include"] == ["radix_core*", "radix_testnet*", "radix_desktop*"]
     assert "archive*" in find["exclude"]
     # Belt and braces: the archive is outside the only included package tree, so
     # packaging cannot pick it up even without the exclude list.
