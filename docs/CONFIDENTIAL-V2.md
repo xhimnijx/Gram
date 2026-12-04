@@ -1,10 +1,12 @@
 # Confidential V2 — programme brief
 
-> **Status update (2026-12-04):** the independent design review is in and recorded at
+> **Status update (2026-12-04, after remediation round 2).** The independent design review is recorded at
 > [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
-> V2 remains unproven, with specific reproducible findings (off-slot amounts, pad-choice anonymity break,
-> c*-scaled extraction unable to close). Findings are opened as PLAN C-25..C-33. No claim anywhere moves; the
-> shipped protocol remains P0-1b.
+> V2 remains unproven; the decisive blocker is **A11** (the `c*`-scaled extraction cannot close at these
+> parameters — [`CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md)), and the owner route/claim-level
+> decision is **D17** in `docs/BLOCKED.md` §5. The seven remediation workstreams (composition, A6 draft, pad rule,
+> mint/fork fixes, canonical amounts, pricing plan, figure purge) are landed and unproven; **no confidentiality or
+> anonymity claim is made**, and the shipped protocol remains P0-1b.
 
 
 **Status: owner decision D15 (2026-12-04). Design and implementation are underway; nothing here is a claim.**

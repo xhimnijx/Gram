@@ -39,6 +39,17 @@ A **research prototype** of a post-quantum, privacy-preserving cryptocurrency:
 > measured margins (~3.7 bits of root-Hermite slack) are inputs to that analysis, not
 > its conclusion.
 
+## The 2026-12-04 V2 design review
+
+The confidential-amounts design (D15) was independently reviewed on 2026-12-04. The verdict is **unproven, not
+dead**: nothing in the design supports a coin-binding, value-binding, confidentiality or anonymity claim as
+written. The decisive point is A11 — the extraction's `c*` multiplier is larger than the entire stated margin,
+so the value-binding reduction does not close at these parameters. The pad can also be chosen to reveal the
+index, the amount messages are not forced to be slot-0 only, and the A6 alpha-slot argument was not actually
+written (its draft does not support a `2^-120` claim). The shipped protocol remains P0-1b with public amounts;
+the owner decision is D17 in `docs/BLOCKED.md`, and the full record is
+`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`.
+
 ## The open items, in order of importance
 
 | # | Item | Why it blocks a claim |

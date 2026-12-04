@@ -312,6 +312,9 @@ does not call.
     its own assumptions (CB-1/A8, A9, A10, A11) and its own unproven steps, recorded in
     `docs/CONFIDENTIAL-V2-ASSUMPTIONS.md`. The shipped protocol described by this document remains P0-1b with
     public amounts until V2 is designed, reviewed and activated; do not extend these lemmas to V2 by analogy.
+    The 2026-12-04 independent V2 design review is recorded
+    (`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`); it found the V2 value-binding chain does not close
+    as written (A11) and that A6 is unwritten, so no V2 claim follows from this document or that design today.
 12. **This document has been reviewed once, not audited.** An independent cryptographer reviewed it on 2026-12-04
     (Scope A/B), could not break S1/S2, and filed findings F1-F8 (`docs/AUDITS/2026-12-04-independent-cryptographer.md`);
     F1/F2/F4 are corrected in place above. C-5's done-when (a written-soundness review by an external cryptographer)

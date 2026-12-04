@@ -6,6 +6,26 @@ exact blockers are in [`PLAN.md`](PLAN.md) and [`docs/BLOCKED.md`](docs/BLOCKED.
 
 > Research prototype. No audit, no security claim, no value, not a currency.
 
+## 2026-12-04 (later): the Confidential V2 design review came back
+
+An independent cryptographer reviewed the V2 design (`AUDIT-BRIEF-V2.md`). **The verdict is not a claim:**
+the design is not dead, but nothing in it supports a coin-binding, value-binding, confidentiality or
+anonymity claim as written. Decisive findings, all reproducible: off-slot amounts are accepted by the real
+prover (A3); the pad can be chosen to reveal the index (D1); the `c*`-scaled extraction cannot close inside
+the CB-1 margin (A2/A11); A6 is not written and its draft kills a `2^-120` claim (C1/C2). Write-ups:
+[the review](docs/AUDITS/2026-12-04-confidential-v2-design-review.md), [A11 analysis](docs/CONFIDENTIAL-V2-A11-ANALYSIS.md),
+[A9 composition](docs/CONFIDENTIAL-V2-A9-COMPOSITION.md), [A6 draft](docs/ALPHA-SLOTS-V2.md).
+
+**What changed in response:** canonical amount relations are now implemented in the toy statement (with
+negatives); the empty-coinbase mint identity and figures are fixed; D16 is retracted in DECISIONS; CB-1 is
+restated as an M-SIS-style problem; ZK/design/assumption figures are the adopted ones; pad freshness is a
+normative wallet rule with tests; and the fork plan withdraws a mechanism it could not enforce. PLAN
+C-25..C-33 track what remains. **No V2 claim is made and the shipped protocol is unchanged.**
+
+**Owner decision now needed:** D17 in `docs/BLOCKED.md` §5 — choose the A11 route (tighten extraction,
+redesign the pad/anchor, change parameters, or route (ii)/ULP) and the maximum claim level (~2^-120 at
+best, with no margin), or pause V2.
+
 ## What changed since 2026-11-09
 
 The previous status said the netowrk was "a network that has more than one node" short. That is no longer the shape

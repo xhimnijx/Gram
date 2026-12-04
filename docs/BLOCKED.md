@@ -90,6 +90,12 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 tests are now marked slow (nightly/slow suite) rather than blocking merges. The underlying relay tail at 100
 nodes should be measured before the marker is removed; it is not a claimed code defect. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
+| **D17 (V2 route and claim level)** | The independent V2 design review (2026-12-04) found the value-binding
+chain cannot close as written: the `c*`-scaled extraction needs an opening bound of ~`2^11.95` and SMILE
+supplies none ([A11 analysis](CONFIDENTIAL-V2-A11-ANALYSIS.md)). **Decision needed:** pick a route (tighten
+extraction with a new lemma; redesign the pad/anchor step; change parameters; or route (ii)/ULP), and the
+maximum claim level (the A6 draft supports at most ~`2^-120`, with no margin), or pause V2. Nothing moves
+toward a claim until this is signed. |
 | **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
 | **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |
 
@@ -171,6 +177,13 @@ item is no longer "resolved negatively"; it is the programme that replaces publi
 **What is blocked.** External input is needed at three points: (1) an independent review of the V2 soundness case
 (C-19) before any claim; (2) the audit of the new construction (C-23 gate); (3) the fork/activation decision after the
 review. The design/implementation work itself is not blocked.
+
+**Review delivered (2026-12-04).** The C-19 design review is in:
+[the record](AUDITS/2026-12-04-confidential-v2-design-review.md). It does not support any V2 claim; the decisive
+blocker is A11 (extraction cannot close at these parameters), and the route choice is **D17** in §5. The
+remediation round is tracked as PLAN C-25..C-33; the toys, analyses and draft A6 argument are in
+`docs/CONFIDENTIAL-V2-A11-ANALYSIS.md`, `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`, `docs/ALPHA-SLOTS-V2.md`,
+`docs/CONFIDENTIAL-V2-PAD-RULE.md`, `docs/CONFIDENTIAL-V2-PRICING.md` and `experiments/confidential_v2/`.
 
 **The known obstacle stays honest.** C-1's negative result for the *paper's coefficient-domain encoding* is real and
 unchanged; D15 chooses to reach confidential amounts by a different route (slot-0 amounts now that size constraints are

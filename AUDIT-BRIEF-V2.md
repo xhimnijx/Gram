@@ -12,6 +12,16 @@ argument, the mint/conservation rules, and the parameter repricing that is missi
 project already knows is unproven, where the evidence is, how to reproduce the executable toys, and what a useful
 report would look like.
 
+**Review history (2026-12-04).** This design has already had one independent review; its record is
+[`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](docs/AUDITS/2026-12-04-confidential-v2-design-review.md).
+It found that no V2 claim is supported as the documents stand: off-slot amounts are accepted (A3), the pad can
+reveal the index (D1), the `c*`-scaled extraction cannot close in the CB-1 margin (A2/A11), and A6 is not
+written (C1). The remediation round is recorded in `docs/CONFIDENTIAL-V2-A11-ANALYSIS.md`,
+`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`, `docs/ALPHA-SLOTS-V2.md`, `docs/CONFIDENTIAL-V2-FORK-PLAN.md`,
+`docs/CONFIDENTIAL-V2-PRICING.md` and `docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`; PLAN C-25..C-33 track the
+remaining work. A second review should concentrate on A11's four repair routes, the C-1 composition, and the
+draft A6 argument; the owner route decision is D17 in `docs/BLOCKED.md` §5.
+
 **What this is not.** Not a security claim, not a certification, not a substitute for reading the documents. There is
 no implementation of V2 to audit — deliberately, so the design can be broken on paper first. The executable artifacts
 are *toy models with integer arithmetic*; they check algebra and refusal codes, not security.
