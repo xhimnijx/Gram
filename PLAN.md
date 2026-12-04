@@ -1,6 +1,7 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-04. **97 of 155 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
+**Status:** 2026-12-04. **97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
+**Status:** 2026-12-04. **97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
 and exactly what would unblock each are in [`docs/BLOCKED.md`](docs/BLOCKED.md); the closed count is checked by
 `scripts/check_docs_truth.py` against these checkboxes, so this line cannot drift silently.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
@@ -151,6 +152,29 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 
 ---
 
+### C-18 to C-23 — Confidential V2 (owner decision D15)
+
+- [ ] **C-18** (XL) **Design confidential amounts and unfiltered rings.** Replace the value-filtered class-row binding
+  with commitment-based value attachment: notes carry value commitments, spends prove coin binding, balance over
+  commitments and range per output, while ring membership is over keys only. *Done when:* `docs/CONFIDENTIAL-V2-DESIGN.md`
+  names every relation with its matrix rows, the transcript, the assumptions, and a chosen route (slot-0 vs new
+  relation class) with what would falsify it; the statement is derived from the ledger, not the spend.
+- [ ] **C-19** (L) **Write the V2 soundness/risk case.** Re-derive extraction composition, coin binding, balance,
+  range and the `c*`-unit event for the new statement; state every inherited assumption (A3, A6/A7, M-SIS); get it
+  adversarially reviewed. *Done when:* the argument is written, an adversarial review is recorded, and every gap has
+  a closure plan or a stated assumption — no unresolved critical.
+- [ ] **C-20** (L) **Fix the anonymity accounting.** Decoy selection over all eligible notes, no value filter, stated
+  bootstrap rule; measure the effective set on synthetic pools. *Done when:* `docs/ANONYMITY-V2.md` states the policy
+  and the measured effective set, and the value filter is gone from the chosen design.
+- [ ] **C-21** (L) **Python prototype of Confidential V2.** Private notes prove/verify end to end; balance, range and
+  coin-binding negatives are refused; the existing tag/double-spend properties still hold. *Done when:* the prototype
+  and its tests run, with the old public-amount path still passing.
+- [ ] **C-22** (L) **Rust implementation and differential parity for V2.** *Done when:* the Rust path proves/verifies
+  the V2 statement, the Python/Rust differential passes both directions, and the class-component/statement handling is
+  tested at the boundary.
+- [ ] **C-23** (M) **V2 fork machinery.** New protocol version/envelope/genesis, vectors, activation gating, and the
+  audit gate. *Done when:* the new genesis and vectors are pinned, activation is gated on the independent review, and
+  no confidentiality claim exists before the review is recorded.
 - [ ] **C-24** (M) **Reconcile the emission schedule with the supply cap (D16).** The shipped schedule emits
   570,102,000 atoms but `SUPPLY_CAP_ATOMS` is 570,100,000, so the cap halts the chain 34 tail blocks before
   `TAIL_END_BLOCKS`; the test that should have caught it summed only the decay phase and now pin/xfails the

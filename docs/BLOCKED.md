@@ -1,6 +1,7 @@
 # What is still open, and exactly what would unblock it
 
-**97 of 155 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
 Read it as a request list rather than an apology. Almost every entry has a named input that would turn it into
@@ -160,38 +161,21 @@ At K = 24 one proof goes from about **0.21 s** to about **0.9 s** on the measure
 project's position so far has been that a measured-negligible channel does not justify a 4x cost before the audit
 prices the threat model -- but this trades security margin for everyday usability, so it is the owner's call.
 
-### C-1's done-when needs restating before it can be ticked (recorded 2026-12-04)
+### C-1 is now the Confidential V2 programme (owner decision D15, 2026-12-04)
 
-**What is blocked.** C-1 is reopened because its own evidence says the done-when is unmet while the plan's later
-paragraph says P0-1b met it. Both are partly right: P0-1b delivered *a written construction, a soundness argument and
-working proofs in both languages* -- for **public-amount value binding**. The research question C-1 actually asked was
-the **range proof / confidential amounts**, and D9 resolved that negatively rather than delivering it. The item's
-done-when does not distinguish the two, so the tick was reading one half and the report the other.
+**What changed.** The owner decided that amounts must be private and the `1,024 -> n_V` gap must be fixed; size/phone
+constraints are withdrawn and desktop-class nodes are acceptable. This **resolves the C-1 done-when question**: the
+item is no longer "resolved negatively"; it is the programme that replaces public amounts. `docs/DECISIONS.md` D15 and
+`docs/CONFIDENTIAL-V2.md` are the contract, and PLAN items C-18..C-23 track the work.
 
-**What was corrected around it:** the affordability argument used the 8.3 KB target D7 had withdrawn before D9 was
-recorded (operative row: 120 KB; the prototype is 1.78x, and the paper's own confidential transaction is inside the
-budget); "unreachable" was stronger than the evidence; the universal product-set lemma was stated as a theorem. All
-fixed in `docs/C-1-VALUE-BINDING.md` §4.4b and D9's correction note.
+**What is blocked.** External input is needed at three points: (1) an independent review of the V2 soundness case
+(C-19) before any claim; (2) the audit of the new construction (C-23 gate); (3) the fork/activation decision after the
+review. The design/implementation work itself is not blocked.
 
-**The decision needed:** restate C-1's done-when explicitly -- e.g. "value-binding binding construction delivered
-(P0-1b); confidential amounts resolved negatively by D9" -- or keep it open as a research item. Either is fine; the
-current state where the plan and the report disagree is not.
-
-### F1: the security-claim decision (recorded 2026-12-04)
-
-**What is blocked.** The 2026-12-04 independent review found that SMILE's own knowledge-error floor at these parameters
-is `32·p^{d/ell} ≈ 2^-120.6` (per-challenge term ≈2^-124), so the *proven* soundness of the proof system is on the
-order of **121-124 bits, not 128**. The theorem in `docs/SOUNDNESS-PROOFS.md` §7 now states the term rather than
-omitting it; the claim has not been re-worded and the parameters have not changed.
-
-**The decision needed:** either (a) restate the security level as "≈121-124 bits proven by the paper's analysis, with
-the generic lattice prices at 2^158.0/2^153.9 (±15-bit band)" -- a documentation and positioning change -- or (b)
-change parameters to restore a 128-bit proven floor, which is a hard fork that reopens C-2 (estimator), C-17
-(structural) and every pinned vector. The project convention is that the owner signs this, not that the claim is
-quietly widened.
-
-**Interim wording:** documents must not say "128-bit secure"; they may say "a 121-124-bit proven floor, with the
-generic lattice prices far above it, and the parameters otherwise unchanged".
+**The known obstacle stays honest.** C-1's negative result for the *paper's coefficient-domain encoding* is real and
+unchanged; D15 chooses to reach confidential amounts by a different route (slot-0 amounts now that size constraints are
+withdrawn, or a new relation class with a fully-splitting modulus). The programme must not describe the old result as
+"overcome" until the new construction and its review exist.
 
 ## 6. Needs legal, corporate and commercial work
 

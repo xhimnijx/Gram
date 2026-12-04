@@ -719,3 +719,38 @@ to state the obstacle precisely enough that it can be attacked, not to state it 
  This one is worse, because the
 argument matched the code and the CASE was wrong.
 
+
+## D15 — Confidential amounts and unfiltered ring anonymity are the goal (2026-12-04, by the owner)
+
+**The decision.** The owner decided that the coin must have **private amounts** and must fix the
+`1,024 -> n_V` anonymity gap; size and phone constraints are **withdrawn** (desktop-class nodes are acceptable).
+Design and implementation proceed as parallel workstreams. This supersedes D9's "amounts stay public" as *policy*;
+D9 remains the record of the negative research, and C-1 is reopened as the programme that replaces it. Launch
+discipline is unchanged: no protocol change under this programme is activated, and no confidentiality claim is made,
+until the new soundness argument is written and independently reviewed.
+
+**Why the two problems are one.** The ring filter that shrinks the effective anonymity set is the value class row:
+only members whose note holds the *declared value* are openable, so the plausible set is `n_V`, not the 1,024-member
+ring. The fix is to stop revealing values on the wire: if notes carry **value commitments** and spends prove
+opening/coin-binding, balance and range without publishing the values, then the verifier no longer knows which
+members hold the declared value, and the value filter disappears. Private amounts therefore *are* the anonymity fix.
+
+**Known obstacle, honestly.** The project's own C-1 research proved that coefficient-domain digit membership and
+integer balance are not product sets over the 32 slots, so they cannot be stated in the current relation class
+without help. Two routes are on the table:
+1. **slot-0 amounts** -- carry the amount in one slot with binary planes and `e`-weighted relations
+   (`radix_core/candidate_b/lattice/slot_amounts.py`); the prototype's proof was ~85 KB and ~1.78x the old wire
+   budget, which is now acceptable because the size constraint is withdrawn. Open problems: coin binding to the
+   ledger's note commitment, composition with extraction, and the alpha-slot accounting (A6).
+2. **a new relation class** -- a fully-splitting modulus plus a `Z_q`-linear-relation proof (the paper's ULP route):
+   new extraction argument, estimator and C-17 re-runs, both implementations. Larger, but removes the slot-0 hack.
+
+**The target architecture (to be designed, not assumed).**
+- A *note* becomes `(key, commitment C, hint)`; the ledger records `C` (and the ring/tag state), never the value.
+- A spend proves: (a) ring membership over keys only -- no value filter; (b) the tag is a function of the same
+  witness (unchanged); (c) **coin binding**: `C` opens to the value the spender declares implicitly; (d) **balance**:
+  the committed inputs equal the committed outputs plus the fee; (e) **range**: each output value is in `[0, MAX_ATOM)`.
+- Decoy selection then draws from all eligible notes (with a stated policy and bootstrap rule), so the effective
+  set approaches the ring size whenever the pool allows it. Change output is itself a commitment; amount leakage
+  through timing/change patterns is analysed explicitly.
+- Hard fork: new protocol version, new envelope, new genesis, new vectors; the class row is retired or repurposed.
