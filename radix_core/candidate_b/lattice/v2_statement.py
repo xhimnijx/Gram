@@ -48,6 +48,12 @@ LAMBDA = SMILE.masking_dim
 DEPTH = 2
 #: Binary planes per slot-0 amount (`K = 30`).
 RANGE_PLANES = 30
+#: Anchor components per input (two coins x 19 components). The earlier hard-coded 76 assumed 2
+#: inputs, which made 1-in/1-out return 150 components instead of 112 (review finding G3).
+ANCHOR_PER_INPUT = 38
+#: Carry components when the design's carry rows are adopted (review G4: the 163,328 B estimate
+#: omits the four carries that the design's own component count includes).
+CARRIES_2IN2OUT = 4
 
 #: Documented 2-in/2-out size arithmetic (coin-binding §3.7; formula arithmetic, not measured).
 PROOF_BYTES_2IN2OUT = 163_328
@@ -106,6 +112,7 @@ class TransactionLayout:
     range_rows: int
     range_relations: int
     components: int
+    carries: int
     proof_bytes: int
     wire_bytes: int
     notes: tuple[str, ...] = field(default_factory=tuple)
@@ -125,6 +132,7 @@ class TransactionLayout:
             "range_rows": self.range_rows,
             "range_relations": self.range_relations,
             "components": self.components,
+            "carries": self.carries,
             "proof_bytes": self.proof_bytes,
             "wire_bytes": self.wire_bytes,
             "notes": list(self.notes),
@@ -180,8 +188,12 @@ def transaction_layout(
     inputs: int = 2,
     outputs: int = 2,
     tag_rows: int = TAG_ROWS,
+    with_carries: bool = False,
 ) -> TransactionLayout:
-    """The 2-in/2-out (or 1-in/1-out) composition layout, from the coin-binding §3.7 formulas."""
+    """The 2-in/2-out (or 1-in/1-out) composition layout, from the coin-binding §3.7 formulas.
+
+    `with_carries=True` adds the four carry components the design's own count includes; the
+    163,328 B figure omits them (review G4)."""
     if type(inputs) is not int or inputs < 1:
         raise LayoutError("inputs must be a positive integer")
     if type(outputs) is not int or outputs < 1:
@@ -197,7 +209,9 @@ def transaction_layout(
     amount_slots = inputs + outputs
     range_rows = RANGE_PLANES * outputs
     range_relations = outputs
-    components = 10 + rows + 5 + 4 + 76 + range_rows + 1
+    components = 10 + rows + 5 + 4 + ANCHOR_PER_INPUT * inputs + range_rows + 1
+    if with_carries:
+        components += CARRIES_2IN2OUT
     proof_bytes = (
         components * 512
         + (witness + z_width) * 256
@@ -219,11 +233,12 @@ def transaction_layout(
         range_rows=range_rows,
         range_relations=range_relations,
         components=components,
+        carries=CARRIES_2IN2OUT if with_carries else 0,
         proof_bytes=proof_bytes,
         wire_bytes=wire_bytes,
         notes=(
             "A9 two-relation composition is assumed, not specified",
-            "carry rows are not placed in the 204-component estimate (open, F5 in the layout review)",
+            "carry rows are omitted from the 204-component estimate unless with_carries=True (+4 components, 208 / 165,376 B for 2-in/2-out; review G4)",
             "sizes are formula arithmetic from coin-binding §3.7, not measurements",
             "z width = W_0 + 2*inputs*lambda_c pads; z' width = 34 per relation",
         ),
@@ -250,9 +265,13 @@ def check_transaction_layout(layout: TransactionLayout) -> None:
         raise LayoutError("amount slots must be inputs + outputs")
     if layout.range_rows != RANGE_PLANES * layout.outputs:
         raise LayoutError("range rows must be 30 * outputs")
-    expected_components = 10 + layout.rows + 5 + 4 + 76 + layout.range_rows + 1
-    if layout.components != expected_components:
+    expected_components = (
+        10 + layout.rows + 5 + 4 + ANCHOR_PER_INPUT * layout.inputs + layout.range_rows + 1
+    )
+    if layout.components != expected_components + layout.carries:
         raise LayoutError("component count formula does not hold")
+    if layout.carries not in (0, CARRIES_2IN2OUT):
+        raise LayoutError("carries must be 0 or 4")
     expected_bytes = (
         layout.components * 512 + (layout.witness + layout.z_width) * 256 + 2 * 512 + 2 * 128
     )
@@ -278,6 +297,8 @@ def amount_layout(inputs: int = 2, outputs: int = 2) -> dict:
 def size_estimate(inputs: int = 2, outputs: int = 2) -> dict:
     """The documented size arithmetic for the transaction layout, with provenance."""
     layout = transaction_layout(inputs=inputs, outputs=outputs)
+    carried = transaction_layout(inputs=inputs, outputs=outputs, with_carries=True)
+    carried = transaction_layout(inputs=inputs, outputs=outputs, with_carries=True)
     return {
         "proof_bytes": layout.proof_bytes,
         "wire_bytes_2_5x": layout.wire_bytes,
@@ -285,5 +306,9 @@ def size_estimate(inputs: int = 2, outputs: int = 2) -> dict:
         "documented_2in2out_wire_bytes_approx": WIRE_BYTES_2IN2OUT_APPROX,
         "ring_statement_bytes_per_input": RING_STATEMENT_BYTES_PER_INPUT,
         "matches_coin_binding_3_7": layout.proof_bytes == PROOF_BYTES_2IN2OUT and inputs == 2,
+        "proof_bytes_with_carries": carried.proof_bytes,
+        "components_with_carries": carried.components,
+        "proof_bytes_with_carries": carried.proof_bytes,
+        "components_with_carries": carried.components,
         "note": "formula arithmetic; no measurement",
     }

@@ -1,5 +1,13 @@
 # Confidential V2 — mint, fee and no-wrap consensus rules
 
+> **Independent design review (2026-12-04): status unproven.** A fresh external review of this design found the
+> issues recorded in [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md);
+> the decisive ones are that the amount messages are not forced to be slot-0 only, that the pad can be chosen to
+> reveal the index, and that the `c*`-scaled extraction cannot close inside the stated CB-1 margin. No coin-binding,
+> value-binding, confidentiality or anonymity claim is supported by this document as it stands. Findings are
+> tracked as PLAN C-25..C-33.
+
+
 **Status: design specification, workstream B/C of `docs/CONFIDENTIAL-V2.md`; nothing here is implemented, activated,
 reviewed or claimed.** It closes risk findings O8/O9 and attack 16 of `docs/CONFIDENTIAL-V2-RISK.md` for the
 architecture of `docs/CONFIDENTIAL-V2-DESIGN.md` (note `(P, C, hint)`, one proof per transaction, derived output
@@ -27,16 +35,17 @@ E(h)      = emission(h)                                # public, unchanged from 
 T(h)      = E(h) · TREASURY_BPS // 10000 = E(h) // 10  # 10%, burnt (D10)
 F(B)      = Σ fee(tx) over B's transactions            # sum of public fees (§2)
 E_cb(B)   = E(h) if B.coinbase is non-empty else 0
-R(B)      = E_cb(B) − T(h) + F(B)                      # the miner's reward, public
-burned(B) = T(h) + (F(B) if B.coinbase is empty else 0)
+T(B)      = E(h) // 10 if B.coinbase is non-empty else 0   # treasury exists only when emission is minted
+R(B)      = E_cb(B) − T(B) + (F(B) if B.coinbase is non-empty else 0)   # the miner's reward, public
+burned(B) = T(B) + (F(B) if B.coinbase is empty else 0)    # empty coinbase: no treasury, fees burned
 ```
 
 **Correction, retraction (2026-12-04):** the earlier note that the schedule exceeds the cap was **wrong**.
 It summed the emission *function* over heights 0..1,000,103 (570,102,000) but genesis mints nothing: the
 **minted** path is heights 1..1,000,103, summing to exactly **570,100,000 = the cap**. There is no 2,000-atom
 excess and no early halt at height 1,000,070; `check_supply` refuses only `>`, so the cap is reached on the
-last tail block. Over the minted path the treasury sum is **56,773,620** and at most **513,326,380** atoms
-circulate (plus 4,000 genesis). The stale 570,093,820 comments were corrected separately.
+last tail block. Over the minted path the treasury sum is **56,773,480** and at most **513,326,520** atoms
+circulate (plus 4,000 genesis = 513,330,520, matching §3.3). The stale 570,093,820 comments were corrected separately.
 
 ### 1.2 The rule
 
@@ -135,7 +144,9 @@ proof's own bytes, so no wire output commitment enters the statement. Checked at
 
 ```
 created(h) = R(B) = E_cb(B) + F(B) − burned(B)
-burned(B)  = T(h) + (F(B) if B.coinbase is empty else 0)
+burned(B)  = T(B) + (F(B) if B.coinbase is empty else 0)   # T(B)=0 without a coinbase
+# Empty-coinbase block: E_cb = T = 0, R = 0, burned = F(B), created = 0. The earlier §1.1 form
+# (burned = T + F with T from E even without a coinbase) over-booked a burn by T; fixed 2026-12-04.
 ```
 
 So `created = emitted + fees − burned` holds by public arithmetic, and every hidden value is inside a transaction

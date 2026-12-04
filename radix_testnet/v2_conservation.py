@@ -58,10 +58,12 @@ def _require_int(name: str, value: object, *, minimum: int = 0) -> int:
 
 @dataclass(frozen=True)
 class BlockReward:
-    """The public V2 block arithmetic for a reward-paying block.
+    """The public V2 block arithmetic.
 
-    `created` is the value placed into outputs (`miner = E - T + F`); `burned = treasury = E // 10`.
-    `created + burned = emission + fees` (fees are part of the created reward).
+    With a coinbase: `miner = created = E - T + F`, `treasury = T = E // 10` is burned.
+    Without a coinbase: nothing is minted or owed to the treasury; every fee is burned and
+    `created = 0`, so `created + burned = fees` (review finding F1: the earlier identity over-booked
+    a treasury burn by `T` on a reachable empty-coinbase block).
     """
 
     height: int
@@ -71,36 +73,50 @@ class BlockReward:
     miner: int
     created: int
     burned: int
+    has_coinbase: bool
     reward_note_written: bool
 
 
-def block_reward_v2(height: int, fees: int = 0) -> BlockReward:
-    """The V2 block arithmetic with MINT-5 enforced.
+def block_reward_v2(height: int, fees: int = 0, *, has_coinbase: bool = True) -> BlockReward:
+    """The V2 block arithmetic per `docs/CONFIDENTIAL-V2-MINT.md` §1.1/§3.2, MINT-5 enforced.
 
-    `E = emission(height)`; treasury `T = E // 10`; miner `R = E - T + F`; `created = R`;
-    `burned = T`. MINT-5 requires `0 <= R < MAX_ATOM_V2 = 2^30`, which caps the block fee sum at
-    `2^30 - (E - T) - 1` (height 1: 1,073,740,023 atoms; `fee_cap_for_height`).
+    With a coinbase: `E = emission(height)`, treasury `T = E // 10` (burned), miner/reward
+    `R = E - T + F`; MINT-5 requires `0 <= R < MAX_ATOM_V2 = 2^30`, hence the block fee cap from
+    `fee_cap_for_height` (height 1: 1,073,740,023 atoms).
 
-    **Not modelled: genesis and empty-coinbase blocks.** Genesis mints nothing (height 0 has no
-    coinbase recipient: `docs/CONSENSUS-SPEC.md` §13.5, MINT-4), and the empty-coinbase fee burn is
-    an open accounting item (finding F4 in `docs/CONFIDENTIAL-V2-SLICE-REVIEW.md`); both raise
-    instead of guessing.
+    Without a coinbase: nothing is minted, `T = 0` (the treasury exists only when emission is
+    minted), `R = 0`, every fee is burned; `created = 0`, `burned = fees`, and the identity is
+    `created + burned = fees`. This corrects review finding F1.
+
+    Genesis (height 0) still raises: it mints nothing and has no coinbase recipient.
     """
     _require_int("height", height)
     _require_int("fees", fees)
+    if type(has_coinbase) is not bool:
+        raise ConservationError("has_coinbase must be a bool")
     if height == 0:
         raise ConservationError("genesis mints nothing; there is no height-0 block reward")
     emission = chain_module.emission(height)
-    treasury = emission * chain_module.TREASURY_BPS // 10000
-    miner = emission - treasury + fees
-    if miner >= MAX_ATOM_V2:
-        raise ConservationError(
-            f"reward {miner} is at or above MAX_ATOM_V2 = {MAX_ATOM_V2} (MINT-5)"
-        )
-    created = miner
-    burned = treasury
-    if created + burned != emission + fees:
-        raise ConservationError("block reward identity does not hold")
+    if has_coinbase:
+        treasury = emission * chain_module.TREASURY_BPS // 10000
+        miner = emission - treasury + fees
+        if miner >= MAX_ATOM_V2:
+            raise ConservationError(
+                f"reward {miner} is at or above MAX_ATOM_V2 = {MAX_ATOM_V2} (MINT-5)"
+            )
+        created = miner
+        burned = treasury
+        if created + burned != emission + fees:
+            raise ConservationError("block reward identity does not hold")
+        reward_note_written = miner > 0
+    else:
+        treasury = 0
+        miner = 0
+        created = 0
+        burned = fees
+        if created + burned != fees:
+            raise ConservationError("empty-coinbase block identity does not hold")
+        reward_note_written = False
     return BlockReward(
         height=height,
         emission=emission,
@@ -109,7 +125,8 @@ def block_reward_v2(height: int, fees: int = 0) -> BlockReward:
         miner=miner,
         created=created,
         burned=burned,
-        reward_note_written=miner > 0,
+        has_coinbase=has_coinbase,
+        reward_note_written=reward_note_written,
     )
 
 

@@ -1,5 +1,13 @@
 # Confidential V2 — construction design (slot-0 route)
 
+> **Independent design review (2026-12-04): status unproven.** A fresh external review of this design found the
+> issues recorded in [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md);
+> the decisive ones are that the amount messages are not forced to be slot-0 only, that the pad can be chosen to
+> reveal the index, and that the `c*`-scaled extraction cannot close inside the stated CB-1 margin. No coin-binding,
+> value-binding, confidentiality or anonymity claim is supported by this document as it stands. Findings are
+> tracked as PLAN C-25..C-33.
+
+
 **Status: design only. Nothing here is implemented, activated, reviewed or claimed.** This is workstream
 B of `docs/CONFIDENTIAL-V2.md`. It chooses between the two routes left open, specifies the note format,
 the proved statement, the matrix blocks and equations, the hard cases, the fork, and the open list. No

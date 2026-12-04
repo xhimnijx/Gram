@@ -1,5 +1,13 @@
 # Confidential V2 — the coin-binding layer, under one-of-ring
 
+> **Independent design review (2026-12-04): status unproven.** A fresh external review of this design found the
+> issues recorded in [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md);
+> the decisive ones are that the amount messages are not forced to be slot-0 only, that the pad can be chosen to
+> reveal the index, and that the `c*`-scaled extraction cannot close inside the stated CB-1 margin. No coin-binding,
+> value-binding, confidentiality or anonymity claim is supported by this document as it stands. Findings are
+> tracked as PLAN C-25..C-33.
+
+
 > **Layout (2026-12-04).** The construction below is a **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` +
 > 1 `b_c`, witness 34 components) and is implemented as the toy reference in
 > `experiments/confidential_v2/statement.py` (20 tests). It supersedes the earlier 27-row sketch in
@@ -242,9 +250,14 @@ polynomials `h` with
 (15)   B_c·h = 0        and        <b_c, h> = c* · Delta · e        for some 0 ≠ Delta,  |Delta| < 2^30.
 ```
 
-Equivalently: no short vector in the kernel of the 19-row map `[B_c; b_c]` carries a non-zero slot-0 functional value
-of the form `c*·Delta`. This is not an M-SIS reduction: the target is nonzero and the kernel of `B_c` has two free
-`R_q` coordinates (dimension 256 over `Z_q`), so an inhomogeneous short-preimage problem results. It is the same
+**Restated after the 2026-12-04 review (finding A1).** The decisive instance is the `c*`-free one, and the target
+class is broad: a short `h` with `B_c·h = 0` and `(⟨b_c,h⟩)_0 ≠ 0` (the prover path), and a short `h` with
+`B_c·h = 0` and `⟨b_c,h⟩ = c*·Δ·e` (the extraction path). This **is** an M-SIS-style short-kernel-target
+problem on the 18-row `B_c` — the earlier sentence 'This is not an M-SIS reduction' was wrong, and the
+19-row-kernel wording was vacuous (a kernel vector has `⟨b_c,h⟩ = 0` by definition). The kernel of `B_c`
+has `21 − 18 = 3` free `R_q` coordinates (dimension 384), not 2/256; the 2/256 figure belongs to the 19-row
+map. `Δ` is unrestricted by the statement (`|Δ| < 2^30` is circular against A10), so the canonicalisation
+of amounts (PLAN C-25) is a prerequisite for the narrow target. It is the same
 load-bearing gap as A8 of `docs/CONFIDENTIAL-V2-DESIGN.md` §5.2, in short-witness form. For the 68-component witness,
 `2 beta' = 2·464·68·16 ≈ 2^19.95` (formula arithmetic); the design's heuristic puts `lambda_1(ker B_c) ≈
 q^{18/21} ≈ 2^27.4`, a ~7.5-bit arithmetic margin. **That is a parameter-arithmetic check, not a security estimate**;
@@ -351,7 +364,9 @@ surface (a reused pad would reintroduce the filter from outside the proof system
 
 ## 7. What remains unproven
 
-1. **CB-1 (§4.2).** The load-bearing assumption. Not an M-SIS reduction; kernel large; target structured. If it fails,
+1. **CB-1 (§4.2).** The load-bearing assumption. **An M-SIS-style short-kernel-target problem on the 18-row
+   `B_c` (restated after the 2026-12-04 review, finding A1); the earlier 'not an M-SIS reduction' claim was
+   wrong and the 19-row-kernel wording was vacuous.** If it fails,
    the construction is dead and no weaker claim about hidden amounts survives.
 2. **A11, extraction of the extended statement.** A3 is inherited; the extension to a block-structured witness, the
    anchor rows, the amount rows and the two relations is an argument, not a printed theorem. In particular the

@@ -85,6 +85,27 @@ def test_mint5_reward_range_is_enforced():
         V2.block_reward_v2(1, fees=cap + 1)
 
 
+def test_empty_coinbase_burns_fees_without_treasury():
+    # Review F1: no coinbase => nothing minted, no treasury, all fees burned, no reward note.
+    reward = V2.block_reward_v2(1, fees=100, has_coinbase=False)
+    assert reward.emission == 2_000
+    assert reward.treasury == 0
+    assert reward.miner == reward.created == 0
+    assert reward.burned == 100
+    assert reward.created + reward.burned == reward.fees
+    assert reward.has_coinbase is False
+    assert reward.reward_note_written is False
+
+
+def test_with_coinbase_reward_still_matches_the_mint_identity():
+    reward = V2.block_reward_v2(1, fees=100)
+    assert reward.has_coinbase is True
+    assert reward.treasury == 200
+    assert reward.miner == reward.created == 1_900
+    assert reward.burned == 200
+    assert reward.created + reward.burned == reward.emission + reward.fees
+
+
 def test_reward_rejects_negative_inputs_and_bad_types():
     with pytest.raises(V2.ConservationError):
         V2.block_reward_v2(-1)

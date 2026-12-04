@@ -84,7 +84,13 @@ deterministic dilution is a second, independent shrink.
 
 ### 2.1 Four conditions for "the filter is gone"
 
-Removing the class row is necessary, not sufficient; the effective set is the ring only if all four hold:
+Removing the class row is necessary, not sufficient; the effective set is the ring only if all four hold.
+
+**Normative addition after the 2026-12-04 review (D1/D3).** The coin pads must be fresh and independent. A
+wallet that sets `ρ̃ = ρ_ι` (equivalently `ρ_w = 0`, the shortest response) makes the true member's
+verifier-derived coin components identically zero and reveals the index; this is verifier-unenforceable and
+therefore a **wallet rule**, not a protocol property (PLAN C-30). And the attacker-visible set under pool
+share `f` is `(1−f)·min(R,P)`, not the unconditional ring; reports must state the worst observed share.
 
 1. **No value-derived statement.** Neither the wire nor any verifier-derived component of ring membership may depend on
    note values. The coin-binding layer must not dereference the input note's commitment: if the balance proof names which

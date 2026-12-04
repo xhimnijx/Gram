@@ -1,5 +1,13 @@
 # Confidential V2 — assumptions and evidence ledger
 
+> **Independent design review (2026-12-04): status unproven.** A fresh external review of this design found the
+> issues recorded in [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md);
+> the decisive ones are that the amount messages are not forced to be slot-0 only, that the pad can be chosen to
+> reveal the index, and that the `c*`-scaled extraction cannot close inside the stated CB-1 margin. No coin-binding,
+> value-binding, confidentiality or anonymity claim is supported by this document as it stands. Findings are
+> tracked as PLAN C-25..C-33.
+
+
 **Status: a design-programme ledger, 2026-12-04. Nothing described here is implemented, activated, reviewed or
 claimed.** Confidential V2 has no construction in `radix_core/`, `radix_testnet/`, `proof_rust/` or the wire; it exists
 only as the documents and toy models below. The shipped protocol remains **P0-1b with public amounts and
