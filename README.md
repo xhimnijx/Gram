@@ -109,8 +109,9 @@ what stayed, and the complete inventory of remaining `radix` identifiers.
 ## Contributing
 
 **A review is worth more than code.** The most useful single thing anyone could do is look hard at the
-class-row value binding in [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md). See
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+class-row value binding in [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md). For an audit firm or an
+independent cryptographer, [`AUDIT-BRIEF.md`](AUDIT-BRIEF.md) is the one document to send with the repository.
+See also [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Licence
 
