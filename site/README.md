@@ -43,3 +43,31 @@ repository, so:
 | `index.html` | the page |
 | `style.css` | the whole design, about 5 KB |
 | `README.md` | this note |
+
+## Current deployment (2026-12-04)
+
+Served from the owner's Ubuntu laptop (`himnij-ThinkPad-E560`), not from CI and not from a third-party host:
+
+* `host-site.sh` published `site/` to `/var/www/gram`, wrote the nginx server block, and left nginx
+  **active and enabled at boot** (`systemctl is-enabled nginx` -> `enabled`), so it survives a reboot.
+* The laptop's network (a university address) **does not accept inbound port 80**, so a direct A record
+  would not work even with DNS. The public entry point is **Tailscale Funnel**, which terminates TLS and
+  proxies to nginx on `127.0.0.1:80`:
+  <https://himnij-thinkpad-e560.tail21ba6.ts.net/>.
+* Funnel forwards requests with its own `Host`, so the nginx server block must answer for that name too.
+  `host-site.sh` takes `GRAM_EXTRA_SERVER_NAMES` for exactly this; on the laptop the service is deployed
+  with:
+  `GRAM_EXTRA_SERVER_NAMES=himnij-thinkpad-e560.tail21ba6.ts.net sudo -E ./host-site.sh --update`.
+  Without it, nginx answers with its default welcome page -- verified, then fixed.
+* `gram.maximgil.com` is **not** pointed at it yet. The domain's DNS is on Cloudflare; the remaining step
+  is either a proxied `CNAME gram -> himnij-thinkpad-e560.tail21ba6.ts.net` (Cloudflare terminates TLS for
+  the custom domain) or a Cloudflare Tunnel with the domain routed to it. Both need the owner's Cloudflare
+  credentials; neither is done.
+
+Commands used to verify the deployment:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}' -H 'Host: gram.maximgil.com' http://127.0.0.1/   # 200 on the laptop
+curl -s -o /dev/null -w '%{http_code}' https://himnij-thinkpad-e560.tail21ba6.ts.net/    # 200 from the internet
+curl -s https://himnij-thinkpad-e560.tail21ba6.ts.net/ | grep -c D15                     # 5 (the D15 copy is live)
+```

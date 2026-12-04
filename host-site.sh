@@ -25,6 +25,9 @@ set -euo pipefail
 # Defaults (override with flags or environment)
 # --------------------------------------------------------------------------------------------------------
 DOMAIN="${GRAM_DOMAIN:-gram.maximgil.com}"
+#: Extra hostnames to answer for, space-separated. Set this when a tunnel (e.g. Tailscale Funnel) forwards
+#: requests with its own Host header -- without it nginx serves its default site for that Host.
+EXTRA_SERVER_NAMES="${GRAM_EXTRA_SERVER_NAMES:-}"
 WEB_ROOT="/var/www/gram"
 NGINX_AVAILABLE="/etc/nginx/sites-available/gram"
 NGINX_ENABLED="/etc/nginx/sites-enabled/gram"
@@ -70,6 +73,7 @@ Options:
 
 Environment:
   GRAM_DOMAIN          same as --domain
+  GRAM_EXTRA_SERVER_NAMES  extra hostnames to answer for (space-separated; e.g. a tunnel's hostname)
 EOF
 }
 
@@ -204,7 +208,7 @@ server {
     listen 80;
     listen [::]:80;
 ${TLS_BLOCK}
-    server_name ${DOMAIN} www.${DOMAIN};
+    server_name ${DOMAIN} www.${DOMAIN}${EXTRA_SERVER_NAMES:+ ${EXTRA_SERVER_NAMES}};
 
     root ${WEB_ROOT};
     index index.html;
