@@ -28,10 +28,10 @@ E7 was wrong (fixed), the A6 budget is ≈2^-119.5 under the mandatory range-all
 tree had not converged on one statement (C-1 is now adopted, DECISIONS D18). Record:
 [round 2](docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
 
-**Owner decision now needed: D17** in `docs/BLOCKED.md` §5 — (a) route (ii), the ULP/fully-splitting-modulus
-programme (to be costed); (b) keep route (i) as an explicitly **unclaimed** prototype, finish the mechanical
-findings, run C-2 pricing and the specified scaled-down CB-1 experiment, then revisit; or (c) pause V2. Nothing
-moves toward a claim until this is signed.
+**D17 is decided (owner-delegated, 2026-12-04): option (b).** Route (i) continues as an **explicitly unclaimed**
+prototype. No claim track; the prerequisites are the round-2 mechanical fixes, the scaled-down CB-1 experiment,
+and the C-2 estimator pricing, followed by a new independent review before any revised claim level. Route (ii)
+is the costed fallback if the evidence says route (i) cannot claim. See `docs/DECISIONS.md` D17.
 
 ## What changed since 2026-11-09
 

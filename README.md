@@ -51,7 +51,9 @@ cryptographer reviewed it on 2026-12-04 and the result is on the table, not buri
 A **second independent review** then attacked the remediation itself and recommended **pausing the claim
 track**: E7 was the wrong canonical-output equation, the A6 budget is ≈2^-119.5 (no 2^-120), the tree had not
 converged on one statement, and the A11 exactness gap is structural. Those mechanical findings are being
-fixed; the route decision is **D17** in `docs/BLOCKED.md` §5. Record:
+fixed; the route decision **D17** is now signed as option (b) — route (i) continues as an explicitly unclaimed
+prototype, with the scaled-down CB-1 experiment and C-2 pricing as the prerequisites for any future claim
+decision (`docs/DECISIONS.md` D17). Record:
 [round 2](docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
 
 **No confidentiality or anonymity claim is made.** The shipped software still has public amounts and the

@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**98 of 171 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**98 of 173 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 **99 of 162 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
@@ -90,7 +90,13 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 tests are now marked slow (nightly/slow suite) rather than blocking merges. The underlying relay tail at 100
 nodes should be measured before the marker is removed; it is not a claimed code defect. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
-| **D17 (V2 route and claim level)** | **Both independent reviews now say: pause the route-(i) claim track.**
+| **D17 (V2 route and claim level) — DECIDED (b), 2026-12-04** | **Decision (owner-delegated): keep route (i)
+as an explicitly unclaimed prototype, not a claim track.** Prerequisites before any future claim decision:
+fix the round-2 mechanical findings; implement and run the scaled-down CB-1 experiment; run the C-2 estimator
+pricing (`B0` 1280x20736/11648, `B_c`, `[B_c;b_c]`) and commit `docs/vectors/estimator-sis-v2.json`; then a
+new independent review must sign a revised claim level. Today's honest maximum is ~2^-119.5, below `2^-120`;
+route (ii) is the costed fallback if the evidence says route (i) cannot claim. **Both reviews' recommendation
+(pause the claim track) is accepted; the unclaimed prototype work continues.** Background: |
 The round-2 review records that A11's exactness gap is structural (the pad must live in the commitment
 randomness and SMILE extracts only weak, challenge-scaled openings), the A6 budget is ≈`2^-119.46` under the
 mandatory range-all-four shape (no `2^-120`), and C-1 is specified but unproved. **Decision needed:** choose

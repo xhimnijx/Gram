@@ -3,8 +3,9 @@
 > **Status update (2026-12-04, after the round-2 review of the remediation).** A second independent review
 > attacked the remediation itself and recommended **pausing the route-(i) claim track**; its record is
 > [`docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md`](AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
-> The mechanical findings are being fixed (E7, C-1 convergence, A6 counts, pad/ZK claims); **D17** chooses the
-> route (route (ii), an explicitly unclaimed prototype, or pause) and **D18** records the design-record choices
+> The mechanical findings are being fixed (E7, C-1 convergence, A6 counts, pad/ZK claims). **D17 is decided:
+> option (b), an explicitly unclaimed prototype**, with the scaled-down CB-1 experiment and C-2 pricing as the
+> prerequisites for any future claim decision (PLAN C-34/C-35); **D18** records the design-record choices
 > (C-1 adopted, range-all-four mandatory). No claim. Original status: The independent design review is recorded at
 > [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
 > V2 remains unproven; the decisive blocker is **A11** (the `c*`-scaled extraction cannot close at these
