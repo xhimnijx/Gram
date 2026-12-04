@@ -15,9 +15,9 @@ construction, and nobody outside this session has examined it.
 
 | Item | Blocker |
 |---|---|
-| **C-5** | Written soundness proofs reviewed by an **external cryptographer**. The value binding (`docs/SOUNDNESS-PROOFS.md`; `docs/VALUE-BINDING.md` is the superseded record of the retired shift) is original to this project and unreviewed. **Two days of a cryptographer is the single highest-value input available.** |
+| **C-5** (send [`AUDIT-BRIEF.md`](../AUDIT-BRIEF.md) with the repository) | Written soundness proofs reviewed by an **external cryptographer**. The value binding (`docs/SOUNDNESS-PROOFS.md`; `docs/VALUE-BINDING.md` is the superseded record of the retired shift) is original to this project and unreviewed. **Two days of a cryptographer is the single highest-value input available.** |
 | **C-14** | **Reopened 2026-12-03**: specified, implemented, tested and vectorised (15 transport tests pass), but the done-when's *audited* conjunct has not happened and the item's own note says so. Needs T-9/T-10 or a formal amendment of the done-when. |
-| **C-3** | Independent audit #1 of the protocol and proof system. Needs an audit firm and a budget. |
+| **C-3** (send [`AUDIT-BRIEF.md`](../AUDIT-BRIEF.md) with the repository) | Independent audit #1 of the protocol and proof system. Needs an audit firm and a budget. |
 | **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
 | **T-9** | Independent security audit of node, network, storage and wallet. A second firm. |
 | **T-10, W-11** | Pen tests of the RPC/API, desktop and Android apps, and the wallet. |

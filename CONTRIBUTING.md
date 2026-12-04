@@ -7,7 +7,7 @@ what is most useful for you to do.
 
 **Look at [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md).** The shipped construction is a zero row
 with a constant class component per ring member; `docs/VALUE-BINDING.md` is the superseded record of the
-retired public shift.
+retired public shift. If you are scoping a formal audit, start from [`AUDIT-BRIEF.md`](AUDIT-BRIEF.md).
 
 Everything in this project is a transcription of a published scheme (SMILE, ePrint 2021/564) except one thing: the
 value binding. It stops a spend from claiming more value than the note it spends actually holds, and it does it with

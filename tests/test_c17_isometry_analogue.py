@@ -26,7 +26,11 @@ def test_every_computed_instance_matches_the_rotation_group():
     instances = data["instances"]
     assert len(instances) >= 9, instances
     for entry in instances:
-        assert entry["aut_order"] == entry["rotation_order"] == 2 * entry["n"], entry
+        assert entry["aut_order"] == entry["rotation_order_in_ambient"] == 2 * entry["n"], entry
+        # Equality, not order comparison: the rotation is an automorphism and every generator is a power of it.
+        assert entry["rotation_orthogonal"] is True, entry
+        assert entry["rotation_in_group"] is True, entry
+        assert entry["generators_are_rotations"] is True, entry
         assert entry["aut_is_exactly_rotation"] is True, entry
 
 
