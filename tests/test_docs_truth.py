@@ -208,6 +208,19 @@ def test_a_stale_closed_count_is_caught(tmp_path):
     assert module.find_stale_closed_count(tmp_path), "a stale PLAN header was accepted"
 
 
+def test_a_document_may_not_claim_128_bit_security_without_the_caveat(tmp_path):
+    """SMILE's own error floor is ~2^-120.6, so an unqualified "128-bit" claim is unsupported (F1)."""
+    module = _checker()
+    (tmp_path / "docs").mkdir()
+    estimator = tmp_path / "docs" / "ESTIMATOR.md"
+    estimator.write_text("# Estimator\n\nThe result clears 128 bits.\n", encoding="utf-8")
+    assert module.find_unqualified_security_claims(tmp_path), "an unqualified claim was accepted"
+
+    estimator.write_text("# Estimator\n\nThe result clears 128 bits was the old reading; it does not.\n",
+                         encoding="utf-8")
+    assert not module.find_unqualified_security_claims(tmp_path)
+
+
 def test_retired_construction_prose_in_a_normative_document_is_caught(tmp_path):
     """The 2026-12-04 audit found the retired P0-1 shift text still in the normative consensus spec (F3)."""
     module = _checker()

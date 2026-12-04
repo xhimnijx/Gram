@@ -89,7 +89,9 @@ The prototype was the split case, which is why its soundness was capped at ~24 b
 
 ## The honest gap
 
-None of these parameters has been run through a lattice estimator. The margins in
-[[Hard Problems on Lattices]] are heuristic. `STATUS.md` says: *nothing in this
-repository may claim 128-bit security*, and that stands until an estimator run
-exists.
+The parameters **have** been run through a lattice estimator (2026-12-01, reproduced 2026-12-03): relation A comes
+out at **2^158.0** and the binding relation B0 at **2^153.9** classical, with a ±15-bit band, for **generic lattice
+attacks only**. That does not establish a 128-bit claim: the 2026-12-04 independent review found that the proof
+system's own knowledge-error floor is ≈2^-120.6 (the F1 finding), so the *proven* soundness is roughly 121–124
+bits, and the framing is an open owner decision (`docs/BLOCKED.md` §5). The margins in [[Hard Problems on
+Lattices]] remain heuristic inputs, not the conclusion.

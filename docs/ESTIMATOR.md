@@ -238,5 +238,8 @@ dimension from 4224 to 3840 (now 3968 with the P0-1b class row) and its estimate
 coupling and neither did the implementation.
 
 Running the reference `lattice-estimator` would check the *dimensions and determinants*
-against a reference implementation. It would not change the model, and both reviewers have
-already agreed the result clears 128 bits.
+against a reference implementation. It would not change the model -- and the model is
+generic-attack pricing, not a soundness proof. A lattice price above 2^128 does **not** by
+itself establish a 128-bit soundness claim: the proof system has its own knowledge-error floor,
+`32*p^{d/ell} ~ 2^-120.6` (see `docs/SOUNDNESS-PROOFS.md` section 7 and `docs/BLOCKED.md`
+section 5), which the estimator does not model.
