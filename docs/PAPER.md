@@ -192,13 +192,14 @@ Stated plainly, because a paper that hides these is not credible.
   was built by the real prover, accepted by the real verifier and mined — is closed. Each input
   signature is now checked against a **value-adjusted ring statement** derived from the anchor
   state, so a declared input value must be the value of a note the spender can actually open
-  (`docs/VALUE-BINDING.md`; `docs/CONSENSUS-SPEC.md` §8.2). That is **binding, not hiding**:
+  (`docs/SOUNDNESS-PROOFS.md`; `docs/CONSENSUS-SPEC.md` §8.2). That is **binding, not hiding**:
   amounts remain public, an output's range is a public integer bound rather than a range proof,
   and the balance relation is still the ledger's arithmetic over declared values. Completing
   P0-1's confidentiality clause needs the commitment/range/balance construction whose structural
   obstacle is the two bullets below (C-1); with public amounts a zero-knowledge range proof would
-  add nothing yet. The construction adds one assumption — inhomogeneous module-SIS for the public
-  value shift — stated in `docs/VALUE-BINDING.md` §4 and not independently reviewed.
+  add nothing yet. The construction adds **no new assumption**: the filter is a zero row and a constant class component,
+  conditional on SMILE's extraction theorem (the argument is `docs/SOUNDNESS-PROOFS.md`, and it is not
+  independently reviewed).
 - **The amount range is proven in the wrong subspace, and two reviewers have now said so.**
   The range constraint in this implementation proves that committed messages are constant and
   binary *per CRT slot*. The paper's `ǎ` is a coefficient-domain polynomial whose coefficients

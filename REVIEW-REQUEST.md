@@ -5,6 +5,17 @@
 > secrets surface (C-10), and the differential harness plus the estimator (C-15). This page is kept as the request
 > as written; it is not a statement of what is still open.
 
+> **State on 2026-12-04 (tenth-pass note).** This page is a dated request; the tree has moved. Since it was written:
+> the **value-binding construction** it asks you to examine was replaced by P0-1b (a zero row in the proved matrix with
+> one constant class component per ring member, derived from the ledger); the public-shift construction and its
+> inhomogeneous-module-SIS assumption are **retired**, and `docs/VALUE-BINDING.md` is kept as a superseded record. The
+> current argument, its assumptions and the eight things it does not prove are in `docs/SOUNDNESS-PROOFS.md`. Four items
+> are **reopened** because their own done-when was unmet: C-1 (ambiguous done-when; the budget basis was a withdrawn
+> target), C-13 (no declared device), C-14 (no audit), C-17 (the full automorphism group was not computed). C-17 now has
+> a first computed result: scaled analogous lattices have automorphism group exactly the rotation group, supporting (not
+> proving) the 8-bit bound. The site brief was rewritten to match (`cryptographer.md`); review that, not the retired
+> shift. The closed/open headline in `docs/BLOCKED.md` is now derived by the gate from `PLAN.md`'s checkboxes.
+
 For C1 and C2. One question this time, and it is blocking: the range constraint is now inside
 the proof in both languages, and the **balance relation cannot be stated over it** — not
 because the mechanism is missing, but because the two need different subspaces.

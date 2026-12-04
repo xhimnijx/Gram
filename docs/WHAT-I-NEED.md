@@ -24,10 +24,11 @@ measurement, and it is the difference between "fits a phone" and "we believe it 
 
 ### 3. A cryptographer, for a two-day review
 **Unblocks:** C-5 (soundness proofs), most of C-3, and G-2.
-**Why it matters most:** the **P0-1 value binding is a construction I invented for this project** — the inhomogeneous
-module-SIS argument that lets a verifier derive `K_j` from a public shift and a public amount. Everything else in
-the system is a transcription of a published scheme (SMILE) that has been reviewed by others. This one thing has
-**not been reviewed by anybody, ever**, and the entire anti-inflation property rests on it.
+**Why it matters most:** the **P0-1b value binding is a construction I invented for this project** — a zero row in
+the proved matrix and one constant class component per ring member, derived from the anchor ledger. Everything
+else in the system is a transcription of a published scheme (SMILE) that has been reviewed by others. This one
+thing has **not been reviewed by anybody outside the project, ever**, and the entire anti-inflation property rests
+on it. The argument and its open items are in `docs/SOUNDNESS-PROOFS.md`.
 It is the single largest correctness risk in the system and it is not a risk I can reduce by working harder.
 **What I need:** a name and a budget. Even a hostile blog post would be worth more than the current state.
 

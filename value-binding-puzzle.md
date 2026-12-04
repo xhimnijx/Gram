@@ -143,7 +143,7 @@ useful. It would tell us the project needs a different primitive rather than a p
 ## 9. For me
 
 Take your time. The code is at `radix_core/candidate_b/lattice/value_binding.py` (the broken part) and
-`setmembership.py` (the proof), and `docs/VALUE-BINDING.md` is the refuted design note. Nothing is running in the repo
+`setmembership.py` (the proof), and `docs/VALUE-BINDING.md` is the superseded design note of the retired construction. Nothing is running in the repo
 except your thinking; the theory agent is working separately and we will compare answers.
 
 If you want something run, ask — a candidate can be tested against the adversary in §2 in a few minutes, and the

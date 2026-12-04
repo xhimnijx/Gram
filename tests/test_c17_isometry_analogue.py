@@ -24,7 +24,7 @@ def load() -> dict:
 def test_every_computed_instance_matches_the_rotation_group():
     data = load()
     instances = data["instances"]
-    assert len(instances) >= 6, instances
+    assert len(instances) >= 9, instances
     for entry in instances:
         assert entry["aut_order"] == entry["rotation_order"] == 2 * entry["n"], entry
         assert entry["aut_is_exactly_rotation"] is True, entry
@@ -33,7 +33,7 @@ def test_every_computed_instance_matches_the_rotation_group():
 def test_the_artifact_states_what_was_not_computed():
     data = load()
     # The n=16 cases did not finish; the artifact must say so rather than imply completeness.
-    assert "n=16" in data["not_computed"]
+    assert "dimension 48" in data["not_computed"]
     assert "not evidence either way" in data["not_computed"]
     # And the result must be scoped to "supports, not proves".
     assert "support" in data["result"].lower()

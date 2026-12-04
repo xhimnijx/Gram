@@ -92,12 +92,14 @@ Three smaller ones, none reachable today:
 1. **C-3 / P0-1 — the confidentiality half.** The 10⁹ forgery is now **refused by the real
    verifier in both proof backends**: each input signature is checked against a value-adjusted ring
    statement derived from the anchor state, so a declared value must be the value of a note the
-   spender can open (`docs/VALUE-BINDING.md`, `docs/CONSENSUS-SPEC.md` §8.2,
+   spender can open (`docs/SOUNDNESS-PROOFS.md`, `docs/CONSENSUS-SPEC.md` §8.2,
    `tests/test_testnet_inflation_regression.py`). What remains is P0-1's other sentence: amount
    commitments, output range proofs and balance as a relation proven *inside* the proof. Amounts
    are still public, so that is C-1's open construction, not a wiring task — the structural
-   obstacle is stated in `docs/PAPER.md` §8. The value binding also adds the inhomogeneous
-   module-SIS assumption on the public shift, which no independent reviewer has seen.
+   obstacle is stated in `docs/PAPER.md` §8. The value binding adds **no new assumption** in its shipped form (zero row and a
+   constant class component, conditional on SMILE extraction) and remains unreviewed -- see
+   `docs/SOUNDNESS-PROOFS.md`. (The public shift and its inhomogeneous module-SIS assumption were
+   retired on 2026-12-03 when an independent review broke them.)
 2. **Two-implementation agreement is broken.** F1 changed the transcript; the checked-in Rust binaries
    predate it, so they reject fresh Python proofs. The *format* is still compatible — the Rust verifier
    distinguishes "decoded but invalid" from "malformed" — but the invariant this project treats as
