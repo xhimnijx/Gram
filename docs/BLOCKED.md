@@ -21,7 +21,7 @@ construction, and nobody outside this session has examined it.
 | **C-4** | Remediate audit findings and run audit #2. Follows C-3. |
 | **T-9** | Independent security audit of node, network, storage and wallet. A second firm. |
 | **T-10, W-11** | Pen tests of the RPC/API, desktop and Android apps, and the wallet. |
-| **C-10** | The review is written and its findings are fixed (M1-M8: transcript-bound masks, stdin proof requests, keystore KDF profile, secret handling, zeroisation and core-dump protection). What is left is the **padding decision**: the rejection loop's attempt count is the one secret-dependent timing branch, and hiding it costs proving time (K=8: ~1.9x, K=16: ~3.8x; measured distribution mean 4.25, max 16). The channel is measured negligible for honest keys, so this is a cost decision rather than a defect. |
+| **C-10** | The review is written and M1-M8 are fixed. The only open clause is the **padding decision** -- constant-work proving against a measured-negligible timing channel; priced in section 5 below. |
 | **C-15** | **A third implementation exists for the consensus hashing layer** (`tools/spec/hash_vectors.mjs`, independent JavaScript; 15/15 vectors agree, with a negative test). It deliberately does not cover the lattice proof or the wire codec -- those still rest on the Python/Rust differential suite, which is the part C-15 was worried about. The remaining clause is that proof/wire layer, and the audit. |
 | **C-2** | The estimator has **run** and reproduces to the bit (`2^153.9` on the binding relation, +/-15-bit band, generic attacks only; `docs/vectors/estimator-sis.json`), and the scope caveat is in the paper. The remaining clause is *"referenced by the audit"* — and there is no audit yet (C-3), so nothing can reference it. |
 | **G-2, G-3** | Gates on C-5 and on two closed audits. |
@@ -124,6 +124,36 @@ block *plus* a way for the wallet to recognize its own rewards, or a hint carrie
 | **Stealth hint on the reward** | the coinbase field (or the reward output) must carry a hint -- a wire-format change | a new envelope/protocol version and genesis, the usual hard-fork machinery, but the privacy story then matches payments |
 
 **What unblocks it:** an owner decision to spend a hard fork on it. This is why it is here and not in a branch.
+
+### C-10 padding decision: accept the measured timing channel, or pay for constant work (recorded 2026-12-04)
+
+**What is left on C-10.** Everything technical is done: M1-M8 are fixed (transcript-bound masks, stdin proof requests,
+the keystore KDF profile, secret handling, zeroisation and core-dump protection), and the written review
+(`docs/C-10-CONSTANT-TIME.md`) is in. The one **secret-dependent branch** is the rejection-sampling loop: the number of
+attempts depends on `<z, c*s>` and `||c*s||`, and the attempt count is therefore a timing signal.
+
+**Why it is now a decision rather than a defect.** The channel was analysed and measured: over **64 distinct requests**
+the attempt count has mean **5.77**, median 4.5, p95 14, max 23 (`experiments/f1-results/prover-profile.json`), and
+the review's conclusion is that for honest keys the leak is negligible -- an observer learns roughly how many attempts
+a proof took, not the mask or the witness, and the mask stream is keyed by the whole request (C1) with a fresh stream
+per request.
+
+**The fix, priced.** Constant work means running a fixed K attempts' worth of proving and discarding the extra proofs,
+so the cost is roughly `K / 5.77` times the current median:
+
+| K | what it hides | cost vs today |
+|---|---|---|
+| 8 | most of the mass, but not the p95 tail | ~1.4x |
+| 16 | everything below the 95th percentile; the top few percent still leak | ~2.8x |
+| 24 | every attempt count observed in the 64-request sample (max 23), not the theoretical tail | ~4.2x |
+| 64 | the prover's hard cap: no attempt-count leak remains | ~11x |
+
+At K = 24 one proof goes from about **0.21 s** to about **0.9 s** on the measured run, and the whole-spend cost
+(1.58 s median) rises with it. Nothing else on C-10 would change.
+
+**The question for the owner:** accept the measured channel, or pay ~3-4x proving time for constant-work proving? The
+project's position so far has been that a measured-negligible channel does not justify a 4x cost before the audit
+prices the threat model -- but this trades security margin for everyday usability, so it is the owner's call.
 
 ## 6. Needs legal, corporate and commercial work
 

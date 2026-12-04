@@ -21,9 +21,15 @@ The good: relation A reproduces the delta model's 2^158.0 **exactly**. Two indep
 agreeing to the bit on one instance is real evidence that both are computing the same thing.
 
 The bad: relation B0 comes out at **2^153.9, about 15 bits below** the **2^169.4** the delta model gives for
-the shipped width (it claimed `2^167` at the older `W = 33`). The delta model was optimistic on exactly the instance
+the shipped width (the superseded `2^167` belonged to the older `W = 33`). The delta model was optimistic on exactly the instance
 that matters, because B0 is the binding relation for the widest commitments. The headline figure for this scheme is
 therefore **2^153.9, not 2^158**, and `docs/PAPER.md` has been corrected rather than the number quietly kept.
+
+**Unmodelled isometry (C-17).** The module rotation group `Z/256` is an isometry of the price lattice
+that the estimator does not model; the most favourable enumeration accounting makes it worth at most
+**8 bits** on the SVP-oracle work, which would move the weakest figure from `2^153.9` to `2^145.9` --
+still 17.9 bits above 128 and inside the +/-15-bit band. C-17 found no larger structural leak, and the
+headline number does not change.
 
 **What these numbers do NOT bound.** The estimator prices a **generic** attack on an unstructured
 lattice of the given dimension and determinant. This scheme's lattice is a *module* lattice over

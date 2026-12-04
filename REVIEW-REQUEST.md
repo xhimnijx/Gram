@@ -18,7 +18,9 @@ Full history: `REVIEW-FINDINGS.md`. This page is only what is open.
 | Bit constraints need **new** α slots, appended after `α_m` | Implemented. A fold would give `α(v²−v+b²−b)=0`, which a prover satisfies with `v²−v = −(b²−b)` |
 | The digit and carry relations need **no** α — they are linear | Implemented as `LinearRelation`; the budget is **2 α per amount**, and `constraint_count(4) == 8` |
 | Two α per amount, not three | Confirmed; the spare for a two-term binary carry is gone |
-| `k' = 1` stands, with B₀ at 2^167 | Confirmed and recorded, including that reducing `k'` cost B₀ 8 bits |
+| `k' = 1` stands, with B₀ at what is now the delta model's **2^169.4** (the superseded `2^167` belonged to
+`W = 33`; the estimator has since measured **2^153.9** (generic attacks only, +/-15-bit band)) | Confirmed and recorded, including that reducing `k'`
+cost B₀ 8 bits |
 | `[A \| I_k]` does not change the lattice, it changes the problem type | Recorded: it is an ISIS/BDD instance, not SIS, and must be priced accordingly |
 | The statement needs `ell = 17` wired, not flagged | Implemented; a 17-column statement proves and verifies |
 

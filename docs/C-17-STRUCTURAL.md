@@ -368,8 +368,11 @@ Computed numbers (relation “A”, `β = 2·β' = 2^17.558`):
 | **SIS bound `β`** | **`2^17.558`** |
 | `det(Λ⊥(A))^{1/1664}` / Gaussian heuristic | `2^9.846` / `2^13.15` |
 
-Every decomposition output is **`2^17.9` – `2^18.0` times longer than the admissible
-bound**, and this is not an artifact of a weak per-slot solver: the per-slot solver is
+**Correction (2026-12-04 audit):** the outputs in the table run from **`2^15.9` to `2^18.0` times the
+admissible bound**, not 17.9–18.0: the single-slot multiplier row is 17.1 over, and an MDS kernel codeword
+(weight 5 — 0 of 715 rank-deficient 4-subsets) lifted and optimised reaches **`2^33.46`, 15.9 bits over**
+`2^17.56`. The decisive margin is therefore about **16 bits, not 18**. This is not an artifact of a weak
+per-slot solver: and this is not an artifact of a weak per-slot solver: the per-slot solver is
 essentially optimal (its vectors sit at the Minkowski scale), and the lift of a
 *single-slot* solution is already random modulo `q`. The reason is structural: from F8,
 the lift of a slot vector whose residue coefficient `j` is nonzero has coefficients
@@ -437,8 +440,8 @@ it induces a single orbit, not a decomposition.
   `h`, the only gain would be enlarging the isometry group by `h ≤ 128`, i.e. at most
   **7 further bits** of orbit pruning, and `σ_k` invariance is a measure-zero property of
   the scheme's `A`. For completeness: the worst possible grant from both symmetry families
-  would be `log2 256 + log2 128 = 15` bits, still leaving `2^153.9−15 = 2^139.8`, above
-  the 128-bit target.
+  would be `log2 256 + log2 128 = 15` bits, still leaving `2^153.9−15 = 2^138.9`, above
+  the 128-bit target. (An earlier printing had `2^139.8`; the 2026-12-04 audit caught the arithmetic.)
 
 The slot action of `G` is transitive (§2), so the Galois action also gives no
 slot-distinguished subsystem: it is a symmetry of the *ring*, but it is a symmetry of the
@@ -474,6 +477,17 @@ the way that matters.
 
 ---
 
+## 6.1 What the item's done-when asked for, and what is not written down (added 2026-12-04)
+
+PLAN C-17's done-when is that **the automorphism group of `Λ⊥(A)` is written down**, with only a bounded
+saving, and that the negative result is published. This document writes down `Aut(R_q)`, the order-128 group `G`, the
+order-256 rotation `T`, and **`Aut(Λ⊥(A)) ∩ H` = `⟨T⟩`** for the actual `A`; it explicitly does **not**
+compute the full `Aut(Λ⊥(A))` (§10.3 says so). The 8-bit bound therefore rests on two unproven premises: that the
+full isometry group is `⟨T⟩` (a generic expectation, not a computation), and that orbit pruning cannot save more
+than `|Aut|`. The 2026-12-04 adversarial audit reopened the item on exactly that clause. What would settle it: a
+Plesken–Souvignier-style isometry enumeration on scaled-down module lattices (d = 16/32, small q, synthetic A) to test
+whether generic module lattices have isometry group exactly `⟨T⟩`, then on the actual 1664-dimensional lattice.
+
 ## 7. Effect on the published estimator figure
 
 The estimator run in [ESTIMATOR.md](ESTIMATOR.md) prices the **generic** q-ary lattice for both relations:
@@ -491,11 +505,11 @@ the most generous view, the weakest relation becomes `2^153.9−8 = 2^145.9`, st
 bits above the 128-bit target and well inside the published 15-bit band (`2^153.9 ± 15`, i.e. about
 `2^139`-`2^169`).
 
-**Recommendation (not applied here — this item's write scope excludes the estimator
-docs):** `ESTIMATOR.md` and `SECURITY-NOTES.md` should record that the module rotation
-group is a known, unmodelled isometry of the price lattice, worth at most 8 bits under
-the most favourable enumeration accounting, and that C-17 found no larger structural
-leak. The headline number does **not** change; the qualifier does.
+**Recommendation, applied 2026-12-04:** `ESTIMATOR.md` now records that the module rotation group is a
+known, unmodelled isometry of the price lattice, worth at most 8 bits under the most favourable enumeration
+accounting, and that C-17 found no larger structural leak. `SECURITY-NOTES.md` is a dated record
+(2026-11-08) and keeps its "provisional pending C-17" wording as history; this document is the C-17
+record. The headline number does **not** change; the qualifier does.
 
 ---
 
@@ -608,7 +622,10 @@ boundary drawn. None of the following was excluded here.
    to 1664 dimensions.
 4. **The other SIS relations.** `c17_crt_lift.py` analyses relation “A” (4×13, dimension
    1664). Relation B0 (`κ = 10`, `W = 31`, dimension 3968, determinant `q^1280`) and the
-   tag relation `A_ext = [A; A']` were not recomputed. The same analysis applies *in
+   tag relation `A_ext = [A; A'; 0]` (the P0-1b form; an earlier printing said `[A; A']`) were not recomputed
+   here. The 2026-12-04 audit extended the stabiliser check to the actual proved matrix: rank 5 per slot, the
+   zero class row preserved, `T` acts, and the `σ_k` stabiliser is `{1}` -- the qualitative conclusion, not the
+   lifted constants. The same analysis applies *in
    kind* (the slot decomposition has per-slot kernel dimensions `(W−κ)·4` and the same
    Vandermonde lift), but the constants and the measured lift gap were not produced.
    What would exclude them: rerun `c17_crt_lift.py` with the B0 / tagged parameters.

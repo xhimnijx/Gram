@@ -111,8 +111,8 @@ EXEMPT_PATHS = ("docs/history/",)
 
 #: Lines that themselves mark the value as historical are fine inside a current document.
 HISTORICAL_LINE = re.compile(
-    r"superseded|historical|retired|pre-P0-1b|before P0-1b|used to|no longer|was \d|dated|"
-    r"record|withdrawn|archive|not 2\^|below the 2\^|rather than the|changed from|replaced|up from|->|\u2192|delta model|delta-model",
+    r"superseded|historical|retired|pre-P0-1b|before P0-1b|used to|no longer|was \d|"
+    r"withdrawn|archive|not 2\^|below the 2\^|rather than the|changed from|replaced|up from",
     re.IGNORECASE,
 )
 

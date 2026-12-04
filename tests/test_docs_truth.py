@@ -113,6 +113,9 @@ def test_the_checker_fires_on_a_regression(tmp_path):
         "the tagged proof is 22,528 bytes",
         "a 2-in-2-out spend is 109,022 bytes on the wire",
         "the estimator gives 2^154.8 classical",
+        # A bare "recorded" used to exempt a line from the stale-figure check; the C-17 audit found a
+        # stale figure hiding behind exactly that word.
+        "the estimator gives 2^154.8 classical, recorded 2026-12-01",
         "envelope version 5 is current",
         "the genesis block hash is f48109e469acea1af41804f7a233e2ffe7d3102317287222d6c9721a20d817eb",
     ]
