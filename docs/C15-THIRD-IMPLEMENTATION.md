@@ -67,6 +67,29 @@ rather than implied: **ML-KEM-768 decapsulation** is not re-derived (Node has no
 from the vector and only the HKDF that consumes it is checked), and the `messages` section of the vector file is prose
 field documentation, not byte encodings, so it is not machine-checked here.
 
+## The consensus arithmetic, as of the same date
+
+The hashing layer and the wire codec each have an independent implementation. The remaining consensus rule family with
+no third implementation was the **arithmetic**: emission, the miner/treasury split, block work, median time past, and
+the LWMA difficulty rule with both D13 input guards. `tools/spec/consensus_math.mjs` now re-derives all of it in
+JavaScript, with **BigInt throughout** (targets reach 2^64-1 and work is 2^256/target, neither of which a JavaScript
+Number can hold), and agrees with the committed vectors on **46/46 checks**:
+
+* emission at the decay boundary and the tail end, including the two heights where it becomes zero;
+* the miner/treasury split at the treasury's 10% and with fees added to the miner;
+* block work for the extreme targets (0, 1, MAX_TARGET) -- these are read from the raw JSON as decimal strings, because
+  `MAX_TARGET` as a JSON number is not exactly representable in JavaScript; that one bypass is stated in the file;
+* median time past on ascending, shuffled and single-block histories;
+* the three LWMA chains (steady/fast/slow), including the 2x per-block clamp and the slow-start schedule ceiling;
+* the rounding case that exists because a float spelling of the target formula disagreed with the integer one on ~35%
+  of realistic inputs (AUDIT-2 M-5);
+* both D13 input guards -- out-of-order timestamps and a single borrowed future timestamp -- and the 1-in-6 time-warp
+  history.
+
+Six tests pin it (`tests/test_c15_consensus_math.py`), including three negative ones: a tampered emission value, a
+tampered next-target, and a missing section must all fail or refuse to run rather than passing vacuously. CI runs all
+three third-implementation suites in the node-equipped job.
+
 ## What it does not cover, and why that is stated rather than implied
 
 * **the wire codec** — the remaining half of C-15. The JS never sees envelope bytes, so it cannot catch a shared
