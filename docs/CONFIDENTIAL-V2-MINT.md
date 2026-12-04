@@ -223,7 +223,8 @@ These are specification arithmetic, not executed tests; each needs an executable
 
 Today proof bytes bound the input count: `MAX_PROOF_BYTES = 65,536` over a 23,296-byte proof gives
 `max_inputs() = 2`, and `MAX_BLOCK_BYTES = 1,000,000` bounds the output list. D15 withdraws the size target; the
-design raises `MAX_PROOF_BYTES` to at least 131,072 (proposal 262,144) and `MAX_BLOCK_BYTES`, after which shape is
+design raises `MAX_PROOF_BYTES` to at least **262,144** (the adopted proof is 163,328 B, so the earlier
+131,072 proposal rejects it — review G5) and `MAX_BLOCK_BYTES`, after which shape is
 wire-chosen. The count caps replace that bound and double as a DoS bound: shape checks MUST run in the limits step
 before proof-of-work and before any proof is verified (`docs/CONSENSUS-SPEC.md` §12 step 2), or a peer can force
 seconds of matrix work per refused transaction.

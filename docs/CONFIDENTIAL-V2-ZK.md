@@ -57,10 +57,11 @@ hiding, not removal of the commitment. The fee is the one deliberate leak the de
 
 ### 2.1 Transcript parts and what hides what
 
-Two hidden domains matter. **Responded secrets** — `s_1, s_2, rho_in1, rho_in2, rho_out1, rho_out2, r_comm`, 162
-components, the `z'` width — are masked by Rej1. **Committed messages** — amount messages `A`, 30 bit planes per
-amount, carry and recursion messages — are hidden by the BDLOP commitment under Module-LWE; randomness `r` (52
-components) is masked in `z` (`radix_core/candidate_b/lattice/setmembership.py`, `_prove_once`). Order: statement/ring
+Two hidden domains matter. **Responded secrets** — `s_1, s_2, rho_in1, rho_in2, rho_out1, rho_out2, r_comm`, 157
+components, the `z` width (pads live in `z`; `z'` is 68) — are masked by Rej1. **Committed messages** — amount
+messages `A`, 30 bit planes per amount, carry and recursion messages — are hidden by the BDLOP commitment under
+Module-LWE; randomness `r` (68
+components, the `z'` width) is masked in `z'` (`radix_core/candidate_b/lattice/setmembership.py`, `_prove_once`). Order: statement/ring
 digest and message; `w`, commitment head and derived output coins; conditional `t-range`/`t-carry`; `c'`; `z'`;
 `t-level`; `h`; `alpha`s, `beta`s, relation `eta`s; `t-psi`; `omega`; `c`; `z`. After the first move everything depends
 on challenges or masks, not amounts — so amount-hiding is principally commitment hiding.
@@ -70,9 +71,9 @@ on challenges or masks, not amounts — so amount-hiding is principally commitme
 | 0 | anchor, rings/coins, tags, fee, keys, shape, message | none | digest only | standard |
 | 1 | `w`, commitment head, derived output coins | mask images, messages, one-hots | M-LWE | unproven at V2 instance |
 | 2 | `c'`, `gamma`s, `alpha`s, `beta`s, `eta`s | none | RO programming | standard, needs V2 transcript |
-| 3 | `z'`, `t-level`, `h` | 162 responded components | Rej1, σ = 464·√162 | unproven calibration |
+| 3 | `z`, `t-level`, `h` | 157 responded components (pads included) | Rej1, σ = 464·√157 | unproven calibration |
 | 4 | `psi`, `omega`, `t-psi` | mask images | Rej1 / back-substitution | unproven |
-| 5 | `c`, `z` | 52 randomness components | RO; Rej1, σ = 464·√52 | standard; unproven calibration |
+| 5 | `c`, `z'` | 68 commitment-response components | RO; Rej1, σ = 464·√68 | standard; unproven calibration |
 | 6 | tags, output coins | tag is a function of `s` | none / M-LWE | leakage §3.6 |
 
 ### 2.2 Rejection sampling
@@ -101,7 +102,8 @@ committed one-hots, the index. Conditioning on acceptance is conditioning on a c
 
 1. **H1 — messages.** Replace honest committed messages and their commitments by simulator-chosen ones; BDLOP hiding
    under Module-LWE (`docs/SOUNDNESS-PROOFS.md` A2). **Standard shape, unproven at the V2 instance**: the commitment is
-   10×52, `B0` changes to 1280×6656, and the estimator re-run is absent (`docs/CONFIDENTIAL-V2-DESIGN.md` §9.4);
+   10×68, `B0` becomes 1280×20096 (2-in/2-out) / 1280×11648 (1-in/1-out); the earlier 10×52 / 1280×6656 figures
+   are the superseded layout; the estimator re-run is absent (`docs/CONFIDENTIAL-V2-DESIGN.md` §9.4);
    quoting the old `B0` figure inherits the D14 defect class.
 2. **H2 — responses.** Sample `z'`, `z` from the accepted Rej1 output distributions; then they are witness-independent
    by construction. Honest transcripts are close only if the V2 masks dominate every new coordinate. **Standard per
@@ -141,7 +143,7 @@ argument is not a QROM result, and the quantum adversary of `docs/CONFIDENTIAL-V
   through hiding, but the semantic message is not the whole committed message and canonicality must be stated.
   **Unproven: the hiding instance and the joint distribution with the coin rows.**
 - **Coin-binding rows.** `rho_in/out` and `r_comm` change the `z'` source distribution; the design gives `r_comm` as
-  `R_q^52` with no norm (`docs/CONFIDENTIAL-V2-DESIGN.md` §3.2). A uniform opening means no Gaussian mask hides
+  `R_q^68` with no norm (`docs/CONFIDENTIAL-V2-DESIGN.md` §3.2). A uniform opening means no Gaussian mask hides
   `c'·r_comm`, the response bound fails and no simulator exists. **Distribution and norm bounds for `r_comm` and the
   note's Gaussian `rho_coin` are a precondition for any simulator, not a detail.**
 - **Two relations.** Shared witness, two relaxation factors, two challenge streams (A9); per-relation HVZK does not
@@ -204,13 +206,16 @@ None of this exists yet. Each item must be readable or runnable; none is a thing
    commitment must fail). A test without a negative control is not evidence.
 4. **Padding-policy tests**: permute all amounts in a fixed shape; envelope length and every public field except hidden
    commitments must be identical; remove the padding and the test must fail.
-5. **Rej1/V2 calibration**: mask widths at `W = 52` and `162`, norms and distributions for `s`, `rho_coin`, `r_comm`,
+5. **Rej1/V2 calibration**: mask widths at `W = 157` and `z' = 68`, norms and distributions for `s`, `rho_coin`, `r_comm`,
    the statistical-distance bound, the measured attempt distribution and its independence from the witness, and the
    unit-challenge marginal (open item 9).
-6. **Hiding-parameter re-run** for the enlarged BDLOP instance (`B0` 1280×6656) and the note coin key `[B_c; b_c]`,
+6. **Hiding-parameter re-run** for the enlarged BDLOP instance (`B0` 1280×20096 / 1280×11648) and the note coin
+   key `[B_c; b_c]`,
    labels pinned, old figures not quoted (C-2, D14 precedent). P1a is a computational hiding claim, so this is
    evidence, not just soundness.
-7. **Transcript parity and order tests** in Python and Rust for the new absorb points, plus the F1 mutation test
+7. **Transcript parity and order tests** in Python and Rust for the new absorb points, plus the F1 mutation test.
+   **Minimum honest disjunction (review E1/E2):** M-LWE hiding at these corrected instances ∧ G-RS1 ∧ H4 ∧ unit
+   conditioning ⇒ P1a; if it fails, the most claimable is unpriced commitment hiding and no amount-ZK.
    (replace a commitment post-challenge; the proof must fail). Without parity the claim describes a protocol one
    implementation does not run.
 8. **Timing re-measurement** (C-10 shape) at V2 abort rates: prove time, verify time, and a correlation test against
@@ -253,7 +258,7 @@ None of this exists yet. Each item must be readable or runnable; none is a thing
 3. **G-RS1**: FS-with-aborts at this transcript, including Rej1 acceptance against a challenge derived from the
    accepted first move; no theorem here.
 4. **Hiding for the new coordinates**: `r_comm` distribution and norm (the design gives a dimension only), the note's
-   Gaussian `rho_coin` width, and the `z'` source distribution at 162 components.
+   Gaussian `rho_coin` width, and the `z` source distribution at 157 components.
 5. **M-LWE hiding at the new instances**: revised `B0` and the note coin key are not in the estimator; C-2 outstanding.
 6. **Two-relation shared-witness composition (A9)** and its ZK counterpart, the joint simulator.
 7. **The unit-challenge marginal and conditioning** (open item 9), for soundness and simulation.

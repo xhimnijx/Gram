@@ -149,7 +149,8 @@ Let `e` be the CRT idempotent of slot 0. For each input `i` with ring `E^(i)` pr
 M_i · w = E^(i)_{iota_i}        (honest)      extracted:  M_i · w* = c_i* · E^(i)_{iota_i}
 ```
 
-`M_1` and `M_2` share the 27-row block list and differ in which `R_in` row is live and in the member
+`M_1` and `M_2` share the **24-row block list** (adopted; this paragraph's "27-row / `R_in`" wording is
+the superseded first pass — see the reconciliation note at the top of §3) and differ in the member
 vectors. Both recursions run with independent challenge streams (one fresh challenge per equation, drawn
 after the commitments and before `psi`, as the independent-relation mode does). The witness is shared,
 which is what ties the two key secrets, the coin openings and `r_comm` together; the two relaxation
@@ -166,7 +167,9 @@ The equations behind the five properties:
 (E4)  <b_c, r_comm> - <b_c, rho_in_i> = t'_{a_in,i} - u_{iota_i}    input coin binding
 (E5)  <b_c, r_comm> - <b_c, rho_out,j> = t'_{a_out,j} - u_out,j     output coin binding
 (E6)  e · (A_in,1 + A_in,2 - A_out,1 - A_out,2 - fee) = 0      balance
-(E7)  e · (A_out,j - sum_i 2^i b_{j,i}) = 0;  b_{j,i}(b_{j,i}-1) = 0     range per output
+(E7)  A_out,j - sum_i 2^i b_{j,i} = 0;  b_{j,i}(b_{j,i}-1) = 0     range per output (canonical)
+(E8)  (1 - e) · A_in,i = 0                                      canonical input amounts
+(E9)  (1 - e) · A_in,2 = 0                                      (review A3; 7 relations -> 9)
 ```
 
 `t'_a` is the proof commitment's component on the amount message's carry row. In (E4)/(E5) the committed
@@ -233,8 +236,10 @@ than a size side-effect. The supply arithmetic is consistent once the **minted p
 '2,000 excess / early halt' claim was retracted on 2026-12-04 (it counted the unminted genesis emission), and
 no fork change is needed for it.
 
-**Range soundness and alpha-slot accounting (A6).** 60 β checks (2 outputs × 30 planes) plus 3 relation
-challenges. A6 is written but unaudited for the current 2-per-amount layout; the union bound changes from
+**Range soundness and alpha-slot accounting (A6).** 60 β checks (2 outputs × 30 planes; 120 if the
+conservative range-all-four variant is taken) plus **9 relation challenges** after the canonicalisation
+relations E8/E9 (7 before; the earlier "3 relations / 63 pairs" counted the amount layer only). The A6
+argument itself is **not written** — `docs/ALPHA-SLOTS.md` says so (review C1). A6 is written but unaudited for the current 2-per-amount layout; the union bound changes from
 2 to 63 constraint-challenge pairs, so A6 must be re-derived — not done here.
 
 **Witness and index binding.** Two relations share a witness, so the two index vectors must be
@@ -277,10 +282,13 @@ one-proof-per-transaction shape.
 > changes the component count. Recompute before any vector or budget uses them (open task C-18/C-21).
 
 ```
-components = 10 head + 27 matrix + 5 descent/aux + 4 second-ring + 60 range + 4 carry + 1 psi = 111
-z' = 162 x 256 B,  z = 52 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
-proof = 111*512 + 214*256 + 1,024 + 256 = 112,896 B          (~110.2 KiB)
-wire  = proof*2.5 + 2*1024 refs*16 + keys/hints/tags (base64url) + 256 B  ~= 327,551 B  (~320 KiB)
+components = 10 head + 48 matrix + 5 descent/aux + 4 second-ring + 76 anchor + 60 range + 1 psi = 204
+  (208 / 165,376 B if the design's four carry components are kept; review G4)
+z' = 68 x 256 B,  z = 157 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
+proof = 204*512 + 225*256 + 1,024 + 256 = 163,328 B          (~159.5 KiB)
+wire  = 163,328*2.5 + 2*1024 refs*16 + keys/hints/tags (base64url) + 256 B  ~= 408,320 B  (~399 KiB)
+# These replace the superseded 27-row figures (111 components, 112,896 B, 110.2 KiB) per the 2026-12-04
+# review (G4/G7). Both are formula arithmetic, not measurements; 204 is a lower bound.
 ```
 
 Reasoning: the 2.5× is `docs/PROOF-BUDGET.md`'s measured JSON/hex envelope growth (lower end); references
@@ -291,7 +299,8 @@ withdrawn 8,296 B target it is ~39×, which is why that target is not used. Veri
 55,296 set-matrix ring multiplications at the repo-measured 19.5 µs plus 28.3 MB of ring digest at
 ~370 MB/s → **≈1.15 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
 
-Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (proposal 262,144; 110.2 KiB <
+Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (the adopted proof is
+163,328 B; the earlier 131,072 proposal rejects it — review G5; 159.5 KiB <
 256 KiB). At 1 MB blocks the envelope allows 3 transactions → 0.025 tx/s, so `MAX_BLOCK_BYTES` must rise
 (proposal 4,000,000 → ~12 tx/block → 0.1 tx/s). Both are fork changes.
 
@@ -310,7 +319,7 @@ Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least 131,072 (propo
   in-place activation of private amounts on the old chain.
 - **Activation gate:** `ACTIVATIONS["confidential-v2"]` refuses the new rules (and v7 envelopes) unless an
   activation record cites the D15 independent review; enforced at apply time, not only at admission.
-- **Same-fork parameters:** `MAX_ATOM = 2^30`; `MAX_PROOF_BYTES ≥ 131,072`; `MAX_BLOCK_BYTES` raised;
+- **Same-fork parameters:** `MAX_ATOM = 2^30`; `MAX_PROOF_BYTES ≥ 262,144`; `MAX_BLOCK_BYTES` raised;
   `CLASS_ROWS = 0`; `DECOYS = 1,024` unchanged. `CONSENSUS-SPEC.md` §8.2 is deleted; §12.1's value-class
   snapshot becomes a coin-ring snapshot (each ring member's coin from the anchor state).
 - **Wallet:** new note format, KDF-derived openings, scan from hints, decoy selection over all eligible

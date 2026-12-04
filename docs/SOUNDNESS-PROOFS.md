@@ -99,7 +99,7 @@ passing. An earlier version of this paragraph described D1 as an open slot-amoun
 | **A3** | **SMILE knowledge soundness**: a rewinding extractor yields `s*` with `M·s* = c*·E_ι`. **Not proven in this repository** (`docs/PAPER.md` §8). | L1 | Anything that breaks the paper's extraction. This is the load-bearing external assumption. |
 | **A4** | **Fiat–Shamir in the random-oracle model** (SHAKE256). | V4, and the extraction's challenge differences | A transcript collision, or a mismatch between prover and verifier absorptions. |
 | **A5** | **Rejection sampling** hides the abort distribution (the paper's lemma). It is a **prover-side** device: the verifier is deterministic and never samples, so soundness does **not** use A5 — only ZK does. | ZK only | A leak of the abort distribution (a ZK break). Measured mean 4.25 attempts; `C-10` shows the timing channel is negligible for honest keys. |
-| **A6** | **α-slot accounting** — the per-constraint probability argument for the range rows. Written but not audited (`docs/ALPHA-SLOTS.md`). | L4 | A defect in the accounting. |
+| **A6** | **α-slot accounting** — the per-constraint probability argument for the range rows. **Not written** (`docs/ALPHA-SLOTS.md` says the argument is unwritten; the 2026-12-04 V2 review, finding C1, corrected an earlier 'written but not audited' status). | L4 | A defect in the accounting. |
 | **A7** | **No-wrap arithmetic for the unwired slot layer** — `K = 30`, every amount `< 2^30`, and every per-transaction sum of committed amounts stays below `q/2`; the supply cap `570,100,000` is a consensus check. **What consensus enforces today is weaker:** `MAX_ATOM = q//2 = 2,147,483,168` per output, and there is no per-transaction sum bound — so A7 is a caller invariant of the slot layer (it refuses ≥`2^30`), not a consensus fact. The review found an earlier version claiming all of it as "checked by consensus". | L4 | A committed amount or sum reaching `q/2`; then a congruence is not an integer equality. The layer is not wired, so no shipped path relies on it. |
 
 **A3 is the honest weak point.** Every claim below is conditional on it, and it is exactly the thing an external
@@ -282,7 +282,8 @@ does not call.
 
 1. **A3 itself.** SMILE's extraction is not proven here. Everything is conditional on it. This is the largest single gap
    and it is external.
-2. **A6, the α-slot accounting.** Written in `ALPHA-SLOTS.md`, not audited, and it is what turns V6 into a
+2. **A6, the α-slot accounting.** Recorded in `ALPHA-SLOTS.md` as **not written** (the 2026-12-04 V2 review,
+   finding C1, corrected an earlier 'written but not audited' status), and it is what turns V6 into a
    per-slot soundness claim.
 3. **The relation-challenge mode is Python-only.** `proof_rust` still has the summed semantics; nothing is wired until
    both agree. The mode is opt-in precisely so the byte streams stay identical in the meantime. The range/carry
