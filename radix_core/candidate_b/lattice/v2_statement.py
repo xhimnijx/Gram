@@ -1,16 +1,20 @@
 """Experimental real-parameter statement layout for Confidential V2 (owner decision D15).
 
 **Not activated. No prover, verifier, wire or consensus path imports this module.** It is the layout half of
-`docs/CONFIDENTIAL-V2-DESIGN.md` §3 and `docs/CONFIDENTIAL-V2-COIN-BINDING.md`, expressed against the real
-`SMILE` parameters so that the next implementation step (the Python prover/verifier) has one place to read:
+`docs/CONFIDENTIAL-V2-DESIGN.md` §3 and `docs/CONFIDENTIAL-V2-COIN-BINDING.md` §3.7, expressed against the real
+`SMILE` parameters so the next implementation step has one place to read.
 
-per input: `A` (4 rows) + `A'` (1 tag row) + `B_c` (18 zero-message coin-head rows) + `b_c` (1 amount row)
-= **24 rows**; witness `s` (13 wide) + coin opening `rho_w` (21 wide) = **34 components**.
+Two levels are modelled, because the first version of this module conflated them:
 
-The toy reference implementing those equations is `experiments/confidential_v2/statement.py`. This module does
-not prove anything and deliberately does not touch `setmembership.py`; it can only be wrong about counts, which
-its tests catch. The ambiguities it marks (the derived response widths, and the "W' = 157" figure in the
-coin-binding draft) are open reconciliation items, not facts.
+* **one relation**: matrix **24 rows × 34 columns** — `A` (4) + `A'` (1) + `B_c` (18) + `b_c` (1); witness 34
+  (13 key + 21 coin opening); base masking width `W_0 = kappa + lambda + rows + 2m + 1 = 49`;
+* **2-in/2-out transaction** (A9's composition, assumed): matrix **48 rows × 68 columns**, witness 68,
+  `W_0 = 73`, four pad blocks add 84, so the response width is **157**; the commitment response (`z'`) width is
+  **68**; 60 range rows for two outputs; the documented size estimate is 163,328 B proof / ~408 KB wire.
+
+The width corrections come from the coin-binding document's §3.7 and were caught by an adversarial review of this
+module's first version (`docs/CONFIDENTIAL-V2-LAYOUT-REVIEW.md`). Numbers are formula arithmetic, not measurements;
+the carry placement is an open discrepancy and is marked as such rather than guessed.
 """
 
 from __future__ import annotations
@@ -18,30 +22,38 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .params import SMILE, SmileParameters
-from .setmembership import masking_width
 
-#: Rows of the base key matrix `A` in the shipped configuration.
+#: Rows of the base key matrix `A` (shipped `matrix_rows`).
 KEY_ROWS = SMILE.matrix_rows
-#: Tag rows of `A'`. The shipped tag is `k' = 1`; the parameter manifest carries no constant for it.
+#: Tag rows of `A'`; the shipped tag is `k' = 1`.
 TAG_ROWS = 1
 #: Zero-message head rows of the note-coin commitment `B_c` (`kappa_c` in the design).
 COIN_HEAD_ROWS = 18
 #: The one amount-message row of the note coin (`b_c`).
 AMOUNT_ROWS = 1
-#: Rows of the per-input V2 relation.
+#: Rows of one V2 relation.
 RELATION_ROWS = KEY_ROWS + TAG_ROWS + COIN_HEAD_ROWS + AMOUNT_ROWS
 
-#: Key-secret width (`ell`, the number of ring-key polynomials).
+#: Key-secret width contribution (the shipped `ell = 13`).
 KEY_WIDTH = SMILE.matrix_cols
 #: Coin-opening width (`lambda_c`).
 COIN_WIDTH = 21
-#: Witness components per input (`s` + coin opening).
-WITNESS_PER_INPUT = KEY_WIDTH + COIN_WIDTH
+#: Columns and witness components of one relation (`ell` changes from 13 to 34 under V2).
+RELATION_COLUMNS = KEY_WIDTH + COIN_WIDTH
+RELATION_WITNESS = RELATION_COLUMNS
 
-#: Amounts in a 2-in/2-out spend; the V2 caps are in `radix_testnet.v2_conservation`.
-AMOUNT_SLOTS = 4
-#: Binary planes per slot-0 amount (`K = 30` in `slot_amounts.py`/the design).
+#: Shipped `kappa` and `lambda` from the manifest (BDLOP commitment dimensions).
+KAPPA = SMILE.challenge_dim
+LAMBDA = SMILE.masking_dim
+DEPTH = 2
+#: Binary planes per slot-0 amount (`K = 30`).
 RANGE_PLANES = 30
+
+#: Documented 2-in/2-out size arithmetic (coin-binding §3.7; formula arithmetic, not measured).
+PROOF_BYTES_2IN2OUT = 163_328
+WIRE_BYTES_2IN2OUT_APPROX = 408_000  # the coin-binding document's rounded ~408 KB
+WIRE_BYTES_2IN2OUT = 408_320  # 163,328 * 2.5, the exact formula arithmetic
+RING_STATEMENT_BYTES_PER_INPUT = 12_582_912  # 1024 * 24 * 512
 
 
 class LayoutError(ValueError):
@@ -50,7 +62,7 @@ class LayoutError(ValueError):
 
 @dataclass(frozen=True)
 class Block:
-    """One matrix block of the V2 relation."""
+    """One matrix block at the relation level."""
 
     name: str
     rows: int
@@ -58,40 +70,63 @@ class Block:
 
 
 @dataclass(frozen=True)
-class V2Layout:
-    """The frozen layout numbers for the adopted 24-row relation."""
+class RelationLayout:
+    """One 24×34 relation."""
 
     blocks: tuple[Block, ...]
-    relation_rows: int
-    matrix_height: int
-    witness_per_input: int
-    inputs: int
-    outputs: int
-    amount_slots: int
-    range_planes: int
-    z_width: int
-    z_prime_width_inherited: int
-    notes: tuple[str, ...] = field(default_factory=tuple)
-
-    @property
-    def witness_total(self) -> int:
-        """Witness components across the spend's inputs."""
-        return self.witness_per_input * self.inputs
+    rows: int
+    columns: int
+    witness: int
+    z_width_base: int
 
     def describe(self) -> dict:
-        """A JSON-serialisable summary for docs/tests."""
         return {
             "blocks": [(block.name, block.rows, block.role) for block in self.blocks],
-            "relation_rows": self.relation_rows,
-            "matrix_height": self.matrix_height,
-            "witness_per_input": self.witness_per_input,
-            "witness_total": self.witness_total,
+            "rows": self.rows,
+            "columns": self.columns,
+            "witness": self.witness,
+            "z_width_base": self.z_width_base,
+        }
+
+
+@dataclass(frozen=True)
+class TransactionLayout:
+    """The assumed 2-in/2-out composition (A9) built from `inputs` relations."""
+
+    inputs: int
+    outputs: int
+    relation: RelationLayout
+    rows: int
+    columns: int
+    witness: int
+    pads: int
+    z_width: int
+    z_prime_width: int
+    amount_slots: int
+    range_rows: int
+    range_relations: int
+    components: int
+    proof_bytes: int
+    wire_bytes: int
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+    def describe(self) -> dict:
+        return {
             "inputs": self.inputs,
             "outputs": self.outputs,
-            "amount_slots": self.amount_slots,
-            "range_planes": self.range_planes,
+            "relation": self.relation.describe(),
+            "rows": self.rows,
+            "columns": self.columns,
+            "witness": self.witness,
+            "pads": self.pads,
             "z_width": self.z_width,
-            "z_prime_width_inherited": self.z_prime_width_inherited,
+            "z_prime_width": self.z_prime_width,
+            "amount_slots": self.amount_slots,
+            "range_rows": self.range_rows,
+            "range_relations": self.range_relations,
+            "components": self.components,
+            "proof_bytes": self.proof_bytes,
+            "wire_bytes": self.wire_bytes,
             "notes": list(self.notes),
         }
 
@@ -105,75 +140,150 @@ def _blocks(tag_rows: int) -> tuple[Block, ...]:
     )
 
 
-def statement_layout(
+def relation_layout(parameters: SmileParameters = SMILE, *, tag_rows: int = TAG_ROWS) -> RelationLayout:
+    """The 24-row, 34-column one-relation layout."""
+    if type(tag_rows) is not int or tag_rows != TAG_ROWS:
+        raise LayoutError("the adopted relation uses exactly one tag row (k' = 1)")
+    if parameters.matrix_rows != KEY_ROWS:
+        raise LayoutError("the V2 layout is defined for the shipped key-row count")
+    blocks = _blocks(tag_rows)
+    rows = sum(block.rows for block in blocks)
+    if rows != RELATION_ROWS:
+        raise LayoutError("block rows do not sum to the adopted relation height")
+    columns = parameters.matrix_cols + COIN_WIDTH
+    if columns != RELATION_COLUMNS:
+        raise LayoutError("relation columns must be the new ell = 34")
+    z_base = KAPPA + LAMBDA + rows + 2 * DEPTH + 1
+    layout = RelationLayout(blocks=blocks, rows=rows, columns=columns,
+                            witness=columns, z_width_base=z_base)
+    check_relation_layout(layout)
+    return layout
+
+
+def check_relation_layout(layout: RelationLayout) -> None:
+    """Raise when a relation layout is internally inconsistent (including tampered blocks)."""
+    if [block.rows for block in layout.blocks] != [KEY_ROWS, TAG_ROWS, COIN_HEAD_ROWS, AMOUNT_ROWS]:
+        raise LayoutError("block list must be A 4, A' 1, B_c 18, b_c 1")
+    if sum(block.rows for block in layout.blocks) != layout.rows:
+        raise LayoutError("block rows do not sum to rows")
+    if layout.rows != RELATION_ROWS:
+        raise LayoutError("one relation must be 24 rows")
+    if layout.columns != RELATION_COLUMNS or layout.witness != RELATION_COLUMNS:
+        raise LayoutError("one relation must be 34 columns / witness components")
+    if layout.z_width_base != KAPPA + LAMBDA + layout.rows + 2 * DEPTH + 1:
+        raise LayoutError("z base width formula does not hold")
+
+
+def transaction_layout(
     parameters: SmileParameters = SMILE,
     *,
-    tag_rows: int = TAG_ROWS,
     inputs: int = 2,
     outputs: int = 2,
-) -> V2Layout:
-    """Build and validate the adopted V2 layout.
-
-    `z_width` is derived from the real masking-width helper, not guessed: the response `z` grows
-    with the matrix height, and `masking_width(2, parameters, row_count=relation_rows)` is the
-    shipped rule. `z_prime_width_inherited` is the *inherited* commitment-response width
-    (`parameters.matrix_cols`); the coin-binding draft's "W' = 157" is the coin-opening/witness
-    width, not this response width -- flagging that reconciliation is deliberate.
-    """
-    if type(tag_rows) is not int or tag_rows < 0:
-        raise LayoutError("tag_rows must be a non-negative integer")
+    tag_rows: int = TAG_ROWS,
+) -> TransactionLayout:
+    """The 2-in/2-out (or 1-in/1-out) composition layout, from the coin-binding §3.7 formulas."""
     if type(inputs) is not int or inputs < 1:
         raise LayoutError("inputs must be a positive integer")
     if type(outputs) is not int or outputs < 1:
         raise LayoutError("outputs must be a positive integer")
-    blocks = _blocks(tag_rows)
-    relation_rows = sum(block.rows for block in blocks)
-    layout = V2Layout(
-        blocks=blocks,
-        relation_rows=relation_rows,
-        matrix_height=relation_rows,
-        witness_per_input=parameters.matrix_cols + COIN_WIDTH,
+    relation = relation_layout(parameters, tag_rows=tag_rows)
+    rows = relation.rows * inputs
+    columns = relation.columns * inputs
+    witness = relation.witness * inputs
+    z_base = KAPPA + LAMBDA + rows + 2 * DEPTH + 1
+    pads = 2 * inputs * COIN_WIDTH
+    z_width = z_base + pads
+    z_prime_width = relation.witness * inputs
+    amount_slots = inputs + outputs
+    range_rows = RANGE_PLANES * outputs
+    range_relations = outputs
+    components = 10 + rows + 5 + 4 + 76 + range_rows + 1
+    proof_bytes = (
+        components * 512
+        + (witness + z_width) * 256
+        + 2 * 512
+        + 2 * 128
+    )
+    wire_bytes = int(round(proof_bytes * 2.5))
+    layout = TransactionLayout(
         inputs=inputs,
         outputs=outputs,
-        amount_slots=inputs + outputs,
-        range_planes=RANGE_PLANES,
-        z_width=masking_width(2, parameters, relation_rows),
-        z_prime_width_inherited=parameters.matrix_cols,
+        relation=relation,
+        rows=rows,
+        columns=columns,
+        witness=witness,
+        pads=pads,
+        z_width=z_width,
+        z_prime_width=z_prime_width,
+        amount_slots=amount_slots,
+        range_rows=range_rows,
+        range_relations=range_relations,
+        components=components,
+        proof_bytes=proof_bytes,
+        wire_bytes=wire_bytes,
         notes=(
-            "z_width derived by masking_width(2, parameters, relation_rows)",
-            "z_prime width inherited; reconciliation with the coin-binding draft's W' is open",
-            "24-row layout adopted 2026-12-04 (supersedes the design's 27-row sketch)",
+            "A9 two-relation composition is assumed, not specified",
+            "carry rows are not placed in the 204-component estimate (open, F5 in the layout review)",
+            "sizes are formula arithmetic from coin-binding §3.7, not measurements",
+            "z width = W_0 + 2*inputs*lambda_c pads; z' width = 34 per relation",
         ),
     )
-    check_layout(layout)
+    check_transaction_layout(layout)
     return layout
 
 
-def check_layout(layout: V2Layout) -> None:
-    """Raise `LayoutError` when the layout's internal arithmetic does not hold."""
-    if sum(block.rows for block in layout.blocks) != layout.relation_rows:
-        raise LayoutError("block rows do not sum to relation_rows")
-    if layout.matrix_height != layout.relation_rows:
-        raise LayoutError("matrix_height must equal relation_rows")
-    if len(layout.blocks) != 4:
-        raise LayoutError("the adopted layout has four blocks")
-    if layout.witness_per_input != KEY_WIDTH + COIN_WIDTH:
-        raise LayoutError("witness_per_input does not match key+coin widths")
+def check_transaction_layout(layout: TransactionLayout) -> None:
+    """Raise when a transaction layout is internally inconsistent."""
+    check_relation_layout(layout.relation)
+    if layout.rows != RELATION_ROWS * layout.inputs:
+        raise LayoutError("transaction rows must be 24 * inputs")
+    if layout.columns != RELATION_COLUMNS * layout.inputs:
+        raise LayoutError("transaction columns must be 34 * inputs")
+    if layout.witness != RELATION_WITNESS * layout.inputs:
+        raise LayoutError("transaction witness must be 34 * inputs")
+    expected_z = KAPPA + LAMBDA + layout.rows + 2 * DEPTH + 1 + 2 * layout.inputs * COIN_WIDTH
+    if layout.z_width != expected_z:
+        raise LayoutError("z width formula does not hold")
+    if layout.z_prime_width != RELATION_WITNESS * layout.inputs:
+        raise LayoutError("z' width must be 34 * inputs")
     if layout.amount_slots != layout.inputs + layout.outputs:
-        raise LayoutError("amount_slots must be inputs + outputs")
-    if layout.range_planes != RANGE_PLANES:
-        raise LayoutError("range_planes must be the slot-0 plane count")
-    for block in layout.blocks:
-        if block.rows < 0:
-            raise LayoutError(f"block {block.name} has negative rows")
+        raise LayoutError("amount slots must be inputs + outputs")
+    if layout.range_rows != RANGE_PLANES * layout.outputs:
+        raise LayoutError("range rows must be 30 * outputs")
+    expected_components = 10 + layout.rows + 5 + 4 + 76 + layout.range_rows + 1
+    if layout.components != expected_components:
+        raise LayoutError("component count formula does not hold")
+    expected_bytes = (
+        layout.components * 512 + (layout.witness + layout.z_width) * 256 + 2 * 512 + 2 * 128
+    )
+    if layout.proof_bytes != expected_bytes:
+        raise LayoutError("proof-byte formula does not hold")
 
 
-def amount_layout() -> dict:
-    """The amount-message layout: one slot-0 amount per input/output, 30 binary planes each."""
+def amount_layout(inputs: int = 2, outputs: int = 2) -> dict:
+    """The amount-message layout: one slot-0 amount per input/output, 30 planes per amount."""
+    if type(inputs) is not int or type(outputs) is not int or inputs < 1 or outputs < 1:
+        raise LayoutError("inputs and outputs must be positive integers")
     return {
-        "amount_slots": AMOUNT_SLOTS,
-        "range_planes": RANGE_PLANES,
-        "planes_per_amount": RANGE_PLANES,
+        "amount_slots": inputs + outputs,
         "slot": 0,
-        "note": "amounts are committed messages; range is proved by b^2=b per plane and e-weighted sums",
+        "range_planes": RANGE_PLANES,
+        "range_rows": RANGE_PLANES * outputs,
+        "range_relations": outputs,
+        "carries": "not placed in the coin-binding estimate; open (layout review F5)",
+        "note": "amounts are committed messages; range = b^2=b per plane and e-weighted sums",
+    }
+
+
+def size_estimate(inputs: int = 2, outputs: int = 2) -> dict:
+    """The documented size arithmetic for the transaction layout, with provenance."""
+    layout = transaction_layout(inputs=inputs, outputs=outputs)
+    return {
+        "proof_bytes": layout.proof_bytes,
+        "wire_bytes_2_5x": layout.wire_bytes,
+        "documented_2in2out_proof_bytes": PROOF_BYTES_2IN2OUT,
+        "documented_2in2out_wire_bytes_approx": WIRE_BYTES_2IN2OUT_APPROX,
+        "ring_statement_bytes_per_input": RING_STATEMENT_BYTES_PER_INPUT,
+        "matches_coin_binding_3_7": layout.proof_bytes == PROOF_BYTES_2IN2OUT and inputs == 2,
+        "note": "formula arithmetic; no measurement",
     }

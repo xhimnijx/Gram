@@ -23,12 +23,12 @@ DECIMALS = 2
 
 #: The total supply cap, in atoms. 5,701,000 units.
 #:
-#: The cap is 570,100,000, but the *shipped* emission schedule sums to **570,102,000** atoms over
-#: heights 0..TAIL_END_BLOCKS-1 (measured 2026-12-04, `tests/test_testnet_supply_cap.py`), which is
-#: 2,000 atoms ABOVE the cap. The cap rule would therefore halt the chain at height 1,000,070, 34 tail
-#: blocks early -- see `docs/BLOCKED.md` "D16" for the open owner decision. Old note:
-#: `tests/test_testnet_supply_cap.py`), and the balance argument requires the whole supply to sit
-#: below `q / 2`. This rounds the schedule total up and leaves 3.77x of headroom.
+#: The **minted** schedule (heights 1..TAIL_END_BLOCKS-1) sums to exactly this cap: genesis has no coinbase
+#: recipient and mints nothing, so height 0's 2,000-atom emission is never created. The emission function's
+#: arithmetic total over heights 0..TAIL_END_BLOCKS-1 is therefore 570,102,000 (2,000 higher), an artefact of
+#: including the unminted genesis block. The balance argument requires the whole supply below `q / 2`; the cap
+#: is 570,100,000, leaving 3.77x headroom. (The 2026-12-04 "D16 halt at height 1,000,070" claim was a
+#: misreading of this and is retracted: no consensus change is needed.)
 SUPPLY_CAP_ATOMS = 570_100_000
 
 #: The modulus bound the cap exists to respect.

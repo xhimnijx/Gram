@@ -110,8 +110,9 @@ The first pass landed three documents and two executable sketches. They are **de
 - `docs/CONFIDENTIAL-V2-MINT.md` (mint/fee workstream): the mint rule (one creation path: genesis + one derived
   reward note per block, public emission and fees, committed coinbases), the fee decision (fees stay public -- a
   stated leak), the block conservation identity, the exact no-wrap inequality (`n_in·(M-1) < q` and
-  `(n_out+1)·(M-1) < q`, i.e. `n_in <= 3`, `n_out <= 2`), and the D16 finding that the shipped emission schedule
-  (570,102,000 atoms) exceeds the declared cap (570,100,000).
+  `(n_out+1)·(M-1) < q`, i.e. `n_in <= 3`, `n_out <= 2`), and the corrected supply arithmetic: the minted path
+  (heights 1..) sums to exactly the cap, and the earlier D16 'exceeds the cap / halts early' claim was
+  retracted after review (the extra 2,000 belongs to the unminted genesis block).
 - `docs/CONFIDENTIAL-V2-ZK.md` (ZK workstream): the privacy target, the Fiat-Shamir-with-aborts simulator outline
   (Rej1 responses, hidden messages, programmed challenges, back-substituted first move), nine leakage channels,
   the evidence checklist, and the explicitly unproven steps (H4 first-move reconstruction, G-RS1 Rej1/FS
@@ -132,10 +133,11 @@ reconciliation:** the 24-row per-input relation is adopted; the design's 27-row 
 are provisional until recomputed. The toys prove nothing about security.
 
 **First code slices (same day, toy/experimental only):** `radix_testnet/v2_conservation.py` + 10 tests
-(block-reward identity, conservation residual, the exact no-wrap bound and shape limits, and the D16
-supply-schedule status as data); `radix_core/candidate_b/lattice/v2_statement.py` + 8 tests (the 24-row
-layout at real parameters: four blocks, 34 witness components per input, derived `z` width 49, inherited
-`z'` width, 30 range planes). Both modules are experimental, are not imported by any product path (an AST
+(block-reward identity, conservation residual, the exact no-wrap bound and shape limits, and the corrected
+supply arithmetic after the D16 retraction); `radix_core/candidate_b/lattice/v2_statement.py` + 11 tests (the reviewed layout at real parameters: one
+relation 24 rows × 34 columns with W_0 = 49; the 2-in/2-out composition 48×68 with witness 68, four pads,
+`z` width 157, `z'` width 68, 60 range rows, 204 components, 163,328 B proof -- formula arithmetic, and the
+documented ~408 KB wire is the rounded 2.5x figure). Both modules are experimental, are not imported by any product path (an AST
 test proves it), and change no consensus rule.
 
 **Next design tasks (critical path):** coin binding under the one-of-ring constraint; the mint/fee conservation rule;

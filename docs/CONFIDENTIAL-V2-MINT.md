@@ -31,13 +31,12 @@ R(B)      = E_cb(B) − T(h) + F(B)                      # the miner's reward, p
 burned(B) = T(h) + (F(B) if B.coinbase is empty else 0)
 ```
 
-**Correction (2026-12-04):** the schedule sums to **570,102,000 atoms** over heights 0..1,000,103, which is
-**2,000 ABOVE** the cap `570,100,000` — the cap rule would halt the chain at height 1,000,070, 34 tail
-blocks early. This was found while writing this document; D16 in `docs/BLOCKED.md` records the owner
-decision (raise the cap with an activation height, or change the terminal emission). With the correct
-totals: treasury sum **56,773,680**, at most **513,332,320** atoms can circulate (plus 4,000 genesis).
-The mint rule below is written for the intended case (schedule = cap); it must be re-checked against the
-D16 fix before vectors freeze.
+**Correction, retraction (2026-12-04):** the earlier note that the schedule exceeds the cap was **wrong**.
+It summed the emission *function* over heights 0..1,000,103 (570,102,000) but genesis mints nothing: the
+**minted** path is heights 1..1,000,103, summing to exactly **570,100,000 = the cap**. There is no 2,000-atom
+excess and no early halt at height 1,000,070; `check_supply` refuses only `>`, so the cap is reached on the
+last tail block. Over the minted path the treasury sum is **56,773,620** and at most **513,326,380** atoms
+circulate (plus 4,000 genesis). The stale 570,093,820 comments were corrected separately.
 
 ### 1.2 The rule
 
@@ -244,13 +243,10 @@ the published seed) and counts as the `genesis` term, not `minted`. The genesis 
 canonical order under the new seed domain (`radix-testnet-genesis-v2`), and `NETWORK_MAGIC` becomes
 `b"radix-testnet-v2"`, so old spends cannot replay.
 
-**5.4 Tail end.** From `h ≥ TAIL_END_BLOCKS = 1,000,104`, `E = T = 0`, so `R = F`: fees only, and no fees mean no
-note. On the current constants `minted` would reach `570,100,020` at height 1,000,070 (the 34th-from-last tail
-block) while the schedule still owes 60 atoms per block to 1,000,103: `check_supply` would refuse and the chain
-would halt early. **This is D16 and must be fixed before any tail discussion is real.** Under the intended rule
-(`minted` = schedule total = cap), `check_supply` accepts equality and the post-tail security budget is fees only;
-hiding or burning fees (§2) is a monetary change,
-not a privacy tweak.
+**5.4 Tail end.** From `h ≥ TAIL_END_BLOCKS = 1,000,104`, `E = T = 0`, so `R = F`: fees only, and no fees
+mean no note. The minted path reaches the cap **exactly** at the last tail block (heights 1..1,000,103 sum to
+570,100,000; `check_supply` accepts equality), so the chain is immortal. The post-tail security budget is
+fees only, so hiding or burning fees (§2) is a monetary change,
 
 **5.5 Treasury burn.** `T(h) = E(h) // 10` is public, unspendable, per height, not a note, with no key (D10). It is
 subtracted from creation, and a block must book exactly `T(h)`: booking less creates no extra note (because `R` is
@@ -285,8 +281,9 @@ derived) but makes the public supply identity wrong. Genesis and tail have `T = 
 6. **Sibling corrections before vectors freeze.** The design's §4 no-wrap sentence has been corrected in this
    branch to the exact fee-inclusive inequality from §4 above. Replace the old "at most 4 amounts …
    3·2^30 < q" with §4.2; the 570,093,820 comments in `radix_testnet/units.py` and
-   `tests/test_testnet_supply_cap.py` quoted 570,093,820; the true schedule total is **570,102,000** and the
-   test now pins it with a strict xfail for the cap mismatch (D16, PR on `work/supply-cap`).
+   `tests/test_testnet_supply_cap.py` quoted 570,093,820. The corrected test pins the minted path (exactly the
+   cap) and the emission-function total (570,102,000, including the unminted genesis block); the D16 mismatch
+   claim was retracted after review.
 7. **Mint tests are missing, not just proofs.** Nothing exercises a derived coinbase, fee-sum cap, V2 genesis
    allocation or empty-coinbase burn; each needs a mutation test.
 8. **A8/A6/A9/A10 remain open.** The mint and no-wrap rules do not depend on them, but the induction behind §3.3

@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**98 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 **97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
@@ -84,11 +84,7 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 | **D6, X-1** | The go/no-go checklist needs **named owners** against each subsystem. I can draft the criteria; I cannot name people. |
 | **P0-7** | Its `10⁹` conservation clause is **deliberately unsatisfiable** — an accounting identity cannot catch a balanced lie, which is exactly why value binding (P0-1) exists. It permanently blocks **M1** until the clause is amended or M1's dependency is changed to P0-1. |
 | **F-2** | The primary budget is **MET** (111,070 B against 120 KB). **D11 needs your signature** — and its written trigger has now fired: the Rust optimisation re-priced verification to 132-198 ms projected on a phone, inside the interim ≤400 ms row and at the edge of the original ≤200 ms. |
-| **D16 (supply schedule and cap)** | The shipped emission schedule sums to **570,102,000 atoms** over
-heights 0..1,000,103, but `SUPPLY_CAP_ATOMS` is **570,100,000**, so the cap rule would halt the chain at
-height 1,000,070 (34 tail blocks before `TAIL_END_BLOCKS`). The old "schedule fits" test summed only the
-decay phase. **Decision needed:** raise the cap to 570,102,000 (activate at height 1,000,070 in the next
-hard fork) or change the terminal emission; either is a consensus change and needs the owner's signature. |
+| **D16 (retracted 2026-12-04)** | The claim that the emission schedule exceeds the cap and halts the chain at height 1,000,070 was **wrong**: it counted height 0's emission, which genesis never mints. The minted path (heights 1..1,000,103) sums to exactly **570,100,000 = the cap**; `check_supply` refuses only `>`, so the cap is reached on the last tail block and the chain is immortal. No decision is needed. The stale units/test comments (570,093,820) and the decay-only supply test were corrected; the strict xfail added in between was withdrawn. |
 | **G-5 / N-5 (network-scale tests)** | The 100-loopback-listener suite is **load-dependent on 2-core CI**: on
 2026-12-04 two of its tests timed out at 120 s and then at 300 s while passing locally and on other reruns. The
 tests are now marked slow (nightly/slow suite) rather than blocking merges. The underlying relay tail at 100

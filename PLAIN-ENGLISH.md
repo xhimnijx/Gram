@@ -53,7 +53,7 @@ Think of a coin as a locked box with a public padlock. The owner knows the key.
 | **The network** | Nodes relay, sync, discover and authenticate; frames are AES-256-GCM over a hybrid X25519 + ML-KEM-768 handshake | works; still tested on loopback listeners, not real hosts |
 | **The mainnet switch** | A deliberately locked door that refuses to open until a human signs off | works, and it is **closed** |
 
-The suite collects **2694 checks**; the fast ones run in seconds, and the real-proof ones take minutes.
+The suite collects **2,699 checks**; the fast ones run in seconds, and the real-proof ones take minutes.
 
 ## What we do NOT have
 
@@ -99,7 +99,7 @@ can honestly promise more than that, for any system.
 They would find: a faithfully transcribed published scheme (SMILE, ePrint 2021/564), **one original construction** — the
 zero-row value binding — with a written argument and an explicit list of what is unproven, two implementations that
 check each other, independent implementations of the hashing, wire and consensus-arithmetic layers, a test suite of
-2694 checks, several documented adversarial reviews, and **no audit**.
+2,699 checks, several documented adversarial reviews, and **no audit**.
 
 That is a good starting position for a review. It is not a product. The review request is
 [`cryptographer.md`](cryptographer.md); the proof document is

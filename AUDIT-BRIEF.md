@@ -50,7 +50,7 @@ proven (§8), and the central construction is about a page (below).
 - **Chain:** longest-chain PoW, LWMA difficulty, 120 s target, `GENESIS_TARGET = 2^50`, genesis
   `1101e0d5fe6b6e825d1b0982a049bbfec94acbd6ebedaaffb49d5771fbaefa98`; protocol version 3, envelope version 6.
 - **Measured:** proof 23,296 B (23,808 with tag), 2-in/2-out spend 111,070 B on the wire, ~228 ms to prove and ~60 ms to
-  verify in Rust; 2694 collected tests.
+  verify in Rust; 2,699 collected tests.
 
 ## 3. The proof this review is about (A)
 
@@ -101,7 +101,7 @@ refutes or extends that list.
 3. **α-slot accounting** (`docs/ALPHA-SLOTS.md`) — turns a sum-of-residuals check into per-slot soundness; unaudited.
 4. **The Rust verification surface** — parity with Python, transcript handling, and the class-component gap above.
 5. **Protocol/consensus** — statements derived from ledger state, anchor/tag rules, replay/ordering, difficulty.
-6. **Implementation breadth** — 2694 tests and a Python/Rust differential harness, but no external fuzzing review.
+6. **Implementation breadth** — 2,699 tests and a Python/Rust differential harness, but no external fuzzing review.
 
 ## 6. Evidence map and how to reproduce it
 
@@ -115,7 +115,7 @@ python -m pytest -q -n auto
 python -m pytest -q tests/test_soundness_class_component_boundary.py tests/test_candidate_b_relation_soundness.py ^
   tests/test_value_binding_is_fixed.py tests/test_testnet_inflation_regression.py
 
-# 2694 collected checks; Rust real-prover tests skip until `proof_rust` is built
+# 2,699 collected checks; Rust real-prover tests skip until `proof_rust` is built
 cd proof_rust; cargo build --release; cd ..
 ```
 
