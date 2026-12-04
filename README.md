@@ -97,22 +97,38 @@ The hard part is not the privacy. The hard part is making that proof small and f
 Two implementations exist — one in Python (readable, slow, the reference) and one in Rust (fast). **Each verifies the
 other's proofs.** That cross-check has caught real bugs that neither implementation's own tests found.
 
-## Try it
+## Install and run
 
-**There are no prebuilt downloads at the moment.** The one earlier release was withdrawn: it was built before a
-consensus hard fork that changed the protocol version and every block hash, so those binaries are refused by a current
-node. Build from source instead — it is one command:
+You need **Python 3.11+**. **Rust is optional**: the reference prover is pure Python and is used when the Rust
+backend is not built; the Rust backend is the fast path. From a clean checkout:
 
 ```powershell
 git clone https://github.com/xhimnijx/Gram.git
 cd Gram
-python -m pip install -e .
-python -m radix_testnet
+python -m venv .venv
+python -m pip install -e ".[test]"
+gram doctor
+gram node
 ```
 
-That starts a single node on your machine and opens the wallet. You need Python 3.11+. The first send takes a minute
-or two with the reference backend; the Rust backend brings it to about two seconds, and the build instructions are in
-[`TESTNET.md`](TESTNET.md).
+`gram doctor` checks the Python version, install integrity, data-directory writability, the HTTP/P2P ports and which
+prover backend is available before anything starts. `gram node` starts a local node with a **new random wallet** and
+serves it at **<http://127.0.0.1:8642/>**; `gram wallet` lists accounts, balances and addresses, `gram status` reports
+chain state. The genesis allocation is burned, so the first coins come from mining: with the node running,
+`gram miner` mines consensus-valid coinbase-only blocks on testnet/devnet when the mempool is empty, and the reward
+matures after 100 blocks (hours at the 120 s target; `--no-empty` refuses coinbase-only mining). Back up the wallet —
+the encrypted keystore plus passphrase, or the phrase printed once with `--print-phrase` on the first start. The
+first send takes about two to three minutes with the reference prover; the Rust backend brings proving to about 0.23 s and
+verification to about 0.06 s — build instructions are in [`TESTNET.md`](TESTNET.md).
+
+That is the local path. Prefer a window? The three desktop applications — `gram-wallet`, `gram-node` and
+`gram-miner` — are the same engine each with its own window and data directory; build or install them as described in
+[`INSTALL.md`](INSTALL.md) §3.4 and [`docs/DESKTOP.md`](docs/DESKTOP.md). Everything else is documented: the wheel,
+`pipx`, the hardened systemd service and Docker, with checksums, upgrade and uninstall, are in
+[`INSTALL.md`](INSTALL.md); running a node for others is [`OPERATORS.md`](OPERATORS.md); the package for a reviewing
+cryptographer is [`CRYPTOGRAPHER-GUIDE.md`](CRYPTOGRAPHER-GUIDE.md). **There are no prebuilt downloads at the moment**
+— the one earlier release was withdrawn after a consensus hard fork that changed the protocol version and every block
+hash, so those binaries are refused by a current node.
 
 ## What it does not do yet
 
@@ -158,8 +174,9 @@ what stayed, and the complete inventory of remaining `radix` identifiers.
 
 **A review is worth more than code.** The most useful single thing anyone could do is look hard at the
 class-row value binding in [`docs/SOUNDNESS-PROOFS.md`](docs/SOUNDNESS-PROOFS.md). For an audit firm or an
-independent cryptographer, [`AUDIT-BRIEF.md`](AUDIT-BRIEF.md) is the one document to send with the repository.
-See also [`CONTRIBUTING.md`](CONTRIBUTING.md).
+independent cryptographer, [`AUDIT-BRIEF.md`](AUDIT-BRIEF.md) is the one document to send with the repository, and
+[`CRYPTOGRAPHER-GUIDE.md`](CRYPTOGRAPHER-GUIDE.md) is the companion package: what to run, what to verify, what is
+unproven, how to attack it and how to report. See also [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Licence
 

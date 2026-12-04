@@ -323,6 +323,11 @@ RPC_ENDPOINTS = {
     "/api/mine": {
         "methods": ("POST",),
         "cli": "mine",
+        "query": ("allow_empty",),
+        # The purpose string is part of the documented /api contract (docs/SDK API
+        # reference and tests/test_sdk_api_reference.py compare it), so the
+        # `allow_empty` bootstrap flag is documented in the route's behaviour notes
+        # (docs/RPC.md) rather than by editing this sentence.
         "purpose": "mine the mempool into a block",
     },
     "/api/tx": {
@@ -5593,8 +5598,16 @@ class Node:
             self.relay_tx(payload)
         return result
 
-    def mine(self) -> dict:
+    def mine(self, allow_empty: bool = False) -> dict:
         """Mine one block from the mempool, persist it, then announce it.
+
+        `allow_empty=True` mines a **coinbase-only** block when the mempool is empty. That is
+        consensus-valid -- `Chain.mine(allow_empty=True)` exists for exactly this ("a miner with
+        nothing to include still has to produce a block", `chain.py`) -- and it is how a fresh
+        instance earns its first coins after the genesis allocation was burned. It stays opt-in
+        end to end: the HTTP route only accepts the flag on testnet/devnet
+        (`mine_allow_empty_requested`), and the product CLI (`gram miner`) says on stderr when
+        it is using it.
 
         PLAN S-8: **mining is refused while the node is storage-degraded**, deliberately. A block
         that cannot be persisted must not be accepted into memory and then vanish on a restart:
@@ -5617,7 +5630,7 @@ class Node:
             # the node's own faucet account, which is what the wallet already owns.
             if self.chain.miner_key is None:
                 self.chain.miner_key = self.faucet.accounts[0].public
-            block = self.chain.mine()
+            block = self.chain.mine(allow_empty=allow_empty)
             # PLAN A-7: index the block while the lock still guarantees it is the next one; the
             # webhook delivery itself happens on the indexer's worker, never here.
             self._index_block_for_webhooks(block)
@@ -5657,7 +5670,20 @@ class Node:
             "height": block.height,
                 "hash": block.block_hash().hex(),
                 "transactions": len(block.transactions),
+                "coinbase_only": len(block.transactions) == 0,
             }
+
+    def save_state(self) -> None:
+        """Persist the current ledger now (clean shutdown, and tests that inspect the file).
+
+        Every write path already saves; this is the explicit flush a supervisor needs before it
+        lets the process exit, so "stopped" and "the state is on disk" are the same moment. It
+        takes the node lock, so a concurrent mine/send cannot interleave a half-written delta,
+        and it propagates a write failure (a shutdown that silently loses the last block is
+        worse than a shutdown that fails loudly).
+        """
+        with self.lock:
+            self._persist()
 
     def transaction_key(self, payload: dict) -> str:
         """The canonical transaction id, used to suppress relay loops.
@@ -6582,7 +6608,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.node.send(payload["to"], int(payload["amount"]), int(payload["fee"])),
                 )
             elif path == "/api/mine":
-                self._json(200, self.node.mine())
+                self._json(
+                    200,
+                    self.node.mine(
+                        allow_empty=mine_allow_empty_requested(
+                            payload, self._query_params()
+                        )
+                    ),
+                )
             elif path == "/api/tx":
                 self._json(200, self.node.submit_raw(payload))
             # PLAN A-6: the testnet faucet's one write. A fixed payout to a caller-named
@@ -7942,7 +7975,7 @@ def rpc_query_params(query: str, route: dict) -> dict:
             "Authorization header. URLs are logged, cached, shared, put in Referer headers "
             "and kept in shell history, so a token in one is a leaked token.",
         )
-    allowed = {"limit", "cursor"} if route["paginated"] else set()
+    allowed = {"limit", "cursor"} if route["paginated"] else set(route.get("query", ()))
     unknown = sorted(set(params) - allowed)
     if unknown:
         raise RpcRequestError(
@@ -8177,7 +8210,47 @@ def rpc_serve_v1_get(handler, suffix: str, limit: int, cursor: str | None, heade
         )
 
 
-def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
+def mine_allow_empty_requested(payload: dict, params: dict | None = None) -> bool:
+    """Parse the optional `allow_empty` flag for POST `/api/mine` (`/api` and `/rpc/v1`).
+
+    A coinbase-only block is consensus-valid (`Chain.mine(allow_empty=True)`), but it is the
+    bootstrap path for a fresh instance, not a normal mining mode, so the HTTP route accepts it
+    **only on testnet/devnet**: a stagenet/mainnet node refuses the flag rather than letting an
+    unauthenticated loopback caller mint empty blocks on a network where they are not part of the
+    product flow. The flag may come from the JSON body or the query string; if both are present
+    the body wins.
+    """
+    value = payload.get("allow_empty")
+    if value is None and params is not None:
+        value = params.get("allow_empty")
+        if isinstance(value, list):
+            value = value[-1] if value else None
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        flag = value
+    elif isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes"}:
+            flag = True
+        elif normalized in {"0", "false", "no"}:
+            flag = False
+        else:
+            raise ValueError(
+                f"allow_empty must be a boolean, not {value!r}; use true/false"
+            )
+    else:
+        raise ValueError(f"allow_empty must be a boolean, not {type(value).__name__}")
+    if flag and requested_network() not in {"testnet", "devnet"}:
+        raise ValueError(
+            f"allow_empty is only available on testnet/devnet; this node runs network "
+            f"{requested_network()!r}. Mine the mempool, or run the demo network for a "
+            "coinbase-only bootstrap block."
+        )
+    return flag
+
+
+def rpc_serve_v1_post(handler, suffix: str, headers: dict, params: dict | None = None) -> None:
     node = handler.node
     payload, failure = rpc_read_json_body(handler)
     if failure is not None:
@@ -8188,7 +8261,7 @@ def rpc_serve_v1_post(handler, suffix: str, headers: dict) -> None:
         if suffix == "/send":
             result = node.send(payload["to"], int(payload["amount"]), int(payload["fee"]))
         elif suffix == "/mine":
-            result = node.mine()
+            result = node.mine(allow_empty=mine_allow_empty_requested(payload, params))
         elif suffix == "/tx":
             result = node.submit_raw(payload)
         elif suffix == "/replace":
@@ -8428,7 +8501,7 @@ def rpc_serve_v1(handler, method: str, suffix: str, query: str) -> None:
     if method == "GET":
         rpc_serve_v1_get(handler, suffix, limit, cursor, headers)
     else:
-        rpc_serve_v1_post(handler, suffix, headers)
+        rpc_serve_v1_post(handler, suffix, headers, params)
 
 
 def rpc_serve_v0(handler, remainder: str, query: str) -> bool:

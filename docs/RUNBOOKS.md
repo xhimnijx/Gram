@@ -88,10 +88,13 @@ Two safety rules for this prototype:
    fails with `EBUSY` after the 30 s busy timeout rather than interleaving), but two node
    processes sharing one directory is still not supported — the in-memory chains diverge and each
    overwrites the other's committed state. Do not do this.
-2. **The fresh install's wallet phrase is the repository-derived genesis phrase, not a secret
-   of yours.** On a fresh directory the node creates `wallet.keystore` from
-   `radix_testnet/params.py::genesis_wallet()`, which any reader of the repository can derive.
-   Rehearsed: the encrypted keystore created on a brand-new directory holds
+2. **A fresh install gets a wallet.** Since the productisation change (2026-12-04) the `gram`
+   launcher creates a **new random wallet** on a fresh data directory; the repository-derived
+   genesis phrase (`radix_testnet/params.py::genesis_wallet()`, fingerprint `4c55eb13`, zero
+   balance) is refused by default and only reachable on testnet/devnet with
+   `--allow-genesis-wallet`. The rehearsals below predate that change and record the legacy
+   `python -m radix_testnet` path; their `4c55eb13` fingerprints are historical. For the legacy
+   path the old trap still applies: the encrypted keystore created on a brand-new directory held
    `params.genesis_phrase()`, fingerprint `4c55eb13` — the same on every fresh node (the
    passphrase is not; it is supplied by the operator and never written). If you
    want a wallet that is actually yours, install your own phrase with
@@ -238,7 +241,7 @@ Observed `/api/status` fields that matter for the rest of this document:
 | `height` | `0` | Only the genesis block exists. |
 | `tip` | `f48109e4…17eb` | Current build's genesis block hash. A different tip at height 0 means a different genesis seed/version — a different chain. |
 | `wallet.fresh` | `true` | **This run created** the wallet file. It says nothing about whether a chain existed — a chain is created only when there is no `chain.json`, and the node refuses to create a wallet when `chain.json` is present. |
-| `wallet.fingerprint` | `4c55eb13` | The repo-derived genesis wallet, identical on every fresh node. |
+| `wallet.fingerprint` | a random fingerprint | The fresh random wallet (product path); the legacy path used `4c55eb13` (repo-derived, public, zero balance). |
 | `faucet.balance` | `0` | The genesis allocation is **burned**: no key can spend it. Coins enter only as block rewards — and see the next note. |
 | `p2p.protocol` | `2` | **Wrong.** The wire protocol is 3. This status field is hard-coded to `2` at `radix_testnet/node.py:960`; do not use it to decide what a peer speaks. See [`DEPLOY-DRIFT.md`](DEPLOY-DRIFT.md). |
 | `rpc.bind`, `rpc.send.enabled` | `127.0.0.1`, `true` | The actual bind address and whether the A-2 rule allows this listener to sign spends. `false` on any non-loopback bind (R1a). |
@@ -776,12 +779,12 @@ wiring pending).
 The wallet is a **24-word** BIP-39 phrase (not the "12 words" `DEPLOY.md` describes; a
 restored phrase may have 12, 15, 18, 21 or 24 words — the checksum must be valid), sealed
 inside `wallet.keystore` together with the derivation version that produced its keys (R12).
-Observed: the wallet created on a fresh directory holds `params.genesis_phrase()`;
-`params.genesis_wallet().fingerprint` is `4c55eb13` — every fresh node therefore starts with
-the same wallet (the passphrase is the operator's and differs). An operator who has not
-replaced the phrase with their own has **no secret wallet at all**; anyone who can read the
-repository can derive it, and the encryption protects it only from someone who does not know
-the repository phrase.
+Observed (legacy path, before the productisation change of 2026-12-04): the wallet created on a
+fresh directory held `params.genesis_phrase()`; `params.genesis_wallet().fingerprint` is
+`4c55eb13` — every fresh node therefore started with the same public wallet. The `gram` launcher
+now creates a new random wallet instead and refuses the genesis phrase by default. On the legacy
+path an operator who had not replaced the phrase with their own had **no secret wallet at all**;
+anyone who could read the repository could derive it.
 
 To install a wallet of your own, generate a phrase elsewhere (or use another device) and
 restore it **before** there is any chain (no flags are needed on an empty directory), or with

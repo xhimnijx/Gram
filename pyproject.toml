@@ -10,6 +10,27 @@ version = "0.1.0"
 description = "Experimental, non-value research prototype: a post-quantum private payment network (Candidate B, lattice ring signatures)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = [
+  "post-quantum",
+  "lattice",
+  "ring-signature",
+  "testnet",
+  "research-prototype",
+]
+classifiers = [
+  # Honest status: a research prototype, not a production payment system.
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security :: Cryptography",
+]
 # Runtime dependencies are exactly pinned: two builds must embed the same bytes,
 # and an audit must describe the same versions that a release actually ships.
 # The full closure (cffi, pycparser) lives in packaging/requirements/runtime.lock
@@ -24,14 +45,33 @@ dependencies = [
 # tools release. Transitive closure: packaging/requirements/test.lock.
 test = ["pytest==9.1.1", "pytest-xdist==3.8.0"]
 
+[project.scripts]
+# The product entry point. The legacy module entry points (`python -m
+# radix_testnet`, `python -m radix_testnet.cli`) keep working unchanged.
+gram = "radix_testnet.entry:main"
+
+[project.urls]
+Homepage = "https://github.com/xhimnijx/Gram"
+Repository = "https://github.com/xhimnijx/Gram"
+Issues = "https://github.com/xhimnijx/Gram/issues"
+
 [tool.setuptools.packages.find]
-# Only the shipped package is built. `archive/` (Candidate A, Candidate C and the
-# archived classical LSAG track at `archive/classical-lsag/`) is reference material
-# and must never enter a wheel, an sdist or the release binary. It already sits
-# outside the only included tree; the exclude list keeps it out even if the include
-# pattern is ever loosened. See PLAN.md C-16 and `archive/classical-lsag/README.md`.
-include = ["radix_core*"]
+# The wheel must contain the whole runtime, not only the proof reference: the
+# `gram` console script imports `radix_testnet.entry`, the node serves
+# `radix_testnet/static/`, and the desktop modules are part of the product.
+# `archive/` (Candidate A, Candidate C and the archived classical LSAG track at
+# `archive/classical-lsag/`) is reference material and must never enter a wheel,
+# an sdist or the release binary. It already sits outside every included tree; the
+# exclude list keeps it out even if the include pattern is ever loosened. See
+# PLAN.md C-16 and `archive/classical-lsag/README.md`.
+include = ["radix_core*", "radix_testnet*", "radix_desktop*"]
 exclude = ["archive*"]
+
+[tool.setuptools.package-data]
+# `radix_testnet/node.py` serves the wallet and explorer pages from
+# `Path(__file__).with_name("static")`, so a wheel built without these files
+# starts a node whose UI 404s. `radix_desktop` has no data files at this revision.
+radix_testnet = ["static/*.html"]
 
 [tool.pytest.ini_options]
 # Run in parallel. The suite is 938 tests and takes ~22 minutes serially on 12 cores; with

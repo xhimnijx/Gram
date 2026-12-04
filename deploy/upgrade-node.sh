@@ -355,6 +355,6 @@ echo
 echo "  backup        : $BACKUP_DIR"
 echo "  keep it until  : the new version has run long enough to trust (and at least one backup cycle)"
 echo "  verify        : systemctl status $UNIT_NAME"
-echo "                  sudo -u $SERVICE_USER $INSTALL_DIR/.venv/bin/python -m radix_testnet.cli status"
+echo "                  sudo -u $SERVICE_USER $INSTALL_DIR/.venv/bin/gram status"
 echo "  roll back     : sudo bash ./deploy/upgrade-node.sh --rollback $BACKUP_DIR"
 echo

@@ -235,11 +235,14 @@ and remove the sync claims from `DEPLOY.md`. Split between `radix_testnet/` and 
 reach the port can spend the faucet".
 
 **Reality** (`docs/GENESIS.md:69-107`, `radix_testnet/params.py:148-159`): the genesis
-allocation is **burned** — it pays hash-to-key keys for which no secret exists. The node's
-wallet is the repo-derived genesis wallet, and its balance against the shipped genesis is
-**0**. Rehearsed first start: `faucet.balance: 0`, `supply.genesis: 4000` (the burned note),
-wallet fingerprint `4c55eb13` on every fresh directory. Coins can only be created as block
-rewards, and `POST /api/mine` goes to `Chain.mine(allow_empty=False)`, so on an empty mempool
+allocation is **burned** — it pays hash-to-key keys for which no secret exists. The `gram`
+launcher now creates a **new random wallet** on a fresh directory; the legacy path used the
+repo-derived genesis wallet whose balance against the shipped genesis is **0**. Rehearsed first
+start (legacy): `faucet.balance: 0`, `supply.genesis: 4000` (the burned note), wallet
+fingerprint `4c55eb13` on every fresh directory. Coins can only be created as block rewards, and
+`POST /api/mine` now accepts an `allow_empty` flag on testnet/devnet so a fresh node can mine
+its first coinbase-only blocks (`gram miner`); the legacy default remains `Chain.mine(allow_empty=False)`,
+so on an empty mempool
 it refuses: observed `python -m radix_testnet.cli mine` → `refused: nothing to mine` (exit 1).
 A fresh node therefore cannot produce its first block, and a fresh node's faucet is empty
 until it receives a chain from a peer (which it cannot pull — DD-8) or a restored backup.
