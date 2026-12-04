@@ -111,7 +111,7 @@ jobs:
       - name: Python and JS SDKs (unit, live and documentation-drift suites)
         run: python -m pytest -q -o addopts="" tests/test_sdk_python.py tests/test_sdk_js.py tests/test_sdk_api_reference.py
       - name: Third implementations (consensus hashing layer and wire codec, in JavaScript)
-        run: python -m pytest -q -o addopts="" tests/test_c15_mechanised_spec.py tests/test_c15_wire_vectors.py
+        run: python -m pytest -q -o addopts="" tests/test_c15_mechanised_spec.py tests/test_c15_wire_vectors.py tests/test_c15_consensus_math.py
       - name: Rust SDK (builds, unit tests, live suite, quickstart)
         # The skip guards in this file are loud by design; this job is what stops them from being the only
         # thing that ever happens.
