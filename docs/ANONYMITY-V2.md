@@ -89,13 +89,23 @@ Removing the class row is necessary, not sufficient; the effective set is the ri
 **Normative addition after the 2026-12-04 review (D1/D3).** The coin pads must be fresh and independent. A
 wallet that sets `ρ̃ = ρ_ι` (equivalently `ρ_w = 0`, the shortest response) makes the true member's
 verifier-derived coin components identically zero and reveals the index; this is verifier-unenforceable and
-therefore a **wallet rule**, not a protocol property (PLAN C-30). And the attacker-visible set under pool
+therefore a **wallet rule**, not a protocol property (PLAN C-30). The rule — freshness, independence, the
+prohibition on any deterministic function of `ρ_ι`, the implementation sites and the negative test — is normative in
+`docs/CONFIDENTIAL-V2-PAD-RULE.md`. And the attacker-visible set under pool
 share `f` is `(1−f)·min(R,P)`, not the unconditional ring; reports must state the worst observed share.
 
-1. **No value-derived statement.** Neither the wire nor any verifier-derived component of ring membership may depend on
-   note values. The coin-binding layer must not dereference the input note's commitment: if the balance proof names which
-   ring member's commitment is the input, the effective set is 1 whatever the class row does. This is the open coin-binding
-   problem in `docs/CONFIDENTIAL-V2.md` §3 and §5 and `docs/C-1-VALUE-BINDING.md` §4.3 — a hard requirement on workstream B.
+1. **No value-class or filter component.** Neither the wire nor the verifier-derived statement carries a per-member
+   value class or filter: nothing computed from a note value separates candidate members (`b_j = has_note_value(P_j, V)`
+   is gone). Each member's coin `(t_{0,j}, u_j)` enters only as a hiding commitment, shifted by the public fresh anchor
+   `(−T_0,in, −t'_in)`; that the message component `u_j` contains the member's value is not a class, because the
+   commitment hides it and no verifier component is a function of it. The coin-binding layer must not dereference the
+   input note's commitment: if the balance proof names which ring member's commitment is the input, the effective set
+   is 1 whatever the class row does. Test: re-randomise every member coin's opening in the anchor (same values, fresh
+   hiding randomness) and re-derive the statement — no per-member component may be a function of a value or become
+   constant, no member may be singled out, and acceptance of the rebuilt honest proof must be unchanged. (The earlier
+   "permute every note value in the anchor" test was undefined: the V2 anchor stores no plaintext values — review D5.)
+   This is the open coin-binding problem in `docs/CONFIDENTIAL-V2.md` §3 and §5 and `docs/C-1-VALUE-BINDING.md` §4.3 —
+   a hard requirement on workstream B.
 2. **Hiding notes.** Commitments must be probabilistically hiding with fresh randomness per note. Deterministic
    commitments let an observer group notes by value without opening anything; the filter returns from outside the proof
    system.
@@ -184,9 +194,11 @@ Hidden values remove one filter, not the graph.
 
 ## 4. Acceptance criteria (targets, not results)
 
-1. **Structural.** No wire field or verifier-derived ring component is a function of note values; the class row is gone in
-   Python and Rust. Test: permuting every note value in the anchor leaves the derived statement byte-identical and every
-   verdict unchanged.
+1. **Structural.** No wire field or verifier-derived per-member component is a value class or filter, and no coin is
+   dereferenced; the class row is gone in Python and Rust, and each member coin enters only as a hiding commitment.
+   Test: re-randomising every member coin's opening (same values, fresh hiding randomness) singles out no member and
+   leaves every verdict unchanged. (The earlier "permute every note value in the anchor" test was undefined: the V2
+   anchor stores no plaintext values — review D5.)
 2. **Hiding.** Equal-value notes have different commitments; proof and output size are constant across values.
 3. **Eligibility.** On a synthetic chain, every ring member is in `E(anchor)` — no never-used, immature or burned keys, no
    duplicates — and size is exactly `min(R, |E|)`.

@@ -23,10 +23,10 @@ algebra/counting, not cryptography), *measured* (executed code; V1 unless stated
 Three collisions. **(1)** `A8` and `CB-1` name the same load-bearing gap (`docs/CONFIDENTIAL-V2-DESIGN.md` §5.2 vs
 `docs/CONFIDENTIAL-V2-COIN-BINDING.md` §4.2); written
 once here as **CB-1 (= A8)**. **(2)** Design falsifiers F1–F5 and audit findings F1–F8 share numbers: "design F2" is the
-note-commitment width fixed point, "audit F2" the tag reduction. **(3)** The two V2 documents specify different
-statements — design: 27 rows, W = 52, `z'` = 162; coin-binding: 24-row four-block, W′ = 157, and the design's
-`R_in`/`R_out` rows "do not survive" (coin-binding §3.7). No reviewer can check a statement and no size figure is
-evidence.
+note-commitment width fixed point, "audit F2" the tag reduction. **(3)** The two V2 documents now specify one statement —
+the 24-row four-block per-input relation (48 rows / witness 68 for 2-in/2-out, `W′` = 157, `z'` = 68) of design §3 and
+coin-binding §3.3/§3.7; the design's earlier first pass is retired (`docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`). No reviewer
+can check a statement from a size figure, and no size figure is evidence.
 
 ## 2. Inherited assumptions
 
@@ -36,10 +36,10 @@ it is recorded with P1 in §4.
 
 | Assumption | What it says | What V2 changes | Evidence applies? |
 |---|---|---|---|
-| **A1 M-SIS binding** | Key rows `A` (512×1664, **2^158.0**) for opening uniqueness; BDLOP `B0` (1280×3968, **2^153.9**) for commitment binding; generic-attack estimates, ±15-bit band, not proofs (`docs/SOUNDNESS-PROOFS.md` §2; `docs/vectors/estimator-sis.json`). | `A` → 4×34 or 4×68; `B0` → 1280×6656; note coin `[B_c; b_c]` (2432×2688 integers) new, unestimated (design §4; coin-binding §4.3). | **No.** Old figures may not be quoted for new instances (D14 precedent); C-2 not re-run. |
+| **A1 M-SIS binding** | Key rows `A` (512×1664, **2^158.0**) for opening uniqueness; BDLOP `B0` (1280×3968, **2^153.9**) for commitment binding; generic-attack estimates, ±15-bit band, not proofs (`docs/SOUNDNESS-PROOFS.md` §2; `docs/vectors/estimator-sis.json`). | **Shipped instances** are the two above. **V2 instances:** `A` is **unchanged** (512×1664; the proved relation's key block is the same `A` followed by zero coin columns — 34 columns per relation, 68 per transaction — which is not a binding instance); `B0` → 1280×20096 (2-in/2-out) or 1280×11648 (1-in/1-out); note coin `[B_c; b_c]` (2432×2688 integers; `B_c` 2304×2688) is new. The V2 figures are **formula arithmetic, not priced** — C-2 has not been re-run (design §4; coin-binding §3.7, §4.3; review G1). | **No** for the new instances (D14 precedent); the unchanged `A` figure still applies to `A` only. C-2 not re-run. |
 | **A3 SMILE extraction** | Rewinding extractor yields `s*` with `A_ext·s* = c*·E_ι`; unproven in-repo, the load-bearing external assumption. | Block witness, 18+1 coin rows, pad blocks, two relations; applicability is extension A11, not the paper's theorem (audit F4). | **No, beyond the shape.** Review checked the extracted relation against the paper (p. 34/41) for the shipped M, not A3 itself; V2 not seen. |
 | **A4 Fiat–Shamir (ROM)** | SHAKE256 transcript; used by V4 and extraction's challenge differences. | New absorb points: per-member `t'_a − u_j`, derived output coins, `eta`/zero-sum stream, before the challenges they constrain (`docs/CONFIDENTIAL-V2-ZK.md` §2.4; `docs/CONFIDENTIAL-V2-RISK.md` attack 19). None in code. | **No.** V1 transcript passed parity review; the two modes V2 needs are Python-only (audit F5c). |
-| **A5 rejection sampling** | Prover-side abort hiding; ZK only. V1 measured mean attempts ≈4.25 (`docs/SOUNDNESS-PROOFS.md` §2); a later profile says 5.77 (`docs/BLOCKED.md` C-10). | Widths 52/162, two Rej1 instances, σ = 464·√W, plus `rho_coin`/`r_comm` norms that are a precondition (ZK §2.2, §2.5). | **No.** V1 attempts are not V2 evidence; calibration and G-RS1 unproven. |
+| **A5 rejection sampling** | Prover-side abort hiding; ZK only. V1 measured mean attempts ≈4.25 (`docs/SOUNDNESS-PROOFS.md` §2); a later profile says 5.77 (`docs/BLOCKED.md` C-10). | Widths 157 (`z`) / 68 (`z'`), two Rej1 instances, σ = 464·√W, plus `rho_coin`/`r_comm` norms that are a precondition (ZK §2.2, §2.5). | **No.** V1 attempts are not V2 evidence; calibration and G-RS1 unproven. |
 | **A6 α-slot accounting** | Per-constraint argument making the β slot checks a per-slot claim. **Status corrected 2026-12-04 (review C1): the argument is NOT written** — `docs/ALPHA-SLOTS.md` says it is unwritten and that the per-constraint accounting came from an external reviewer; the earlier 'written, unaudited' status was wrong. | Union bound 2 → 63 pairs (60 β + 3 relation challenges) per the design, but the coin-binding layout has 7 relations (2 range + 1 balance + 4 anchor zero-sum), and its zero-sum rule is invented. Counts disagree; re-derive, don't extend (coin-binding §7.4). | **No.** Unaudited; does not cover the new rows or relation count. |
 | **A7 no-wrap** | `K = 30`, amounts `< 2^30`, per-transaction sums `< q/2` as a **caller invariant**; V1 consensus enforces only `MAX_ATOM = q//2` per output. | `MAX_ATOM_V2 = 2^30` plus `n_in·(M−1) < q`, `(n_out+1)·(M−1) < q`, i.e. `n_in ≤ 3`, `n_out ≤ 2` (2-in/2-out recommended), at decode, admission and apply (`docs/CONFIDENTIAL-V2-MINT.md` §4). | **No.** Spec vectors W1–W3 only; no executable test or mutation proof; supply side blocked by D16. |
 
@@ -50,16 +50,19 @@ rules to implement and test, not assumptions (design §2, §3.1; coin-binding §
 
 ### CB-1 (= A8) — coin-binding short-kernel-target
 **Statement.** Given public `B_c`, `b_c`, challenge difference `c*` and range `[0, 2^30)`, it is hard to find short `h`
-with `B_c·h = 0` and `<b_c,h> = c*·Delta·e`, `0 != Delta`, `|Delta| < 2^30`, `e` the slot-0 CRT idempotent
-(coin-binding §4.2, eq. (15)). Equivalently, no short kernel vector of `[B_c; b_c]` carries such a slot-0 functional
-value — **not an M-SIS reduction**: the target is non-zero and `ker B_c` has two free `R_q` coordinates.
+with `B_c·h = 0` and `<b_c,h> = c*·Delta·e`, `0 != Delta` (the `|Delta| < 2^30` restriction is circular against
+A10 — review A1/F8), `e` the slot-0 CRT idempotent (coin-binding §4.2). The `c*`-free prover instance is the
+broader condition `(⟨b_c,h⟩)_0 ≠ 0`. **Restated after the 2026-12-04 review (A1): this IS an M-SIS-style
+short-kernel-target problem on the 18-row `B_c`; the earlier 'not an M-SIS reduction' sentence was wrong and
+the 19-row-kernel wording vacuous. `ker B_c` has 3 free `R_q` coordinates (384 over `Z_q`), not 2/256.** The
+canonicalisation relations (PLAN C-25) are a prerequisite for the narrow `c*·Delta·e` target.
 **Why needed.** It is the only step making the proved amount message the ledger coin's committed value; without it CP
 has no hardness statement, and `radix_core/candidate_b/lattice/slot_amounts.py` says it does not bind amounts to coins.
 **Falsified by.** A short `h` satisfying (15), or an accepted spend whose extracted amount differs from the opened
 note's value — design falsifier F1, "the decisive one" (design §5.2; coin-binding §6.1).
 **Evidence: unproven; toy-checked algebra.** `python experiments/confidential_v2/coin_binding.py` runs 33 expected
 checks; the toy kernel is searchable by design. Only arithmetic exists: λ₁(ker `B_c`) ≈ q^(18/21) ≈ 2^27.4 against
-2β′ ≈ 2^19.95 at 68 components (≈7.5 bits, coin-binding §4.2) or 2β′ ≈ 2^21.2 (≈6.2 bits, design §4) — a parameter
+2β′ ≈ 2^19.95 at the 68-component transaction witness (≈7.5 bits, coin-binding §4.2) — a parameter
 check, not a security estimate.
 
 ### A11 — extraction of the extended statement
@@ -67,7 +70,7 @@ check, not a security estimate.
 with one relaxation factor each; critically, a **norm bound on the extracted opening blocks `rho_tilde*`** must hold
 (coin-binding §3.6, §7.2). **Why needed.** It supplies relaxed relation (12), hence "if CB-1 holds, the amount must be
 the note's committed value". **Falsified by.** An extraction counterexample — pad blocks fail, or the relaxation is not
-a single `c*` (coin-binding §6.2); A11 is stated for 24 rows while design §9.5 still says 27. **Evidence: unproven** —
+a single `c*` (coin-binding §6.2); A11 is stated for the adopted 24-row per-input relation, matching design §9.5. **Evidence: unproven** —
 the missing norm bound is "the sharpest technical gap" (§7.2); the toy simulates relaxation; A3 itself is unproven
 in-repo (audit Q1; `docs/SOUNDNESS-PROOFS.md` §8.1).
 
@@ -105,7 +108,8 @@ margin at the final witness width; the loop — wider witness → larger β′ �
 witness — may have no fixed point (design §1, F2; coin-binding §6.9). **Why needed.** The note coin's binding is not a
 BDLOP reduction; its margin is chosen. If the loop has no fixed point, route (ii) becomes mandatory. **Falsified by.**
 No such parameters; C-2 re-pricing below target for `[B_c; b_c]`, `A` or `B0`. **Evidence: unproven; parameter
-arithmetic only** (the 6.2/7.5-bit margins above); `statement_sketch.py` prints the margin as a design risk.
+arithmetic only** (the ≈7.5-bit margin above); `experiments/confidential_v2/statement_sketch.py` still prints the
+retired 6.2-bit figure (review G7), which must not be quoted.
 
 ## 4. Evidence ledger
 
@@ -165,9 +169,10 @@ No row is externally reviewed **for V2**. "V1" is the shipped P0-1b scheme.
 
 Ordered; none is satisfied today. Owners are the programme brief's workstreams A–F (`docs/CONFIDENTIAL-V2.md` §6).
 
-1. **One pinned statement.** Owner B. Resolve the 27-row/24-row and `R_in`/`R_out` dispute; specify every matrix row,
-   weight, commitment position, digest input and challenge draw; show no wire field can influence an accepted statement
-   (D14 generalised). Line-by-line spec checked against code, row count closed.
+1. **One pinned statement.** Owner B. The 24-row per-input relation is adopted (design §3 reconciliation; coin-binding
+   §3.7) and the earlier layout dispute is closed; specify every matrix row, weight, commitment position, digest input
+   and challenge draw; show no wire field can influence an accepted statement (D14 generalised). Line-by-line spec
+   checked against code, row count closed.
 2. **CB-1, A11 and A9 written or explicitly stated.** Owners B, C. Derive the `rho_tilde*` norm bound; argue the
    two-relation composition; every gap gets a closure plan or stated assumption; no unresolved critical (C-19).
 3. **Parameters re-priced and design F2 closed.** Owners B, C, E. C-2 on exact `A`, `B0`, `[B_c; b_c]` with labels
@@ -229,7 +234,8 @@ evidence set is met and an independent review is recorded (`docs/CONFIDENTIAL-V2
 Since the first pass, the layout dispute this document flagged has been **resolved in favour of the 24-row per-input
 relation** (4 `A` + 1 `A'` + 18 `B_c` + 1 `b_c`, witness 34 components): that is what
 `experiments/confidential_v2/statement.py` implements and what the coin-binding document specifies. The design
-document's 27-row statement and its §6 size estimate are marked provisional/superseded. The "design F2" falsifier label
+document's earlier first-pass statement is retired and its §6 size estimate now carries the adopted figures and the G4
+carry caveat (retired figures: `docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`). The "design F2" falsifier label
 is document-local and distinct from the 2026-12-04 audit's F2; both documents now say so.
 
 Executable artifacts now exist and are toy-only:

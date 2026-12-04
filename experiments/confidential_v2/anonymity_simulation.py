@@ -47,6 +47,21 @@ WHAT IS NOT MODELLED
 * Non-hiding commitments. If equal values produce equal commitments, an observer can group
   notes by value without opening anything and the value filter returns from outside the
   proof system.
+* The adversary's pool share `f`. `pool_share_sweep` reports the arithmetic
+  `(1 - f) * min(ring, pool)` for a range of `f` and `P` (review D3); it does not measure how
+  much of any real pool an attacker controls or attributes. Any report must state the share
+  it assumes, or the worst observed share.
+
+TWO AUXILIARY MODELS (neither is a measurement)
+-----------------------------------------------
+* `pool_share_sweep` -- the effective set `(1 - f) * min(ring, pool)` over a grid of
+  adversary shares and eligible-pool sizes, with `f = 0` the unconditional ring and `f = 1`
+  zero. Arithmetic over the same model; no share is observed.
+* `pad_rule_leak_indices` -- a model of the verifier-visible detector for review D1
+  (`docs/CONFIDENTIAL-V2-PAD-RULE.md`): given a toy coin statement and a pad, it returns the
+  members whose published component is identically zero. A fresh pad returns nothing; the
+  prohibited `rho_tilde = rho_iota` choice returns exactly the spender, which is the index
+  leak. This is the detector's arithmetic, not the anonymity model's statistics.
 
 The exact expectations use the hypergeometric distribution of a uniform without-replacement
 sample; a small Monte Carlo cross-check verifies the exact arithmetic (`--mc-trials`, 0 to
@@ -63,12 +78,14 @@ import argparse
 import math
 import random
 from collections import Counter, defaultdict
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 DEFAULT_RING = 1024
 DEFAULT_DETERMINISTIC_DECOYS = 1024
 #: Sizes of the note-holding key pool (distinct keys that have ever received a note).
 DEFAULT_POOL_SIZES = (1, 100, 1_000, 10_000, 100_000, 1_000_000)
+#: Adversary shares swept by `pool_share_sweep`; a model input, never a measured share.
+DEFAULT_ADVERSARY_SHARES = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
 #: Illustrative value distributions. None of these is a claim about how amounts actually look.
 DISTRIBUTIONS = ("unique", "denoms8", "zipf16", "reward40")
 DEFAULT_SEED = 20261204
@@ -195,6 +212,123 @@ def proposed_unfiltered(n: int, ring: int) -> tuple[float, float]:
     return float(effective), math.log2(effective)
 
 
+# ------------------------------------------------------------- pool share (review D3)
+class PoolShareRow(NamedTuple):
+    """One `(P, f)` point of the model's pool-share sweep. Arithmetic, not a measurement."""
+
+    pool_size: int
+    adversary_share: float
+    effective_set: float
+    entropy_bits: float
+
+
+def pool_share_effective_set(pool_size: int, ring: int, adversary_share: float) -> float:
+    """`(1 - f) * min(ring, pool_size)`: the attacker-visible set under adversarial pool share.
+
+    **Arithmetic over a model, not a measurement** (review D3; `docs/ANONYMITY-V2.md` §2.1,
+    `docs/CONFIDENTIAL-V2-PAD-RULE.md` §7). A uniform ring over the eligible set in which a
+    fraction `f` of its keys are controlled by (or attributable to) the adversary leaves that
+    adversary `(1 - f) * min(ring, pool_size)` plausible members: `f = 0` is the unconditional
+    `min(R, P)` the ring-policy helpers report, `f = 1` is 0, and the set decreases in `f` and
+    is non-decreasing in `pool_size`. The formula assumes the honest uniform selector of
+    `docs/ANONYMITY-V2.md` §2.4 and a pool share that is *given*, not measured here.
+
+    Raises `TypeError` for a `bool` or non-integer pool/ring, and `ValueError` for a negative
+    pool, a non-positive ring limit or a share outside `[0, 1]`.
+    """
+    if isinstance(pool_size, bool) or not isinstance(pool_size, int):
+        raise TypeError(f"pool_size must be an integer, not {type(pool_size).__name__}")
+    if pool_size < 0:
+        raise ValueError(f"pool_size must not be negative, not {pool_size}")
+    if isinstance(ring, bool) or not isinstance(ring, int):
+        raise TypeError(f"ring must be an integer, not {type(ring).__name__}")
+    if ring <= 0:
+        raise ValueError(f"ring must be positive, not {ring}")
+    if isinstance(adversary_share, bool) or not isinstance(adversary_share, (int, float)):
+        raise TypeError(
+            f"adversary_share must be a number, not {type(adversary_share).__name__}"
+        )
+    share = float(adversary_share)
+    if not 0.0 <= share <= 1.0:
+        raise ValueError(f"adversary_share must be in [0, 1], not {share}")
+    return (1.0 - share) * min(ring, pool_size)
+
+
+def pool_share_sweep(
+    ring: int,
+    pool_sizes: Iterable[int],
+    shares: Iterable[float] = DEFAULT_ADVERSARY_SHARES,
+) -> tuple[PoolShareRow, ...]:
+    """Every `(pool_size, share)` point of the pool-share sweep, in pool-then-share order.
+
+    Reports the effective set `(1 - f) * min(ring, pool_size)` and its base-2 logarithm for a
+    range of adversary shares `f` and eligible pool sizes `P`. This is **arithmetic over a
+    model, not a measurement**: `f` is an input chosen by the analysis, not an observed share
+    of any pool, and the formula assumes the honest uniform selector of `docs/ANONYMITY-V2.md`
+    §2.4. Any report must state the `f` it assumes, or the worst observed share
+    (`docs/ANONYMITY-V2.md` §2.1; review D3).
+    """
+    rows: list[PoolShareRow] = []
+    for pool_size in pool_sizes:
+        for share in shares:
+            effective = pool_share_effective_set(pool_size, ring, share)
+            rows.append(
+                PoolShareRow(
+                    pool_size=pool_size,
+                    adversary_share=float(share),
+                    effective_set=effective,
+                    entropy_bits=0.0 if effective <= 0.0 else math.log2(effective),
+                )
+            )
+    return tuple(rows)
+
+
+# -------------------------------------------------------- pad rule (review D1, PLAN C-30)
+def pad_rule_leak_indices(
+    member_heads: Iterable[Iterable[int]],
+    member_messages: Iterable[int],
+    pad_head: Iterable[int],
+    pad_message: int,
+    *,
+    modulus: int,
+) -> tuple[int, ...]:
+    """Model of the verifier-visible index leak of the pad rule (review D1, PLAN C-30).
+
+    Given every ring member's published coin components `t_0,j`/`u_j`, the proof's published
+    pad components `T_0`/`t'` (`pad_head`/`pad_message`), and the modulus, return the members
+    `j` whose verifier-derived component `(t_0,j - T_0, u_j - t')` is identically zero. A
+    fresh pad returns `()`; the prohibited `rho_tilde = rho_iota` choice (with the honest
+    amount message) returns exactly the spender's index, which is the index published to any
+    observer (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §5). This mirrors
+    `named_member_indices` in `experiments/confidential_v2/coin_binding.py`.
+
+    This is a *detector of the failure mode* as arithmetic over a toy statement, not a
+    defence, not a wallet-conformance check and not a measurement.
+    """
+    if isinstance(modulus, bool) or not isinstance(modulus, int):
+        raise TypeError(f"modulus must be an integer, not {type(modulus).__name__}")
+    if modulus <= 0:
+        raise ValueError(f"modulus must be positive, not {modulus}")
+    pad = tuple(pad_head)
+    if not pad:
+        raise ValueError("pad_head must contain the coin-head rows; an empty key models nothing")
+    heads = tuple(tuple(head) for head in member_heads)
+    messages = tuple(member_messages)
+    if len(heads) != len(messages):
+        raise ValueError(
+            f"member_heads and member_messages must have the same length, not "
+            f"{len(heads)} and {len(messages)}"
+        )
+    if any(len(head) != len(pad) for head in heads):
+        raise ValueError("every member head must have the pad's number of rows")
+    return tuple(
+        index
+        for index, (head, message) in enumerate(zip(heads, messages, strict=True))
+        if all((a - b) % modulus == 0 for a, b in zip(head, pad, strict=True))
+        and (message - pad_message) % modulus == 0
+    )
+
+
 # ---------------------------------------------------------------- policy self-checks
 def select_v2_ring(keys: tuple[str, ...], spender_position: int, rng: random.Random) -> tuple[str, ...]:
     """The proposed selector in miniature: it sees keys and a spender position, never values.
@@ -288,6 +422,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--seed", type=int, default=DEFAULT_SEED, help="seed for synthetic pools and checks"
     )
     parser.add_argument(
+        "--shares",
+        default=",".join(str(share) for share in DEFAULT_ADVERSARY_SHARES),
+        help="comma-separated adversary pool shares in [0, 1] for the pool-share sweep "
+        f"(default: {','.join(str(share) for share in DEFAULT_ADVERSARY_SHARES)})",
+    )
+    parser.add_argument(
         "--mc-trials",
         type=int,
         default=200,
@@ -304,11 +444,14 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--deterministic-decoys must not be negative")
     sizes = [int(part) for part in args.pool_sizes.split(",") if part.strip()]
     distributions = [part.strip() for part in args.distributions.split(",") if part.strip()]
+    shares = [float(part) for part in args.shares.split(",") if part.strip()]
     for distribution in distributions:
         if distribution not in DISTRIBUTIONS:
             raise SystemExit(f"unknown distribution {distribution!r}; choose from {DISTRIBUTIONS}")
     if any(size <= 0 for size in sizes):
         raise SystemExit("--pool-sizes must be positive")
+    if any(not 0.0 <= share <= 1.0 for share in shares):
+        raise SystemExit("--shares must be in [0, 1]")
 
     banner = (
         "SYNTHETIC MODEL ONLY -- generated pools, not Radix chain data.\n"
@@ -377,6 +520,24 @@ def main(argv: list[str] | None = None) -> int:
                 f"{distribution:<12}{size:>9}{today_eff:>11.1f}{today_h:>9.2f}"
                 f"{naive_eff:>13.1f}{v2_eff:>9.0f}{v2_h:>7.2f}"
             )
+    print()
+    # Review D3: the effective set is (1 - f) * min(R, P) under adversarial pool share.
+    # ARITHMETIC OVER A MODEL: f is an input to the model, not an observed pool share.
+    print(
+        "pool-share sweep (MODEL ARITHMETIC, not a measurement): effective set = "
+        f"(1 - f) * min({args.ring}, P)"
+    )
+    shares_header = f"{'P':>9}" + "".join(f"{share:>8.2f}" for share in shares)
+    print(shares_header)
+    print("-" * len(shares_header))
+    sweep = pool_share_sweep(args.ring, sizes, shares)
+    for position, size in enumerate(sizes):
+        row = sweep[position * len(shares):(position + 1) * len(shares)]
+        print(f"{size:>9}" + "".join(f"{point.effective_set:>8.1f}" for point in row))
+    print(
+        "f=0 gives min(R,P), f=1 gives 0; f is an input to this model, not an observed pool\n"
+        "share. A report must state the share it assumes, or the worst observed share."
+    )
     print()
     print(
         "Reading: today's effective set is the number of ring members whose key ever held the\n"

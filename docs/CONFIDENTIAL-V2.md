@@ -140,8 +140,9 @@ policy; not imported by any product path), and `experiments/confidential_v2/stat
 48-row stacked relation, witness 68, four pad blocks, 60 range rows, balance including the fee, the
 §3.7 size arithmetic, and 13 distinct refusal codes; A9's single-proof composition is assumed, not
 modelled). **Layout
-reconciliation:** the 24-row per-input relation is adopted; the design's 27-row statement and its §6 size estimate
-are provisional until recomputed. The toys prove nothing about security.
+reconciliation:** the 24-row per-input relation is adopted and §6's estimate is computed from it (204
+components, 163,328 B; 165,632 B under the specified A9 composition, `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`).
+The toys prove nothing about security.
 
 **First code slices (same day, toy/experimental only):** `radix_testnet/v2_conservation.py` + 10 tests
 (block-reward identity, conservation residual, the exact no-wrap bound and shape limits, and the corrected
@@ -150,6 +151,18 @@ relation 24 rows × 34 columns with W_0 = 49; the 2-in/2-out composition 48×68 
 `z` width 157, `z'` width 68, 60 range rows, 204 components, 163,328 B proof -- formula arithmetic, and the
 documented ~408 KB wire is the rounded 2.5x figure). Both modules are experimental, are not imported by any product path (an AST
 test proves it), and change no consensus rule.
+
+**Remediation workstreams (2026-12-04, all unproven):**
+`docs/CONFIDENTIAL-V2-A11-ANALYSIS.md` (the decisive A11 analysis: the `c*`-scaled extraction cannot close at these
+parameters; four repair routes, all needing a lemma, a parameter change or route (ii));
+`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` (the composition spec: one instance, one shared `c*`, two descents, 165,632 B);
+`docs/ALPHA-SLOTS-V2.md` (the A6 draft; no 2^-120 claim survives its arithmetic);
+`docs/CONFIDENTIAL-V2-PAD-RULE.md` (normative pad freshness + the `(1−f)·min(R,P)` effective set);
+`docs/CONFIDENTIAL-V2-FORK-PLAN.md` (activation records, per-network magic, block-hash-bound reward coins);
+`docs/CONFIDENTIAL-V2-PRICING.md` (what must be priced, by which estimator run);
+`docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md` (current vs retired figures). Executable: `experiments/confidential_v2/`
+`a11_extraction.py`, `composition_model.py`, `alpha_slots_v2.py`, plus canonical-amount rules E8/E9 in
+`statement.py` and pool-share/pad checks in `anonymity_simulation.py`.
 
 **Review package (2026-12-04):** `AUDIT-BRIEF-V2.md` at the repository root is the engagement brief for an
 independent cryptographer: seven scopes (coin binding first), the construction in five minutes, the seven

@@ -50,21 +50,23 @@ What would falsify the choice:
 - **F2.** The note-commitment parameter search cannot find `(κ_c, λ_c)` meeting both the binding and
   hiding margins at the final witness width; the feedback loop (wider witness ⇒ larger β' ⇒ stronger
   binding needed ⇒ more coin rows ⇒ wider witness) may have no fixed point.
-- **F3.** Verification exceeds ~2 s desktop, or the fork's caps cannot be raised safely. (Estimate: 1.15 s.)
-- **F4.** The α-slot accounting cannot be extended to 60 β checks and 3 relation challenges at ≈120 bits.
+- **F3.** Verification exceeds ~2 s desktop, or the fork's caps cannot be raised safely. (Estimate: ≈1.0 s.)
+- **F4.** The α-slot accounting cannot be extended to 60 β checks and 9 relation challenges at ≈120 bits — and
+  the argument is not written yet (`docs/ALPHA-SLOTS-V2.md` is the draft; review C1).
 
 **Reused unchanged:** the BDLOP commitment and its M-SIS binding; SMILE Fig. 7/8/9 prover and verifier;
 the set-matrix recursion and ring digest; the same-witness tag rows; the α/β `b(b−1)=0` slot checks; the
 range/carry rows and `LinearRelation` with independent challenges; the Gaussian sampler and rejection
 step; the Fiat–Shamir transcript discipline (and its Python/Rust parity requirement).
 
-**Changed shape (same code, new parameters):** matrix height 6 → 27; masking width W 31 → 52; response
-`z'` 13 → 162 components; commitment components 21 → 111.
+**Changed shape (same code, new parameters):** matrix height 6 → 24 per input relation (48 for the
+2-in/2-out composition); masking width W 31 → 91 (1-in/1-out) / 157 (2-in/2-out, pads included);
+response `z` 157 components and `z'` 68; commitment components 21 → 204 (208 with the four carries).
 
 **New:** the two-ring composition (one proof, two set-matrix relations, one shared witness); the note
-value commitment and its parameters; the 22 recommit/coin-head rows; the coin-binding lemma; the "output
-coin is the proof's commitment bytes" rule; the ledger note record, wallet scanning, and the
-parameter/fork changes.
+value commitment and its parameters; the 19 coin rows per relation (18 `B_c` + 1 `b_c`; the class row is
+retired); the coin-binding lemma; the "output coin is the proof's commitment bytes" rule; the ledger
+note record, wallet scanning, and the parameter/fork changes.
 
 ---
 
@@ -88,8 +90,8 @@ The 31 padding slots are never read; a wallet MUST take an amount from slot 0 on
 
 **Ledger.** Per note: `(id, P, C, hint)`, with `id = SHA256(SPEND_TAG || u16(2048) || P || u16(9728) || C
 || u16(len(hint)) || hint)`— the value is absent, which is the point. Per key: the coin `C` (a key
-receives at most one note; the ledger refuses an output whose key already appears — a new consensus rule
-that makes "the coin under key P" well defined). Ring pool and spent-tag registry unchanged; no
+receives at most one note, ever: the ledger refuses an output whose key has **ever** had a note (spent keys
+included; MINT-3, review F5), a new consensus rule that makes "the coin under key P" well defined). Ring pool and spent-tag registry unchanged; no
 `note_values`, no `class_bits`. Cost: 13,824 B per note (2,048 key + 9,728 coin + ≤2,048 hint) ≈ 27.6 KB
 of new state per 2-in/2-out transaction.
 
@@ -102,12 +104,13 @@ A note whose `C` does not verify is a burn, not something the chain can detect. 
 
 ## 3. The proved statement
 
-> **Layout reconciliation (2026-12-04).** This section's first pass listed a **27-row** statement. The
-> executable prototype (`experiments/confidential_v2/statement.py`) and the coin-binding layer use a
-> **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` + 1 `b_c`, witness 34 components), and that is
-> now the reference layout. The 27-row figures later in this document (matrix height, 111 components, the
-> §6 size estimate) are **superseded and provisional** until the size/verification estimate is recomputed
-> from the 24-row layout.
+> **Layout reconciliation (2026-12-04).** This section's first pass listed a **27-row** statement. That
+> first pass is **superseded and retired**; the retired figures are catalogued in
+> [`docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`](CONFIDENTIAL-V2-FIGURE-LEDGER.md). The adopted layout — here,
+> in the executable prototype (`experiments/confidential_v2/statement.py`) and in the coin-binding layer —
+> is a **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` + 1 `b_c`, witness 34 components), which
+> is 48 rows and witness 68 for the 2-in/2-out composition. No figure in this document is quoted from the
+> retired first pass.
 
 One proof per transaction, not per input: property (4) is about the transaction's amounts, so two
 independent proofs would need a cross-proof equality rule. This is a deliberate change from today's shape
@@ -124,22 +127,23 @@ bytes. This new rule is what makes an output's committed amount and its coin the
 
 ### 3.2 Matrix blocks and rows
 
-27 rows, one block list for both rings; a ring's relation zeroes the rows belonging to the other input's
-coin (a zero row with a zero component is a trivial equation — the device the retired class row used,
-harmless here because nothing is filtered).
+24 rows per relation, one block list shared by both rings; each relation's key, tag and coin rows act
+only on that input's witness block (the shared zero-pad blocks keep the two input openings separate;
+coin-binding §4.5).
 
-| Block | Rows | Member component | Witness | Role |
+| Block | Rows | Member component (public, ledger × proof) | Witness | Role |
 |---|---:|---|---|---|
-| `A` | 4 | `P_j` | `s_1, s_2` | ring membership over keys only |
-| `A'` | 1 | `T` (same for all) | `s_1, s_2` | linkable tag, same witness |
-| `B_c` | 18 | `t_{0,j}` | `rho_in1, rho_in2` | opened coin head bound to the opening |
-| `R_in` | 2 | `t'_{a_in,i} − u_j` | `r_comm, rho_in_i` | input coin binding (invented, §5) |
-| `R_out` | 2 | `t'_{a_out,j} − u_out,j` | `r_comm, rho_out_j` | output coin binding (constant form) |
+| `A` | 4 | `P_j` | `s` | ring membership over keys only |
+| `A'` | 1 | `T` (same for all) | `s` | linkable tag, same witness |
+| `B_c` | 18 | `t_{0,j} − T_0,in` | `rho_w` | opened coin head bound to the opening |
+| `b_c` | 1 | `u_j − t'_in` | `rho_w` | coin message, one amount row |
 
-27 rows. Witness `w = (s_1, s_2, rho_in1, rho_in2, rho_out1, rho_out2, r_comm)`, `r_comm ∈ R_q^52`.
-Width 162; W = 52; `z'` is 162 components, `z` is 52. There is deliberately **no** row carrying `u_j`
-alone: it enters only through the recommit rows, because `b_c·rho = u_j` would fail honestly (the amount
-is a committed message, not a witness coordinate) — the (E4)/(E5) cancellation replaces it.
+24 rows per relation (48 rows for the 2-in/2-out composition). Witness `w = (s_1, rho_w1, s_2, rho_w2)`,
+34 components per relation and 68 for the transaction; masking width `W_0 = 73`, the four pad blocks add
+84, so the response width is 157 and the commitment response `z'` is 68. There is deliberately **no** row
+carrying `u_j` alone: it enters only through the amount row's shifted member component, because
+`b_c·rho = u_j` would fail honestly (the amount is a committed message, not a witness coordinate) — the
+(E4)/(E5) cancellation replaces it.
 
 ### 3.3 The relations
 
@@ -149,8 +153,8 @@ Let `e` be the CRT idempotent of slot 0. For each input `i` with ring `E^(i)` pr
 M_i · w = E^(i)_{iota_i}        (honest)      extracted:  M_i · w* = c_i* · E^(i)_{iota_i}
 ```
 
-`M_1` and `M_2` share the **24-row block list** (adopted; this paragraph's "27-row / `R_in`" wording is
-the superseded first pass — see the reconciliation note at the top of §3) and differ in the member
+`M_1` and `M_2` share the **24-row block list** (adopted; the earlier `R_in`/`R_out` numbering is the
+superseded first pass — see the reconciliation note at the top of §3) and differ in the member
 vectors. Both recursions run with independent challenge streams (one fresh challenge per equation, drawn
 after the commitments and before `psi`, as the independent-relation mode does). The witness is shared,
 which is what ties the two key secrets, the coin openings and `r_comm` together; the two relaxation
@@ -163,13 +167,15 @@ The equations behind the five properties:
 ```
 (E1)  A   · s_i = P_{iota_i}                                   ring membership, keys only
 (E2)  A'  · s_i = T_i                                          tag, same witness
-(E3)  B_c · rho_in_i = t_{0,iota_i}                            opened coin head
-(E4)  <b_c, r_comm> - <b_c, rho_in_i> = t'_{a_in,i} - u_{iota_i}    input coin binding
-(E5)  <b_c, r_comm> - <b_c, rho_out,j> = t'_{a_out,j} - u_out,j     output coin binding
+(E3)  B_c · rho_w_i = t_{0,iota_i} - T_{0,i}                   opened coin head (adopted four-block form)
+(E4)  <b_c, rho_w_i> = u_{iota_i} - t'_i                       input coin binding (rho_w = rho_iota - rho_tilde)
+(E5)  output coin binding is by derivation (output coins are proof bytes; coin-binding §3.5)
 (E6)  e · (A_in,1 + A_in,2 - A_out,1 - A_out,2 - fee) = 0      balance
 (E7)  A_out,j - sum_i 2^i b_{j,i} = 0;  b_{j,i}(b_{j,i}-1) = 0     range per output (canonical)
-(E8)  (1 - e) · A_in,i = 0                                      canonical input amounts
+(E8)  (1 - e) · A_in,1 = 0                                      canonical input amounts
 (E9)  (1 - e) · A_in,2 = 0                                      (review A3; 7 relations -> 9)
+# The earlier E3-E5 `r_comm`/recommit form is the superseded first pass; the adopted relation is in
+# `docs/CONFIDENTIAL-V2-COIN-BINDING.md` §3.3 and `experiments/confidential_v2/statement.py` (E8/E9 executable).
 ```
 
 `t'_a` is the proof commitment's component on the amount message's carry row. In (E4)/(E5) the committed
@@ -217,13 +223,14 @@ member-component constancy (the components are arbitrary coins). What survives i
 steer them.
 
 **Commitment binding (M-SIS instances).** Existing: `A` (512×1664, 2^158.0) and `B0` (1280×3968,
-2^153.9) — generic-attack estimates only, ±15-bit band. `B0` **changes**: the
-commitment is now 10×52, so the instance is 1280×6656 and must be
-re-priced (C-2). New: the note coin key `[B_c; b_c]` is (18+1)×21 ring = 2432×2688 integers, not in the
+2^153.9) — generic-attack estimates only, ±15-bit band. `B0` **changes**: the commitment is now 10×157
+(2-in/2-out) or 10×91 (1-in/1-out), so the instance is 1280×20096 or 1280×11648 and must be re-priced
+(C-2; review G1). New: the note coin key `[B_c; b_c]` is (18+1)×21 ring = 2432×2688 integers, not in the
 estimator. Its binding argument is not the standard BDLOP reduction: the message `A = v·e` is a full-size
 ring element, so binding concerns the opening only — no short `h` in `ker B_c` with a non-zero functional
 value within the admissible response bound. The sketch's Gaussian-heuristic margin (λ₁ ≈ 2^27.4 against
-2β' ≈ 2^21.2, 6.2 bits) is a check on the parameter arithmetic, not a security estimate.
+2β' ≈ 2^19.95 at the 68-component transaction witness, ≈7.5 bits) is a check on the parameter arithmetic,
+not a security estimate.
 
 **`MAX_ATOM` / supply-cap no-wrap.** `MAX_ATOM_V2 = 2^30` (a tightening from `q//2`). The shape must be
 bounded in consensus, and the earlier "at most 4 amounts, 3·2^30 < q" sentence was **not sufficient**:
@@ -239,12 +246,13 @@ no fork change is needed for it.
 **Range soundness and alpha-slot accounting (A6).** 60 β checks (2 outputs × 30 planes; 120 if the
 conservative range-all-four variant is taken) plus **9 relation challenges** after the canonicalisation
 relations E8/E9 (7 before; the earlier "3 relations / 63 pairs" counted the amount layer only). The A6
-argument itself is **not written** — `docs/ALPHA-SLOTS.md` says so (review C1). A6 is written but unaudited for the current 2-per-amount layout; the union bound changes from
-2 to 63 constraint-challenge pairs, so A6 must be re-derived — not done here.
+argument itself is **not written** — `docs/ALPHA-SLOTS.md` says so (review C1); the earlier sentence here
+claiming it was written for the 2-per-amount layout was wrong. `docs/ALPHA-SLOTS-V2.md` is the draft for the
+69-pair count (60 β + 9 η), and it does not preserve a 2^-120 claim (review C2).
 
 **Witness and index binding.** Two relations share a witness, so the two index vectors must be
 independent one-hots and extraction must not mix them (A9). The ring digest must cover the coins: the
-statement data per input grows from 2.6 MB to 14.2 MB, and prover, verifier and Rust must hash identical
+statement data per input grows from 2.6 MB to 12.0 MiB (12,582,912 B), and prover, verifier and Rust must hash identical
 bytes or the implementations silently verify different statements — the F1/F5c defect class.
 
 **Fee.** Public, subtracted as `fee·e` in (E6). A public fee plus hidden amounts leaks an upper bound on
@@ -270,16 +278,18 @@ adversary commits (it is a fork difference), so the right side must hit a specif
 gap:* the reduction is not to M-SIS but to an inhomogeneous "short preimage of a random target under a
 linear functional" problem whose kernel is large (≈20 ring elements), so the counting argument must be
 over the adversary's commitment order, not over solution existence. This is assumption **A8**, the single
-load-bearing unproven step. If it fails, falsifier F1 fires. The layer costs 22 extra matrix rows and
-components (18 coin-head + 4 recommit), 149 response components, one new verifier rule, and it forces the
+load-bearing unproven step. If it fails, falsifier F1 fires. The layer costs the 19 coin rows per relation
+(18 coin-head + 1 amount row; the class row is retired), a 34-column witness per relation (68 for
+2-in/2-out), a 157-component response (`z`; `z'` 68), one new verifier rule, and it forces the
 one-proof-per-transaction shape.
 
 ---
 
 ## 6. Size and performance estimate (2-in/2-out, ESTIMATE)
 
-> **Provisional.** These figures were computed on the earlier 27-row layout; the adopted 24-row layout
-> changes the component count. Recompute before any vector or budget uses them (open task C-18/C-21).
+> **Formula arithmetic, not measurement.** These figures are computed on the adopted 24-row per-input /
+> 48-row 2-in/2-out layout (`radix_core/candidate_b/lattice/v2_statement.py`; coin-binding §3.7), with
+> the review's G4 carry caveat stated.
 
 ```
 components = 10 head + 48 matrix + 5 descent/aux + 4 second-ring + 76 anchor + 60 range + 1 psi = 204
@@ -287,22 +297,29 @@ components = 10 head + 48 matrix + 5 descent/aux + 4 second-ring + 76 anchor + 6
 z' = 68 x 256 B,  z = 157 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
 proof = 204*512 + 225*256 + 1,024 + 256 = 163,328 B          (~159.5 KiB)
 wire  = 163,328*2.5 + 2*1024 refs*16 + keys/hints/tags (base64url) + 256 B  ~= 408,320 B  (~399 KiB)
-# These replace the superseded 27-row figures (111 components, 112,896 B, 110.2 KiB) per the 2026-12-04
-# review (G4/G7). Both are formula arithmetic, not measurements; 204 is a lower bound.
+  (165,376 B proof / 413,440 B wire if the design's four carry components are kept; review G4)
+# Adopted figures, formula arithmetic, not measurements; 204 is a lower bound. Provenance:
+# radix_core/candidate_b/lattice/v2_statement.py and coin-binding §3.7.
 ```
+> **Composition cost (2026-12-04).** The estimate above assumes the documented single descent. The specified
+> C-1 composition (two descents, one `c'`, shared `c*` — `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`) costs
+> **165,632 B** proof / 414,080 B wire because `W_0` must count two descents (W_0 = 78, z = 162). The
+> 163,328 B figure is internally inconsistent: its component count budgets two descents while `W_0` counts one.
+> `MAX_PROOF_BYTES = 262,144` still fits both.
+
 
 Reasoning: the 2.5× is `docs/PROOF-BUDGET.md`'s measured JSON/hex envelope growth (lower end); references
 are 12-byte hashes as 16 base64url characters (32,768 B for two rings); keys, tags and hints are
-base64url at 4/3. The proof is **4.85× the current tagged proof** (23,296 B, measured), **1.32× the
-slot-0 prototype** (85,248 B, measured), and **2.73× D7's operative 120 KB wire row**; against the
-withdrawn 8,296 B target it is ~39×, which is why that target is not used. Verification: 2 × 1,024 × 27 =
-55,296 set-matrix ring multiplications at the repo-measured 19.5 µs plus 28.3 MB of ring digest at
-~370 MB/s → **≈1.15 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
+base64url at 4/3. The proof is **7.01× the current tagged proof** (23,296 B, measured) and **1.92× the
+slot-0 prototype** (85,248 B, measured); the wire row is **3.40× D7's operative 120 KB wire row** and
+~49× the withdrawn 8,296 B target, which is why that target is not used. Verification: 2 × 1,024 × 24 =
+49,152 set-matrix ring multiplications at the repo-measured 19.5 µs plus ~24 MiB of ring digest at
+~370 MB/s → **≈1.0 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
 
 Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (the adopted proof is
 163,328 B; the earlier 131,072 proposal rejects it — review G5; 159.5 KiB <
-256 KiB). At 1 MB blocks the envelope allows 3 transactions → 0.025 tx/s, so `MAX_BLOCK_BYTES` must rise
-(proposal 4,000,000 → ~12 tx/block → 0.1 tx/s). Both are fork changes.
+256 KiB). At 1 MB blocks the envelope allows 2 transactions (the adopted wire row is ~408 KB; review G5),
+so `MAX_BLOCK_BYTES` must rise (proposal 4,000,000 → ~8 tx/block). Both are fork changes.
 
 ---
 
@@ -311,14 +328,15 @@ Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (t
 - **Version:** protocol 4 (from 3), envelope 7 (from 6). Fields: `v`, `anchor`, `ring_key_hashes`,
   `outputs` = `{key, hint}` only (no value, no coin — derived), `fee`, `signatures` (one per transaction),
   `tags` (two). `input_values` is deleted; a decoder that sees it refuses by name.
-- **New genesis:** seed domain `radix-testnet-genesis-v2`, network magic `radix-testnet-v2` in the signed
-  message, new vectors pinned. The allocation stays burned/unspendable (hash-to-key, no secret), so its
+- **New genesis:** seed domain `radix-{network}-genesis-v2`, network magic `radix-{network}-v2` in the signed
+  message (per-network family — `docs/CONFIDENTIAL-V2-FORK-PLAN.md` §2), new vectors pinned. The allocation stays burned/unspendable (hash-to-key, no secret), so its
   coins are deterministic and its notes unspendable by construction.
 - **Hard break, no migration.** Old notes are not spendable on the new chain; old transactions cannot
   replay because network magic and genesis anchor differ and the envelope version is refused by name. No
   in-place activation of private amounts on the old chain.
-- **Activation gate:** `ACTIVATIONS["confidential-v2"]` refuses the new rules (and v7 envelopes) unless an
-  activation record cites the D15 independent review; enforced at apply time, not only at admission.
+- **Activation gate:** an explicit activation record JSON plus a preflight; `ACTIVATIONS` is a feature-to-height
+  map and **cannot** encode a review citation, so the earlier "record cites the D15 review" wording is
+  withdrawn — the record format and its can/cannot limits are in `docs/CONFIDENTIAL-V2-FORK-PLAN.md` §1.
 - **Same-fork parameters:** `MAX_ATOM = 2^30`; `MAX_PROOF_BYTES ≥ 262,144`; `MAX_BLOCK_BYTES` raised;
   `CLASS_ROWS = 0`; `DECOYS = 1,024` unchanged. `CONSENSUS-SPEC.md` §8.2 is deleted; §12.1's value-class
   snapshot becomes a coin-ring snapshot (each ring member's coin from the anchor state).
@@ -352,9 +370,11 @@ Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (t
    rewards, future emission) can inject an unproven coin.
 4. **The note commitment's parameters:** M-SIS and M-LWE estimates for `[B_c; b_c]` and the revised `B0`;
    the C-2 estimator re-run has not been done.
-5. **The re-derived extraction argument** for a 27-row, two-relation statement; the paper's theorem is
+5. **The re-derived extraction argument** for the adopted 24-row per-input (48-row) two-relation
+   statement; the paper's theorem is
    for one ring and every row-wise extension is an argument, not a printed theorem.
-6. **A6 extended** to 60 β checks and 3 relation challenges.
+6. **A6 extended** to 60 β checks and **9** relation challenges (+2 canonical relations); the draft is
+   `docs/ALPHA-SLOTS-V2.md`, and no 2^-120-level claim survives it yet.
 7. **No-wrap for all reachable configurations**, including fee and any future emission change.
 8. **Zero knowledge** of the extended witness (the `r_comm` block and the coin openings are new secret
    coordinates) and of the shared-witness two-relation proof; unwritten, as ZK is today.
@@ -374,7 +394,10 @@ python experiments/confidential_v2/statement_sketch.py
 
 prints the block/row layout, commitment and witness widths, relation symbols, all 20 arithmetic checks,
 the estimate table and the risk flags. It builds no proof and measures nothing; a green run means the
-layout is dimensionally self-consistent. It quotes four measured anchors — 23,296 B
+layout is dimensionally self-consistent. **Caveat (review G7):** this script still prints a superseded
+first-pass layout, so its component and byte figures must **not** be quoted; the adopted arithmetic is
+`radix_core/candidate_b/lattice/v2_statement.py` (24/48 rows, `z'` 68 / `z` 157, 204 components,
+163,328 B), which §6 and the figure ledger quote. It quotes four measured anchors — 23,296 B
 (`docs/PROOF-BUDGET.md` §2.2), 85,248 B (`docs/C-1-VALUE-BINDING.md` §4.5), 19.5 µs and 370 MB/s
 (`docs/PROOF-BUDGET.md` §2.4) — each with provenance, and cross-checks its constants against
 `radix_core/candidate_b/lattice/params.py` and `docs/CONSENSUS-SPEC.md`.

@@ -39,6 +39,13 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`CONFIDENTIAL-V2.md`](CONFIDENTIAL-V2.md) | **Owner decision D15: private amounts + unfiltered ring anonymity** -- the programme brief, contract and workstream tracking |
 | [`CONFIDENTIAL-V2-DESIGN.md`](CONFIDENTIAL-V2-DESIGN.md) | The V2 construction design (slot-0 route), with the 24-row layout reconciliation note |
 | [`CONFIDENTIAL-V2-ASSUMPTIONS.md`](CONFIDENTIAL-V2-ASSUMPTIONS.md) | The V2 assumptions/evidence ledger: 6 inherited + 6 new assumptions and the minimum evidence set |
+| [`CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md) | The decisive A11 analysis: why `c*`-scaled extraction cannot close, and the four repair routes |
+| [`CONFIDENTIAL-V2-A9-COMPOSITION.md`](CONFIDENTIAL-V2-A9-COMPOSITION.md) | The composition specification (one `c'`, shared `c*`, two descents) and its cost/attack model |
+| [`ALPHA-SLOTS-V2.md`](ALPHA-SLOTS-V2.md) | The draft A6 α-slot argument for V2; its own arithmetic rejects a 2^-120 claim |
+| [`CONFIDENTIAL-V2-PAD-RULE.md`](CONFIDENTIAL-V2-PAD-RULE.md) | Normative pad freshness rule, the index-revealing failure, and the pool-share effective set |
+| [`CONFIDENTIAL-V2-FORK-PLAN.md`](CONFIDENTIAL-V2-FORK-PLAN.md) | Activation records, per-network magic, block-hash-bound rewards, state-root completeness |
+| [`CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md) | What must be priced, which estimator run produces it, and the F2 ceiling |
+| [`CONFIDENTIAL-V2-FIGURE-LEDGER.md`](CONFIDENTIAL-V2-FIGURE-LEDGER.md) | Current vs retired V2 figures, so no document quotes the retired set |
 | [`ANONYMITY.md`](ANONYMITY.md) | What 1,024 means and what it does not: the effective anonymity set, measured and bounded |
 | [`DESKTOP.md`](DESKTOP.md) | The three desktop applications -- wallet, node and miner -- as three separate programs |
 | [`ZK-CONSTRAINTS.md`](ZK-CONSTRAINTS.md) | **Why confidential amounts are blocked here**: the obstruction, the five constraints, and what a researcher must show to overturn it |

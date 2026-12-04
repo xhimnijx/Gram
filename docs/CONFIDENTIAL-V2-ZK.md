@@ -1,9 +1,10 @@
 # CONFIDENTIAL-V2-ZK — the simulation argument for private amounts
 
-> **Independent review (2026-12-04): this document quantifies a superseded statement.** The adopted layout is
-> `z = 157`, `z' = 68`, so `B0 = 1280×20096` (2-in/2-out) / `1280×11648` (1-in/1-out), not the 162/52 and
-> `1280×6656` used below; and the simulator's programming order conflicts with the transcript. The document is
-> kept as the plan it is, with these corrections tracked as PLAN C-33 (and C-29 for A6). See
+> **Independent review (2026-12-04): the plan below now uses the adopted statement.** The adopted layout is
+> `z = 157`, `z' = 68`, so `B0 = 1280×20096` (2-in/2-out) / `1280×11648` (1-in/1-out); the first-pass
+> quantification this plan originally used is retired (`docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`), and the
+> simulator's programming order still conflicts with the transcript. The document is kept as the plan it is, with
+> these corrections tracked as PLAN C-33 (and C-29 for A6). See
 > [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
 
 
@@ -47,7 +48,7 @@ What the statement proves, and therefore makes public: `Σv_in = Σv_out + fee` 
 Emission, coinbase/treasury arithmetic and miner revenue; supply and the burned allocation; the fee; tags; commitments
 `t_0, u` and note records `(id, P, C, hint)`; note existence and count per key; ring membership, order and size
 `min(1024, |E(anchor)|)` including the bootstrap disclosure; input/output counts and shape; hint presence and size;
-anchor and age; timing and position; derived output coin bytes; wire length unless padding fixes it; the ~14.2 MB
+anchor and age; timing and position; derived output coin bytes; wire length unless padding fixes it; the ~12.0 MiB
 per-input ring statement; and every member's public coin commitment, including the opened one — amount hiding is opening/index
 hiding, not removal of the commitment. The fee is the one deliberate leak the design could remove and does not.
 
@@ -102,9 +103,9 @@ committed one-hots, the index. Conditioning on acceptance is conditioning on a c
 
 1. **H1 — messages.** Replace honest committed messages and their commitments by simulator-chosen ones; BDLOP hiding
    under Module-LWE (`docs/SOUNDNESS-PROOFS.md` A2). **Standard shape, unproven at the V2 instance**: the commitment is
-   10×68, `B0` becomes 1280×20096 (2-in/2-out) / 1280×11648 (1-in/1-out); the earlier 10×52 / 1280×6656 figures
-   are the superseded layout; the estimator re-run is absent (`docs/CONFIDENTIAL-V2-DESIGN.md` §9.4);
-   quoting the old `B0` figure inherits the D14 defect class.
+   10×68, `B0` becomes 1280×20096 (2-in/2-out) / 1280×11648 (1-in/1-out); the earlier first-pass widths are
+   retired (`docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`); the estimator re-run is absent (`docs/CONFIDENTIAL-V2-DESIGN.md` §9.4);
+   quoting an old `B0` figure inherits the D14 defect class.
 2. **H2 — responses.** Sample `z'`, `z` from the accepted Rej1 output distributions; then they are witness-independent
    by construction. Honest transcripts are close only if the V2 masks dominate every new coordinate. **Standard per
    response; unproven at V2 widths** (G-RS1).
@@ -187,7 +188,7 @@ These are not ZK failures; their absence would still break the confidentiality c
    batching, consolidation and spend timing. The ZK argument begins after the wallet has revealed a shape.
 
 Two further channels: the public note ledger (creation height, per-key note existence) and the fixed ring statement
-(14.2 MB per input, `docs/CONFIDENTIAL-V2-DESIGN.md` §4) reveal pool maturity, not values.
+(12.0 MiB per input, `docs/CONFIDENTIAL-V2-DESIGN.md` §4) reveal pool maturity, not values.
 
 ---
 
@@ -213,10 +214,10 @@ None of this exists yet. Each item must be readable or runnable; none is a thing
    key `[B_c; b_c]`,
    labels pinned, old figures not quoted (C-2, D14 precedent). P1a is a computational hiding claim, so this is
    evidence, not just soundness.
-7. **Transcript parity and order tests** in Python and Rust for the new absorb points, plus the F1 mutation test.
-   **Minimum honest disjunction (review E1/E2):** M-LWE hiding at these corrected instances ∧ G-RS1 ∧ H4 ∧ unit
-   conditioning ⇒ P1a; if it fails, the most claimable is unpriced commitment hiding and no amount-ZK.
-   (replace a commitment post-challenge; the proof must fail). Without parity the claim describes a protocol one
+7. **Transcript parity and order tests** in Python and Rust for the new absorb points, plus the F1 mutation test
+   (replace a commitment post-challenge; the proof must fail). **Minimum honest disjunction (review E1/E2):** M-LWE
+   hiding at these corrected instances ∧ G-RS1 ∧ H4 ∧ unit conditioning ⇒ P1a; if it fails, the most claimable is
+   unpriced commitment hiding and no amount-ZK. Without parity the claim describes a protocol one
    implementation does not run.
 8. **Timing re-measurement** (C-10 shape) at V2 abort rates: prove time, verify time, and a correlation test against
    witness value.

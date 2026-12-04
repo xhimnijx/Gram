@@ -9,8 +9,16 @@ These tests are toy arithmetic checks, not a proof, a security test or a measure
 They assert that:
 
 * an honest toy 2-in/2-out statement is accepted by every acceptance predicate;
-* the seven named negatives (ring, tag, coin head, coin binding, balance, range,
-  no-wrap) are each refused, with seven *distinct* stable error codes;
+* the named negatives (ring, tag, coin head, coin binding, balance, range, no-wrap,
+  canonical input amount) are each refused, with distinct stable error codes;
+* an **off-slot** input or output amount is refused by the canonical amount relations --
+  E8/E9 ``(1-e)*A_in = 0`` and E7's amount weight 1 ``A_out = sum_i 2^i b_i`` -- even when
+  the old ``e``-weighted residual is zero and no statement-level encoding rule exists to
+  catch it.  This is the executable counterpart of review finding A3;
+* the amount layer has 9 relation challenges after canonicalisation (7 before), and the
+  toy executes the range, balance and E8/E9 relations (the four anchor zero-sum relations
+  are counted but not modelled; the exact anchor equations are checked instead, A11
+  assumed);
 * a unit c* scaling of the extracted witness still accepts (the relaxed-extraction shape
   of ``docs/SOUNDNESS-PROOFS.md`` L1; the extraction itself is assumed A3/A11, only the
   relaxation algebra is exercised), and the simulated extraction recovers the note;
@@ -170,6 +178,62 @@ def _no_wrap_negative() -> tuple[v2.V2Statement, v2.V2ToyProof]:
     )
 
 
+def _off_slot_input_negative(statement: v2.V2Statement,
+                             proof: v2.V2ToyProof
+                             ) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """``A_in,0`` gains a slot-1 component, and the exact anchor and member ``u`` follow it.
+
+    The 24-row relation, the anchor equations and the ``e``-weighted balance residual all
+    stay satisfied; only E8/E9 ``(1-e)*A_in = 0`` can refuse.  Before review A3 the toy
+    caught this with a statement-level "amounts must be slot-0" shape rule the real
+    verifier does not have; that rule is gone, so the relation is doing the work.
+    """
+    delta = RING.idempotent(1)  # supported in slot 1, zero in slot 0 (in the kernel of e)
+    messages = list(proof.amount_messages)
+    anchors = list(proof.amount_anchors)
+    messages[0] = RING.add(messages[0], delta)
+    anchors[0] = RING.add(anchors[0], delta)
+    index = proof.inputs[0].index
+    note = statement.rings[0][index]
+    coin = dataclasses.replace(note.coin, u=RING.add(note.coin.u, delta))
+    bad_statement = _replace_member(statement, 0, index,
+                                    dataclasses.replace(note, coin=coin))
+    bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
+                                    amount_anchors=tuple(anchors))
+    return bad_statement, bad_proof
+
+
+def _off_slot_output_negative(statement: v2.V2Statement,
+                              proof: v2.V2ToyProof
+                              ) -> tuple[v2.V2Statement, v2.V2ToyProof]:
+    """``A_out,0`` gains a slot-1 component, and its anchor and derived coin follow it.
+
+    The ``e``-weighted range residual and the balance congruence stay zero; only E7 with
+    amount weight 1 (``A_out = sum_i 2^i b_i`` in every slot) refuses.
+    """
+    delta = RING.idempotent(1)
+    n_in = statement.n_inputs
+    messages = list(proof.amount_messages)
+    anchors = list(proof.amount_anchors)
+    messages[n_in] = RING.add(messages[n_in], delta)
+    anchors[n_in] = RING.add(anchors[n_in], delta)
+    coins = list(statement.output_coins)
+    coins[0] = dataclasses.replace(coins[0], u=anchors[n_in])
+    bad_statement = dataclasses.replace(statement, output_coins=tuple(coins))
+    bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
+                                    amount_anchors=tuple(anchors))
+    return bad_statement, bad_proof
+
+
+def _old_e_weighted_range_residual(proof: v2.V2ToyProof, position: int) -> v2.RingElem:
+    """``e * (A_position - sum_i 2^i b_i)``, the e-weighted range residual the toy used."""
+    decomposed = RING.zero
+    for bit_index, digit in enumerate(proof.range_digits[0]):
+        decomposed = RING.add(decomposed, RING.scale_int(1 << bit_index, digit))
+    difference = RING.sub(proof.amount_messages[position], decomposed)
+    return RING.mul(RING.idempotent(0), difference)
+
+
 # --------------------------------------------------------------------------------------
 # Positive path.
 # --------------------------------------------------------------------------------------
@@ -208,7 +272,8 @@ def test_simulated_extraction_recovers_the_ledger_coin(honest):
 
 
 # --------------------------------------------------------------------------------------
-# The seven named negatives, each with its own error code.
+# The named negatives, each with its own error code (or, for the output-amount
+# canonicalisation, the range code that E7's weight-1 check uses).
 # --------------------------------------------------------------------------------------
 
 def test_ring_negative_refused(honest):
@@ -254,6 +319,88 @@ def test_range_negative_refused(honest):
     assert _failure(bad_statement, bad_proof) is v2.V2Error.RANGE
 
 
+# --------------------------------------------------------------------------------------
+# Review A3, executable: off-slot amounts are refused by the canonical relations, not by a
+# statement-level encoding rule, and the old e-weighted residual is exactly zero.
+# --------------------------------------------------------------------------------------
+
+def test_off_slot_input_amount_refused_by_canonical_relation(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _off_slot_input_negative(statement, proof)
+    # A statement-level slot-0 rule is deliberately absent (review A3: the real verifier
+    # has no such predicate), so the shape predicate accepts the mutant...
+    assert bad_statement.check_shape(bad_proof) is None
+    # ...and so does the old e-weighted balance relation, because slot 0 is untouched.
+    assert bad_statement.check_balance_relation(bad_proof) is None
+    # Every other predicate in CHECK_ORDER still passes: the 24-row relation and the
+    # exact anchor equations moved with the amount, so only E8/E9 can refuse.
+    for check_name in v2.CHECK_ORDER:
+        if check_name == "check_canonical_input_relation":
+            continue
+        assert getattr(bad_statement, check_name)(bad_proof) is None, check_name
+    failure = bad_statement.check_canonical_input_relation(bad_proof)
+    assert failure is not None
+    assert failure.code is v2.V2Error.CANONICAL_INPUT
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.CANONICAL_INPUT
+
+
+def test_off_slot_output_amount_refused_by_weight_one_range_relation(honest):
+    statement, proof = honest
+    bad_statement, bad_proof = _off_slot_output_negative(statement, proof)
+    n_in = statement.n_inputs
+    # The old e-weighted range residual is exactly zero: e*(A_out - sum 2^i b_i) = 0.
+    assert RING.is_zero(_old_e_weighted_range_residual(bad_proof, n_in))
+    # Shape, balance and the canonical input relations all still pass...
+    assert bad_statement.check_shape(bad_proof) is None
+    assert bad_statement.check_balance_relation(bad_proof) is None
+    assert bad_statement.check_canonical_input_relation(bad_proof) is None
+    # ...so the refusal is attributable to E7's amount weight 1.
+    failure = bad_statement.check_range_relation(bad_proof)
+    assert failure is not None
+    assert failure.code is v2.V2Error.RANGE
+    assert _failure(bad_statement, bad_proof) is v2.V2Error.RANGE
+
+
+def test_canonical_input_relations_cover_every_input(honest):
+    """E8 and E9 each bind their own input, not just the first one."""
+    statement, proof = honest
+    for input_index in range(statement.n_inputs):
+        delta = RING.idempotent(1)
+        messages = list(proof.amount_messages)
+        anchors = list(proof.amount_anchors)
+        messages[input_index] = RING.add(messages[input_index], delta)
+        anchors[input_index] = RING.add(anchors[input_index], delta)
+        index = proof.inputs[input_index].index
+        note = statement.rings[input_index][index]
+        coin = dataclasses.replace(note.coin, u=RING.add(note.coin.u, delta))
+        bad_statement = _replace_member(statement, input_index, index,
+                                        dataclasses.replace(note, coin=coin))
+        bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
+                                        amount_anchors=tuple(anchors))
+        failure = bad_statement.check_canonical_input_relation(bad_proof)
+        assert failure is not None and failure.code is v2.V2Error.CANONICAL_INPUT
+
+
+def test_amount_layer_has_nine_relations_after_canonicalisation():
+    """The design count is 7 before E8/E9 and 9 after; the toy executes five of the nine."""
+    layers = v2.amount_relation_blocks(PARAMS.max_inputs, PARAMS.max_outputs)
+    assert [count for _name, count, _modelled in layers] == [2, 1, 4, 2]
+    assert v2.AMOUNT_RELATIONS_2IN2OUT_BEFORE_CANONICAL == 2 + 1 + 4 == 7
+    assert v2.AMOUNT_RELATIONS_2IN2OUT_AFTER_CANONICAL == 7 + 2 == 9
+    assert v2.amount_relation_count(PARAMS.max_inputs, PARAMS.max_outputs) == 9
+    # The canonicalisation relations E8/E9 are exactly the 7 -> 9 difference.
+    assert (v2.amount_relation_count(PARAMS.max_inputs, PARAMS.max_outputs)
+            - v2.AMOUNT_RELATIONS_2IN2OUT_BEFORE_CANONICAL) == 2
+    # The anchor zero-sum relations are counted (coin-binding doc section 3.4) but replaced
+    # by the exact anchor equations in the toy (A11 assumed).
+    assert v2.modelled_amount_relation_count(PARAMS.max_inputs, PARAMS.max_outputs) == 5
+    # An arbitrary shape uses the same formulas: 1-in/1-out has 5 (3 before E8/E9).
+    assert v2.amount_relation_count(1, 1) == 5
+    assert v2.modelled_amount_relation_count(1, 1) == 3
+    with pytest.raises(ValueError):
+        v2.amount_relation_blocks(0, 1)
+
+
 def test_no_wrap_negative_refused():
     statement, proof = _no_wrap_negative()
     # Shape, balance congruence and toy range all pass; the no-wrap shape rule refuses.
@@ -276,13 +423,18 @@ def test_negative_error_codes_are_distinct(honest):
         (_balance_negative(statement, proof), v2.V2Error.BALANCE),
         (_range_negative(statement, proof), v2.V2Error.RANGE),
         (_no_wrap_negative(), v2.V2Error.NO_WRAP),
+        (_off_slot_input_negative(statement, proof), v2.V2Error.CANONICAL_INPUT),
     )
     observed = []
     for (bad_statement, bad_proof), expected in cases:
         code = _failure(bad_statement, bad_proof)
         assert code is expected
         observed.append(code)
-    assert len(set(observed)) == len(observed) == 7
+    # The off-slot *output* negative shares the range code (E7 is the range relation), so it
+    # is checked separately rather than counted as a ninth distinct code.
+    output_statement, output_proof = _off_slot_output_negative(statement, proof)
+    assert _failure(output_statement, output_proof) is v2.V2Error.RANGE
+    assert len(set(observed)) == len(observed) == 8
 
 
 def test_anchor_tamper_and_output_rebinding_refused(honest):
