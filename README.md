@@ -53,6 +53,13 @@ builds the mainnet-candidate package itself ([contract](docs/EXPERIMENT-AI-ONLY.
 third-party audit, legal advice, a real ceremony or a security guarantee; no token is sold and no value is
 created. Claim upgrades require decisions D21/D22.
 
+**Published claim level under the experiment (D21, 2026-12-04):** *at least 121-bit soundness for the shipped
+P0-1b value binding under assumptions A1–A7, bounded by the F1 knowledge-error floor (≈2^-120.6; the 121–124-bit
+band, **not 128**). The estimator's 2^158.0 / 2^153.9 figures are generic-attack prices with a ±15-bit band, not a
+security level. Amounts are public; the effective sender anonymity set is n_V, not 1,024; no confidentiality
+claim is made. This is unaudited.* AI role-play experiment — no human/independent review, no third-party audit,
+no security guarantee. Claims above this level are prohibited until a real independent review (C-3).
+
 A **second independent review** then attacked the remediation itself and recommended **pausing the claim
 track**: E7 was the wrong canonical-output equation, the A6 budget is ≈2^-119.5 (no 2^-120), the tree had not
 converged on one statement, and the A11 exactness gap is structural. Those mechanical findings are being

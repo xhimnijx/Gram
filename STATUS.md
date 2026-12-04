@@ -50,6 +50,13 @@ legal, genesis rehearsal, release/ops) are labelled AI role-play: **no third-par
 no value**. Claim upgrades require recorded D21; launch parameters require D22. Nothing here changes the
 published limitations.
 
+**AI-only experiment package (2026-12-04):** all five role reports, the genesis rehearsal (17 tests) and the
+[launch-readiness review](docs/experiment/LAUNCH-READINESS-REVIEW.md) are in. **D21** records the published
+claim level: **≥121-bit soundness for P0-1b under A1–A7 with the F1 floor (121–124 band, not 128); public
+amounts; anonymity n_V; no confidentiality claim; unaudited, C-3 required.** **D22** defines "launch" for the
+experiment as a monitored, value-free research network; the rehearsal genesis is not adopted and the mainnet
+gate stays closed. **No value launch is approved.**
+
 ## What changed since 2026-11-09
 
 The previous status said the netowrk was "a network that has more than one node" short. That is no longer the shape

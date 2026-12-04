@@ -41,6 +41,14 @@ recorded in `AUDITS/2026-12-04-independent-cryptographer.md`); it is not certifi
 | [`CONFIDENTIAL-V2-ESTIMATOR-RUN.md`](CONFIDENTIAL-V2-ESTIMATOR-RUN.md) | The C-35 C-2 estimator run: B0-V2 estimates (2^122.06 classical for C-1), unpriced rows, commands and limitations |
 | [`ROUTE-II-COSTING.md`](ROUTE-II-COSTING.md) | **Route-(ii) costing and D19**: the ULP/fully-splitting-modulus verdict, the component summaries, and why the V2 claim track is stopped |
 | [`EXPERIMENT-AI-ONLY.md`](EXPERIMENT-AI-ONLY.md) | **The owner-authorised AI-only experiment**: take every role, drive toward a mainnet-candidate launch under the D20 rules, and label every artifact as AI role-play |
+| [`experiment/LAUNCH-READINESS-REVIEW.md`](experiment/LAUNCH-READINESS-REVIEW.md) | **The AI-only launch-readiness capstone**: five roles, P0 conditions, and the verdict — not a value launch |
+| [`experiment/AI-AUDITOR-REPORT.md`](experiment/AI-AUDITOR-REPORT.md) | AI auditor report: reproduced attacks, findings A-1..A-7, sign-off conditions (not an independent audit) |
+| [`experiment/CLAIM-LEVEL-DECISION.md`](experiment/CLAIM-LEVEL-DECISION.md) | The D21 claim level: ≥121-bit soundness under A1–A7, exact publishable wording, prohibited words |
+| [`experiment/AI-CRYPTOGRAPHER-REPORT.md`](experiment/AI-CRYPTOGRAPHER-REPORT.md) | AI cryptographer report: re-derived lemmas, assumptions, residual risks, recommendation |
+| [`experiment/AI-LEGAL-REPORT.md`](experiment/AI-LEGAL-REPORT.md) | AI legal/compliance report: entity options, no-sale posture, terms/privacy drafts, human-lawyer gaps |
+| [`experiment/GENESIS-CEREMONY-REHEARSAL.md`](experiment/GENESIS-CEREMONY-REHEARSAL.md) | Deterministic 3-party genesis rehearsal: transcript, hashes, failure modes, gap to a real ceremony |
+| [`experiment/AI-RELEASE-OPS-REPORT.md`](experiment/AI-RELEASE-OPS-REPORT.md) | AI release/ops/comms report: what is ready, launch blockers, go/no-go table |
+| [`experiment/LAUNCH-CHECKLIST.md`](experiment/LAUNCH-CHECKLIST.md) | Ordered launch checklist (P0/P1/P2) with commands and file references |
 | [`ROUTE-II-ULP.md`](ROUTE-II-ULP.md) | The ULP proof-system component: primitives, what the current relation cannot express, toy evidence, size order |
 | [`ROUTE-II-MODULUS.md`](ROUTE-II-MODULUS.md) | The fully-splitting modulus: candidate primes, extraction marginals, boost limits, C-2/C-17 re-runs |
 | [`ROUTE-II-IMPLEMENTATION.md`](ROUTE-II-IMPLEMENTATION.md) | Engineering/fork/audit cost: 13 workstreams, 16–30 months, budget supersession |

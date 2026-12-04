@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**101 of 176 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**102 of 176 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 **99 of 162 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
@@ -92,6 +92,14 @@ nodes should be measured before the marker is removed; it is not a claimed code 
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
 | **D17 (V2 route and claim level) — DECIDED (b), 2026-12-04** | **Decision (owner-delegated): keep route (i)
 | **D19 (route-(ii) costing) — DECIDED, 2026-12-04** | **The V2 claim track is stopped; route (ii) is
+| **D21 (claim level) — DECIDED (AI experiment), 2026-12-04** | Publish **≥121-bit soundness** for P0-1b under
+A1–A7 with the F1 floor (121–124 band, **not 128**); public amounts; anonymity = n_V; no confidentiality claim;
+unaudited, C-3 required. Exact wording and prohibited words in `docs/experiment/CLAIM-LEVEL-DECISION.md` and
+DECISIONS D21. |
+| **D22 (launch parameters) — DECIDED (AI experiment), 2026-12-04** | “Launch” = monitored value-free research
+network; genesis rehearsal candidate not adopted (real ceremony E-3 needed); per-network magic at that ceremony;
+`MAINNET_SWITCH` stays closed with empty reviewer keys; no sale/custody/returns. See DECISIONS D22 and
+`docs/experiment/LAUNCH-READINESS-REVIEW.md`. |
 costed-and-not-chosen.** Route (ii) cannot support a 128-bit claim on today's evidence (ceiling ≈2^-121.66 under
 unpriced assumptions, 2^-113.66 at [25]'s parameters; SMILE's extraction theorem does not transfer to a
 fully-splitting modulus; the 1,024 ring is off the `l=128` ladder; 16–30 months + budget renegotiation).
