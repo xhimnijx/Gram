@@ -325,6 +325,18 @@ unlinkable recipients, and value that cannot be forged.*
 Galois automorphisms to recover extraction, re-running the estimator and C-17, and accepting a 3-8x larger
 transaction. That is a different project with a different budget, and it should be started as one.
 
+
+> **Correction 2026-12-04 (adversarial audit of C-1).** Two things in this decision were wrong as recorded.
+> (1) Premise 1 -- "P0-1 binds every declared value" -- was false the next day: P0-1 was broken by
+> `docs/VALUE-BINDING-REVIEW.md` and fixed as P0-1b (D14). The decision's other two reasons stand, so the decision
+> does not change, but the premise is annotated here rather than left to be discovered.
+> (2) The cost basis used the **8.3 KB** target that D7 had already **withdrawn** hours before (its operative row is
+> **120 KB**): against that row the slot-0 prototype is **1.78x**, and the paper's own confidential transaction
+> (~66 KB wire) is **inside** the budget -- so "25.7x" and "already 8x over" are arithmetic against a dead target.
+> What survives is a scope-and-cost claim: the paper's coefficient-domain encoding is inexpressible in this relation
+> class, the in-system prototype is conditional and over budget, and the balance half is a public check outside the
+> proof. C-1 itself is reopened until the owner restates its done-when (see `PLAN.md` C-1).
+
 ## D10 — The treasury is a burn, exposed as a live figure
 
 **Decided 2026-12-02, by the owner.**

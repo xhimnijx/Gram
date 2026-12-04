@@ -336,6 +336,37 @@ The paper's own construction does the same thing with its `c·β_i` recomitment
 challenges: independent random coefficients per equation. This is a known requirement
 that the implementation did not yet meet.
 
+### 4.4b Corrections from the 2026-12-04 audit
+
+**The budget denominator was wrong.** The tables and the summary compare against **8,296 B**, but D7 (recorded
+2026-12-02 03:24, *before* D9) **withdrew** the 8.3 KB target: its operative row is **≤ 120 KB wire per 2-in/2-out
+spend** (`docs/DECISIONS.md:227,235`). Against the operative budget the prototype is
+`213,120 / 120,000 = ` **1.78x**, not 25.7x -- and the paper's own confidential transaction (~66 KB wire) is **0.55x**
+of it, i.e. *under* the budget, not "8x over" as D9 says. D11 already records that the shipped 2-in/2-out envelope is
+2.05x the 120 KB row before any confidential layer, so the honest cost claim is: *the prototype is under 2x the
+operative budget on wire, and the current baseline is already 2.05x it*. The 8,296-B comparisons are retained below as
+the withdrawn target's arithmetic, not as the decision's basis.
+
+**"Unreachable" is stronger than the evidence.** What is supported is: the paper's coefficient-domain encoding is
+inexpressible in the current relation class (a scope-and-cost claim, conditional on SMILE extraction), and the in-system
+slot-0 layer exists but is conditional, has no coin binding, is Python-only for its independent-challenge mode, and is
+1.78x the operative wire budget. Confidential amounts are *not reached today*, by decision -- they are not proved
+impossible for this system.
+
+**The product-set lemma is a sketch, not a theorem.** The universal claim ("every provable relation is a product of
+per-slot sets") ignores the coefficient-domain checks the verifier does make (`h[0:4] = 0`,
+`setmembership.py:1295`, and the global l2/l-infinity norms, `:1018`), and its constructive half -- "an honest prover
+runs on any per-slot tuple" -- is asserted rather than tested. The auditor proposed a counterexample candidate: the
+structural committed v-messages of two honest indices are in the product of per-slot projections but have no witness
+opening the spliced key. The negative result does **not** depend on the universal form: it depends on the specific
+encodings, which is what the experiments measure. `docs/ZK-CONSTRAINTS.md` section 6.1 already records this lemma as
+the load-bearing open question; this document overstated it as proved.
+
+**D9's first premise was false when recorded.** D9 says "P0-1 binds every declared value", but P0-1 was broken by
+`docs/VALUE-BINDING-REVIEW.md` the next day and fixed as P0-1b (D14). The decision was annotated with that correction in
+`docs/DECISIONS.md` on 2026-12-04; the *decision* (amounts stay public) is unchanged because its other two reasons --
+recipient unlinkability delivered, and a partial layer being worse than none -- do not depend on the premise.
+
 ### 4.5 Measured cost
 
 Each extra committed message is one full `R_q` element in the proof encoding, 512 bytes
@@ -344,20 +375,17 @@ amount, so `(K+1)·512` bytes per amount on top of the 21,760-byte baseline proo
 `slot_amounts.cost()` states it, and the slow test asserts the increment on a real proof
 is exactly `(range_count + carry_count) * 512`.
 
-| Statement | `K` | added components | added proof bytes | proof bytes | wire bytes (×2.5) | vs 8,296-byte wire budget |
+| Statement | `K` | added components | added proof bytes | proof bytes | wire bytes (×2.5) | vs 8,296 B (withdrawn target; see 4.4b) |
 |---|---|---|---|---|---|---|
 | 1-in/1-out (2 amounts) | 30 | 62 | 31,744 | 53,504 | 133,760 | 16.1× |
 | **2-in/2-out (4 amounts)** | **30** | **124** | **63,488** | **85,248** | **213,120** | **25.7×** |
 | 2-in/2-out, outputs only (range induction) | 30 | 62 | 31,744 | 53,504 | 133,760 | 16.1× |
 
 The `×2.5` is `docs/PROOF-BUDGET.md`'s measured JSON/hex envelope growth (it reports
-2.5-2.7×; the lower end is used here so the estimate is not inflated). That document's
-8,296-byte budget is a **wire** budget, so the 25.7× figure is the honest one; comparing
-the proof bytes straight against it would understate the gap at 10.3×.
+2.5-2.7×; the lower end is used here so the estimate is not inflated). That document's 8,296-byte target was **withdrawn by D7 before D9 was recorded**; see 4.4b for the operative budget (120 KB), against which the 2-in/2-out prototype is **1.78x**. The 25.7x figure is correct arithmetic against a dead target, which is why it is no longer the decision's basis.
 
 For comparison, the paper's own (2,2) confidential transaction is a 26.49 KB proof
-(`docs/CONFIDENTIAL-TRANSACTIONS.md` §6) — roughly 66 KB on the wire, about 8× the
-project's budget — and SMILE's own payment design is not reachable at this repository's
+(`docs/CONFIDENTIAL-TRANSACTIONS.md` §6) — roughly 66 KB on the wire, which **fits inside** D7's operative 120 KB row (it is over only the withdrawn 8.3 KB target) — and SMILE's own payment design is not reachable at this repository's
 8.3 KB wire figure. The number above is the *only* encoding this proof system admits, and
 it is more than an order of magnitude over budget on the wire; that is the honest cost
 answer.
@@ -425,7 +453,7 @@ scope for this task):
 > coefficient-domain digit membership and integer balance couple slots
 > (`docs/C-1-VALUE-BINDING.md`). The only in-system construction — slot-0 amounts with
 > K binary planes per amount — is sound at statement level and costs an 85,248-byte
-> proof for 2-in/2-out, ≈213 KB on the wire, ≈26× the 8,296-byte wire budget. The
+> proof for 2-in/2-out, ≈213 KB on the wire: **1.78x** D7's operative 120 KB row (and 25.7x the 8,296-byte target D7 had already withdrawn). The
 > paper's construction needs [15]'s unstructured linear proof plus a fully-splitting
 > modulus (new modulus, new extraction argument, estimator and structural re-runs;
 > ~50–70 KB of proof under [25]'s own measurements). *Decision required:* narrow D2 to

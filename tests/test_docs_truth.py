@@ -166,6 +166,36 @@ def test_every_link_on_the_real_site_resolves():
     assert not problems, f"the live site links to {problems} -- a reader would hit a 404"
 
 # ---------------------------------------------------------------- cited evidence
+def test_a_stale_closed_count_is_caught(tmp_path):
+    """BLOCKED's headline said "102 of 155" while PLAN's own checkboxes said otherwise.
+
+    A count about the plan that nothing computes is a rumour; this makes the gate compute it from the checkboxes.
+    """
+    module = _checker()
+    (tmp_path / "docs").mkdir()
+    plan = (
+        "# Plan\n\n"
+        "- [x] **A-1** done\n"
+        "- [ ] **A-2** open\n"
+        "- [x] **M0** met milestone\n"
+        "- [ ] **M1** open milestone\n"
+    )
+    (tmp_path / "PLAN.md").write_text(plan, encoding="utf-8")
+
+    blocked = tmp_path / "docs" / "BLOCKED.md"
+    blocked.write_text(
+        "# Blocked\n\n**1 of 2 tracked items are closed** (plus 2 milestones, 1 of which is met).\n",
+        encoding="utf-8",
+    )
+    assert not module.find_stale_closed_count(tmp_path), "the correct count was flagged"
+
+    blocked.write_text(
+        "# Blocked\n\n**2 of 2 tracked items are closed** (plus 1 milestones, 2 of which are met).\n",
+        encoding="utf-8",
+    )
+    assert module.find_stale_closed_count(tmp_path), "a wrong count was accepted"
+
+
 def test_a_retired_address_prefix_is_caught(tmp_path):
     """`rtx`/`rdv`/`rst`/`rmn` were the public identity before the 2026-12-03 rename to Gram.
 

@@ -67,14 +67,16 @@ The reference for every RPC route and field is [`API-REFERENCE.md`](API-REFERENC
 | reorg at/below finality | refused by the node as an explicit error, not resolved | `FINALITY.md` |
 | coinbase maturity | 100 blocks (only relevant if you mine) | `chain.COINBASE_MATURITY` |
 | accounts per wallet | 4 in the shipped node | `wallet.ACCOUNTS` |
-| deposit address length | **5,010 characters** (`gramm1...` meta-address) | `address.py`, `API-REFERENCE.md` |
+| deposit address length | **5,011 characters** (`gramm1...` meta-address) | `address.py`, `API-REFERENCE.md` |
 
 Two consequences matter more than the rest of this table:
 
 * **Amounts are public.** Anyone can read every input value, output value and fee on chain. D9
-  proved that amount confidentiality is unreachable in this proof system, so a client must not
-  present deposits as private, and an exchange must not build a business assumption (e.g.
-  "counterparties cannot see our flows") on hidden amounts.
+  decided that amounts stay public because the paper's coefficient-domain encoding is inexpressible in
+  this relation class and the in-system prototype is conditional and over the operative wire budget -- a
+  scope-and-cost decision, not a proof that no construction exists. A client must not present deposits as
+  private, and an exchange must not build a business assumption (e.g. "counterparties cannot see our flows")
+  on hidden amounts.
 * **Finality is a node policy, not a proof.** A chain conflicting at or below
   `height - 100` is refused by a node that stayed in contact. A node that has been offline longer
   than the window and resynchronises from an untrusted peer inherits that peer's history. There is

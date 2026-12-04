@@ -198,6 +198,45 @@ Net: C-17 joins C-13 and C-14 as reopened-with-a-stated-reason, and the plan's c
 security conclusion -- the slot decomposition is not the attack, and no saving scales with the ring size -- was
 confirmed, which is what the item was for; the group it named is still not written down.
 
+### Fourth pass, same day: C-1, the value-binding research closure
+
+A cryptographer audited **C-1** (the closed value-binding / range-proof research item, resolved negatively by D9). The
+negative result reproduces; the closure and its cost basis do not.
+
+**Reproduced:** the slot decomposition and the obstruction experiments (`experiments/value_binding_obstruction.py`,
+exit 0; the 200/200 digit-splice and balanced-pair-splice results exactly), the `LinearRelation` summed-residual defect
+and its opt-in repair, and the 85,248-byte prototype (a real 30-bit build verified in %TEMP%, 198 s) with the 25.7x
+arithmetic against 8,296 B.
+
+**Findings, and what was done:**
+
+1. **HIGH -- the budget denominator was a withdrawn target.** D7 (recorded *before* D9) withdrew the 8.3 KB row; the
+   operative budget is **120 KB wire per 2-in/2-out spend**. Against it the prototype is **1.78x**, and the paper's own
+   confidential transaction (~66 KB wire) is **0.55x -- inside the budget**, not "8x over". The same dead denominator
+   appears in C-1, D9, `ZK-CONSTRAINTS.md` and user-facing `EXCHANGE-INTEGRATION.md`. **Corrected in all four.** (The
+   audit also noted the shipped 2-in/2-out envelope is already 2.05x that row before any confidential layer, which D11
+   says.)
+2. **HIGH -- the item's own report says the done-when is unmet while the plan ticks it.** `docs/C-1-VALUE-BINDING.md`
+   says the done-when is "not met"; the plan's later paragraph says it "is met again" by P0-1b. P0-1b delivered a
+   construction, C-5's argument and proofs in both languages -- for **public-amount value binding**, not for the range
+   proof the research question was about. **C-1 reopened** until the owner restates which done-when reading the tick
+   means.
+3. **HIGH -- "unreachable" is stronger than the evidence.** The in-system slot-0 layer is conditional but exists, its
+   balance half is a public check *outside* the proof, and no construction is proved impossible for the system. The
+   supportable claim is that the paper's coefficient-domain encoding is inexpressible in the current relation class.
+   **Scoped** in C-1, D9's correction note and `EXCHANGE-INTEGRATION.md`.
+4. **MEDIUM-HIGH -- the product-set lemma is a sketch, not a theorem.** It ignores the coefficient-domain `h`-prefix and
+   global norm checks, and its constructive half is asserted, not tested; the auditor offered a counterexample candidate
+   (structural v-message splice). The *negative* result does not depend on the universal form, so it stands; the
+   document now says so, and `ZK-CONSTRAINTS.md` §6.1 already called this the load-bearing open question.
+5. **MEDIUM -- D9's first premise was false when recorded**, and its cost basis used the withdrawn budget. A dated
+   correction note was added to D9; the decision itself (amounts stay public) is unchanged, because its other two
+   reasons do not depend on the premise.
+
+Net: the plan's closed count dropped to 97 of 154, and the docs-truth gate now *computes* that headline from the
+checkboxes -- the reopening of C-1 immediately made the old number fail, which is the first time that check caught a
+change in the plan itself.
+
 ## What this review did not settle
 
 * C-3/C-4 (independent audits) — external, unchanged.
