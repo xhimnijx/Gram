@@ -8,6 +8,11 @@
 > [`docs/CONFIDENTIAL-V2-DESIGN.md`](CONFIDENTIAL-V2-DESIGN.md) §7 where the two disagree (review F9/F10). D15 sets the
 > bar: **no V2 protocol change is activated and no confidentiality claim is made until the soundness argument is
 > written and independently reviewed.** That bar is not met today, so nothing below is scheduled.
+>
+> **Round-2 review (2026-12-04, M1/M3).** The second independent review verified the round-1 fork-plan fixes and left two
+> residuals, both applied here: the claim that "V1 already retains every note" is corrected (§4 item 1 — V1 stores
+> `(key, value)`, and same-`(key, value)` outputs overwrite each other, W-2), and the same-block/coinbase key-collision
+> cases get fixtures (§5, M1). A10/range-all-four is now a recorded mandate, not an option (§7 item 6).
 
 ## 0. What the fork is, and what it is not
 
@@ -98,8 +103,15 @@ Committing `(P, C, hint)` and recomputing coins at apply time is right but incom
 [`docs/HEADER-COMMITMENTS.md`](HEADER-COMMITMENTS.md) §2) and must commit:
 
 1. **All notes ever created** — `(id, P, C, hint)`, not only the unspent set: the unfiltered ring draws from the whole
-   eligible history, and "never had a note, ever" (review F5) is a predicate over history. V1 already retains every
-   note (≈13,824 B each); V2 ledgers and checkpoints MUST NOT prune them.
+   eligible history, "never had a note, ever" (review F5) is a predicate over history, and the same-block uniqueness
+   rule needs the notes created earlier in the block (review M1; [MINT-3](CONFIDENTIAL-V2-MINT.md)). **V1 is not a
+   precedent for this set, and this plan no longer says it is.** V1's `outputs` map does not prune spent entries, but
+   it stores V1's public `(key, value)` — not a note record: no id, no `C`, no hint — and two outputs with the same
+   `(key, value)` share an `output_id` and the later overwrites the earlier, the W-2 note-identity defect
+   (`radix_testnet/chain.py:1440–1444`). V1 therefore does neither of the things V2 needs: it does not retain every
+   note, and it does not store what a note is in V2. The **13,824 B is the V2 record size** (2,048 key + 9,728 coin +
+   ≤2,048 hint), not V1's per-entry cost. V2 MUST write, retain and commit its own all-notes set; ledgers and
+   checkpoints MUST NOT prune it (round-2 M3/S4).
 2. **Spent tags**, for spend-once and replay, as today.
 3. **Eligibility**, so decoy selection and maturity are checked against committed state, not a node's private view:
    the reward-maturity map (a reward's key is ring-ineligible until `COINBASE_MATURITY`), the never-used-key
@@ -123,7 +135,12 @@ incremental root (PLAN S-1) must land before a real ledger; a rebuilt root is a 
 
 **Fixtures** are hand-written records with expected bytes, reviewed before code cites them: an empty-coinbase block; a
 coinbase block with fees; the two-branch reward derivation of §3; the 19-component `C` encoding plus a non-canonical
-refusal; the all-notes/eligibility/supply state-root leaves; a second-note-to-a-spent-key refusal. **Generated
+refusal; the all-notes/eligibility/supply state-root leaves; a second-note-to-a-spent-key refusal; and, for the
+same-block uniqueness rule (review M1), a second output to a key inside one transaction, a block where two
+transactions pay one key, and a coinbase reward key equal to an output key of its own block. Each same-block fixture
+carries the **parent-state control**: the key is fresh at the anchor, so a pre-block check passes and only the staged
+apply-time check refuses it; each needs an executable negative and a mutation proof ([MINT](CONFIDENTIAL-V2-MINT.md)
+§7 item 7). **Generated
 vectors** are `docs/vectors/consensus-v2.json` from a generator in the style of `experiments/consensus_vectors.py`,
 replayed by a test: V2 genesis per network, header layout v4, envelope v7 encode/decode with v6 refused by name,
 signed messages under each magic, the state root, reward coins with parent binding, the minted/treasury/burned
@@ -153,17 +170,22 @@ activate and V1 remains the shipped protocol.
 4. All-notes retention, the eligibility/supply roots and the state-root cost of §4; sequencing S-1 before launch.
 5. Shape and caps: 2-in/2-out versus 3-in/2-out, `MAX_PROOF_BYTES` at least 262,144, `MAX_BLOCK_BYTES`,
    `MAX_TRANSACTIONS` (review G5); protocol/envelope/state numbering (4/7/11) before the vectors freeze.
-6. A10: prove the range induction or accept the mandatory conservative range-all-four variant (+30,720 B, review F8).
+6. A10: prove the range induction. Until it is proved the conservative range-all-four variant is **mandatory**, not an
+   option, at +30,720 B (review F8; [DECISIONS](DECISIONS.md) D18).
 7. Scheduling and announcement: nothing before the review closes; no announcement channel exists today (X-5). An
    audit of the fork machinery (preflight, vectors, rollback) — the 2026-12-04 review did not cover it.
+8. The V2 route and claim level, **D17** (`docs/BLOCKED.md` §5): the owner must choose between route (ii), route (i) as
+   an explicitly unclaimed research prototype, or pausing V2. It remains **unsigned/pending**; this plan neither
+   decides it nor activates anything while it is open.
 
 ## 8. What would falsify this plan
 
 A V2 block accepted under V1 rules or a V1 block under V2 rules (dual-accept window); a reward coin derived
 identically on two branches with different parent hashes (binding absent); a valid spend of a note absent from the
-all-notes set, or a second note accepted for a key that has ever had one; a state-root mismatch between two
-implementations; `--check` drift in the V2 vectors; an activation record whose review digest does not match the review
-it names, or a build that starts while the record says `blocked`.
+all-notes set, or a second note accepted for a key that has ever had one — **including a key first paid earlier in the
+same block, a key paid twice by one transaction, or a coinbase reward key colliding with an output (review M1)**; a
+state-root mismatch between two implementations; `--check` drift in the V2 vectors; an activation record whose review
+digest does not match the review it names, or a build that starts while the record says `blocked`.
 
 **Status: nothing implemented, no code change, no activation scheduled. PLAN C-31's fork clause is specified here;
 the review's closure conditions remain open.**

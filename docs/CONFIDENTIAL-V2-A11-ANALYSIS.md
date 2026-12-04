@@ -9,6 +9,15 @@ Nothing here upgrades or downgrades a claim, and it is not evidence that CB-1 is
 dead. Reproduction: `python experiments/confidential_v2/a11_extraction.py` (standard library, toy only, exit 0); the
 numbers below are its output.
 
+> **Round-2 corrections (2026-12-04, independent round 2, finding E1/Q1).** The second review reproduced this
+> note's arithmetic and corrected three route claims, marked **(round-2 correction)** below: route (a)'s "printed
+> theorem" is **`B_0`-only**, not the extended anchor block `[B_c;b_c]`; route (e)'s "no division, no exactness"
+> is **incomplete**, because `H` is defined through the extracted opening; route (c) is a **costed option**, not
+> an impossibility — it repairs the price, not the extraction. The **scaled-down CB-1 experiment** (reduced
+> `d`, `q`, same `κ_c/λ_c = 18/21`, three target norms) is named in §5 as the decisive missing artefact. The
+> arithmetic (§2), the norm verdict (not viable at these parameters) and the recommendation not to claim A11 are
+> unchanged.
+
 ---
 
 ## 1. The question, and the short answer
@@ -113,19 +122,25 @@ factors, ASSUMPTIONS, A9 row). Division by `c*` is valid algebra but not norm-pr
 spread over `Z_q`, so `ρ_coin = H/c*` is short only when exactness makes it `ρ_ι`; "the coin opens" therefore does not
 give "a **short** opening", which CB-1 needs.
 
+**Round-2 correction.** This is also why route (e) below cannot drop the exactness requirement: its object
+`H = ρ_w* + c*·ρ̃*` is defined through the extracted opening, so a weak opening breaks `H` itself (§4 (e)).
+
 ## 4. Candidate repairs, with verdicts
 
 Each repair must bring the extracted object inside a stated length bound over a plausible hardness assumption.
-Verdicts: **viable**, **not viable at these parameters**, **needs a lemma nobody has**.
+Verdicts: **viable**, **not viable at these parameters**, **needs a lemma nobody has**, **costed option**.
 
 **(a) Tighter extraction, or a different anchor equation.** *Algebra/parameter change:* a strengthened extraction
 lemma returning the exact opening with `‖ρ̃* − ρ_ι‖ ≤ 2^11.95`; or, instead of exactness, carry the paper's **M-SIS
 branch**: a bad amount then yields either an `h` with bound `2^29.15` or an M-SIS solution for `[B_c;b_c]` at
-`2^30.15`, and value binding rests on A1 at that instance. *Verdict:* the exact-opening lemma **needs a lemma nobody
-has** and would contradict the paper's extraction shape, so it is not a derivation to be scheduled; the M-SIS-branch
-version is the only one with a printed theorem, but `[B_c;b_c]` has never been priced (C-2 not run,
-COIN-BINDING §4.3) and 1 bit of headroom means the instance must be priced at a 2^30-length target.
-**Not viable as stated at these parameters.**
+`2^30.15`, and value binding rests on A1 at that instance. *Verdict (round-2 correction):* the exact-opening lemma
+**needs a lemma nobody has** and would contradict the paper's extraction shape, so it is not a derivation to be
+scheduled. The M-SIS branch is the only one with a printed theorem, but that theorem is the paper's **`B_0`-only**
+statement, not a theorem for the extended anchor block `[B_c;b_c]` that V2's extraction actually needs; carrying it
+there is another A11-extension assumption. `[B_c;b_c]` has never been priced (C-2 not run, COIN-BINDING §4.3), and
+the 1.00 bit of headroom means the anchor-block instance must be priced at a `2^30`-length target before the branch
+means anything. **Not viable as stated at these parameters**; route (a) would require a new theorem covering
+`[B_c;b_c]` plus that pricing.
 
 **(b) Redesign the pad/anchor so extraction need not be divided by c*.** *Algebra/parameter change:* four shapes:
 move the pad block into the opened witness (homogeneous `B_c(ρ_w+ρ̃) = t_0`) — extraction returns the c*-scaled sum,
@@ -139,9 +154,12 @@ clean and it removes the exactness need for row (8), but it leaves CB-1 on the *
 change:* the multiplier is set by the challenge space (`E‖c*‖₁ = 0.75·d`), so it does not shrink with the witness
 width; widening the opening relative to the witness recovers only ~1.2 bits (`157/68 = 2.31`), and 6.6 bits needs a
 100× width, capped by design F2: hiding needs `κ_c < λ_c`, so the det margin peaks at ≈14.8 bits
-(review G6; ASSUMPTIONS, F2 row). Raising `q` by `2^7` raises `λ₁` by `2^6` (formula arithmetic),
-but `q` is consensus-frozen and any change reopens C-2/C-17; and it repairs the *price*, not the exactness step.
-*Verdict:* **not viable at these parameters**.
+(review G6; ASSUMPTIONS, F2 row). Raising `q` by `2^7` raises `λ₁` by `2^6` (formula arithmetic). *Verdict
+(round-2 correction):* **a costed option, not an impossibility.** In a hard fork `q` is a design parameter, so a
+larger parameter set is available at a price: a new `R_q` and slot structure, every parameter re-derived, C-2/C-17
+re-run, new proof size, ZK and consensus change. It repairs the **price** (the margin at which the c*-scaled target
+class is hard) but not the **extraction**: the weak-opening/normalisation gap, and the `c*` factor itself, are
+unchanged, so route (c) cannot close A11. It is a programme cost, not a soundness route.
 
 **(d) Owner route (ii) / ULP fallback.** *Algebra/parameter change:* a fully-splitting modulus (`q ≡ 1 mod 2d`) with
 the amount/coin relation proved as the public `Z_q`-linear relation of the ULP construction (Esgin–Nguyen–Seiler)
@@ -153,31 +171,58 @@ route, not as a repair of this construction at these parameters and not costed.*
 (ii) as the honest option if A11 cannot be fixed (review Q2 and §5 item 4).
 
 **(e) Restate CB-1 at the c*-scaled norm and keep the construction.** *Algebra/parameter change:* state CB-1 on the
-scaled object `H` (no division, no exactness lemma for the message row), with length bound equal to the extraction
-norm `2^24.8–2^29.2`. *Verdict:* **not viable as a security claim** — the instance lands inside the region where the
-project's own heuristic says short kernel vectors exist, and the claim would be "value binding has no security level".
-It is, however, the *honest fallback statement* if the programme keeps route (i).
+scaled object `H = ρ_w* + c*·ρ̃*` with length bound equal to the extraction norm `2^24.8–2^29.2`, dropping the
+division by `c*`. *Verdict (round-2 correction):* **incomplete, and not viable as a security claim.** The claim
+that this needs "no exactness" is not established: `H` is defined through the extracted opening `ρ̃*`, so if the
+extractor returns only a weak opening scaled by a challenge product (the paper's shape, §3), the object the
+restated CB-1 is stated about is not the object the argument needs — the definition relocates the exactness
+requirement rather than supplying it. As a security claim it also lands inside the region where the project's own
+heuristic says short kernel vectors exist, so the claim would be "value binding has no security level". It remains
+the honest fallback **record** — an explicit *no security level* statement — if the programme keeps route (i).
 
 ## 5. What evidence would settle it, and what the programme should do
 
-The decisive evidence is a **norm-bound lemma**: a written, checkable derivation (or mechanised proof) that the
-extracted opening blocks satisfy `‖ρ̃* − ρ_ι‖ ≤ 2^11.95` — equivalently a branch of SMILE's extractor that is exact
-and block-bounded. The documentary evidence against it is in the review record (weak opening, M-SIS escape, `[2021/564 pp.40-41]`), so
-it would have to contradict the paper's extraction shape. A **concrete break** would settle it the other way: an
-explicit short `h` (`B_c·h = 0`, `⟨b_c,h⟩ = c*Δe`) of norm `≤ 2^24.8`; unreachable at `d = 128`, `q ≈ 2^32`,
-`λ₁ ≈ 2^27–31`, so the feasible substitute is a **scaled-down instance** (reduced `d`, `q`, same `κ_c/λ_c = 18/21`) searched until the kernel-functional search becomes feasible. The single most informative run
-is **C-2 on `B_c` (18×21) and `[B_c;b_c]` at three target norms** — `2^19.95`, `2^24.8` (typical c*-scaled), `2^29.2`
-(worst case): if the estimate at the extraction norm is below the programme's floor, the construction is dead at
-these parameters; if it is above, the only remaining gap is the lemma.
+The positive evidence that would settle A11 in route (i)'s favour is a **norm-bound lemma**: a written, checkable
+derivation (or mechanised proof) that the extracted opening blocks satisfy `‖ρ̃* − ρ_ι‖ ≤ 2^11.95` — equivalently a
+branch of SMILE's extractor that is exact and block-bounded. The documentary evidence against it is in the review
+record (weak opening, M-SIS escape, `[2021/564 pp.40-41]`), so it would have to contradict the paper's extraction
+shape. A **concrete break** would settle it the other way: an explicit short `h` (`B_c·h = 0`, `⟨b_c,h⟩ = c*Δe`) of
+norm `≤ 2^24.8`; unreachable at `d = 128`, `q ≈ 2^32`, `λ₁ ≈ 2^27–31`, so the feasible substitute is a scaled-down
+instance.
+
+**The decisive missing artefact (round-2 correction): the scaled-down CB-1 experiment.** Reduce `d` and `q` while
+keeping `κ_c/λ_c = 18/21`, and search/estimate the kernel-functional problem `B_c·h = 0`, `(⟨b_c,h⟩)_0 ≠ 0` (and its
+`c*Δe` extraction-path form) at the **three target norms** already used above: `2^19.95` (the priced CB-1 region),
+`2^24.8` (typical c*-scaled object) and `2^29.2` (worst case). It is specified but **not run**, and what would count
+as a result either way:
+
+* **Negative for route (i).** If the reduced instance admits a short `h` at the `2^24.8–2^29.2` target class —
+  found by search at the smallest reduced parameters, or estimated below the programme's hardness floor — then the
+  *scaled* target class is reachable at the extraction norm. That is direct evidence that route (e)'s restated CB-1
+  cannot carry a security level and that value binding fails on route (i). Scaling is evidence, not a break at the
+  adopted parameters, but it is exactly the negative result the decision needs.
+* **Positive for route (i).** If the reduced instance refuses the search down to the smallest parameters where it is
+  feasible, and the C-2 estimate at the extraction norm stays above the programme's floor, the negative evidence is
+  withdrawn: the only remaining gap is then the extraction lemma (and `[B_c;b_c]` must still be priced at the
+  adopted parameters).
+
+Either way the experiment is evidence, not proof. **D17 should not decide between route (ii) and the explicitly
+unclaimed prototype without it.**
+
+The companion adopted-parameter estimate is **C-2 on `B_c` (18×21)** and on the anchor-block `[B_c;b_c]` at the same
+three target norms: if the estimate at the extraction norm is below the programme's floor, the construction is dead
+at these parameters; if it is above, the only remaining gap is the lemma (and, for the M-SIS branch, the
+`B_0`→`[B_c;b_c]` extension of route (a)).
 
 **Recommendation.** (1) Record A11 as *quantitatively incompatible with SMILE's extraction and the CB-1 margin as
 written*, not as an unwritten derivation to be scheduled. (2) Keep CP unproven; no value-binding, confidentiality or
-anonymity claim follows. (3) Put the owner decision — route (ii) vs the scaled restatement with an explicit
-no-security-claim — ahead of further pad/anchor work. (4) If route (i) is retained, restate CB-1 in projected/scaled
-form with the extraction norm as its length bound, then run C-2 before more layout work. (5) Canonicalisation (C-25)
-and the pad rule (C-30) are necessary and **orthogonal** — they do not touch A2. (6) Do not quote the 7.5-bit margin
-as the margin of the reduction A11 needs; it is the margin of the *unscaled* problem, and the c* factor is exactly
-what the reduction cannot pay.
+anonymity claim follows. (3) Put the owner decision — route (ii) vs route (e) as an explicit *no security level*
+record — behind the scaled-down CB-1 experiment and C-2, not ahead of them. (4) If route (i) is retained, restate
+CB-1 in projected/scaled form with the extraction norm as its length bound — noting the exactness gap of route (e) —
+then run C-2 and the scaled experiment before more layout work. Route (c) is a costed parameter change that repairs
+the price, not the extraction. (5) Canonicalisation (C-25) and the pad rule (C-30) are necessary and **orthogonal** —
+they do not touch A2. (6) Do not quote the 7.5-bit margin as the margin of the reduction A11 needs; it is the margin
+of the *unscaled* problem, and the c* factor is exactly what the reduction cannot pay.
 
 ## 6. What this document is not
 

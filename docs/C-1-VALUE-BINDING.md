@@ -289,7 +289,7 @@ This argument rests on, and does not itself supply:
 3. **the α-slot accounting** (C2's per-constraint argument, `docs/ALPHA-SLOTS.md` says it
    is written down but not yet shipped as a soundness proof);
 4. **no-wrap**: `2^K ≤ q/2` and a consensus supply cap. The emission schedule totals
-   570,093,820 < 2^30 and `q/2 = 2,147,483,168`, so `K = 30` covers every amount once
+   570,100,000 < 2^30 and `q/2 = 2,147,483,168`, so `K = 30` covers every amount once
    (also `docs/PROOF-BUDGET.md` and C2's supply-cap work);
 5. **the independent-challenge relation mode** (§4.4), Python-only as yet.
 

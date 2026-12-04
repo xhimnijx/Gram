@@ -82,30 +82,46 @@ deterministic dilution is a second, independent shrink.
 
 ## 2. The unfiltered ring policy for V2
 
-### 2.1 Four conditions for "the filter is gone"
+### 2.1 Six conditions for "the filter is gone"
 
-Removing the class row is necessary, not sufficient; the effective set is the ring only if all four hold.
+Removing the class row is necessary, not sufficient; the effective set is the ring only if all six hold.
 
-**Normative addition after the 2026-12-04 review (D1/D3).** The coin pads must be fresh and independent. A
-wallet that sets `ρ̃ = ρ_ι` (equivalently `ρ_w = 0`, the shortest response) makes the true member's
-verifier-derived coin components identically zero and reveals the index; this is verifier-unenforceable and
-therefore a **wallet rule**, not a protocol property (PLAN C-30). The rule — freshness, independence, the
-prohibition on any deterministic function of `ρ_ι`, the implementation sites and the negative test — is normative in
-`docs/CONFIDENTIAL-V2-PAD-RULE.md`. And the attacker-visible set under pool
-share `f` is `(1−f)·min(R,P)`, not the unconditional ring; reports must state the worst observed share.
+**Normative addition after the 2026-12-04 reviews (D1/D3; round-2 P1-P5).** The coin pads must be fresh and
+independent. A wallet that sets `ρ̃ = ρ_ι` (equivalently `ρ_w = 0`, the shortest response) makes the true member's
+verifier-derived coin components identically zero and reveals the index. The canonical case is **not purely a wallet
+matter**: a consensus check can refuse a statement containing an identically-zero member component — or, operationally,
+an input whose `T_0` equals a ring member's ledger coin head — cheap and index-blind, recommended by review P1 but **not
+adopted or implemented** (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §3). What remains verifier-unenforceable is freshness,
+independence, the sampling distribution, and the zero/constant/affine/public-Δ/reused pads that pass that check; those are
+the **wallet rule** (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §1, §4, §5): a fresh independent draw per input coin, never a
+function of `ρ_ι`, output pads = the recipients' KDF openings under a reconciled short bound, and one fresh `r_comm` with
+no pad reuse. Anonymity is therefore conditional on wallet behaviour **even with** the check in force. The
+attacker-visible set under pool share `f` is `1 + (1−f)·(min(R,P) − 1)` — the signer is always in the ring — not the
+unconditional `min(R,P)`; reports must state the worst observed share (review P5).
 
 1. **No value-class or filter component.** Neither the wire nor the verifier-derived statement carries a per-member
    value class or filter: nothing computed from a note value separates candidate members (`b_j = has_note_value(P_j, V)`
    is gone). Each member's coin `(t_{0,j}, u_j)` enters only as a hiding commitment, shifted by the public fresh anchor
-   `(−T_0,in, −t'_in)`; that the message component `u_j` contains the member's value is not a class, because the
-   commitment hides it and no verifier component is a function of it. The coin-binding layer must not dereference the
-   input note's commitment: if the balance proof names which ring member's commitment is the input, the effective set
-   is 1 whatever the class row does. Test: re-randomise every member coin's opening in the anchor (same values, fresh
-   hiding randomness) and re-derive the statement — no per-member component may be a function of a value or become
-   constant, no member may be singled out, and acceptance of the rebuilt honest proof must be unchanged. (The earlier
-   "permute every note value in the anchor" test was undefined: the V2 anchor stores no plaintext values — review D5.)
-   This is the open coin-binding problem in `docs/CONFIDENTIAL-V2.md` §3 and §5 and `docs/C-1-VALUE-BINDING.md` §4.3 —
-   a hard requirement on workstream B.
+   `(−T_0,in, −t'_in)`. **This is where the earlier wording was literally false (review D5/P5):** the message component
+   `u_j = <b_c,ρ_j> + v_j·e` *is* a function of the member's value `v_j`, so a verifier-derived component does depend on
+   note values; what makes it not a filter is that the commitment **hides** the value and the component is shifted by a
+   fresh, member-independent pad, so no public computation yields a value class and no member is singled out. The
+   condition is therefore conditional on §2.1.2 (hiding commitments) and on the pad rule (PAD-RULE §1-§5), and the claim
+   is exactly "no value-class/filter component", not "no component depends on a value". The coin-binding layer must also
+   not dereference the input note's commitment: if the balance proof names which ring member's commitment is the input,
+   the effective set is 1 whatever the class row does (still an open requirement on workstream B).
+   **Defined test (replaces the undefined "permute every note value in the anchor"):** in the toy statement model, build
+   the per-member components `(t_0,j − T_0,in, u_j − t'_in)` twice — same keys/positions, two different hidden value
+   assignments, each coin re-committed with fresh hiding randomness and each input pad freshly drawn. Require: (a) the
+   verifier-visible zero-component detector returns nothing in both; (b) no member is singled out by any class or
+   degeneracy test (no component is constant across members, no member is distinguishable by its component shape); (c)
+   re-drawing the hiding randomness or the pad for a fixed value changes the component, so no component is a function of
+   the value alone; and (d) acceptance of the honest proof is unchanged (checked by the honest proof/statement tests;
+   the component model checks (a)-(c)). **Negative control:** a statement carrying the
+   shipped class row `b_j = has_note_value(P_j, V)` MUST be flagged by the same test. Executable:
+   `anonymity_simulation.value_class_check()` in `experiments/confidential_v2/anonymity_simulation.py`, exercised by
+   `tests/test_ring_policy_v2.py`. This is the open coin-binding problem in `docs/CONFIDENTIAL-V2.md` §3 and §5 and
+   `docs/C-1-VALUE-BINDING.md` §4.3 — a hard requirement on workstream B.
 2. **Hiding notes.** Commitments must be probabilistically hiding with fresh randomness per note. Deterministic
    commitments let an observer group notes by value without opening anything; the filter returns from outside the proof
    system.
@@ -114,7 +130,26 @@ share `f` is `(1−f)·min(R,P)`, not the unconditional ring; reports must state
    column shows the young-chain cost of keeping them.
 4. **Value-blind selection.** The draw takes only public keys, public ages and fresh randomness — never values,
    commitments, hints or the spender's secret, and never a deterministic function of the spender's key (which would let an
-   observer recompute each candidate's ring and identify the signer directly).
+   observer recompute each candidate's ring and identify the signer directly). **Negative control:** a deliberately
+   value-reading fake selector *with the same signature* (it consults a side table keyed by the public keys) MUST fail
+   `anonymity_simulation.value_blindness_check()` (review P5). An API-shape check with no negative control passes any
+   same-signature side-table selector.
+5. **Tag→key unlinkability (L3), so spent keys stay plausible.** The effective set is the ring only if an attacker
+   cannot link a public tag (or a spend) to a ring member better than `docs/SOUNDNESS-PROOFS.md` L3 allows. Spent keys
+   remain in `E` (§2.2), which is what makes them usable decoys; if a public tag→key or spend→key test existed, the
+   attacker could rule out every member whose key had already spent — the survivors would shrink below the ring and the
+   effect would be a survival-weighting leak, not extra privacy. L3 claims only key determination under the `c*`-unit
+   condition and no shipped rule attributes a tag to a member; the condition must be stated, not assumed away (review
+   P6). **Open item:** the tag's `c*`-unit condition is a soundness boundary (`docs/ANONYMITY-V2.md` §5 falsifier); a
+   future linkage rule would need both L3 and a fresh anonymity analysis.
+6. **A pinned ring-selector trust actor.** The effective-set target is only meaningful once it is fixed *who* chooses
+   the ring — node/validator or wallet — and from which randomness (review P6). Today the node builds the ring
+   (`Chain.ring_for`) and D2 says the sender must not be able to choose a ring over its own keys; V2 should preserve
+   node-side selection from public anchor state and a fresh CSPRNG (or a public beacon), with the wallet unable to bias
+   it. If the wallet selects instead, consensus can check only eligibility, distinctness, size and the ordered ring
+   digest (§2.5), so the anonymity target becomes conditional on wallet behaviour as well. **This is OPEN:** the actor
+   and its randomness source are not pinned in any V2 document or parameter set yet, and reports must name the actor
+   they assume until they are.
 
 ### 2.2 Eligibility: `E(anchor)`
 
@@ -128,8 +163,9 @@ spender's key appears once, and members are distinct keys.
 rule attributes a tag to a ring member, and `docs/SOUNDNESS-PROOFS.md` L3 claims only key-determination under the
 `c*`-unit condition. A public tag-to-key test would be a lattice problem; excluding spent decoys by consensus would need
 exactly that linkage, trading a real property for an efficiency. Spent keys stay in the pool (only immature keys leave),
-so a spent-note key is indistinguishable from an unspent one and costs the attacker-visible set nothing; a wallet should
-exclude keys it knows it spent — hygiene, not consensus.
+which relies on the **L3 condition of §2.1 condition 5**; so a spent-note key is indistinguishable from an unspent one
+and costs the attacker-visible set nothing while L3 holds. A wallet should exclude keys it knows it spent — hygiene, not
+consensus.
 
 **One-time address hints do not enter eligibility.** `HINT_BYTES = 1,088 + 1 + 16 = 1,105` bytes
 (`radix_testnet/stealth.py`); hinted and plain outputs are both eligible keys and the hint reveals no value. Its presence
@@ -166,15 +202,24 @@ spends from the first payment should seed at least `MIN_SPEND_POOL` spendable no
    `q ≈ p` flattens the age channel. No measured spend-age distribution exists for this chain, and the privacy property
    keeps real spend ages off-chain, so calibration needs wallet-side ground truth from a testnet window. Until then:
    uniform, a published age-heuristic test, and no age-resistance claim.
-4. **Freshness:** selection randomness must be independent of the spender's key and note, and never deterministic from
-   the spender. Today the node builds the ring (`Chain.ring_for`) and D2 says the sender cannot choose a ring of their
-   own keys; V2 should preserve that.
+4. **Freshness and trust actor.** Selection randomness must be independent of the spender's key and note, and never
+   deterministic from the spender. Today the node builds the ring (`Chain.ring_for`) and D2 says the sender cannot choose
+   a ring of their own keys; V2 should preserve that. **The trust actor is OPEN and must be pinned before §4 item 5
+   applies:** who selects (node/validator vs wallet) and from which randomness source (§2.1 condition 6). The model
+   selector `radix_testnet/ring_policy_v2.select_ring` is wallet-side and does **not** enforce the consensus size rule
+   (D4/C-30 open: it takes the size from its caller); a node-side selector still has to be specified and agreed by both
+   wallet and verifier.
 
 ### 2.5 What consensus can and cannot enforce
 
 The verifier enforces eligibility, distinctness, size and the ordered ring digest, not the decoy *distribution*: any
 eligible subset is a legal ring, so a buggy or hostile wallet can still choose badly. §4 is therefore conditional on the
-honest selector; consensus guarantees only "no ineligible member" and "size = `min(R, |E|)`".
+honest selector and the pinned trust actor (§2.1 condition 6, §2.4.4); consensus guarantees only "no ineligible member"
+and "size = `min(R, |E|)`". It does **not** enforce the size rule in the experimental selector yet — `select_ring` takes
+the size from its caller (review D4/P5, C-30 still open). One thing consensus *can* enforce, and does not today, is the
+canonical pad leak: a rule rejecting any statement with an identically-zero member component (or an input `T_0` equal to
+a ring member's ledger coin head) is cheap and index-blind (PAD-RULE §3, review P1). It is recommended, not adopted, and
+it does not substitute for the wallet rule because zero, constant, affine and reused pads pass it (PAD-RULE §1, §3).
 
 ## 3. The leaks that remain
 
@@ -191,31 +236,50 @@ Hidden values remove one filter, not the graph.
 | **Spending patterns** — deterministic coin selection: exact match, then smallest covering note, then least-change pair, older pair on ties. | No. | Randomised selection with a privacy objective; measure the cost. |
 | **Timing, anchor, reorg** — the anchor is the parent block; ring contents show the wallet's view; a reorg can orphan the anchor state. | No; bootstrap may worsen it. | Anchor policy (k-deep parent), confirmation waits, reorg monitoring. Network-layer anonymity is out of scope. |
 | **Commitment and proof shape** — deterministic commitments group equal values; size-dependent proofs leak amounts. | A requirement on B, not a residual. | Hiding commitments, fresh randomness, fixed-size proofs (`K = 30` planes) and outputs; tests in §4. |
+| **Pad entropy and distribution** — a pad equal to the note opening (or zero, constant, an affine shift, or reused) reveals the index and/or amount relations. | A wallet requirement, not a residual — but the canonical case is partly verifier-detectable. | The pad rule (`docs/CONFIDENTIAL-V2-PAD-RULE.md`) plus the recommended, unadopted zero-component consensus check (§2.1); tests in PAD-RULE §5. |
 
 ## 4. Acceptance criteria (targets, not results)
 
 1. **Structural.** No wire field or verifier-derived per-member component is a value class or filter, and no coin is
    dereferenced; the class row is gone in Python and Rust, and each member coin enters only as a hiding commitment.
-   Test: re-randomising every member coin's opening (same values, fresh hiding randomness) singles out no member and
-   leaves every verdict unchanged. (The earlier "permute every note value in the anchor" test was undefined: the V2
-   anchor stores no plaintext values — review D5.)
+   Test: the defined value-class test of §2.1 condition 1 — re-committing every member coin with fresh hiding randomness
+   and every input pad freshly drawn must single out no member and leave every verdict unchanged, and no
+   verifier-visible coordinate may be a value class (the component may depend on the value only through the hiding
+   commitment, never as a public function); its negative control (the shipped class row
+   `b_j = has_note_value(P_j, V)`) MUST be flagged. (The earlier "permute every note value in the anchor" test was
+   undefined: the V2 anchor stores no plaintext values — review D5.)
 2. **Hiding.** Equal-value notes have different commitments; proof and output size are constant across values.
 3. **Eligibility.** On a synthetic chain, every ring member is in `E(anchor)` — no never-used, immature or burned keys, no
-   duplicates — and size is exactly `min(R, |E|)`.
+   duplicates — and size is exactly `min(R, |E|)`. Spent keys stay in `E` only while the L3 condition (§2.1 condition 5)
+   holds.
 4. **Value-blind selection.** The selector takes no value/commitment/hint/spender secret; the same keys and RNG seed give
-   the same ring after permuting the values (the simulation prints this check).
-5. **Effective set.** Target: the attacker-computable plausible set is `min(1,024, P)`, i.e. 1,024 on every spend once
-   `P ≥ 1,024`. Measured on synthetic chains first, then on a live testnet.
-6. **Entropy.** Uniform-posterior target `H = log2(min(1,024, P))` — 10.0 bits at full ring. Against a stated
-   age/survival/change attacker, target `H ≥ 9.90` bits at full ring; bootstrap rows report their true `log2(P)`, not 10.
+   the same ring. **Negative control:** a deliberately value-reading fake selector with the same signature (consulting a
+   side table keyed by the public keys) MUST fail `anonymity_simulation.value_blindness_check()` (review P5); an
+   API-shape check with no negative control would pass it.
+5. **Effective set.** Target: the attacker-computable plausible set is `E_eff(f) = 1 + (1−f)·(min(1,024, P) − 1)` at a
+   stated adversary pool share `f` (and a pinned ring-selector trust actor), not the unconditional `min(1,024, P)`. At
+   `f = 0` this is `min(1,024, P)`; at `f = 1` it is 1; at `P = 1` it is 1; at `P = 0` it is 0. Attribution to another
+   user is not exclusion and must not be counted in `f`. Measured on synthetic chains first, then on a live testnet, with
+   the share and trust actor reported.
+6. **Entropy.** Uniform-posterior target `H = log2(E_eff(f))` at the stated share — 10.0 bits at a full ring only when
+   `f = 0`; against a stated age/survival/change attacker, target `H ≥ 9.90` bits at full ring and `f = 0`; bootstrap
+   rows report their true `log2(P)`, their `f` and their `H`, never 10.
 7. **Bootstrap contract.** Below threshold: refuse or report exact `log2(P)`; never pad, never fall back to value classes;
    launch seeding should give `P ≥ MIN_SPEND_POOL` from the first ordinary spend.
 8. **"1024 → n_V fixed" means all of:** the filter is gone from both verifier statements; decoys come only from `E`;
-   selection is value-blind; the measured effective set equals the ring; small pools are disclosed; Python and Rust
-   agree. Only then may a document say the effective set is the ring subject to pool size.
+   selection is value-blind (with the negative control); the pad rule is obeyed and the zero-component consensus check is
+   either in force or the residual leak is stated (PAD-RULE §3); tag→key unlinkability (L3) holds so spent keys remain
+   plausible; the ring-selector trust actor is pinned; the measured effective set equals `E_eff(f)` at the stated share;
+   small pools are disclosed; Python and Rust agree. Only then may a document say the effective set is the ring subject
+   to pool size, share and L3.
 9. **Adversary simulations (future gate).** Age-heuristic, ring-overlap, change-timing and fee-linkability simulations
    must not identify the spender better than `1/R` beyond a stated tolerance. This needs testnet-wallet ground truth, not
    public chain data.
+10. **Pad rule.** The wallet rule of `docs/CONFIDENTIAL-V2-PAD-RULE.md` is normative and has its negative tests: the
+    canonical leak, and the zero/constant/affine/public-Δ/reused pads that pass the recommended verifier check, are each
+    flagged by the builder-side model, while a fresh pad is not (§5 of that document). The recommended zero-component
+    consensus check is not enforced by any code in this tree; if it is not activated, a canonical leak is a live wallet
+    failure and the anonymity target is conditional on wallet behaviour.
 
 ## 5. What would falsify this
 
@@ -227,6 +291,15 @@ Hidden values remove one filter, not the graph.
 * Never-used, immature or burned keys surviving in ring selection — the effective set is smaller than the ring, and the
   `V2-naive` column is the honest number.
 * A selector that reads values, or is computable from the spender's key — recomputation identifies the signer.
+* A pad equal to the note opening (or a zero, constant, affine/public-Δ or reused pad that passes the zero-component
+  check) in an accepted spend — the index and/or amount relations are public and the effective set is 1 for that spend,
+  permanently (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §2, §6).
+* A public tag→key or spend→key linkage (the L3 condition fails) — spent keys leave the attacker's plausible set and the
+  effective set falls below the ring even though every member is eligible (§2.1 condition 5).
+* A ring built by an unpinned trust actor, or from randomness the spender can influence — the effective-set target is
+  conditional on a selector nobody has fixed (§2.1 condition 6, §2.4.4).
+* A reported effective set that omits the adversary pool share or counts attribution as exclusion — `1 + (1−f)·(min(R,P)
+  − 1)` is the only honest form (§2.1, PAD-RULE §7).
 * A real spend-age/survival distribution so different from the policy that an age heuristic beats `1/R` — the entropy
   target fails even though the set-size target holds.
 * Change, timing, fee or ring-overlap analysis identifying the spender in a realistic simulation.
@@ -239,8 +312,13 @@ Hidden values remove one filter, not the graph.
 
 Workstream B must deliver one-of-ring coin binding that does not dereference the input commitment, hiding commitments,
 and fixed-size proofs and outputs; C must review anonymity with soundness, because the tag's `c*`-unit condition and the
-class row live at the same extraction boundary (`docs/SOUNDNESS-PROOFS.md`); E owns genesis seeding and the activation
-gate. Deliberately open: whether the fee stays public; which hiding commitment avoids reintroducing a class; how spend-age
-calibration can be collected without privacy-destroying telemetry; how fast the distinct-key pool grows under one-time
-addressing; and which change/timing policies the wallet can adopt. Until then the honest claim remains
-`docs/ANONYMITY.md`: signature-level 1-of-1,024, effective `1`-of-`n_V`, public amounts.
+class row live at the same extraction boundary (`docs/SOUNDNESS-PROOFS.md`); E owns genesis seeding, the ring-selector
+trust actor and the activation gate. Deliberately open: whether the fee stays public; which hiding commitment avoids
+reintroducing a class; **who selects the ring (node vs wallet) and from which randomness source** (§2.1 condition 6);
+**whether tag→key linkage (L3) can be shown to fail/weaken**, which decides whether spent keys stay usable as decoys
+(§2.1 condition 5); **whether the recommended zero-component pad check is activated** or the canonical pad leak remains a
+live wallet failure (PAD-RULE §3); the reconciliation of the fresh input-pad distribution with the KDF-derived output
+opening distribution under one short `r_comm` bound (PAD-RULE §1); how spend-age calibration can be collected without
+privacy-destroying telemetry; how fast the distinct-key pool grows under one-time addressing; and which change/timing
+policies the wallet can adopt. Until then the honest claim remains `docs/ANONYMITY.md`: signature-level 1-of-1,024,
+effective `1`-of-`n_V`, public amounts.

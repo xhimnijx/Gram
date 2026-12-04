@@ -212,9 +212,11 @@ For one relation: matrix 24 rows, witness 34, masking width `W_0 = kappa + lambd
 witness 68, `W_0 = 73`, four pad blocks add 84, so `W' = 157`; commitment components
 `10 head + 48 matrix + 5 descent/aux + 4 second-ring descent + 76 anchor + 60 range + 1 psi = 204`
 (`208` with the four carry components, review G4); relations
-2 range + 1 balance + 4 anchor zero-sum = 7, plus 60 beta checks. Proof size estimate:
-`204·512 + (68+157)·256 + 2·512 + 2·128 = 163,328` bytes (~159.5 KiB), or 165,376 B / 413,440 B wire with the four
-carry components (review G4); wire at the 2.5x envelope is ~408 KB (408,320 B).
+2 range + 1 balance + 4 anchor zero-sum + 2 canonical input (E8/E9; 7 before them) = 9, plus 60 beta
+checks. Proof size estimate:
+`204·512 + (68+162)·256 + 2·512 + 2·128 = 165,632` bytes (~161.8 KiB) under the adopted C-1 composition
+(two descents, `W_0` 78, `z` 162; DECISIONS D18), or 167,680 B / 419,200 B wire with the four carry
+components (round-2 review G4/S1; the retired D0 163,328 B figure is not current).
 Per-input ring statement data is 12.0 MiB (`1024 · 24 · 512` bytes), so the two-input digest is ~24 MiB and
 verification is ~1.0 s at the 19.5 us per set-matrix multiplication and 370 MB/s SHAKE256 quoted by
 `docs/CONFIDENTIAL-V2-DESIGN.md` §6 (formula arithmetic; not measured). The design's retired first-pass estimate
@@ -285,8 +287,10 @@ and M-LWE hiding unavailable (`docs/CONFIDENTIAL-V2-ZK.md` §2.5).
 The member vector carries exactly one coin per member. If a key can hold several notes, the statement is ambiguous:
 which `(t_0,u)` is "the" coin, and the tag (per key, unchanged) would spend the key rather than one note, silently
 destroying the others (risk attack 7). One-note-per-key is therefore a **consensus requirement of the coin-binding
-layer**, not a wallet convention: an output or coinbase paying a key already present at the anchor is refused
-(`docs/CONFIDENTIAL-V2-MINT.md` MINT-3). Given it, the tag identifies the key and the key identifies the coin. The
+layer**, not a wallet convention: an output or coinbase paying a key that has **ever** had a note is refused at
+apply time — including notes created earlier in the same transaction or block, with the coinbase reward note
+written last (`docs/CONFIDENTIAL-V2-MINT.md` MINT-3; round-2 review M1 corrected the earlier "already at the
+anchor" wording, which read pre-block). Given it, the tag identifies the key and the key identifies the coin. The
 C-8 hints are orthogonal: a hinted note is still one note under one key, and the hint contains no value or coin
 opening in clear.
 
@@ -380,8 +384,8 @@ surface (a reused pad would reintroduce the filter from outside the proof system
    **norm bound on the extracted commitment-opening blocks** (`rho_tilde*`) is not derived here; the short-`h` step
    (14) needs it, and without it the reduction does not go through. This is the sharpest technical gap.
 3. **The `c*`-unit distribution** for the new rows (open item 9 of `docs/SOUNDNESS-PROOFS.md` §8, now used for value).
-4. **A6 / alpha-slot accounting** for 60 beta checks and 7 relation challenges (the challenge-weighted zero-sum
-   relation in particular), and for the extended witness width.
+4. **A6 / alpha-slot accounting** for 60 beta checks and 9 relation challenges (7 before the canonical input
+   relations E8/E9; the challenge-weighted zero-sum relation in particular), and for the extended witness width.
 5. **Parameters and estimates**: note-coin `(kappa_c, lambda_c)`, pad block widths, witness norm bounds, the `A`/`B0`
    M-SIS re-prices, the hiding instance for the input-amount anchor.
 6. **A9, the two-relation composition**, and its interaction with the shared `r_comm` and the pad blocks.

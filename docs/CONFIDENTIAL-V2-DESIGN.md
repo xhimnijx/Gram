@@ -60,8 +60,10 @@ range/carry rows and `LinearRelation` with independent challenges; the Gaussian 
 step; the Fiat–Shamir transcript discipline (and its Python/Rust parity requirement).
 
 **Changed shape (same code, new parameters):** matrix height 6 → 24 per input relation (48 for the
-2-in/2-out composition); masking width W 31 → 91 (1-in/1-out) / 157 (2-in/2-out, pads included);
-response `z` 157 components and `z'` 68; commitment components 21 → 204 (208 with the four carries).
+2-in/2-out composition); base masking width `W_0 = 78` (two descents, four pads included), so `z = 162`
+(1-in/1-out: `W_0 = 49`, `z = 91`); commitment response `z' = 68`; commitment components 21 → 204
+(208 with the four carries). This is C-1, adopted in DECISIONS D18 and pinned by
+`radix_core/candidate_b/lattice/v2_statement.py`.
 
 **New:** the two-ring composition (one proof, two set-matrix relations, one shared witness); the note
 value commitment and its parameters; the 19 coin rows per relation (18 `B_c` + 1 `b_c`; the class row is
@@ -139,8 +141,9 @@ coin-binding §4.5).
 | `b_c` | 1 | `u_j − t'_in` | `rho_w` | coin message, one amount row |
 
 24 rows per relation (48 rows for the 2-in/2-out composition). Witness `w = (s_1, rho_w1, s_2, rho_w2)`,
-34 components per relation and 68 for the transaction; masking width `W_0 = 73`, the four pad blocks add
-84, so the response width is 157 and the commitment response `z'` is 68. There is deliberately **no** row
+34 components per relation and 68 for the transaction; with two descents and the four pad blocks the base
+masking width is `W_0 = 78`, so the response width is 162 and the commitment response `z'` is 68 (C-1,
+adopted in DECISIONS D18). There is deliberately **no** row
 carrying `u_j` alone: it enters only through the amount row's shifted member component, because
 `b_c·rho = u_j` would fail honestly (the amount is a committed message, not a witness coordinate) — the
 (E4)/(E5) cancellation replaces it.
@@ -155,10 +158,12 @@ M_i · w = E^(i)_{iota_i}        (honest)      extracted:  M_i · w* = c_i* · E
 
 `M_1` and `M_2` share the **24-row block list** (adopted; the earlier `R_in`/`R_out` numbering is the
 superseded first pass — see the reconciliation note at the top of §3) and differ in the member
-vectors. Both recursions run with independent challenge streams (one fresh challenge per equation, drawn
-after the commitments and before `psi`, as the independent-relation mode does). The witness is shared,
-which is what ties the two key secrets, the coin openings and `r_comm` together; the two relaxation
-factors `c_1*, c_2*` are independent and both must be units. The **two-ring composition is new**: SMILE's
+vectors. **Corrected 2026-12-04 (round-2 review S2, superseding the first-pass wording):** a single SMILE
+instance has one `c'`, hence **one shared `c*`**, and the two relations use **two descents** (one per input).
+Independent `c_1*, c_2*` was unimplementable in one instance; it is the D2 fallback only. The witness is
+shared, which is what ties the two key secrets, the coin openings and `r_comm` together; the single `c*`
+must be a unit. The composition C-1 is specified in `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` and adopted
+as the design record by DECISIONS D18 (still unproven). The **two-ring composition is new**: SMILE's
 Fig. 8 recursion proves one relation, and running it twice on a shared witness is a row-wise composition
 the paper does not state (assumption A9).
 
@@ -243,9 +248,11 @@ than a size side-effect. The supply arithmetic is consistent once the **minted p
 '2,000 excess / early halt' claim was retracted on 2026-12-04 (it counted the unminted genesis emission), and
 no fork change is needed for it.
 
-**Range soundness and alpha-slot accounting (A6).** 60 β checks (2 outputs × 30 planes; 120 if the
-conservative range-all-four variant is taken) plus **9 relation challenges** after the canonicalisation
-relations E8/E9 (7 before; the earlier "3 relations / 63 pairs" counted the amount layer only). The A6
+**Range soundness and alpha-slot accounting (A6).** **Range-all-four is mandatory until A10 is proved**
+(DECISIONS D18, +30,720 B), so the shape is 120 β checks plus **11 relation challenges** after the
+canonicalisation relations E8/E9 and the fourth range relation (7 before; the earlier "3 relations / 63
+pairs" counted the amount layer only). With the round-2 zero-sum correction the A6 count is **203 roots**
+and the honest budget is ≈2^-119.46 — no 2^-120 claim (`docs/ALPHA-SLOTS-V2.md`). The A6
 argument itself is **not written** — `docs/ALPHA-SLOTS.md` says so (review C1); the earlier sentence here
 claiming it was written for the 2-per-amount layout was wrong. `docs/ALPHA-SLOTS-V2.md` is the draft for the
 69-pair count (60 β + 9 η), and it does not preserve a 2^-120 claim (review C2).
@@ -287,39 +294,45 @@ one-proof-per-transaction shape.
 
 ## 6. Size and performance estimate (2-in/2-out, ESTIMATE)
 
-> **Formula arithmetic, not measurement.** These figures are computed on the adopted 24-row per-input /
-> 48-row 2-in/2-out layout (`radix_core/candidate_b/lattice/v2_statement.py`; coin-binding §3.7), with
-> the review's G4 carry caveat stated.
+> **Formula arithmetic, not measurement.** These figures are the **adopted C-1 statement** (one SMILE
+> instance, two descents, one `c'`, one shared `c*`; `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` §2-§3) on the
+> 24-row per-input / 48-row 2-in/2-out composition, computed by
+> `radix_core/candidate_b/lattice/v2_statement.py`, with the review's G4 carry caveat stated.
 
 ```
-components = 10 head + 48 matrix + 5 descent/aux + 4 second-ring + 76 anchor + 60 range + 1 psi = 204
-  (208 / 165,376 B if the design's four carry components are kept; review G4)
-z' = 68 x 256 B,  z = 157 x 256 B,  h + omega = 1,024 B,  challenges = 256 B
-proof = 204*512 + 225*256 + 1,024 + 256 = 163,328 B          (~159.5 KiB)
-wire  = 163,328*2.5 + 2*1024 refs*16 + keys/hints/tags (base64url) + 256 B  ~= 408,320 B  (~399 KiB)
-  (165,376 B proof / 413,440 B wire if the design's four carry components are kept; review G4)
-# Adopted figures, formula arithmetic, not measurements; 204 is a lower bound. Provenance:
-# radix_core/candidate_b/lattice/v2_statement.py and coin-binding §3.7.
+components = 10 head + 2*29 descent messages + 76 anchor (4 coins x 19) + 60 range = 204
+  (208 / 167,680 B if the design's four carry components are kept; review G4)
+z' = 68 x 256 B,  z = 162 x 256 B,  h + omega = 4 x 512 B,  challenges = 2 x 128 B
+proof = 204*512 + 230*256 + 2,048 + 256 = 165,632 B          (~161.8 KiB)
+wire  = 165,632*2.5 = 414,080 B                              (~404.4 KiB)
+  (167,680 B proof / 419,200 B wire if the design's four carry components are kept; review G4)
+# Adopted C-1 figures, formula arithmetic, not measurements; 204 is a lower bound. The 2.5x is the
+# measured whole-envelope/proof ratio (docs/PROOF-BUDGET.md §2.3): the ring references and the base64url
+# keys/tags/hints are inside it, not added again (review S4). Provenance:
+# radix_core/candidate_b/lattice/v2_statement.py and docs/CONFIDENTIAL-V2-A9-COMPOSITION.md §2.
 ```
-> **Composition cost (2026-12-04).** The estimate above assumes the documented single descent. The specified
-> C-1 composition (two descents, one `c'`, shared `c*` — `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`) costs
-> **165,632 B** proof / 414,080 B wire because `W_0` must count two descents (W_0 = 78, z = 162). The
-> 163,328 B figure is internally inconsistent: its component count budgets two descents while `W_0` counts one.
-> `MAX_PROOF_BYTES = 262,144` still fits both.
+> **Composition — C-1 is adopted (2026-12-04).** The block above is the C-1 arithmetic: one instance, two
+> descents, one `c'`, one shared `c*` (`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` §2). The two descent message
+> families make `W_0 = kappa + lambda + 2(k + 2m + 1) = 78` and `z = 162`; the retired single-descent D0
+> arithmetic (`W_0 = 73`, `z = 157`, 163,328 B / 408,320 B) mixed a two-descent component count with a
+> one-descent `W_0` and is not a current figure (figure ledger §2). The D2 fallback — two `c'` draws — is
+> 165,760 B and is not the statement. `MAX_PROOF_BYTES = 262,144` still fits.
 
 
-Reasoning: the 2.5× is `docs/PROOF-BUDGET.md`'s measured JSON/hex envelope growth (lower end); references
-are 12-byte hashes as 16 base64url characters (32,768 B for two rings); keys, tags and hints are
-base64url at 4/3. The proof is **7.01× the current tagged proof** (23,296 B, measured) and **1.92× the
-slot-0 prototype** (85,248 B, measured); the wire row is **3.40× D7's operative 120 KB wire row** and
-~49× the withdrawn 8,296 B target, which is why that target is not used. Verification: 2 × 1,024 × 24 =
-49,152 set-matrix ring multiplications at the repo-measured 19.5 µs plus ~24 MiB of ring digest at
-~370 MB/s → **≈1.0 s desktop per spend** (no phone claim; D7's phone row is withdrawn).
+Reasoning: the 2.5× is `docs/PROOF-BUDGET.md`'s measured whole-envelope/proof growth (2.5-2.7×, lower
+end), so it already contains the two ring-reference vectors (12-byte hashes as 16 base64url characters =
+32,768 B for two rings) and the base64url keys/tags/hints; adding those to the product would double-count
+them, which is why the earlier wire line could not sum (review S4). The proof is **7.11× the current
+tagged proof** (23,296 B, measured) and **1.94× the slot-0 prototype** (85,248 B, measured); the wire row
+is **3.45× D7's operative 120 KB wire row** and ~50× the withdrawn 8,296 B target, which is why that
+target is not used. Verification: 2 × 1,024 × 24 = 49,152 set-matrix ring multiplications at the
+repo-measured 19.5 µs plus ~24 MiB of ring digest at ~370 MB/s → **≈1.03 s desktop per spend** (no phone
+claim; D7's phone row is withdrawn).
 
 Consequences: `MAX_PROOF_BYTES` must rise from 65,536 to at least **262,144** (the adopted proof is
-163,328 B; the earlier 131,072 proposal rejects it — review G5; 159.5 KiB <
-256 KiB). At 1 MB blocks the envelope allows 2 transactions (the adopted wire row is ~408 KB; review G5),
-so `MAX_BLOCK_BYTES` must rise (proposal 4,000,000 → ~8 tx/block). Both are fork changes.
+165,632 B; the earlier 131,072 proposal rejects it — review G5; 161.8 KiB < 256 KiB). At 1 MB blocks the
+envelope allows 2 transactions (the adopted wire row is ~414 KB; review G5), so `MAX_BLOCK_BYTES` must
+rise (proposal 4,000,000 → ~8 tx/block). Both are fork changes.
 
 ---
 
@@ -396,8 +409,8 @@ prints the block/row layout, commitment and witness widths, relation symbols, al
 the estimate table and the risk flags. It builds no proof and measures nothing; a green run means the
 layout is dimensionally self-consistent. **Caveat (review G7):** this script still prints a superseded
 first-pass layout, so its component and byte figures must **not** be quoted; the adopted arithmetic is
-`radix_core/candidate_b/lattice/v2_statement.py` (24/48 rows, `z'` 68 / `z` 157, 204 components,
-163,328 B), which §6 and the figure ledger quote. It quotes four measured anchors — 23,296 B
+`radix_core/candidate_b/lattice/v2_statement.py` (24/48 rows, `z'` 68 / `z` 162, `W_0` 78, 204 components,
+165,632 B), which §6 and the figure ledger quote. It quotes four measured anchors — 23,296 B
 (`docs/PROOF-BUDGET.md` §2.2), 85,248 B (`docs/C-1-VALUE-BINDING.md` §4.5), 19.5 µs and 370 MB/s
 (`docs/PROOF-BUDGET.md` §2.4) — each with provenance, and cross-checks its constants against
 `radix_core/candidate_b/lattice/params.py` and `docs/CONSENSUS-SPEC.md`.

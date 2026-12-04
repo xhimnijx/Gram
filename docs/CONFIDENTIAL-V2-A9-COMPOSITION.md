@@ -1,6 +1,8 @@
-# Confidential V2 — A9: the two-relation composition (specification proposal)
+# Confidential V2 — A9: the two-relation composition (adopted as the design record by D18)
 
-> **Status: specification proposal; no claim.** This writes the composition A9 names, closing the *words* gap
+> **Status: the composition was adopted as the design record by DECISIONS D18 (2026-12-04); no claim.** This
+> writes the composition A9 names, closing the *words* gap; the round-2 review found no attack on C-1 beyond
+> the naive one it closes, but the joint extraction lemma and prover mirror remain unwritten. Original note:
 > of PLAN C-28 / review finding A5. It is not a proof, measurement or security estimate: every number is
 > **formula arithmetic** on constants quoted from the tree (`radix_core/candidate_b/lattice/v2_statement.py`,
 > `radix_core/candidate_b/lattice/setmembership.py`, `docs/CONFIDENTIAL-V2-COIN-BINDING.md` §3.7). Nothing is
@@ -148,7 +150,7 @@ W_0        = κ + λ + messages
 pads       = (n_in+n_out)·λ_c                  (n_coins, not 2·n_in — see note)
 z          = W_0 + pads,   z' = 34·n_in
 components = κ + messages + (n_in+n_out)·(κ_c+1) + 30·n_out
-h/ω bytes  = 4·n_in·512 ; challenges = 2·128
+h/ω bytes  = 2·n_in·512 ; challenges = 2·128   # one h + one omega per descent, 512 B each
 proof      = components·512 + (z'+z)·256 + 4·n_in·512 + 2·128
 ```
 
@@ -195,8 +197,9 @@ arithmetic. The design's 55,296 = `2·1024·27` was the superseded 27-row count.
 
 **Remains assumed:** A3/A11 (including the `rho_tilde*` norm bound), CB-1/A8, the `c*`-unit marginal, A6, A10,
 the note-commitment fixed point (design F2), Fiat–Shamir in the ROM and its parity, and ZK. The composition is
-**proposed, not proved**: if adopted, A9's text must say one shared `c*`, A11 two descents, and the 163,328 B
-figure and `v2_statement.py`'s formula regenerated.
+**adopted as the design record, not proved**: D18 pins one shared `c*`, A11's two descents, and the regenerated
+figures (165,632 B proof / 414,080 B wire; `v2_statement.py` now implements C-1). The joint extraction lemma,
+prover mirror and A6 coverage remain the reviewer's attack surface.
 
 ## 5. Fallback, and recommendation
 

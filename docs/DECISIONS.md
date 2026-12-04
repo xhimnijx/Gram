@@ -172,9 +172,9 @@ stated assumption is launching with the security budget unverified.
 
 **Why that cap.** C1's ninth-pass verdict made it load-bearing: the trace-paired balance argument is
 a congruence modulo `q`, so it yields integer balance only if every total stays below `q/2`. With
-`q = 4,294,966,337`, that is 2,147,483,168 atoms. The schedule reaches 570,093,820 — a factor of
-3.77 below the bound, so the cap is a property the emission schedule already had rather than one it
-had to be given.
+`q = 4,294,966,337`, that is 2,147,483,168 atoms. The minted schedule reaches **570,100,000 = the cap** — a factor
+of 3.77 below the bound, so the cap is a property the emission schedule already had rather than one it
+had to be given. (The earlier 570,093,820 in this entry was the D16 residue; corrected 2026-12-04.)
 
 The constants live in exactly one place, `radix_testnet/units.py`, and the chain enforces the cap in
 `check_supply`.
@@ -762,4 +762,60 @@ the cap would halt the chain at height 1,000,070. That was a misreading: it coun
 which genesis never mints. The **minted** path (heights 1..1,000,103) sums to exactly **570,100,000 = the
 cap**; `check_supply` refuses only `>`, so the cap is reached on the last tail block and the chain is
 immortal. No consensus change is needed. Recorded because the retraction must be discoverable from the
-decision log, not only from `docs/BLOCKED.md` and the review record.
+decision log, not only from `docs/BLOCKED.md` and the review record. The last D16 residue in this log (D4's
+`570,093,820`) was corrected to **570,100,000** on 2026-12-04; the remaining occurrences outside this log
+(e.g. `docs/C-1-VALUE-BINDING.md`) are their owners' edits and are not touched here (round-2 S4).
+
+## D17 — The V2 route and claim level (2026-12-04): PENDING — owner signature required
+
+**Not decided here, and not to be cited as decided.** The value-binding chain cannot close as written: the
+`c*`-scaled extraction needs an opening bound of ~`2^11.95` and SMILE supplies none (A11;
+[`docs/CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md)). The round-2 review's recommendation is to
+pause the claim track and have the owner choose:
+
+1. **route (ii)** — the ULP / fully-splitting-modulus programme, the only route on which a value-binding claim has a
+   chance; costed, larger (new extraction argument, estimator and C-17 re-runs, both implementations);
+2. **route (i) as an explicitly unclaimed research prototype** — apply the round-2 repairs, adopt C-1 (D18), add the
+   verifier zero-component pad check, correct A6's counts, then run C-2 on the priced instances and the scaled-down
+   CB-1 experiment the A11 analysis specifies, **before** any claim decision;
+3. **pause V2**.
+
+The maximum claim level on route (i) is ≈`2^-119.5` before CB-1/A11 (203-root mandatory shape; round-2 A6-1), so no
+`2^-120` claim and no confidentiality, anonymity or value-binding claim survives. Nothing activates and nothing is
+claimed while this entry is unsigned; the owner's name and date are **deliberately absent**.
+[`docs/BLOCKED.md`](BLOCKED.md) §5 carries the same pending item.
+
+## D18 — V2 adopts C-1 and makes range-all-four mandatory (2026-12-04; design-record decision, not a claim)
+
+**Status.** This is a design-record decision of the V2 remediation workstream, made on the round-2 independent review's
+recommendation ([record](AUDITS/2026-12-04-confidential-v2-design-review-round2.md)). It is **not an owner signature,
+not an activation, and not a security claim**; the owner route/claim decision is D17 above and remains pending. No
+claim follows from this entry, and every number below is formula arithmetic, not a measurement.
+
+**1. Range-all-four is mandatory.** Until A10 is proved, every V2 transaction range-proves **all four amounts** (two
+inputs and two outputs), not only the outputs; the output-only variant is not available. Cost: **+30,720 B** proof over
+the output-only layout (60 extra range rows × 512 B), formula arithmetic — the C-1 output-only 165,632 B becomes
+196,352 B for the mandatory shape; not measured. Consequence: the A6 α-slot set is
+`120 β + 7 ordinary η + 4 zero-sum × 19 = 203` roots, honest total ≈`2^-119.46` — below the `2^-120` line — and the
+retired 137/197 counts must not be quoted as current ([`docs/ALPHA-SLOTS-V2.md`](ALPHA-SLOTS-V2.md); round-2 A6-1).
+The mandate itself is stated in [`docs/CONFIDENTIAL-V2-MINT.md`](CONFIDENTIAL-V2-MINT.md) §3.4 and §7 item 8; the
+superseded DESIGN §3.4 optional wording is a DESIGN-owner correction.
+
+**2. C-1 is the adopted V2 statement.** One SMILE instance, two descents, one `c'`, one shared `c*` — the A9
+composition C-1 ([`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`](CONFIDENTIAL-V2-A9-COMPOSITION.md) §2). For the
+2-in/2-out statement it supersedes the D0 layout and the D2 fallback across the V2 documents: 48 rows × 68 columns,
+witness 68, `W_0 = 78`, pads 84, `z` = 162, `z'` = 68, 204 components, **165,632 B proof / 414,080 B wire** at the
+2.5× envelope (167,680 / 419,200 B with the four carries), formula arithmetic from
+`v2_statement.transaction_layout()`; the 1-in/1-out statement keeps one descent and `z` = 91. Its `B0` is
+`10 × 162` ring =
+**1280×20736**, target `8·d·β′(162) = 1,231,552,512 = 2^30.20`; it is **not priced** until the C-32 estimator run
+([`docs/CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md) §2, §6). The authoritative statement/size pins are
+`radix_core/candidate_b/lattice/v2_statement.py` and the
+[figure ledger](CONFIDENTIAL-V2-FIGURE-LEDGER.md): a document still quoting a D0/D2 size, or treating range-all-four
+as optional, is a defect to be corrected, not an alternative.
+
+**3. What C-1 adoption does not do.** It does not close A9: the joint extraction lemma, prover mirror and joint ZK
+simulator remain unwritten, and the absorbing order must be implemented byte-for-byte. It does not upgrade A6, A11,
+CB-1, A10, ZK or the F2 ceiling. It is a convergence decision so that one statement is priced, reviewed and
+implemented; D17 may still choose route (ii), which would retire this layout.
+

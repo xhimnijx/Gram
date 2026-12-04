@@ -13,6 +13,16 @@
 > specified in [`docs/CONFIDENTIAL-V2-FORK-PLAN.md`](CONFIDENTIAL-V2-FORK-PLAN.md), with their MINT-side consequences
 > (derivation input, per-network magic, note-record reference) updated here. The status banner above stands: these are
 > corrections to a design specification, not a claim.
+>
+> **Round-2 review (2026-12-04, M1–M3).** The second independent review's mint residuals are applied here. **M1:**
+> one-note-per-key is now pinned over the whole block, not only over the pre-block/anchor state — same-transaction
+> duplicates, same-block duplicates and coinbase-vs-output collisions are a consensus rule checked at apply time on
+> the staged ledger, with the burn/griefing rationale (MINT-3). **M2:** the mandatory range-all-four decision
+> and its +30,720 B cost are recorded as decision **D18** in [`docs/DECISIONS.md`](DECISIONS.md), and this document's
+> mandatory wording is made consistent with it (§3.4, §7 item 8); the superseded DESIGN §3.4 sentence is **not**
+> edited here and is reported to its owner. **M3:** §4.3's balance-side worst case is restated as `3(M−1)`, not
+> `M−1`. The executable negatives and mutation proofs for the new M1 cases remain **unwritten** (§7 item 7): this is
+> a specification fix, not evidence.
 
 **Status: design specification, workstream B/C of `docs/CONFIDENTIAL-V2.md`; nothing here is implemented, activated,
 reviewed or claimed.** It closes risk findings O8/O9 and attack 16 of `docs/CONFIDENTIAL-V2-RISK.md` for the
@@ -89,18 +99,45 @@ transmitted, and must be the same **short** Gaussian as an honest `rho_coin` (a 
 a spend witness). V7 has no coinbase value, commitment or opening field; the verifier recomputes `C` and stores those
 bytes, so the block never states the statement it must satisfy (the D14 lesson).
 
-**MINT-3 (fresh key — never had a note, ever).** `K` MUST be a key that has **never had a note, ever**, spent notes
-included; the rule is over the key's whole history, not over the currently-unspent set and not over a time window
-(review F5). This is what "the ledger refuses an output whose key already appears" (`docs/CONFIDENTIAL-V2-DESIGN.md`
-§2) means once it is pinned: "appears" is in the retained note records, and `docs/CONSENSUS-SPEC.md` §12.1's
-`outputs` map in V1 already retains every note ever created, so the set is available and V2 MUST retain it too (the
-unfiltered ring needs every note, not only the unspent ones). A block paying a used key is invalid; a miner wanting no
-reward writes an empty header coinbase, which mints nothing and burns its fees.
+**MINT-3 (fresh key — never had a note, ever, and not earlier in this block).** A key MUST have **never had a note,
+ever** — spent notes included — and no note may be created to a key that already has one from an earlier part of the
+**same block**. The rule is over the key's whole history *and over the whole block*, not over the currently-unspent
+set, not over a time window, and not only over the parent state ("already present at the anchor"; review F5,
+round-2 M1). Concretely:
+
+* **Earlier in the same transaction.** A transaction's output keys are one creation event and MUST be pairwise
+  distinct: two outputs paying one key make the transaction invalid.
+* **Earlier in the same block.** Transactions are applied in their serialized block order against a **staged ledger** —
+  the parent's notes plus the notes written by the transactions before this one — and each output key is checked against
+  that staged set. A second note to a key paid earlier in the block makes the *block* invalid even though the key was
+  fresh at the parent (at the anchor); a block with any invalid transaction is invalid and no fee from it is counted.
+* **The coinbase reward note is a note too.** It is written last, after the block's transactions (`R(B)` needs their
+  fee sum, §1.1), and is checked against the same staged set. A reward key `K` that already had a note, or that equals
+  an output key of the block, makes the block invalid; conversely no output of the block may pay `K`. A coinbase-vs-output
+  collision is therefore not an accepted block that silently burns its reward.
+* **Where it is checked.** At **apply time**, against that staged set, on every block including locally mined ones
+  (`verify_transactions=False`), exactly like the mint identity of MINT-6. Admission against the tip is a mempool
+  pre-check, not the consensus rule: it cannot see notes created later in the same block, and a node that enforced only
+  it would accept a duplicate.
+
+The set is available if V2 retains it: the unfiltered ring needs every note, not only the unspent ones, so V2 MUST
+retain the all-notes records `(id, P, C, hint)`
+([fork plan §4](CONFIDENTIAL-V2-FORK-PLAN.md)). V1's `outputs` map is a precedent for never removing spent entries, but
+it is **not** this set: it stores V1's public `(key, value)` rather than a note record, and two outputs with the same
+`(key, value)` share an `output_id` and the later overwrites the earlier — the W-2 note-identity defect
+(`radix_testnet/chain.py:1440–1444`) — so V1 does not in fact retain every note, and V2 cannot inherit its map. A block
+paying a used key is invalid; a miner wanting no reward writes an empty header coinbase, which mints nothing and burns
+its fees.
 
 *Why the semantics matter.* Under a per-time-window reading, a second note to a key whose first note has been spent
 would be creatable but unspendable: its tag is already in `spent_tags`, so the value is a burn no consensus rule
 records, and "one tag = one note" fails. That is a griefing surface — a sender reusing an address, or an adversary
-paying a key it has seen on the ledger, burns value with no invalid block to point at — so "ever" is the rule.
+paying a key it has seen on the ledger, burns value with no invalid block to point at — so "ever" is the rule. The same
+argument is why the rule is not left at the anchor: a **same-block** duplicate, or a coinbase reward colliding with an
+output, passes a pre-block "key is absent" check by construction; only the staged apply-time check sees it. Without it,
+a sender or miner can pay a key it has just seen in the same block and the extra notes are silent burns (the generated
+tag can be spent once, so every other note under the key is unspendable and, because V2's values are hidden, no public
+counter shows the loss). "One tag" therefore means "one note", including within a block.
 
 **MINT-4 (supply cap).** `minted` increases by exactly `E_cb(B)`; `check_supply(minted)` runs after every block and
 refuses `minted > SUPPLY_CAP_ATOMS`. `minted` counts emission, not note values. `E_cb(B) = 0` without a coinbase, so
@@ -109,7 +146,9 @@ an empty-coinbase block mints nothing even though `emission(h) > 0` for that hei
 **MINT-5 (reward is an amount, with the limits stated).** `0 ≤ R(B) < MAX_ATOM_V2 = 2^30`, for a block that has a
 coinbase. With a coinbase this is the block fee-sum cap `F(B) < 2^30 − (E(h) − T(h))`; at height 1,
 `F ≤ 1,073,740,023`; at the tail (`h ≥ TAIL_END_BLOCKS`, `E = T = 0`) the cap is exactly `F ≤ M−1 = 1,073,741,823`
-(review F4). This keeps the reward inside the range induction A10 of `docs/CONFIDENTIAL-V2-DESIGN.md` §9, but it is
+(review F4). This keeps the reward inside the range bound that the A10 induction of
+`docs/CONFIDENTIAL-V2-DESIGN.md` §9 would need — A10 itself is unproven, and input range is supplied by the mandatory
+range-all-four variant of §3.4 instead — but it is
 **not a universal backstop**: (a) with no coinbase it is not formed at all and there is no reward to bound; (b) at the
 tail a reward of exactly `M−1` passes; (c) it does not by itself stop the §4.3 shape counterexamples — W3 is stopped
 only by the output-count rule at every height, and W2 only by the shape rule at the tail. The shape rule (§4.2) is the
@@ -178,7 +217,8 @@ public constant.
 One proof per transaction (two would need a cross-proof equality rule). With committed `A = v·e`, the canonical-input
 relations (E8)–(E9) and output range (E7) of `docs/CONFIDENTIAL-V2-DESIGN.md` reduce the slot-0 balance congruence
 (E6) to `Σ_i v_in,i = Σ_j v_out,j + fee` over the integers, because it reads only slot 0 and the shape rule of §4
-keeps the residual strictly inside `(−q, q)`. Coin binding (E3)–(E5) makes each input amount the opened coin's message
+keeps the residual strictly inside `(−q, q)`; input range comes from the mandatory range-all-four variant (§3.4), not
+from an induction. Coin binding (E3)–(E5) makes each input amount the opened coin's message
 and each output coin the proof's own bytes, so no wire output commitment enters the statement. Checked at admission
 and apply.
 
@@ -232,9 +272,13 @@ uniform-`r` commitment of `radix_testnet/amounts.py` must not become the ledger 
 every value re-opens vacuously (risk O3). M-SIS binding (B0 re-priced) and the range rows make committed messages
 readable as amounts; A6, A8, A9 and A10 remain open, so this is conditional. **Input range is mandatory until A10 is
 proved** (review F8): the conservative variant range-proves all four amounts (two inputs and two outputs) in the same
-proof for an estimated **+30,720 B** over the output-only layout, and it MUST be the rule — the cheaper output-only
-variant is not available on the strength of the conservation sketch. The figure is formula arithmetic from the
-statement layout, not a measured proof size.
+proof for an estimated **+30,720 B** over the output-only layout (60 extra range components × 512 B), and it MUST be
+the rule — the cheaper output-only variant is not available. The figure is
+formula arithmetic from the statement layout, not a measured proof size. This is a recorded decision, not an
+implementation preference: [D18](DECISIONS.md) records the mandate with that cost and its A6 consequence (the
+mandatory shape's α-slot set is 203 roots, honest total ≈`2^-119.46`, below the `2^-120` line; the 137/197 counts are
+retired — see [`ALPHA-SLOTS-V2.md`](ALPHA-SLOTS-V2.md) for the corrected count), and an implementer may not trade the
+input range for size.
 
 ## 4. No-wrap in consensus
 
@@ -277,8 +321,10 @@ three outputs plus a near-maximum fee give 4·(M−1) = q + 955 > q; counts must
   `R = F = M−1 < M`, so MINT-5 passes there and the shape rule is the only stop (review F4).
 * **W3 (reachable, four outputs, zero fee).** input 955; outputs `[M−1]×4 = q + 955`; fee 0 → `D = −q`; only the
   output-count rule sees it — MINT-5 does not refuse it at any height, since `R = E − T < M` (review F4).
-* **Positive boundary.** 2-in/2-out at `M−1` gives `|D| = M−1 < q`, with
-  `q − 3(M−1) = 1,073,740,868` atoms of headroom.
+* **Positive boundary (2-in/2-out).** The largest achievable `|D|` is on the spend side: two outputs and the fee each
+  at `M−1`, with zero-valued inputs, give `D = 0 − 3(M−1) = −3,221,225,469`, so the worst case is **`|D| = 3(M−1)`**,
+  not `M−1` (round-2 M3). It is still inside the field — `q − 3(M−1) = 1,073,740,868` atoms of headroom — and the
+  input side reaches only `2(M−1) = 2,147,483,646`, so the spend side (two outputs plus the fee) is the binding one.
 
 These are specification arithmetic, not executed tests; each needs an executable negative with a mutation proof.
 
@@ -286,8 +332,9 @@ These are specification arithmetic, not executed tests; each needs an executable
 
 Today proof bytes bound the input count: `MAX_PROOF_BYTES = 65,536` over a 23,296-byte proof gives
 `max_inputs() = 2`, and `MAX_BLOCK_BYTES = 1,000,000` bounds the output list. D15 withdraws the size target; the
-design raises `MAX_PROOF_BYTES` to at least **262,144** (the adopted proof is 163,328 B, so the earlier
-131,072 proposal rejects it — review G5) and `MAX_BLOCK_BYTES`, after which shape is
+design raises `MAX_PROOF_BYTES` to at least **262,144** (the adopted C-1 proof is 165,632 B output-only and
+196,352 B with the mandatory range-all-four rows, formula arithmetic, so the earlier 131,072 proposal rejects it —
+review G5) and `MAX_BLOCK_BYTES`, after which shape is
 wire-chosen. The count caps replace that bound and double as a DoS bound: shape checks MUST run in the limits step
 before proof-of-work and before any proof is verified (`docs/CONSENSUS-SPEC.md` §12 step 2), or a peer can force
 seconds of matrix work per refused transaction.
@@ -302,7 +349,9 @@ re-opens the inequality and is a consensus change.
 
 **5.1 Tag and per-key uniqueness.** `T = A'·s` and `spent_tags` are unchanged; tag uniqueness is spend-once. V2
 makes one-note-per-key consensus for every output including the coinbase, and the rule is over the key's **whole
-history** — a spent key is still used, so a second note to it is refused (review F5; MINT-3). "One tag" therefore means
+history** — a spent key is still used, so a second note to it is refused (review F5; MINT-3) — and over the **whole
+block**: a key first paid by an earlier transaction in the same block, or by two outputs of one transaction, is used for
+the second note too (round-2 M1; MINT-3). "One tag" therefore means
 "one note" and V1's ambiguity (risk attack 7) cannot arise. Payment, change and reward keys are therefore one-time
 (`docs/CONSENSUS-SPEC.md` §12.1); tags within a transaction stay distinct; L3 is untouched.
 
@@ -340,8 +389,9 @@ supply identity wrong. Genesis and tail have `T = 0`.
 4. An accepted note whose value is not what its commitment opens to (A8); a coin spent without binding its opening.
 5. Any amount at or above `MAX_ATOM_V2`, any output not range-proven in the same proof as balance, or `R ≥ 2^30`.
 6. A `minted`, `treasury` or `burned` value differing from public recomputation; a `check_supply` bypass.
-7. A second note under one key — including a key whose only note has been spent (review F5) — or a coinbase paying a
-   used key, or a tag not a function of the opened witness.
+7. A second note under one key — including a key whose only note has been spent (review F5), a key already paid by an
+   earlier transaction in the same block, a key paid twice by the outputs of one transaction, or a coinbase reward key
+   that equals an output key or already has a note (round-2 M1) — or a tag not a function of the opened witness.
 8. A fee substitution, or a fee outside `[0, MAX_ATOM_V2)`.
 9. A cross-branch or cross-chain replay creating a reward or spending a note twice.
 10. A green V2 `total_supply` presented as conservation evidence over hidden values.
@@ -361,18 +411,22 @@ supply identity wrong. Genesis and tail have `T = 0`.
    the per-network magic family are specified in
    [`docs/CONFIDENTIAL-V2-FORK-PLAN.md`](CONFIDENTIAL-V2-FORK-PLAN.md) §2–§3 (review F10).
 5. **Fresh-key wallet work.** Every output key one-time, including change and rewards; miner key rotation is W-2 work.
-6. **Sibling corrections before vectors freeze.** The design's §4 no-wrap sentence has been corrected in this
-   branch to the exact fee-inclusive inequality from §4 above. Replace the old "at most 4 amounts …
-   3·2^30 < q" with §4.2; the 570,093,820 comments in `radix_testnet/units.py` and
-   `tests/test_testnet_supply_cap.py` quoted 570,093,820. The corrected test pins the minted path (exactly the
+6. **Sibling corrections before vectors freeze.** The design's §3.4 no-wrap sentence is **not** corrected in the tree
+   yet: `docs/CONFIDENTIAL-V2-DESIGN.md` §3.4 item 4 still carries the superseded "at most 4 amounts … `3·2^30 < q`"
+   sentence and item 5 still treats range-all-four as optional (round-2 M2). That is a DESIGN-owner edit; §4.2 here
+   is the rule, and no implementer may read DESIGN §3.4 as one. The 570,093,820 comments in `radix_testnet/units.py` and
+   `tests/test_testnet_supply_cap.py` quoted 570,093,820; the corrected test pins the minted path (exactly the
    cap) and the emission-function total (570,102,000, including the unminted genesis block); the D16 mismatch
    claim was retracted after review.
 7. **Mint tests are partly missing.** The fee-sum cap, the empty-coinbase burn and the genesis no-reward rule are now
    pinned in `tests/test_v2_conservation.py` (review F2). Still missing: a derived coinbase note with its parent-hash
-   binding, the V2 genesis allocation, and mutation proofs for each.
+   binding, the V2 genesis allocation, and mutation proofs for each. The M1 cases are also only specified, not
+   executable: a second output to a key in the same transaction, a second note to a key paid by an earlier transaction
+   in the same block, and a coinbase reward key equal to an output key each need an executable negative **and** a
+   mutation proof that the check is load-bearing (round-2 M1; fork plan §5 fixtures).
 8. **A8/A6/A9/A10 remain open.** The mint and no-wrap rules do not depend on them, but the induction behind §3.3
    does, so no conservation claim may be made against a green suite. Until A10 is proved, the conservative
-   range-all-four variant is mandatory (review F8; §3.4).
+   range-all-four variant is mandatory (review F8; [D18](DECISIONS.md); §3.4).
 9. **Light-client audit is not addressed.** With hidden amounts only a fully validating node can recompute the supply
    identity; no SPV-style proof is proposed, and the claim must say so.
 10. **Fork plan (review F9/F10).** The activation record format, per-network magics, parent-hash reward binding,

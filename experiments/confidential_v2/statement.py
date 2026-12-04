@@ -30,21 +30,25 @@ The amount layer is modelled at toy scale, mirroring the slot-0 design's equatio
 (``docs/CONFIDENTIAL-V2-DESIGN.md`` section 3.3, E6-E9)::
 
       (E6)  balance:   e * (sum_in A - sum_out A - fee * e) = 0
-      (E7)  range:     A_out,j - sum_i 2^i b_{j,i} = 0 ;  b_{j,i}(b_{j,i} - 1) = 0
+      (E7)  range:     A_out,j - sum_i 2^i * e * b_{j,i} = 0 ;  b_{j,i}(b_{j,i} - 1) = 0
       (E8/E9) inputs:  (1 - e) * A_in,i = 0        for every input i
 
-E7 carries the amount **weight 1**, not ``e``: the output amount message must equal the
-full-ring bit decomposition, so an output amount with an off-slot component is refused by
-the range relation itself instead of by a statement-level "encoding convention".  (The
-toy's digits are slot-0 message bits, as the honest range layer commits them; the toy does
-not model a prover choosing non-canonical digits, so this is a model of the design equation
-and not a proof that every conceivable non-canonical output is excluded.)  E8/E9
-are the canonical-input relations of review finding A3: without them every amount relation
-was ``e``-weighted, so nothing forced an input amount message to be ``v*e``, and the
-extraction target class was broader than CB-1 (``c* * Delta * e``).  The canonicalisation
-costs two relation challenges: the adopted 2-in/2-out amount layer has **7 relations**
-before E8/E9 (2 range + 1 balance + 4 anchor zero-sum) and **9** after.  ``main`` prints
-both counts; ``amount_relation_blocks`` is the single source of the arithmetic.  The four
+E7 carries the amount **weight 1** and weights every digit by ``e``: the output amount
+message must equal the slot-0 (``e``-weighted) bit decomposition in the full ring, so the
+relation itself forces ``(1 - e) * A_out = 0`` and refuses an output amount with an off-slot
+component, instead of relying on a statement-level "encoding convention".  The earlier
+plain-digit form ``A_out,j - sum_i 2^i b_{j,i} = 0`` is **not** sufficient and is not the
+adopted equation (round-2 review finding C1): a prover can choose binary digits that carry
+an off-slot component and an output amount whose off-slot part is exactly their
+plain-weighted sum, so the plain-digit residual is zero while the amount is non-canonical.
+``test_statement.py`` reproduces that mutant, shows the ``e``-weighted form refuses it, and
+carries an honest positive control.  The ``e``-weighting changes the equation, not the
+count.  E8/E9 are the canonical-input relations of review finding A3: without them nothing
+forced an input amount message to be ``v*e``, and the extraction target class was broader
+than CB-1 (``c* * Delta * e``).  The canonicalisation costs two relation challenges: the
+adopted 2-in/2-out amount layer has **7 relations** before E8/E9 (2 range + 1 balance +
+4 anchor zero-sum) and **9** after.  ``main`` prints both counts;
+``amount_relation_blocks`` is the single source of the arithmetic.  The four
 challenge-weighted anchor zero-sum relations are counted but not modelled by the toy: it
 checks the exact anchor commitment equations in the open instead (A11 assumed).
 
@@ -88,10 +92,11 @@ c*-UNIT   The extracted relaxation ``c*`` must be a unit in every slot.  The toy
           model the challenge-space distribution, which is open item 9 of
           ``docs/SOUNDNESS-PROOFS.md``.
 A6        Alpha/beta slot accounting for the range checks is assumed; the toy checks
-          ``b^2 = b`` slot-wise directly instead of accounting for the challenge.  Its
-          range digits are slot-0 message bits by construction; a prover choosing
-          non-canonical digits is not modelled, so the weight-1 E7 check here is a model of
-          the design equation, not a proof of full output canonicality.
+          ``b^2 = b`` slot-wise directly instead of accounting for the challenge.  Honest
+          digits are slot-0 message bits, and the toy also models a prover choosing binary
+          off-slot digits: E7's ``e``-weighted form refuses the resulting non-canonical
+          output (round-2 review finding C1).  That is a check of the equation as written,
+          not the α-slot argument, so it is not a proof of full output canonicality.
 A9        The two-relation one-proof composition is assumed; the toy checks each input's
           24-row relation separately against a shared statement, and does not model a
           single SMILE proof covering both.
@@ -528,7 +533,9 @@ def relation_witness_width(params: V2Params) -> int:
 #: The number of amount-layer relation challenges of the adopted 2-in/2-out design before
 #: the canonicalisation relations E8/E9: ``n_out`` range (E7) + 1 balance (E6) +
 #: ``n_coins`` anchor zero-sum (coin-binding doc section 3.4) = 7.  Adding the two
-#: canonical input relations E8/E9 gives 9 (review finding A3, PLAN C-25).
+#: canonical input relations E8/E9 gives 9 (review finding A3, PLAN C-25).  E7 itself is
+#: amount-weight-1 with ``e``-weighted digits (round-2 review finding C1); that repairs the
+#: equation without adding a relation.
 AMOUNT_RELATIONS_2IN2OUT_BEFORE_CANONICAL = 2 + 1 + 4
 AMOUNT_RELATIONS_2IN2OUT_AFTER_CANONICAL = AMOUNT_RELATIONS_2IN2OUT_BEFORE_CANONICAL + 2
 
@@ -537,16 +544,16 @@ def amount_relation_blocks(n_inputs: int, n_outputs: int
                            ) -> tuple[tuple[str, int, bool], ...]:
     """(name, count, modelled) of the transaction's amount-layer relations.
 
-    The third field says whether the toy executes the relation: range (E7, weight 1),
-    balance (E6) and the canonical-input relations (E8/E9) are executed; the
-    challenge-weighted anchor zero-sum relations are counted for the design's total but
-    are replaced here by the exact anchor commitment equations checked in the open
-    (A11 assumed).  For 2-in/2-out this is 7 relations before E8/E9 and 9 after.
+    The third field says whether the toy executes the relation: range (E7, amount weight 1,
+    ``e``-weighted digits), balance (E6) and the canonical-input relations (E8/E9) are
+    executed; the challenge-weighted anchor zero-sum relations are counted for the design's
+    total but are replaced here by the exact anchor commitment equations checked in the
+    open (A11 assumed).  For 2-in/2-out this is 7 relations before E8/E9 and 9 after.
     """
     if n_inputs < 1 or n_outputs < 1:
         raise ValueError("amount relation counts need at least one input and one output")
     return (
-        ("E7 range per output (weight 1)", n_outputs, True),
+        ("E7 range per output (e-weighted digits)", n_outputs, True),
         ("E6 balance", 1, True),
         ("anchor zero-sum (coin-binding 3.4; A11)", n_inputs + n_outputs, False),
         ("E8/E9 canonical input amounts", n_inputs, True),
@@ -835,8 +842,8 @@ class V2Statement:
         "amounts must be slot-0" test is exactly the gap review finding A3 identified in
         the earlier toys, because the real verifier has no such predicate.  Here the
         canonical property is enforced by the amount relations themselves -- E7 with
-        amount weight 1 for outputs and E8/E9 for inputs -- so an off-slot amount passes
-        this predicate and is refused by ``check_range_relation`` or
+        amount weight 1 and ``e``-weighted digits for outputs, E8/E9 for inputs -- so an
+        off-slot amount passes this predicate and is refused by ``check_range_relation`` or
         ``check_canonical_input_relation``.
         """
         params = self.params
@@ -1139,17 +1146,21 @@ class V2Statement:
         return None
 
     def check_range_relation(self, proof: V2ToyProof) -> V2Rejection | None:
-        """E7: ``A_out - sum_i 2^i b_i = 0`` (amount weight 1) and ``b(b-1) = 0``.
+        """E7: ``A_out - sum_i 2^i * e * b_i = 0`` (amount weight 1, digits ``e``-weighted).
 
-        The amount weight is **1**, not ``e`` (review finding A3's repair): the output
-        amount message must equal the full-ring bit decomposition, so the relation itself
-        canonicalises outputs instead of a statement-level encoding convention.  With
-        slot-0 bit messages (as the design's range layer commits them) an off-slot output
-        amount gives a non-zero residual here even though the old e-weighted residual is
-        zero.  Outputs only, as in the design's default (A6 for the alpha/beta accounting
-        is assumed; input range by induction A10 is assumed and NOT checked).
+        The amount carries weight **1** and every digit is weighted by the slot-0 idempotent
+        ``e`` (the repair of round-2 review finding C1).  With the honest slot-0 digits this
+        is the full-ring equality ``A_out = sum_i 2^i b_i`` and it forces
+        ``(1 - e) * A_out = 0``: the output amount message is canonical in every slot, not
+        only in slot 0.  The earlier plain-digit form ``A_out = sum_i 2^i b_i`` did not force
+        this -- binary off-slot digits could cancel an off-slot part of ``A_out`` exactly --
+        which is the acceptance mutant reproduced in ``test_statement.py``.  The
+        ``e``-weighting adds no relation (7 before E8/E9, 9 after); the ``b(b-1) = 0``
+        binary checks stay.  Outputs only, as in the design's default (A6 for the alpha/beta
+        accounting is assumed; input range by induction A10 is assumed and NOT checked).
         """
         ring = self.ring()
+        slot_zero = ring.idempotent(0)
         proven_positions = [position for position, slot in enumerate(self.amount_layout)
                             if slot.range_proven]
         for digits, position in zip(proof.range_digits, proven_positions):
@@ -1163,14 +1174,18 @@ class V2Statement:
                     )
             decomposed = ring.zero
             for bit_index, digit in enumerate(digits):
-                decomposed = ring.add(decomposed, ring.scale_int(1 << bit_index, digit))
+                # The digit enters only through e*b: its off-slot components may not cancel
+                # an off-slot part of A_out (round-2 review finding C1).
+                weighted_digit = ring.mul(slot_zero, digit)
+                decomposed = ring.add(decomposed,
+                                      ring.scale_int(1 << bit_index, weighted_digit))
             difference = ring.sub(amount, decomposed)
             if not ring.is_zero(difference):
                 return V2Rejection(
                     V2Error.RANGE,
-                    f"amount message {position}: A - sum_i 2^i b_i != 0 "
-                    f"(slots = {ring.slots(difference)}); E7 has amount weight 1, so the "
-                    "output amount is not canonical in every slot",
+                    f"amount message {position}: A - sum_i 2^i*e*b_i != 0 "
+                    f"(slots = {ring.slots(difference)}); E7 has amount weight 1 and "
+                    "e-weighted digits, so the output amount is not canonical in every slot",
                 )
             value = ring.slots(amount)[0]
             if not 0 <= value < self.params.max_atom_v2:
@@ -1389,7 +1404,8 @@ def prove_toy(
         output_coins.append(NoteCoin(t_0=head_anchor, u=amount_anchor))
 
     # -- range digits for the outputs (toy digits are slot-0 message bits, as the design's
-    #    range layer commits them; E7 then forces A_out = sum 2^i b_i in every slot). -----
+    #    range layer commits them; E7's e-weighted digit sum then forces (1-e)*A_out = 0
+    #    and, in slot 0, A_out = sum 2^i b_i; round-2 review finding C1). ----------------
     range_digits: list[tuple[RingElem, ...]] = []
     for value in values_out:
         range_digits.append(tuple(
@@ -1588,17 +1604,21 @@ def _demo_named_leak(params: V2Params) -> tuple[bool, str]:
 
 
 def _demo_off_slot_amounts(params: V2Params) -> tuple[bool, str, bool, str]:
-    """Off-slot input/output amounts are refused by the canonical relations (review A3).
+    """Off-slot input/output amounts are refused by the canonical relations (A3 and C1).
 
-    Each mutation keeps every other predicate passing **and** keeps the old e-weighted
-    residual at zero, so the refusal is attributable to the new relations -- E8/E9 for an
-    input amount, E7's amount weight 1 for an output amount.  This is the executable
-    counterpart of the review's finding, not a proof of its extraction claim.
+    The input mutation keeps every other predicate passing **and** keeps the e-weighted
+    balance residual at zero, so the refusal is attributable to E8/E9.  The output mutation
+    is the round-2 finding C1 reproduction: binary off-slot digits plus the matching
+    off-slot amount make the *plain-digit* residual ``A_out - sum_i 2^i b_i`` exactly zero,
+    which the earlier E7 accepted; the corrected ``e``-weighted E7 refuses it while every
+    other predicate still passes.  This is the executable counterpart of the two findings,
+    not a proof of their extraction claims.
     """
     ring = params.ring()
     statement, proof = prove_toy(params, seed=20261204)
     n_in = statement.n_inputs
     off_slot = ring.idempotent(1)  # slot-1 only: in the kernel of e, not of (1-e)
+    slot_zero = ring.idempotent(0)
 
     def replace_member(target_statement, input_index, member_index, note):
         rings = list(target_statement.rings)
@@ -1606,6 +1626,14 @@ def _demo_off_slot_amounts(params: V2Params) -> tuple[bool, str, bool, str]:
         members[member_index] = note
         rings[input_index] = tuple(members)
         return dataclasses.replace(target_statement, rings=tuple(rings))
+
+    def decomposed(digits, digit_weight):
+        """``sum_i 2^i * (digit_weight * b_i)``; digit_weight is ``one`` or ``e``."""
+        total = ring.zero
+        for bit_index, digit in enumerate(digits):
+            term = ring.mul(digit_weight, digit)
+            total = ring.add(total, ring.scale_int(1 << bit_index, term))
+        return total
 
     # (a) Input amount A_in,0 += delta, with the exact anchor and the member coin's u
     #     shifted by the same delta: the 24-row relation and the anchor equations hold,
@@ -1623,38 +1651,49 @@ def _demo_off_slot_amounts(params: V2Params) -> tuple[bool, str, bool, str]:
     bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
                                     amount_anchors=tuple(anchors))
     input_verdict = verify_toy(bad_statement, bad_proof)
-    old_balance_zero = bad_statement.check_balance_relation(bad_proof) is None
+    balance_zero = bad_statement.check_balance_relation(bad_proof) is None
     input_ok = (input_verdict.failure is not None
                 and input_verdict.failure.code is V2Error.CANONICAL_INPUT
-                and old_balance_zero)
+                and balance_zero)
     input_detail = (
-        f"off-slot input amount: old e-weighted balance residual zero = {old_balance_zero}; "
+        f"off-slot input amount: e-weighted balance residual zero = {balance_zero}; "
         f"verdict = {input_verdict.failure.code.value if input_verdict.failure else 'ACCEPTED'}")
 
-    # (b) Output amount A_out,0 += delta, with its exact anchor and the proof-derived
-    #     output coin shifted by the same delta: balance and every earlier predicate hold,
-    #     and only E7 (amount weight 1) can refuse.
+    # (b) Round-2 finding C1: the plane-0 output digit gains a binary slot-1 component and
+    #     A_out,0 gains the matching off-slot amount (anchor and derived output coin
+    #     follow).  The old plain-digit residual is exactly zero, so the previous E7
+    #     accepted the non-canonical amount; the e-weighted E7 refuses it.
     position = n_in
+    digits = list(proof.range_digits[0])
+    digits[0] = ring.add(digits[0], off_slot)
+    off_slot_amount = off_slot
+    plain_residual = ring.sub(
+        ring.add(proof.amount_messages[position], off_slot_amount),
+        decomposed(digits, ring.one))
+    e_weighted_residual = ring.sub(
+        ring.add(proof.amount_messages[position], off_slot_amount),
+        decomposed(digits, slot_zero))
     messages = list(proof.amount_messages)
     anchors = list(proof.amount_anchors)
-    messages[position] = ring.add(messages[position], off_slot)
-    anchors[position] = ring.add(anchors[position], off_slot)
-    decomposed = ring.zero
-    for bit_index, digit in enumerate(proof.range_digits[0]):
-        decomposed = ring.add(decomposed, ring.scale_int(1 << bit_index, digit))
-    old_range_zero = ring.slots(
-        ring.sub(messages[position], decomposed))[0] == 0
+    messages[position] = ring.add(messages[position], off_slot_amount)
+    anchors[position] = ring.add(anchors[position], off_slot_amount)
     coins = list(statement.output_coins)
     coins[0] = dataclasses.replace(coins[0], u=anchors[position])
+    groups = list(proof.range_digits)
+    groups[0] = tuple(digits)
     bad_statement = dataclasses.replace(statement, output_coins=tuple(coins))
     bad_proof = dataclasses.replace(proof, amount_messages=tuple(messages),
-                                    amount_anchors=tuple(anchors))
+                                    amount_anchors=tuple(anchors),
+                                    range_digits=tuple(groups))
     output_verdict = verify_toy(bad_statement, bad_proof)
     output_ok = (output_verdict.failure is not None
                  and output_verdict.failure.code is V2Error.RANGE
-                 and old_range_zero)
+                 and ring.is_zero(plain_residual)
+                 and not ring.is_zero(e_weighted_residual))
     output_detail = (
-        f"off-slot output amount: old e-weighted range residual zero = {old_range_zero}; "
+        f"binary off-slot-digit output: old plain-digit residual zero = "
+        f"{ring.is_zero(plain_residual)}; e-weighted residual zero = "
+        f"{ring.is_zero(e_weighted_residual)}; "
         f"verdict = {output_verdict.failure.code.value if output_verdict.failure else 'ACCEPTED'}")
     return input_ok, input_detail, output_ok, output_detail
 
@@ -1736,15 +1775,17 @@ def main() -> int:
     print(f"   integer balance residual: {integer_balance_residual(statement, proof)}")
     print()
 
-    print("5. Canonical-amount rules (review A3; executable counterpart)")
+    print("5. Canonical-amount rules (review A3; round-2 finding C1; executable counterpart)")
     print("-" * 78)
     input_ok, input_detail, output_ok, output_detail = _demo_off_slot_amounts(params)
     print(f"   [{'PASS' if input_ok else 'FAIL'}] {input_detail}")
     print("   E8/E9: (1-e)*A_in = 0 refuses it; the e-weighted balance residual is zero")
     print(f"   [{'PASS' if output_ok else 'FAIL'}] {output_detail}")
-    print("   E7 amount weight 1: A_out = sum 2^i b_i refuses it; the e-weighted residual")
-    print("   is zero.  These refusals come from the relations, not from a statement-level")
-    print("   canonical-slot rule (the gap review A3 found in the earlier toys).")
+    print("   E7 amount weight 1 + e-weighted digits: A_out = sum_i 2^i*e*b_i forces")
+    print("   (1-e)*A_out = 0.  The plain-digit form A_out = sum_i 2^i b_i accepted the")
+    print("   binary off-slot-digit mutant (round-2 C1); the corrected equation refuses it")
+    print("   and costs no relation.  These refusals come from the relations, not from a")
+    print("   statement-level canonical-slot rule (the gap review A3 found in the toys).")
     print()
 
     print("6. Named-input (Alt-B) anonymity-leak demonstration")
@@ -1780,7 +1821,8 @@ def main() -> int:
     print("   - no measurement: every count is formula arithmetic over toy constants.")
     print("   What it does establish: the equations as written are algebraically consistent")
     print("   at toy scale, and the named mutations -- including the off-slot amount")
-    print("   negatives of review A3 -- are refused by the relations themselves.")
+    print("   negatives of review A3 and the round-2 C1 binary off-slot-digit output --")
+    print("   are refused by the relations themselves.")
     print()
     success = verdict.ok and ring_ok and leak_ok and input_ok and output_ok
     print(f"RESULT: honest toy statement {'accepted' if verdict.ok else 'REFUSED'}, "

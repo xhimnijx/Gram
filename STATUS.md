@@ -22,9 +22,16 @@ restated as an M-SIS-style problem; ZK/design/assumption figures are the adopted
 normative wallet rule with tests; and the fork plan withdraws a mechanism it could not enforce. PLAN
 C-25..C-33 track what remains. **No V2 claim is made and the shipped protocol is unchanged.**
 
-**Owner decision now needed:** D17 in `docs/BLOCKED.md` §5 — choose the A11 route (tighten extraction,
-redesign the pad/anchor, change parameters, or route (ii)/ULP) and the maximum claim level (~2^-120 at
-best, with no margin), or pause V2.
+**Round 2 (same day): the remediation was reviewed too.** A second independent review attacked the fixes and
+recommended **pausing the route-(i) claim track**: A11's exactness gap is structural, the canonical-output equation
+E7 was wrong (fixed), the A6 budget is ≈2^-119.5 under the mandatory range-all-four shape (no 2^-120), and the
+tree had not converged on one statement (C-1 is now adopted, DECISIONS D18). Record:
+[round 2](docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
+
+**Owner decision now needed: D17** in `docs/BLOCKED.md` §5 — (a) route (ii), the ULP/fully-splitting-modulus
+programme (to be costed); (b) keep route (i) as an explicitly **unclaimed** prototype, finish the mechanical
+findings, run C-2 pricing and the specified scaled-down CB-1 experiment, then revisit; or (c) pause V2. Nothing
+moves toward a claim until this is signed.
 
 ## What changed since 2026-11-09
 

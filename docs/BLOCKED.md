@@ -90,12 +90,16 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 tests are now marked slow (nightly/slow suite) rather than blocking merges. The underlying relay tail at 100
 nodes should be measured before the marker is removed; it is not a claimed code defect. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
-| **D17 (V2 route and claim level)** | The independent V2 design review (2026-12-04) found the value-binding
-chain cannot close as written: the `c*`-scaled extraction needs an opening bound of ~`2^11.95` and SMILE
-supplies none ([A11 analysis](CONFIDENTIAL-V2-A11-ANALYSIS.md)). **Decision needed:** pick a route (tighten
-extraction with a new lemma; redesign the pad/anchor step; change parameters; or route (ii)/ULP), and the
-maximum claim level (the A6 draft supports at most ~`2^-120`, with no margin), or pause V2. Nothing moves
-toward a claim until this is signed. |
+| **D17 (V2 route and claim level)** | **Both independent reviews now say: pause the route-(i) claim track.**
+The round-2 review records that A11's exactness gap is structural (the pad must live in the commitment
+randomness and SMILE extracts only weak, challenge-scaled openings), the A6 budget is ≈`2^-119.46` under the
+mandatory range-all-four shape (no `2^-120`), and C-1 is specified but unproved. **Decision needed:** choose
+(a) route (ii) — the ULP/fully-splitting-modulus programme, to be costed; (b) keep route (i) as an explicitly
+**unclaimed** research prototype, fix the round-2 mechanical findings, run C-2 pricing and the specified
+scaled-down CB-1 experiment, and only then revisit a claim; or (c) pause V2 entirely. D18 records the
+design-record choices (C-1 adopted, range-all-four mandatory); see
+`docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md`. Nothing moves toward a claim until this is
+signed. |
 | **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
 | **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |
 

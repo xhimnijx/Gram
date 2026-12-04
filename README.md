@@ -41,15 +41,22 @@ cryptographer reviewed it on 2026-12-04 and the result is on the table, not buri
   parameters. [The analysis](docs/CONFIDENTIAL-V2-A11-ANALYSIS.md) names four repair routes; choosing one is
   an owner decision, not a patch.
 - The pad choice `rho_tilde = rho_iota` would reveal the index; freshness is now a normative **wallet rule**
-  because the verifier cannot enforce it ([pad rule](docs/CONFIDENTIAL-V2-PAD-RULE.md)).
+  (the canonical zero-component leak also has a cheap verifier check — recommended, not implemented;
+  [pad rule](docs/CONFIDENTIAL-V2-PAD-RULE.md)).
 - The A6 alpha-slot argument was not actually written; the draft's own arithmetic does **not** support a
   `2^-120` claim ([ALPHA-SLOTS-V2](docs/ALPHA-SLOTS-V2.md)).
 - The mint/fork rules are fixed where the review proved them wrong; the composition is now specified
   ([A9](docs/CONFIDENTIAL-V2-A9-COMPOSITION.md)).
 
+A **second independent review** then attacked the remediation itself and recommended **pausing the claim
+track**: E7 was the wrong canonical-output equation, the A6 budget is ≈2^-119.5 (no 2^-120), the tree had not
+converged on one statement, and the A11 exactness gap is structural. Those mechanical findings are being
+fixed; the route decision is **D17** in `docs/BLOCKED.md` §5. Record:
+[round 2](docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
+
 **No confidentiality or anonymity claim is made.** The shipped software still has public amounts and the
 small effective anonymity set described below. The full record is
-[the review](docs/AUDITS/2026-12-04-confidential-v2-design-review.md); the programme is
+[the reviews](docs/AUDITS/2026-12-04-confidential-v2-design-review.md); the programme is
 [CONFIDENTIAL-V2](docs/CONFIDENTIAL-V2.md).
 
 Your recipient's address is a fresh one every time, so two payments to the same person cannot be linked. A repeat

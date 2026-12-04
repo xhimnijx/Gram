@@ -22,7 +22,16 @@ wrong question, and that the width fixed point (design F2) has a hard ceiling. C
 ceiling, and sizes/`MAX_PROOF_BYTES` with provenance.** This document specifies exactly those instances,
 conventions, commands and artifacts; it does not perform the run. The canonical-amount prerequisite is
 PLAN C-25 — its executable counterpart is in `experiments/confidential_v2/statement.py` — because CB-1's target
-is only `c*Δe` once amounts are canonical; the restated CB-1 itself is C-26.
+is only `c*Δe` once amounts are canonical, and canonicality must cover both sides. Inputs are canonicalised by
+E8/E9, `(1−e)·A_in,i = 0`; outputs by E7 with amount weight 1 and `e`-weighted digits,
+`A_out,j − Σ_i 2^i·e·b_{j,i} = 0` together with `b_{j,i}(b_{j,i}−1) = 0`, which forces `(1−e)·A_out,j = 0` at
+zero extra relation cost (the E8/E9 canonicalisation is what moves the amount-layer count 7 → 9; the E7 repair
+adds nothing, and MINT's mandatory range-all-four shape re-counts the relation set in A6/C-29). The plain-digit
+form `A_out,j − Σ_i 2^i·b_{j,i} = 0` is **not** sufficient and is not the adopted
+equation: round-2 finding C1 ([record](AUDITS/2026-12-04-confidential-v2-design-review-round2.md)) reproduced a
+binary off-slot-digit output whose plain-digit residual is zero while `A_out` is non-canonical; the corrected
+equation refuses it, and `test_statement.py` carries that negative plus an honest positive control. The
+restated CB-1 itself is C-26.
 
 Three different objects are in play and must not be conflated:
 
@@ -52,16 +61,20 @@ Length-bound conventions (the shipped response-bound conventions, which reproduc
 |---|---|---|---:|---:|---:|---|
 | `A` | key matrix | 512×1664 | 4×13 | `2β′(13) = 193,024` | 17.56 | **stays**: 2^158.0 classical / 2^182.2 MATZOV, generic-attack estimate only, ±15-bit band (2^143–2^173) |
 | `B0` | shipped BDLOP mask | 1280×3968 | 10×31 | `8·d·β′(31) = 235,667,456` | 27.81 | **stays**: 2^153.9 classical / 2^179.5 MATZOV, generic-attack estimate only, ±15-bit band (2^139–2^169) |
-| `B0-V2-2x2` | V2 BDLOP mask, 2-in/2-out | 1280×20096 | 10×157 | `8·d·β′(157) = 1,193,541,632` | 30.15 | **re-run**, no V2 price exists |
-| `B0-V2-1x1` | V2 BDLOP mask, 1-in/1-out | 1280×11648 | 10×91 | `8·d·β′(91) = 691,798,016` | 29.37 | **re-run**, no V2 price exists |
+| `B0-V2-C1` | V2 BDLOP mask, C-1 composed 2-in/2-out | 1280×20736 | 10×162 | `8·d·β′(162) = 1,231,552,512` | 30.20 | **re-run**, no V2 price exists; the adopted C-1 statement |
+| `B0-V2-1x1` | V2 BDLOP mask, 1-in/1-out (single descent) | 1280×11648 | 10×91 | `8·d·β′(91) = 691,798,016` | 29.37 | **re-run**, no V2 price exists |
 | `B_c` | note-coin head key | 2304×2688 | 18×21 | witness/pad norm — underived; placeholder `2β′(68) = 1,009,664` | 19.95 | **re-run with a labelled placeholder** |
 | `[B_c;b_c]` | note-coin key + amount row | 2432×2688 | 19×21 | same placeholder | 19.95 | **re-run with a labelled placeholder** |
 
 Two corrections that make this table different from the old documents. First, `A` does **not** change: the
 34-column (one relation) or 68-column (transaction) object is the **proved** matrix's key block `[A|0]`, whose
 coin columns are zero, not a binding instance (review G1). Second, `B0` changes because the response width
-changes: `W = 157` for 2-in/2-out (`z` width, from `radix_core/candidate_b/lattice/v2_statement.py`) and
-`W = 91` for 1-in/1-out. The retired 1280×6656 (`W = 52`) is superseded and must not be quoted.
+changes: **C-1, the adopted statement** ([DECISIONS](DECISIONS.md) D18; the A9 composition recommended by the
+round-2 review), has `W_0 = 78`, `pads = 84`, so the 2-in/2-out response width is **`W = 162`** and its `B0` is
+`10 × 162` ring = **1280×20736** integers, target `8·d·β′(162) = 1,231,552,512 = 2^30.20`
+(`v2_statement.b0_layout()`, formula arithmetic). `W = 91` for 1-in/1-out, which has one descent and is
+unchanged by C-1. The superseded D0 2-in/2-out **1280×20096 (`W` = 157)** is not the adopted instance and must not
+be quoted for V2, and neither may the retired 1280×6656 (`W` = 52) (round-2 S1/S4).
 
 The note-coin rows deserve a caveat of their own. Per review A1, the decisive prover-side CB-1 instance is a
 short `h` with `B_c·h = 0` and `(⟨b_c,h⟩)_0 ≠ 0` — a short-kernel problem on the **18-row** `B_c`. The
@@ -91,15 +104,27 @@ not a V2 number. These are parameter checks, **not security estimates**.
 
 What "all margins at target" would require, and why F2 is obstructed rather than open: because `κ_c < λ_c`, the
 leading factor is `q^{κ_c/λ_c} < q = 2^32`. The Gaussian factor `√(λ_c·d/(2πe))` is ≈2^3.65 at `λ_c = 21`
-and at most ≈2^7.2 even if `λ_c` were the whole ring degree, so against any target norm of 2^18 or more the
-margin cannot exceed ≈21 bits; a **121–124-bit** margin would require a target norm below 2^-81, which is not
-a norm any short-opening construction supplies. No `(κ_c, λ_c)` in the fixed point can reach it, so a
-parameter search does not resolve F2. The decision is one of: (a) accept the ≈15-bit heuristic gap
+and at most ≈**2^4.95** when `λ_c` is the whole ring degree (`√(128·128/(2πe)) ≈ 30.97`); the earlier draft's
+≈2^7.2 was the wrong maximum (round-2 S4). Against any target norm of 2^18 or more the margin therefore
+cannot exceed `32 + 4.95 − 18 = 18.95` ≈ **19 bits, not 21**, and a **121–124-bit** margin would require a target
+norm below ≈2^-84 (≈2^-87 for 124 bits), which is not a norm any short-opening construction supplies. No
+`(κ_c, λ_c)` in the fixed point can reach it, so a parameter search does not resolve F2. The decision is one of:
+(a) accept the ≈15-bit heuristic gap
 as a **claim-level limit** — a "no short solution" parameter predicate, not a security level — and make the
 restated CB-1 the priced assumption; (b) change the note-commitment construction (different binding rows,
 opening norm or modulus), which re-opens C-2, C-17 and A11; (c) take route (ii), the ULP/fully-splitting-modulus
 route of owner decision D15; or (d) admit a lower target for this specific commitment as an explicit owner
 decision recorded in [`DECISIONS.md`](DECISIONS.md). Any of them is a decision, not an estimate.
+
+**What the mandatory shape does to the claim level (round-2 A6-1).** The mandatory range-all-four variant adds
+60 range rows and `60·512 = 30,720 B` (formula arithmetic, not measured), and it fixes the A6 α-slot set that
+option (a) would inherit: `120 β + 7 ordinary η + 4 zero-sum × 19 = 203` roots, honest total ≈`2^-119.46` — the
+corrected count, **not** the retired 137/197 ([ALPHA-SLOTS-V2.md](ALPHA-SLOTS-V2.md); round-2 correction). A
+`2^-120` line would need `≤ 87` roots, which the bit-plane range set does not reach, and no F2 `(κ_c, λ_c)` choice
+repairs that: the F2 ceiling and the A6 budget are independent obstructions, and D17
+([DECISIONS.md](DECISIONS.md) D17; `docs/BLOCKED.md` §5) must accept or re-route both before any claim decision. The
+30,720 B is the same increment the mint document records as mandatory
+([MINT](CONFIDENTIAL-V2-MINT.md) §3.4).
 
 ## 4. The run: environment, command, script and committed artifact
 
@@ -121,7 +146,8 @@ wsl -d Ubuntu -e bash -c "cd /mnt/c/Radix && MAMBA_ROOT_PREFIX=/opt/mamba \
 `experiments/estimate_sis_real.py`. It must:
 
 1. build each instance from **code constants**, not typed numbers — `SMILE.modulus`, `SMILE.ring_degree`,
-   the widths from `v2_statement.transaction_layout()` (`z_width` 157/91) and the `β′` formula — and assert
+   the widths from `v2_statement.transaction_layout()` (`z_width` 162/91: C-1 for 2-in/2-out, single descent
+   for 1-in/1-out) and the `β′` formula — and assert
    `n`, `m` and `log2(length_bound)` against the table in §2 so a parameter change cannot silently leave a
    figure standing (the D14 failure mode);
 2. call `SIS.Parameters(n=…, m=…, q=…, length_bound=…, norm=2)` and
@@ -138,7 +164,7 @@ published `B0` figures for one instance.
 `docs/vectors/estimator-sis.json` must **not** be overwritten — it pins the shipped rows and
 `scripts/check_docs_truth.py` derives its stale-token checks from it. The new file carries, per row: `label`,
 the instance (`n`, `m`, `q`, `length_bound`), the target's **formula and provenance** (e.g.
-`8·d·β′(157)`; or `placeholder: A11 opening norm not derived`), `estimator_commit`, the script path, both
+`8·d·β′(162)`; or `placeholder: A11 opening norm not derived`), `estimator_commit`, the script path, both
 models' `{attack, log2_rop}`, and a header stating "generic attacks only; not a soundness proof". The script
 itself, this plan's table, and the JSON are committed together so the label and the number cannot drift apart.
 
@@ -164,18 +190,22 @@ wins and this document is corrected.
 
 ## 6. What gets re-run, what stays, what is neither
 
-**Re-run (no V2 number exists):** `B0-V2-2x2` (1280×20096, target `8·d·β′(157)`), `B0-V2-1x1`
-(1280×11648, target `8·d·β′(91)`), `B_c` (2304×2688) and `[B_c;b_c]` (2432×2688). The last two are priced
+**Re-run (no V2 number exists):** `B0-V2-C1` (1280×20736, target `8·d·β′(162) = 1,231,552,512 = 2^30.20`),
+`B0-V2-1x1` (1280×11648, target `8·d·β′(91)`), `B_c` (2304×2688) and `[B_c;b_c]` (2432×2688). The last two are priced
 against a **placeholder** until A11 supplies the extracted opening norm; a run against the placeholder is
 still useful as a sensitivity check but must be labelled "placeholder target, not a bound".
 
 **Stays (re-cite with provenance; do not re-run):** `A` = 2^158.0 classical / 2^182.2 MATZOV at 512×1664,
 `2β′(13) = 193,024` — generic-attack estimate only, ±15-bit band (2^143–2^173); `B0` = 2^153.9 / 2^179.5 at
 1280×3968, `8·d·β′(31) = 235,667,456` — generic-attack estimate only, ±15-bit band (2^139–2^169). Also
-unchanged: the `8·d·β` and `β′(W) = 464·W·16` conventions, the 24-row/48-row statement, widths 68/157, the
-204/208 components and 163,328/165,376 B proof / 408,320/413,440 B wire arithmetic, the 12,582,912 B ring
+unchanged: the `8·d·β` and `β′(W) = 464·W·16` conventions, the 24-row/48-row statement, the C-1 widths 68/162 for
+2-in/2-out (34/91 for 1-in/1-out), the 204-component layout (208 with the four carries), **165,632 B** proof /
+**414,080 B** wire output-only (167,680 / 419,200 B with carries), the 12,582,912 B ring
 statement, `MAX_PROOF_BYTES = 262,144` (review G5), and the 2.5× envelope convention — all pinned in the
-[figure ledger](CONFIDENTIAL-V2-FIGURE-LEDGER.md).
+[figure ledger](CONFIDENTIAL-V2-FIGURE-LEDGER.md) and reproducible from `v2_statement.transaction_layout()`.
+The mandatory range-all-four shape ([DECISIONS](DECISIONS.md) D18) adds 60 range components, `+30,720 B`, so the
+**mandated** 2-in/2-out shape is **196,352 B proof / 490,880 B wire** (formula arithmetic); the ledger's 165,632 B
+is the output-only layout, and quoting it without that distinction is incomplete.
 
 **Neither (formula or heuristic arithmetic, no estimator output):** the 8.5/7.5-bit det margins, the
 12.13/11.13 and 13.66/12.66-bit Gaussian-heuristic margins, the F2 ≈14.8-bit peak and ≈10.7-bit det variant,
