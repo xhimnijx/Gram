@@ -248,6 +248,9 @@ section 5), which the estimator does not model.
 
 The Confidential V2 construction needs new estimator runs; the shipped numbers below do not cover it. The
 exact targets, commands, output artifact and label-pinning requirements are in
-[`docs/CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md): `B0` at 1280×20096/11648, `B_c` 18×21 and
-`[B_c;b_c]` 19×21, while `A` (512×1664) and the shipped `B0` (1280×3968) keep the numbers already quoted here
-(generic-attack estimates only, ±15-bit band).
+[`docs/CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md). **The V2 run is now done** (C-35, 2026-12-04):
+`docs/vectors/estimator-sis-v2.json` prices `B0-V2-C1` (1280×20736, target 2^30.20) at **2^122.06 classical /
+2^149.06 MATZOV** and `B0-V2-1x1` (1280×11648) at 2^131.98 / 2^158.54 (generic attacks only, ±15-bit band), and
+records `B_c`/`[B_c;b_c]` as unpriced (`infinite`) pending the A11 norm. The full record and commands are in
+[`docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`](CONFIDENTIAL-V2-ESTIMATOR-RUN.md). `A` (512×1664) and the shipped `B0`
+(1280×3968) keep the numbers already quoted here.

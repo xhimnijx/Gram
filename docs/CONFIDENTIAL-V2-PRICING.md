@@ -231,3 +231,13 @@ security level.
 the corrected margins are formula/heuristic arithmetic; and no V2 security level exists today. Until the JSON
 is committed and the labels above are pinned in the documents that quote them, every number here is a target
 to reproduce — not evidence.
+
+## 8. C-35 estimator run is done (2026-12-04)
+
+`docs/vectors/estimator-sis-v2.json` (produced by `experiments/estimate_sis_v2.py` in the WSL `est` environment,
+estimator `67e4e7d`) prices `B0-V2-C1` at **2^122.06 classical / 2^149.06 MATZOV** and `B0-V2-1x1` at
+2^131.98 / 2^158.54 (generic attacks only, ±15-bit band). `B_c` and `[B_c;b_c]` return no finite Euclidean-SIS
+cost against the placeholder `2β′(68)` target and remain unpriced until the A11 norm exists (C-27). The record
+with commands and limitations is [`docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`](CONFIDENTIAL-V2-ESTIMATOR-RUN.md).
+**The C-1 mask estimate is 5.9 bits below 2^128**; that is a claim-level fact, not a break, and no 128-bit claim
+is made.

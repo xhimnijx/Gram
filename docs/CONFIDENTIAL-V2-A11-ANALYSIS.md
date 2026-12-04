@@ -242,3 +242,28 @@ proven"**.
 norm ledger (§2.2), the c* distribution (§2.3), the needed-vs-supplied table and both demonstrations (§2.4). Its own
 output states its assumptions and makes no security claim. The toy kernel is trivially searchable by design: CB-1 is
 an assumption, not a consequence of the algebra.
+
+## Experimental evidence (C-34/C-35, 2026-12-04)
+
+**D17 prerequisite evidence (2026-12-04, C-34/C-35).** The two decisive artefacts now exist and are recorded:
+
+* **Scaled CB-1 experiment** (`experiments/confidential_v2/cb1_scaled.py`,
+  `docs/CONFIDENTIAL-V2-CB1-EXPERIMENT.md`): at `d` = 2/4/8 with the same 18/21 row/column ratio, the CB-1 analogue was
+  **falsified only at the smallest scaled points and the loosest class** (d=2,q=5: explicit kernel vector with
+  non-zero slot-0 functional at norm 6.25 ≤ the loosest bound 13.56; d=4 similarly at 38.72). Nothing was found at
+  the 2^19.95 or 2^24.8 classes in any reduced instance, where the Gaussian counts are 2^-328 or lower in every
+  case — so the miss is a density fact, not evidence for CB-1. Net: **neither falsifies nor supports CB-1 at V2**;
+  it reproduces the review's "reachable at tiny scale" shape and does not transfer.
+* **C-2 estimator run** (`docs/vectors/estimator-sis-v2.json`, `docs/CONFIDENTIAL-V2-ESTIMATOR-RUN.md`):
+  `B0-V2-C1` (1280×20736, target 2^30.20) **2^122.06 classical / 2^149.06 MATZOV** (generic-attack estimate only,
+  ±15-bit band: 2^107.1–2^137.1); `B0-V2-1x1` (1280×11648) 2^131.98 / 2^158.54. `B_c` and `[B_c;b_c]` returned no
+  finite Euclidean-SIS cost because the placeholder target `2β′(68)=2^19.95` is ~11 bits below their Gaussian λ₁ —
+  they remain unpriced pending the A11 norm (C-27). The shipped rows were reproduced within 0.01 bit before the run.
+  **The C-1 mask's central classical estimate is 5.9 bits below 2^128 and 31.8 bits below the shipped B0**, because
+  the SIS determinant depends on the 10 row blocks while `β′` grows linearly with response width. That does not say
+  the scheme is broken, but **no 128-bit claim survives it**; a future claim decision must confront it.
+
+Outcome for D17: the prerequisites are met and the evidence points the same way as both reviews — route (i) cannot
+support a 128-bit claim (generic SIS ≈2^122, A11 structural, A6 ≈2^-119.5), the scaled CB-1 experiment neither
+kills nor rescues it, and the C-1 statement should be treated as an unclaimed research prototype. Route (ii)
+(ULP/fully-splitting modulus) now needs a costed design brief before adoption. **No claim is made.**
