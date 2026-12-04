@@ -52,7 +52,9 @@ Transaction proofs (Fig. 3, p. 12), `(M, S)` = input/output accounts:
 
 That 30 KB figure is the number this project has been chasing: it is the size of a
 complete 2-in/2-out confidential transaction with each input hidden among 2Â¹âµ
-accounts, at an approximately 128-bit lattice security level, with **no FRI and no
+accounts, at the paper's projected ~128-bit lattice level (this project's estimator prices the shipped
+instances at **2^158.0** / **2^153.9** generic attacks, ±15-bit band, and the proof system has its
+own ~2^-120.6 knowledge-error floor -- see `docs/SOUNDNESS-PROOFS.md` section 7), with **no FRI and no
 large prover workspace**.
 
 ## 3. What is implemented here

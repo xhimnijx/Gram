@@ -429,6 +429,34 @@ RETIRED_CONSTRUCTION = re.compile(
 NORMATIVE_DOCUMENTS = ("docs/CONSENSUS-SPEC.md", "docs/PAPER.md")
 
 
+#: An unqualified "128-bit" security claim is unsupported until the F1 decision is signed (BLOCKED.md section 5).
+SECURITY_CLAIM = re.compile(
+    r"(?:achieves?|delivers?|provides?|gives?|clears?|reaches?|at an?\s+(?:approximately\s+)?)\s*(?:a\s+)?128[- ]bit",
+    re.IGNORECASE,
+)
+SECURITY_CLAIM_QUALIFIER = re.compile(
+    r"target|goal|aspir|paper.s claim|projection|paper.s projected|claim|not |no |does not|do not|cannot|"
+    r"was |before |floor|unsupported|review found|pre-P0-1b",
+    re.IGNORECASE,
+)
+SECURITY_CLAIM_DOCS = ("docs/ESTIMATOR.md", "docs/CANDIDATE-B-PARAMETERS.md", "docs/STATUS.md",
+                       "STATUS.md", "README.md", "site/index.html")
+
+
+def find_unqualified_security_claims(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
+    """A live document asserts 128-bit security without the F1 caveat."""
+    root = ROOT if root is None else root
+    problems = []
+    for name in SECURITY_CLAIM_DOCS:
+        path = root / name
+        if not path.exists():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if SECURITY_CLAIM.search(line) and not SECURITY_CLAIM_QUALIFIER.search(line):
+                problems.append((name, number, line.strip()[:140]))
+    return problems
+
+
 def find_retired_construction_prose(root: pathlib.Path | None = None) -> list[tuple[str, int, str]]:
     """A normative document still describes the retired construction as the shipped rule."""
     root = ROOT if root is None else root
@@ -483,6 +511,7 @@ def main() -> int:
     problems = find_stale() + find_stale_genesis() + find_stale_site()
     broken_links = find_broken_site_links()
     missing_tests = find_missing_test_paths()
+    security_claims = find_unqualified_security_claims()
     retired_construction = find_retired_construction_prose()
     false_negations = find_false_negations()
     uncaveated = find_figure_without_caveat()
@@ -507,6 +536,12 @@ def main() -> int:
         )
         for path, label in uncaveated:
             print(f"  {path}: {label} is missing next to 2^153.9/2^158.0", file=sys.stderr)
+        return 1
+
+    if security_claims:
+        print(f"{len(security_claims)} unqualified 128-bit security claim(s):", file=sys.stderr)
+        for name, number, text in security_claims:
+            print(f"  {name}:{number}: {text}", file=sys.stderr)
         return 1
 
     if retired_construction:

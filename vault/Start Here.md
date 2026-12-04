@@ -18,8 +18,9 @@ what is only claimed**.
 
 ## The course (start here if you are learning)
 
-This vault contains a structured 38-lesson course that starts from A-Level mathematics and ends with the whole
-system: [[00 - Course Map]]. Each lesson has worked examples, exercises with answers, code pointers, and a
+This vault contains a structured 39-lesson course that starts from A-Level mathematics and ends with the whole
+system: [[00 - Course Map]]. If that is too much for today, [[Quick Start - 30 Minutes]] is the same system in one
+sitting. Each lesson has worked examples, exercises with answers, code pointers, and a
 checkpoint. It is the fastest honest route through the material; the rest of this note is the reference map
 for when you want one mechanism explained in depth.
 
