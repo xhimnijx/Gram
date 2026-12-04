@@ -3,6 +3,13 @@ title: Performance Measurements
 tags: [performance, measurements]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # Performance measurements
 
 All numbers are from one laptop, release builds, depth 2 (ring 1024). They are
@@ -16,7 +23,7 @@ measured table.
 |---|---|---|
 | **prove** | **496 ms** | 1–2 min |
 | **verify** | **110 ms** | 20–38 s |
-| proof size | 32,512 B | 32,512 B |
+| proof size | 21,760 B untagged; 23,296 B tagged (+512 B tag) | same |
 | attempts per proof | 9.75 | ~same |
 
 ## Why ~10 attempts

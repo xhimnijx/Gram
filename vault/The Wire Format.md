@@ -3,6 +3,13 @@ title: The Wire Format
 tags: [implementation, codec]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # The wire format
 
 How a proof and a spend become bytes. `radix_testnet/codec.py` and
@@ -24,7 +31,8 @@ challenge_prime      d bytes
 
 Each polynomial is `d × 4 = 512` bytes, little-endian 32-bit coefficients.
 
-For depth 2, rows 4: `(19 + 2 + 13 + 29) · 512 + 2·128 = 32,512` bytes.
+For depth 2, rows 4, with the compact encoding the shipped untagged proof is **21,760 bytes** (the old
+pre-compression formula gave 32,512); the shipped tagged proof is 23,296 bytes + a 512-byte tag.
 
 > [!warning] There are no length prefixes
 > The decoder must be told the statement shape, because none of it is in the bytes.

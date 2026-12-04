@@ -3,6 +3,13 @@ title: Norms and Why They Matter
 tags: [mathematics, masking, rejection]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # Norms and why they matter
 
 The prover reveals `z = y + c·s`. If `y` is small, `z` leaks `s`; if `y` is enormous,
@@ -29,16 +36,16 @@ rejection rate is `M ≈ 3`.
 | quantity | model | measured |
 |---|---|---|
 | variance of one coefficient of `c·s` | `128 · E[c²] · E[s²] = 640` | **627** |
-| `T = ‖c·s‖₂` 99th percentile, `W = 33` components | ~1.7k | **1701** (`2^10.7`) |
+| `T = ‖c·s‖₂` 99th percentile, `W = 31` components | ~1.65k | **1649** (`2^10.7`); the W=33 measurement was 1701 |
 | `T′` for `z′` (`ℓ = 13` components) | ~1.1k | **1081** (`2^10.1`) |
 
 From these, the calibrated mask width is
 
 $$s = 1.567\,T \qquad(\text{so that } M = \sqrt{3/2},\ 2M^2 \approx 3)$$
 
-giving `s = 2666 (2^11.4)` for `z` and `s′ = 1673 (2^10.7)` for `z′`, and the bounds
+giving `s = 2583 (2^11.3)` for `z` and `s′ = 1673 (2^10.7)` for `z′` (the 2666 figure was the old W=33 width), and the bounds
 
-$$\beta = s\sqrt{2Wd} \approx 2^{17.9}, \qquad \beta' = s'\sqrt{2\ell d} \approx 2^{16.6}$$
+$$\beta = s\sqrt{2Wd} = 230{,}144 \approx 2^{17.81}, \qquad \beta' = s'\sqrt{2\ell d} \approx 2^{16.6}$$
 
 ## Why `Rej1` and not plain Gaussian
 

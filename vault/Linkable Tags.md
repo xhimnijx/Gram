@@ -3,6 +3,13 @@ title: Linkable Tags
 tags: [protocol, double-spend, reviews]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # Linkable tags
 
 A ring signature hides *which* key it opens. That creates a problem: a node cannot
@@ -52,22 +59,23 @@ the testnet uses.
 
 The tag matrix `A'` has `k′` rows. Two things depend on `k′`:
 
-- **collision resistance between distinct notes.** With `k′ = 1` the kernel is large
-  enough that two different secrets could produce the same tag; with `k′ = 4` the
-  kernel's shortest vector is ≈ `2^17.3`, far above the `≈ 2^8.7` collision target, and
-  it reuses the paper's `M-SIS_{4,13}` assumption rather than adding a weaker one.
-- **cost**: `k′ = 4` makes the matrix 8 rows tall, so the proof grows by 4 polynomials
-  and the computation roughly doubles on the set-matrix side.
+- **collision resistance between distinct notes.** `k′` is the number of tag rows. The shipped scheme uses
+  **`k′ = 1`** (C2 priced it) and gains tag collision resistance from the **same-witness** reduction and the
+  field/unit structure, not from a large tag-width kernel; the earlier `k′ = 4` design added rows for a
+  different reason and cost 4 extra polynomials. The security argument for the shipped shape is §5/§7 of
+  `docs/SOUNDNESS-PROOFS.md`, including the corrected both-forged case.
+- **cost**: one tag row plus one class row; the tagged proof is 23,296 B + a 512-byte tag (**23,808 B** total),
+  against 21,760 B untagged.
 
-Measured: untagged 32,512 B; tagged with `k′ = 4` **36,608 B** proof + 2,048 B tag =
-38,656 B total.
+Measured (shipped): untagged 21,760 B; tagged **23,296 B** proof + 512 B tag = **23,808 B** total. The old
+`k′ = 4` shape measured 36,608 B + 2,048 B tag and is kept in git history, not as a current figure.
 
 ## What the tag does *not* do
 
-It links **one key**. Radix's testnet wallet therefore has four **accounts**, each a
-separate keypair, and each spendable once, with change going to the next account. A
-real wallet gives every *output* its own key via one-time addressing; that is B2 work
-and is not built. See [[The Wallet and Its Accounts]].
+It links **one key**. The shipped wallet has four **accounts**, each a separate keypair, and one-time
+addressing gives each payment its own key (receive, scan, claim, spend all work end to end; see
+[[One-Time Addressing]] and [[The Wallet and Its Accounts]]). The linkable tag remains what makes the
+one-spend-per-key rule enforceable.
 
 ## Verification
 

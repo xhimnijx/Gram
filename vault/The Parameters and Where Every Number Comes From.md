@@ -3,6 +3,13 @@ title: The Parameters and Where Every Number Comes From
 tags: [parameters, reference]
 ---
 
+> [!warning] Geometry updated 2026-12-04.
+> This note was written for the pre-P0-1b shape (`k' = 4`, tagged width `W = 33`) and a pre-compression proof
+> encoding. The shipped shape is `k' = 1`, class row 1, tagged width `W = 31`, untagged proof **21,760 B**,
+> tagged proof **23,296 B** + a 512-byte tag = **23,808 B** total. Old measurements below are labelled where they
+> are genuinely measurements of the old shape; the shipped figures are in
+> [[The Parameters and Where Every Number Comes From]] and `docs/PROOF-BUDGET.md`.
+
 # The parameters, and where every number comes from
 
 Every constant in the system, its value, its source, and what would change if it were
@@ -27,11 +34,11 @@ different. This note exists so that no number in the project is unexplained.
 
 | Quantity | Formula | Value |
 |---|---|---|
-| width `W` | `κ + λ + rows + 2m + 1` | **29** untagged, **33** tagged (`rows = 8`) |
+| width `W` | `κ + λ + rows + 2m + 1` | **29** untagged, **31** tagged (`rows = 4 + k' + class = 6`) |
 | ring size | `l^m` | 1024 |
-| commitment polynomials | `κ + rows + 2m + 1` | **19** untagged, **23** tagged |
-| proof size | `(commitment + 2 + ℓ + W)·d·4 + 2d` | 32,512 B untagged; 36,608 B tagged |
-| total on the wire | proof + tag | 38,656 B tagged |
+| commitment polynomials | `κ + rows + 2m + 1` | **19** untagged, **21** tagged |
+| proof size | compact encoding (16-bit response coefficients) | 21,760 B untagged; 23,296 B tagged + 512 B tag |
+| total on the wire | proof + tag | 23,808 B tagged |
 
 > [!note] The commitment arity bug
 > The formula is `κ + rows + 2m + 1`, **not** `κ + λ + m + 1`. Both give 23 when
@@ -45,12 +52,12 @@ Not design choices — **measurements**. From `experiments/mask_calibration.py`:
 | Quantity | Value | How |
 |---|---|---|
 | coefficient variance of `c·s` | 627 (model: 640) | sampled |
-| `T` for `z` (`W = 33`) | 1701 (`2^10.7`) | 99th percentile |
+| `T` for `z` (`W = 31`) | 1649 (`2^10.7`) | 99th percentile; the old W=33 value was 1701 |
 | `T′` for `z′` (`ℓ = 13`) | 1081 (`2^10.1`) | 99th percentile |
 | mask width `s` | `1.567·T` | so `M = √(3/2)` |
-| `s` for `z` | 2666 (`2^11.4`) | derived |
+| `s` for `z` | 2583 (`2^11.3`) | derived; the old W=33 value was 2666 |
 | `s′` for `z′` | 1673 (`2^10.7`) | derived |
-| `β` | `s·√(2Wd)` ≈ 244,992 (`2^17.9`) | verifier bound |
+| `β` | `s·√(2Wd)` = 230,144 (`2^17.81`) | verifier bound; the old W=33 value was 244,992 |
 | `β′` | `s′·√(2ℓd)` ≈ 96,512 (`2^16.56`) | verifier bound |
 
 ## Why `q` is what it is
