@@ -68,8 +68,41 @@
    "aut_order": 16,
    "rotation_order": 16,
    "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 16,
+   "rows": 1,
+   "cols": 2,
+   "q": 7,
+   "seed": 1,
+   "lattice_dim": 32,
+   "aut_order": 32,
+   "rotation_order": 32,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 16,
+   "rows": 1,
+   "cols": 2,
+   "q": 7,
+   "seed": 2,
+   "lattice_dim": 32,
+   "aut_order": 32,
+   "rotation_order": 32,
+   "aut_is_exactly_rotation": true
+  },
+  {
+   "n": 16,
+   "rows": 1,
+   "cols": 2,
+   "q": 7,
+   "seed": 3,
+   "lattice_dim": 32,
+   "aut_order": 32,
+   "rotation_order": 32,
+   "aut_is_exactly_rotation": true
   }
  ],
- "not_computed": "The n=16 analogues (lattice dimension 32 and 48) exceeded a fifteen-minute enumeration budget and were stopped; they are not evidence either way. The real 1664-dimensional instance remains infeasible.",
- "result": "For every n=8 instance the automorphism group order equals 2n exactly, the order of the rotation group <T> -- so in these analogues the premise 'Aut(L-perp(A)) = <T>' holds, supporting (not proving) the C-17 8-bit bound."
+ "not_computed": "The n=16, rows=2, cols=3 analogue (lattice dimension 48) exceeded a twenty-five-minute enumeration budget and was stopped; it is not evidence either way. The real 1664-dimensional instance remains infeasible.",
+ "result": "For all nine computed instances -- n=8 (dimensions 16 and 24) and n=16 (dimension 32) -- the automorphism group order equals 2n exactly, the order of the rotation group <T>. So in these analogues the premise 'Aut(L-perp(A)) = <T>' holds, supporting (not proving) the C-17 8-bit bound."
 }
