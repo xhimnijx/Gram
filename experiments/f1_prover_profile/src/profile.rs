@@ -11,9 +11,11 @@
 //!   statements the shipped `prover.rs` is split into. `mark(n)` means "we are now
 //!   entering stage n", so the elapsed time since the previous mark is charged to the
 //!   stage that was running.
-//! * **ring multiplications per stage**, counted inside the crate's own `mul_crt`
-//!   (which is the shipped `lib.rs` arithmetic compiled here, plus one relaxed atomic
-//!   increment per multiplication -- about 2 ns against a ~12,000 ns multiply).
+//! * **quartic products per stage**, counted inside the crate's own `quartic_multiply`
+//!   (the shipped `lib.rs` arithmetic compiled here, plus one relaxed atomic increment per
+//!   product). Every ring multiplication is 32 of these: `mul_crt` runs 32, and the
+//!   slot-domain set matrix calls `quartic_multiply` directly. The counter used to sit on
+//!   `mul_crt`, which is why the slot-domain stage reported zero.
 //!
 //! The stage indices are shared with `profiled.rs`; they are generated together and the
 //! names below are the contract. A mismatch would show up as a stage that never gets a

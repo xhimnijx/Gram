@@ -67,6 +67,7 @@ pub mod bdlop;
 pub mod codec;
 pub mod sha3;
 pub mod transcript;
+pub mod zero;
 """
 
 #: `../../..` from experiments/f1_prover_profile/src is the repository root.
@@ -101,6 +102,8 @@ pub mod codec;
 pub mod sha3;
 #[path = "../../../proof_rust/src/transcript.rs"]
 pub mod transcript;
+#[path = "../../../proof_rust/src/zero.rs"]
+pub mod zero;
 """
 
 
@@ -130,13 +133,18 @@ def build_main() -> str:
     library = source.split(marker)[0]
 
     library = replace_once(library, MODULE_BLOCK_ORIGINAL, MODULE_BLOCK_PATCHED, "lib module block")
-    # Three counters, one per primitive. `mul_crt` calls `slots` and `glue_crt`, so the
-    # slot and glue counts are inclusive; the per-stage table labels them that way.
+    # Three counters, one per primitive. The multiplication counter is on
+    # `quartic_multiply`, not on `mul_crt`: `mul_crt` is 32 of those plus slot transforms, and the
+    # slot-domain set matrix calls `quartic_multiply` directly, so counting `mul_crt` would both
+    # under-count the new path (zero) and hide the split between arithmetic and transforms.
+    # `mul_crt` calls `slots` and `glue_crt`, so the slot and glue counts are inclusive; the
+    # per-stage table labels them that way.
     library = replace_once(
         library,
-        "pub fn mul_crt(left: &Poly, right: &Poly) -> Poly {\n",
-        "pub fn mul_crt(left: &Poly, right: &Poly) -> Poly {\n    crate::profile::count_mul();\n",
-        "mul_crt counter",
+        "pub fn quartic_multiply(left: &Quartic, right: &Quartic, r: u64) -> Quartic {\n",
+        "pub fn quartic_multiply(left: &Quartic, right: &Quartic, r: u64) -> Quartic {\n"
+        "    crate::profile::count_mul();\n",
+        "quartic_multiply counter",
     )
     library = replace_once(
         library,

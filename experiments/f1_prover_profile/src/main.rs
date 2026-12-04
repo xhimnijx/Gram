@@ -46,6 +46,7 @@ pub mod codec;
 pub mod sha3;
 #[path = "../../../proof_rust/src/transcript.rs"]
 pub mod transcript;
+#[path = "../../../proof_rust/src/zero.rs"]
 pub mod zero;
 
 use std::sync::OnceLock;
@@ -320,6 +321,7 @@ pub fn glue_crt(residues: &[Quartic; SLOTS]) -> Poly {
 
 /// Product in `Z_q[X]/(X^4 - r)`.
 pub fn quartic_multiply(left: &Quartic, right: &Quartic, r: u64) -> Quartic {
+    crate::profile::count_mul();
     let mut product = [0u128; 2 * SLOT_DEGREE - 1];
     for i in 0..SLOT_DEGREE {
         for j in 0..SLOT_DEGREE {
@@ -339,7 +341,6 @@ pub fn quartic_multiply(left: &Quartic, right: &Quartic, r: u64) -> Quartic {
 
 /// Multiplication through the quartic CRT -- the path the irreducible `q` needs.
 pub fn mul_crt(left: &Poly, right: &Poly) -> Poly {
-    crate::profile::count_mul();
     let left_slots = slots(left);
     let right_slots = slots(right);
     let table = roots();

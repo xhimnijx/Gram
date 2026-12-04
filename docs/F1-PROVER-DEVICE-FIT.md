@@ -1,15 +1,13 @@
 # F-1: the prover on target devices — profile, memory floor, and the phone bound
 
-> **Evidence status 2026-12-03: quarantined.** The document's *conclusions* (it is not done; there is no phone
-> here) still hold, but the numbers it quotes come from the F-1 profiler, which stopped measuring the prover after
-> the class row and the RNG change: it reports one attempt per proof where the real prover averages ~6, a
-> set-matrix multiplication count of zero, and 0.14 s per proof against a measured ~1.5 s. That is recorded in
-> [`BLOCKED.md`](BLOCKED.md); do not re-derive the phone bound from these figures until the profiler is repaired.
-
-> **In place:** the stage table and multiplication counts in §2 were measured before the slot-domain lever, and the
-> instrumented counter no longer observes the set-matrix stage at all (it counts `mul_crt`; the new path calls
-> `quartic_multiply`). The *whole-spend* numbers in §0 come from the separate `f1_spend_builds.py` harness and are
-> current; treat every profiler-stage number below as historical.
+> **Evidence status 2026-12-03 (repaired and re-measured).** The quarantined profiler is fixed: the multiplication
+> counter now sits on `quartic_multiply`, the primitive both the coefficient path and the slot-domain set matrix
+> execute, so the set-matrix stage is observed again. The analysis in §2-§6 is the **pre-repair run**, preserved
+> verbatim at `experiments/f1-results/prover-profile-pre-counter-repair.json` and labelled where it is used; the
+> repaired run is `experiments/f1-results/prover-profile.json`, summarised in §0.1. The repair corrected one claim:
+> the "62% of ring multiplications" figure was an artefact of counting `mul_crt` (set matrix **40.1%**, descent
+> **40.4%** of quartic products). **F-1 is still not done**: no phone was measured, there is no mobile binding, and
+> aarch64 is untested.
 
 **Status:** measured on the desktop, inferred for a phone, **not done**. PLAN F-1's
 done-when is *"a phone-class device produces a spend inside the declared UX budget."*
@@ -37,19 +35,19 @@ if the shipped sources change; run both commands in §9 to reproduce.
 
 | Question | Answer |
 |---|---|
-| What dominates one proof? | **The set matrix**: **54.8%** of prover time and **62.2%** of ring multiplications. Hashing/ring digest is second at **14.6%**, then the commitment dot products at **10.7%** and `w` at **7.1%**. Gaussian sampling is **0.3%**. The shipped path has **no NTT** (see §2.2). |
+| What dominates one proof? | **The set matrix in time**: **33.5%** of the repaired run, with the ring digest/hashing second at **19.4%**, commitment dot products at **15.3%** and `w` at **10.0%**. By **quartic products** the set matrix (**40.1%**) and the descent (**40.4%**) are level. The old "62% of multiplications" was an artefact of the broken counter (§0.1). Gaussian sampling is **2.8%** of time and no products. The shipped path has **no NTT** (see §2.2). |
 | Is the prover compute-bound or memory-bound? | **Compute-bound.** A 32 MiB streaming operand array made each multiplication 0.989x as fast as the hot-cache loop (i.e. no slowdown). The extra 1.5x cost inside the set matrix is *arithmetic* (a redundant slot transform and glue per entry), not DRAM. |
-| Memory floor of one proof | **24.3 MiB peak working set** for the shipped `prove_request` process (max of 30 runs). Inside the prover, peak live heap is **10.85 MiB**; a typical two-attempt proof makes **18,059 allocations totalling 40.3 MiB** of churn. |
-| Phone memory verdict | **Fits, with a large margin.** 24 MiB against the 1,024 MiB B2 cap is a **42x** margin, and against a 2 GiB phone it is ~1.2% of RAM. Memory does not scale with the phone's slower clock, so the multiplier does not threaten this row. |
+| Memory floor of one proof | **28.5 MiB peak working set** for the shipped `prove_request` process (max of 30 runs, repaired run). Inside the prover, peak live heap is **12.4 MiB**; a typical two-attempt proof makes **21,203 allocations totalling 44.6 MiB** of churn. |
+| Phone memory verdict | **Fits, with a large margin.** 28.5 MiB against the 1,024 MiB B2 cap is a **36x** margin, and against a 2 GiB phone it is ~1.4% of RAM. Memory does not scale with the phone's slower clock, so the multiplier does not threaten this row. |
 | Desktop-to-phone multiplier | **2x central, range 1.5x–3x, sensitivity to 5x** — derivation in §4: Geekbench 6 single-core ratio 1.41–1.78x (desktop 1,825–2,027 vs Snapdragon 7 Gen 3 1,139–1,294) plus a measured memory-insensitivity of 1.02x and a sustained/thermal allowance. |
-| Phone proving time | median proof **0.38 s** desktop → **0.6–1.1 s** phone; p95 **1.07 s** → **1.6–3.2 s**; worst of 64 fresh proofs **1.59 s** → **2.4–4.8 s**; the absurd 64-heavy-attempt cap is **9.8 s** desktop → **19.6 s at 2x, 49 s at the deliberately pessimistic 5x**. A 2-input spend is roughly twice that. The 60 s bar is still cleared by **at least 7.6x on the observed worst proof even at 5x**, and the absolute cap fits at 5x too. |
+| Phone proving time | median proof **0.21 s** desktop → **0.31–1.05 s** phone; p95 **0.31 s** → **0.47–1.55 s**; worst of 64 distinct requests **1.17 s** → **1.75–5.83 s**; the absurd 64-heavy-attempt cap is **5.2 s** desktop → **10.4 s at 2x, 26.1 s at the deliberately pessimistic 5x**. A 2-input spend is roughly twice that. The 60 s bar is still cleared by **at least 10.3x on the observed worst proof even at 5x**, and the absolute cap fits at 5x too. |
 | Whole spend on this machine | **1.58 s median** (1.33–1.93 s over 7 real spends, `experiments/f1-results/spend-builds.json`): wallet selection, ring assembly, both proofs and wire encoding. On a phone, 2.3–7.6 s at 1.5–5x; the 60 s bar is not close. |
 | F-1 done? | **No.** The speed and memory clauses pass with margin, but (a) no phone was measured, (b) there is **no mobile binding** — F-6 (JNI/Swift) does not exist, so no phone can run this prover today, and (c) the aarch64 build is untested and the sustained thermal/battery cost is unmeasured. §8 states what would close it. |
 
 The two numbers in PLAN F-1 itself are reconciled in §3: this machine measures a
-**median 0.38 s and p95 1.07 s** per tagged proof (the "~0.5 s" figure is inside that
-distribution at 9–10 attempts), and the Python reference is **30.0 s** for a proof, not
-a fixed 128.5 s — rejection sampling makes both implementations' costs random variables,
+**median 0.21 s and p95 0.31 s** per tagged proof (the "~0.5 s" figure is inside the
+attempt distribution at 9–10 attempts), and the Python reference is **10.8 s** for a proof,
+not a fixed 128.5 s — rejection sampling makes both implementations' costs random variables,
 and the Python reference's set matrix has since been moved to the slot domain (§3.2).
 
 > **Update 2026-12-03: the set-matrix lever is now in the Rust prover and verifier, and
@@ -67,6 +65,33 @@ and the Python reference's set matrix has since been moved to the slot domain (�
 > faster.
 
 ---
+
+## 0.1 The repaired-counter run (2026-12-03)
+
+Same commands as §9, current sources, counter on `quartic_multiply`. This is the run the tests read.
+
+| Quantity | Repaired run |
+|---|---|
+| proofs timed (2 inputs x 15 rounds) | 30 |
+| median / p95 proof | **0.209 s / 0.310 s** |
+| worst of 64 distinct requests | **1.167 s** (attempts p95 14, max 23) |
+| attempt distribution | mean **5.77**, median 4.5, over **64 distinct requests** |
+| set matrix, share of prover time | **33.54%** |
+| quartic products per set-matrix build | **196,608** (32 x 6 rows x 1,024 keys) |
+| quartic products: set matrix / descent | **1,966,080 (40.10%) / 1,978,240 (40.35%)** |
+| total quartic products, 5 profiled proofs | 4,902,848 |
+| peak working set, shipped prover | **28.5 MiB** |
+| whole 2-input spend (separate harness) | 1.58 s median (1.33-1.93 s) |
+
+**The correction.** With the counter on quartic products, the set matrix and the descent are **both about 40%** of the
+arithmetic, and the set matrix is still the largest **time** term at roughly a third. The pre-repair "62% of ring
+multiplications" was an artefact: counting `mul_crt` could not see the slot-domain stage (zero) and under-counted the
+tensor/descent work (216 against a true 1,978,240 quartic products). Any optimisation claim that rested on
+that figure should be re-derived against this table.
+
+Phone arithmetic on this run (measured desktop x the §4 multiplier, same method as §6): median **0.42 s at 2x**
+(1.05 s at 5x), worst of 64 **2.33 s at 2x** (5.83 s at 5x), the impossible 64-heavy cap **10.4 s at 2x / 26.1 s at
+5x**, memory **35.9x** under the 1 GiB cap. The §6 pre-repair table gives the same verdicts with the older numbers.
 
 ## 1. What was measured, and on what
 
@@ -100,10 +125,10 @@ run is a **real proving request**, verified afterwards by the same verifier and 
 shipped `verify_request.exe`. The stage timers are additive: an accepted proof's
 per-stage times sum to the measured prover time within the instrumentation overhead.
 
-Five measured proofs, 16 attempts total (6 of which reached the set matrix, i.e. 1.2 per
+**Pre-repair run: pre-lever baseline and pre-counter-repair.** Five measured proofs, 16 attempts total (6 of which reached the set matrix, i.e. 1.2 per
 proof — most rejections happen *before* the expensive stage):
 
-| Stage | Share of time | Ring multiplications | What it is |
+| Stage | Share of time | Ring multiplications (pre-repair counter) | What it is |
 |---|---:|---:|---|
 | set matrix | **54.79%** | 30,720 (62.23%) | `P = [-c'·pk_j]` built entry by entry, `rows × 32 × 1024` quartic slots |
 | ring digest + head + `c'` | **14.62%** | 0 | SHAKE256 over the 1,024-key ring (2.62 MB), transcript, `c'` draw, unit check |
@@ -130,9 +155,9 @@ Two consequences, and they decide what an optimisation should attack:
    needs a random number of attempts, and every attempt that passes the early
    rejection pays all three. Optimising `P` saves on the median and the tail both.
 
-### 2.1 Ring multiplication counts by stage
+### 2.1 Multiplication counts by stage (pre-repair counter)
 
-The instrumented crate counts the same `mul_crt` the shipped prover calls:
+**In the pre-repair run**, the instrumented crate counted `mul_crt` (the repaired crate counts `quartic_multiply`, see §0.1, which is why the set-matrix figure below is no longer current):
 **49,364 ring multiplications over 5 proofs (16 attempts) = 9,873 per proof on
 average**, of which 30,720 (62.2%) are the set matrix. That is consistent with the
 operation counts in `docs/PROOF-BUDGET.md` §2.4 for the verifier (5,120 set-matrix
@@ -208,10 +233,10 @@ therefore does **not** multiply this workload's cost by the usual "memory-bound"
 
 ### 3.1 "~0.5 s in Rust": a distribution, not a constant
 
-Rejection sampling gives two rejection points, so a proof's cost is a random variable.
-64 proofs of the same real request, each with a freshly derived seed (never a constant;
-the deployed seam draws its seed from the CSPRNG — see `rust_backend._prover_seed`),
-shipped `prove_request.exe`:
+**Pre-repair run.** Rejection sampling gives two rejection points, so a proof's cost is a random variable. The
+pre-repair harness measured 64 proofs of the same real statement; after C-10 C1 the prover is deterministic per
+request, so the repaired harness measures **64 distinct requests** -- that is what makes this a distribution.
+The pre-repair figures:
 
 | Statistic | Attempts | Wall time |
 |---|---:|---:|
@@ -232,9 +257,9 @@ recorded 130.9 ms tagged figure.
 ### 3.2 "128.5 s per spend in Python": same order, but attempt-dependent too
 
 The Python reference was timed on the **same captured tagged statement**, instrumented
-to count attempts and set-matrix builds: **30.0 s for one proof, 2 attempts, 2 set
-matrix builds** (`_prove_once` / `_set_matrix` call counts). A 2-input spend is derived
-as **59.9 s** (labelled a derivation in the result file).
+to count attempts and set-matrix builds: **10.8 s for one proof, 1 attempt, 1 set
+matrix build** (`_prove_once` / `_set_matrix` call counts, repaired run). A 2-input
+spend is derived as **21.5 s** (labelled a derivation in the result file).
 
 That is a factor ~2 below PLAN's 128.5 s, for two stated reasons: (a) rejection
 sampling — this same script, on other runs during this work, produced Python proof
@@ -243,8 +268,8 @@ committed one; the variability is the point), so 128.5 s is inside the same rand
 variable's range and was probably an unlucky / earlier-parameter run; and (b) the
 Python reference's set matrix **already uses the slot-domain construction** (the 3.63x
 lever), while the Rust one does not. The honest statement is: **the Python reference
-measured ~60 s per 2-input spend on this run, the Rust prover ~0.7 s, and the gap is
-~80x per proof on this machine** — not that either is a fixed constant.
+measured ~21.5 s per 2-input spend on this run, the Rust prover ~0.4 s, and the gap is
+~51x per proof on this machine** — not that either is a fixed constant.
 
 ---
 
@@ -310,23 +335,23 @@ Measured on the shipped binaries with `PeakWorkingSetSize`, polled every ~2 ms
 
 | Object | Peak working set | Notes |
 |---|---:|---|
-| `prove_request.exe` on the real tagged request | **24.3 MiB** | max of 30 runs (15 per input) |
+| `prove_request.exe` on the real tagged request | **28.5 MiB** | max of 30 runs (15 per input), repaired run |
 | `verify_request.exe` on the resulting proof | **23.3 MiB** | max of 10 runs |
-| prover's own live heap, peak | **10.85 MiB** | counting allocator, per proof |
-| prover allocations, typical (2-attempt) proof | **18,059 calls / 40.3 MiB churn** | peak live unchanged across proofs |
+| prover's own live heap, peak | **12.4 MiB** | counting allocator, per proof |
+| prover allocations, typical (2-attempt) proof | **21,203 calls / 44.6 MiB churn** | peak live unchanged across proofs |
 | Python reference, harness process peak | **161 MiB** | upper bound: the process also holds the wallet, chain and statement |
-| request file read by the prover | **2.98 MB** | serialised keys, matrix, ring and secret |
+| request file read by the prover | **3.53 MB** | serialised keys, matrix, ring and secret (P0-1b adds the class row) |
 | proof | **23,296 B** | wire envelope **111,070 B** (D11) |
 
-The 24.3 MiB is made of: the **2.8 MB** request file buffer (held for the whole process)
+The 28.5 MiB is made of: the **3.5 MB** request file buffer (held for the whole process)
 plus its parsed copy — the 1,024-key ring alone is 5.1 MB as `[u64; 128]` polynomials —
-the **5.1 MB** set matrix (160 rows × 1,024 columns × 32 B) plus its Vec-of-Vec headers,
+the **6.3 MB** set matrix (192 rows × 1,024 columns × 32 B) plus its Vec-of-Vec headers,
 transient temporaries, and ~10 MB of process/runtime baseline. It does not grow with the
 number of attempts: the set matrix is freed per attempt, and the peak live heap was
 identical (10,846,304 B) for proofs needing 1 and 10 attempts; only the churn scales
 (~7,000 allocations per extra attempt).
 
-**Phone verdict: fits.** 24.3 MiB against the B2 1 GiB cap is **42x** headroom. A
+**Phone verdict: fits.** 28.5 MiB against the B2 1 GiB cap is **36x** headroom. A
 mid-range phone's per-app memory limit (Android's per-app heaps are in the hundreds of
 MiB; the phone itself has 2–6 GB) is tens of times this. The 24 MiB is also roughly
 independent of the desktop-to-phone clock multiplier — allocations are the same at any
@@ -343,23 +368,22 @@ is about producing a spend, i.e. wallet-side proving, not running a node on the 
 Every row below is **measured desktop × the §4 multiplier**, not measured on a phone.
 "Worst observed" is the worst of the 64 fresh proofs. The last row is the prover's hard
 cap of 64 attempts with **every attempt treated as a set-matrix-paying attempt** at the
-measured 153 ms each — an impossible run, used as an upper bound.
+measured 82 ms each — an impossible run, used as an upper bound.
 
 | Quantity (per tagged proof) | Desktop measured | Phone @1.5x | @2x (central) | @3x | @5x (sensitivity) | Budget |
 |---|---:|---:|---:|---:|---:|---:|
-| median | 0.376 s | 0.56 s | **0.75 s** | 1.13 s | 1.88 s | ≤ 60 s |
-| p95 | 1.067 s | 1.60 s | **2.13 s** | 3.20 s | 5.34 s | ≤ 60 s |
-| worst of 64 | 1.586 s | 2.38 s | **3.17 s** | 4.76 s | 7.93 s | ≤ 60 s |
-| 2-input spend, worst of 64 x2 | 3.17 s | 4.76 s | **6.34 s** | 9.51 s | 15.86 s | ≤ 60 s |
-| absolute cap: 64 heavy attempts | 9.8 s | 14.7 s | **19.6 s** | 29.5 s | 49.1 s | ≤ 60 s |
+| median | 0.209 s | 0.31 s | **0.42 s** | 0.63 s | 1.05 s | ≤ 60 s |
+| p95 | 0.310 s | 0.47 s | **0.62 s** | 0.93 s | 1.55 s | ≤ 60 s |
+| worst of 64 | 1.167 s | 1.75 s | **2.33 s** | 3.50 s | 5.83 s | ≤ 60 s |
+| 2-input spend, worst of 64 x2 | 2.334 s | 3.50 s | **4.67 s** | 7.00 s | 11.67 s | ≤ 60 s |
+| absolute cap: 64 heavy attempts | 5.2 s | 7.8 s | **10.4 s** | 15.7 s | 26.1 s | ≤ 60 s |
 | whole 2-input spend, median | 1.58 s | 2.37 s | **3.16 s** | 4.74 s | 7.90 s | ≤ 60 s |
 | whole 2-input spend, max observed | 1.93 s | 2.90 s | **3.86 s** | 5.79 s | 9.65 s | ≤ 60 s |
-| peak working set | 24.3 MiB | 24.3 | **24.3** | 24.3 | 24.3 MiB | ≤ 1,024 MiB |
+| peak working set | 28.5 MiB | 28.5 | **28.5** | 28.5 | 28.5 MiB | ≤ 1,024 MiB |
 
-**Proving: PASSES.** The *observed* worst proof is 7.93 s at the deliberately
-pessimistic 5x (a 7.6x margin), and even the impossible 64-heavy-attempt bound is
-49.1 s at 5x — still inside 60 s, and 19.6 s at the central 2x. **Memory: PASSES with a
-42x margin.**
+**Proving: PASSES.** The *observed* worst proof is 5.83 s at the deliberately pessimistic 5x
+(a 10.3x margin), and even the impossible 64-heavy-attempt bound is 26.1 s at 5x — still
+inside 60 s, and 10.4 s at the central 2x. **Memory: PASSES with a 36x margin.**
 
 **Verification is separate and does not pass on every phone.** For completeness, since
 a "spend" display may include it: 23,296 B proof, 111,070 B envelope, and
@@ -395,8 +419,8 @@ spend*, and four things are missing:
    wallet that proves every payment are different thermal loads; the §4.3 allowance is a
    guess, not a measurement.
 
-A phone-class device is therefore **plausible within budget** (the margins are 7.6x on
-the observed worst proof, 1.2x even at the absolute 64-attempt/5x corner, and 42x on
+A phone-class device is therefore **plausible within budget** (the margins are 10.3x on
+the observed worst proof, 2.3x even at the absolute 64-attempt/5x corner, and 36x on
 memory), but **F-1 stays open** until an actual device runs the same workload through a
 real mobile binding.
 
@@ -406,15 +430,15 @@ real mobile binding.
 
 Stated so the bound can be attacked rather than trusted:
 
-* **The attempt tail is heavier than measured.** The p95 was 16 attempts and the max 20
-  in 64 proofs; the prover's cap is 64. The absolute "every attempt pays the matrix"
-  bound is 9.8 s desktop / 49.1 s at 5x — the row that is deliberately impossible still
+* **The attempt tail is heavier than measured.** The p95 was 14 attempts and the max 23
+  in 64 distinct requests; the prover's cap is 64. The absolute "every attempt pays the matrix"
+  bound is 5.2 s desktop / 26.1 s at 5x — the row that is deliberately impossible still
   fits 60 s.
 * **The set matrix is worse on ARM.** The dominant stage is `mul_crt`-heavy; if
   Cortex-A715's multiply-high latency is 3x worse relative to Geekbench than assumed,
   the 5x column applies and the answer still passes.
-* **A phone's allocator adds more than expected.** The measured floor is 24.3 MiB; even
-  a 4x allocation overhead is 100 MiB against a 1 GiB cap.
+* **A phone's allocator adds more than expected.** The measured floor is 28.5 MiB; even
+  a 4x allocation overhead is 114 MiB against a 1 GiB cap.
 * **The new stealth/ring work adds a per-spend cost not measured here.** The measured
   spend includes two proofs, wallet scanning and serialisation (1.58 s median desktop),
   but not a node's block/state work. A full node is not a phone workload (see §5 note).
