@@ -125,3 +125,13 @@ exists. The review is evidence, not certification. Full record:
 - Reviewed the testnet, the app or the packaging. Still true.
 
 [[Status and Honest Limitations]] lists what that leaves open.
+
+## The 2026-12-04 Confidential V2 design review
+
+A fresh independent review of the V2 *design* (not code — there is none) found: the amount messages are not
+canonical, so a real SMILE proof carrying an off-slot amount verifies (A3); the pad can be set to the note opening,
+which reveals the index (D1); the `c*`-scaled extraction cannot close inside the CB-1 margin (A2/A11); A6 is not
+written and its own arithmetic yields at most ~`2^-120` with no margin (C1/C2); the empty-coinbase mint identity
+was wrong (F1); and several parameter/ZK figures were for a superseded layout (E1/G1). The design is not dead —
+the pad/anchor idea reduces to a standard, plausibly-hard SIS instance — but no V2 claim is supported. The record
+is `docs/AUDITS/2026-12-04-confidential-v2-design-review.md`; the route decision is D17 in `docs/BLOCKED.md`.

@@ -19,9 +19,13 @@ What is pinned, and why each can fail independently:
   exactly the eligible pool at bootstrap. A duplicate would make the ring invalid and a
   padded member would be a key the attacker can rule out.
 * **Value blindness** -- there is no value/amount/commitment/hint/secret parameter in the
-  public API, and the draw is identical for the same keys whatever labels a caller keeps on
-  the side (`§2.1` condition 4, `§4` item 4). This is an API-level property, not a proof about
-  a future wallet.
+  public API, the draw is identical for the same keys whatever labels a caller keeps on the
+  side, and -- the round-2 requirement, review P5 -- a deliberately value-reading fake selector
+  *with the same signature* (it reads a side table keyed by the public keys) MUST fail the
+  check. An API-shape check with no negative control passes such a selector.
+* **Value class (§2.1.1)** -- the executable model of the corrected statement test: fresh coin
+  hiding randomness and a fresh pad leave no per-member value class, and the shipped class row
+  is the negative control the model must flag (`anonymity_simulation.value_class_check`).
 * **Uniform decoy distribution** -- a statistical smoke test, not a cryptographic claim: over
   a large pool, no decoy subset is favoured. It catches a fixed-sample or exclusion bug; it
   cannot prove the sampler is unbiased.
@@ -34,6 +38,24 @@ What is pinned, and why each can fail independently:
   weights would be exactly the overclaim the design documents forbid.
 * **Reporting helpers** -- `min(R, P)` and `log2` report the true bootstrap number, never 10
   bits for a small pool (`§4` items 5-6).
+* **Pool share (review D3, corrected in round 2 P5)** -- the model's effective set is
+  `1 + (1 - f) * (min(R, P) - 1)`: the signer is always in the ring, so `f = 0` gives
+  `min(R, P)`, `f = 1` gives **1** (not 0), `P = 1` gives 1, `P = 0` gives 0, and the set is
+  monotone in `f` and `P`. Attribution is not exclusion. The sweep is arithmetic over a model,
+  so no share is measured here.
+* **Pad rule (review D1/P2)** -- the negative tests the pad rule requires: with
+  `rho_tilde = rho_iota` (`rho_w = 0`, the prohibited choice) the detector returns exactly the
+  spender's index and the modelled effective set is **1 (0 bits)**; with a fresh pad it returns
+  nothing and the whole ring. **Negative controls:** zero, constant, affine-with-public-Δ and
+  reused pads MUST be flagged by the builder-side model, and MUST be shown invisible to the
+  verifier detector (which only sees an identically-zero component). A model over a toy field,
+  not a wallet-conformance test (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §5).
+* **Ring-size caller obligation (review D4/C-30) -- OPEN GAP.** `select_ring` takes the ring
+  size from its caller and does not enforce `min(R, |E|)`; the consensus rule is therefore
+  *not* enforced by the selector. The obligation is pinned as an OPEN gap: one test records the
+  current non-enforcement and an `xfail(strict=True)` test asserts the enforcement the consensus
+  rule needs, so closing the gap turns the suite red until the marker is removed. No test claims
+  the rule is enforced.
 """
 
 from __future__ import annotations
@@ -52,6 +74,14 @@ import pytest
 from radix_testnet import ring_policy_v2 as policy
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+#: The anonymity model is a script, not an installed package; test_statement.py sets the
+#: same path so the experiment modules stay importable from the repository root.
+_EXPERIMENT_MODULES = PROJECT_ROOT / "experiments" / "confidential_v2"
+if str(_EXPERIMENT_MODULES) not in sys.path:
+    sys.path.insert(0, str(_EXPERIMENT_MODULES))
+
+import anonymity_simulation as anon_model  # noqa: E402  (path set above)
 
 #: Words that must never appear in a public policy parameter, field or exported name: the
 #: policy takes keys, sizes and randomness, and a value-carrying argument would be the leak
@@ -150,6 +180,57 @@ def test_ring_size_honours_non_default_limits():
     refused = policy.ring_size_for(3, ring_size=8, min_spend_pool=4)
     assert (refused.ring_size, refused.mode) == (3, policy.MODE_REFUSED)
     assert refused.refused
+
+
+def test_d4_ring_size_rule_is_an_open_caller_obligation():
+    """D4/C-30 OPEN: `ring_size_for` computes the rule; `select_ring` accepts any caller size.
+
+    The proposed consensus rule is "exactly `min(R, |E|)` distinct eligible keys"
+    (`docs/ANONYMITY-V2.md` §2.3), but `select_ring` takes the size from its caller and cannot
+    tell the documented size from an arbitrary one. A wallet MUST pass
+    `ring_size_for(len(E)).ring_size`; this test records that the selector does **not** enforce
+    it, so C-30's done-when ("the ring-size rule is enforced by the selector") is **unmet** and
+    the gap is open (round-2 review P5). The companion `xfail(strict=True)` test states the
+    property the consensus rule needs; when `select_ring` starts refusing off-policy sizes the
+    suite goes red until that test and this docstring are updated. No test here claims
+    enforcement.
+    """
+    pool = _keys(5_000)
+    spender = pool[7]
+    documented = policy.ring_size_for(len(pool)).ring_size
+    assert documented == 1024, "a full pool asks for the full ring"
+
+    full = _choose(pool, spender, documented)
+    assert len(full) == documented, "the documented size is the size a wallet must pass"
+
+    off_policy = _choose(pool, spender, 64)
+    assert len(off_policy) == 64, (
+        "the selector drew an off-policy size: ring-size enforcement is an OPEN caller "
+        "obligation, not the selector's (review D4/P5, C-30 done-when unmet)"
+    )
+
+    docstring = policy.select_ring.__doc__ or ""
+    assert "caller also owns" in docstring and "ring_size" in docstring, (
+        "select_ring must document that the caller owns the ring size, because the "
+        "selector does not enforce it"
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="D4/C-30 OPEN: select_ring does not enforce the consensus ring size min(R, |E|)",
+)
+def test_select_ring_enforces_the_consensus_ring_size_rule():
+    """The property the consensus rule needs and the selector does not yet provide (D4 OPEN).
+
+    A strict xfail: it records the gap as a failing expectation rather than a green claim. When
+    the rule is enforced -- here, an off-policy size smaller than `min(R, |E|)` must be refused
+    rather than silently drawn -- this test fails as an XPASS and the marker must be removed
+    together with the open-gap wording above.
+    """
+    pool = _keys(5_000)
+    with pytest.raises(policy.RingPolicyError):
+        _choose(pool, pool[7], 64)
 
 
 @pytest.mark.parametrize(
@@ -354,6 +435,46 @@ class _UnreadableAges:
         raise AssertionError(f"the uniform policy read an age for {key!r}")
 
 
+def test_value_blindness_check_has_a_negative_control():
+    """A same-signature value-reading selector MUST fail the check (round-2 review P5).
+
+    The D2 version of the value-blindness test called one deterministic selector three times,
+    so it passed any deterministic implementation. The corrected check probes the selector under
+    two different value assignments installed in a side table, with the same keys, spender and
+    seed: a value-blind selector ignores the table and returns the same ring; a deliberately
+    value-reading fake with the same signature changes its ring and is caught. Without this
+    negative control the check would be vacuous again -- the model's own
+    `value_reading_fake_selector` is the executable proof that it can fail.
+    """
+    assert anon_model.value_blindness_check(), "the model's honest selector must pass"
+    assert not anon_model.value_blindness_check(anon_model.value_reading_fake_selector), (
+        "the check passed a same-signature selector that reads values from a side table: "
+        "the negative control is missing or ineffective (review P5)"
+    )
+    # The honest selector is unaffected by the side-table probe, including when the table is
+    # non-empty from a previous call; the check restores it.
+    try:
+        anon_model.VALUE_SIDE_TABLE["key-3"] = 999
+        assert anon_model.value_blindness_check()
+    finally:
+        anon_model.VALUE_SIDE_TABLE.clear()
+
+
+def test_value_class_check_has_a_negative_control():
+    """The §2.1.1 model passes with no value class and flags the shipped class row (review D5/P5).
+
+    The statement test is only defined if it can fail: `include_class_row=True` injects the
+    shipped filter's per-member class bit `b_j = has_note_value(P_j, V)` (a public function of
+    the member's value), and the check MUST detect it. With hiding commitments, fresh pads and
+    re-randomised openings no such coordinate exists, and no member is singled out.
+    """
+    assert anon_model.value_class_check(), "an honest statement must carry no value class"
+    assert not anon_model.value_class_check(include_class_row=True), (
+        "the value-class test did not flag the injected class row, so it cannot falsify the "
+        "claim it is supposed to test (review P5)"
+    )
+
+
 def test_uniform_policy_does_not_read_the_reserved_age_input():
     """`ages` is reserved for `age_weighted`; uniform must stay age-blind until calibrated."""
     pool = _keys(128)
@@ -476,6 +597,285 @@ def test_reporting_helpers_stay_honest_below_the_spend_minimum():
     assert policy.effective_set_size(10) == 10
     assert policy.log2_effective_set(10) == pytest.approx(math.log2(10))
     assert policy.ring_size_for(10).refused, "the size formula reports, the policy refuses"
+
+
+# -------------------------------------------------------------- pool share (review D3/P5)
+def test_pool_share_effective_set_at_the_boundaries():
+    """`1 + (1 - f) * (min(R, P) - 1)`: the signer is always in the ring (round-2 review P5).
+
+    The signer is never a decoy the adversary can exclude, so the earlier `(1 - f)*min(R,P)`
+    was wrong: `f = 1` leaves **1** plausible member (the signer), not 0, and `P = 1` also
+    gives 1. `f = 0` is the unconditional `min(1024, P)` the policy helpers report, `P = 0`
+    is 0 (no eligible spend), and a `P < R` pool caps at `P`. Attribution to another user is
+    not exclusion and is not modelled as `f`. Arithmetic over a model
+    (`experiments/confidential_v2/anonymity_simulation.py`), not a measurement.
+    """
+    assert anon_model.pool_share_effective_set(10_000, 1024, 0.0) == 1024.0
+    assert anon_model.pool_share_effective_set(100, 1024, 0.0) == 100.0
+    assert anon_model.pool_share_effective_set(10_000, 1024, 1.0) == 1.0
+    assert anon_model.pool_share_effective_set(100, 1024, 1.0) == 1.0
+    assert anon_model.pool_share_effective_set(0, 1024, 0.0) == 0.0
+    assert anon_model.pool_share_effective_set(1, 1024, 0.5) == 1.0
+    assert anon_model.pool_share_effective_set(100, 1024, 0.25) == pytest.approx(75.25)
+    assert anon_model.pool_share_effective_set(100, 1024, 0.5) == pytest.approx(50.5)
+
+
+def test_pool_share_effective_set_is_monotone_in_share_and_pool_size():
+    """More adversary share never helps anonymity; a bigger pool never hurts it."""
+    shares = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99, 1.0)
+    for pool_size in (0, 1, 100, 1024, 10_000):
+        by_share = [
+            anon_model.pool_share_effective_set(pool_size, 1024, share) for share in shares
+        ]
+        assert by_share == sorted(by_share, reverse=True), (
+            f"effective set is not non-increasing in f for P={pool_size}: {by_share}"
+        )
+        assert by_share[0] == min(1024, pool_size)
+        if pool_size >= 1:
+            assert by_share[-1] == 1.0, (
+                f"f=1 must leave the signer alone (1 member), not {by_share[-1]}"
+            )
+
+    for share in shares:
+        by_pool = [
+            anon_model.pool_share_effective_set(size, 1024, share)
+            for size in (0, 1, 100, 1024, 10_000)
+        ]
+        assert by_pool == sorted(by_pool), (
+            f"effective set is not non-decreasing in P for f={share}: {by_pool}"
+        )
+
+
+def test_pool_share_sweep_covers_every_point_with_entropy():
+    """One row per (pool, share), with `log2(1 + (1-f)*(min(R,P)-1))` bits (review P5)."""
+    rows = anon_model.pool_share_sweep(1024, (100, 5_000), shares=(0.0, 0.5, 1.0))
+
+    assert [(row.pool_size, row.adversary_share) for row in rows] == [
+        (100, 0.0),
+        (100, 0.5),
+        (100, 1.0),
+        (5_000, 0.0),
+        (5_000, 0.5),
+        (5_000, 1.0),
+    ]
+    assert [row.effective_set for row in rows] == pytest.approx(
+        [100.0, 50.5, 1.0, 1024.0, 512.5, 1.0]
+    )
+    assert rows[0].entropy_bits == pytest.approx(math.log2(100))
+    assert rows[3].entropy_bits == pytest.approx(10.0)
+    assert rows[-1].entropy_bits == 0.0, "one remaining member is 0 bits, not log2(0)"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exception"),
+    [
+        ((-1, 1024, 0.0), ValueError),
+        ((100, 0, 0.0), ValueError),
+        ((100, 1024, -0.1), ValueError),
+        ((100, 1024, 1.1), ValueError),
+        ((100, 1024, float("nan")), ValueError),
+        ((True, 1024, 0.0), TypeError),
+        ((100, True, 0.0), TypeError),
+        ((100, 1024, True), TypeError),
+    ],
+)
+def test_pool_share_effective_set_refuses_incoherent_inputs(arguments, exception):
+    """A negative pool, a zero ring or a share outside `[0, 1]` is not a model point."""
+    with pytest.raises(exception):
+        anon_model.pool_share_effective_set(*arguments)
+
+
+# ----------------------------------------------------------- pad rule (review D1, C-30)
+_PAD_Q = 65537
+#: A toy coin key: two head rows (`B_c`) and one message row (`b_c`) over three coordinates.
+_PAD_HEAD_ROWS = ((3, 5, 7), (11, 13, 17))
+_PAD_MESSAGE_ROW = (19, 23, 29)
+#: One short opening and one value per modelled ring member.
+_PAD_OPENINGS = ((1, 2, 3), (4, 5, 6), (7, 8, 9), (2, 4, 6))
+_PAD_VALUES = (11, 22, 33, 44)
+
+
+def _pad_head(opening: tuple[int, ...]) -> tuple[int, ...]:
+    """`t_0 = B_c * opening` over the toy field."""
+    return tuple(
+        sum(coefficient * coordinate for coefficient, coordinate in zip(row, opening)) % _PAD_Q
+        for row in _PAD_HEAD_ROWS
+    )
+
+
+def _pad_message(opening: tuple[int, ...], value: int) -> int:
+    """`u = <b_c, opening> + value*e`, with slot 0 modelled by the scalar `value`."""
+    return (
+        sum(coefficient * coordinate for coefficient, coordinate in zip(_PAD_MESSAGE_ROW, opening))
+        + value
+    ) % _PAD_Q
+
+
+def _pad_member_statement() -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...]]:
+    """The published `(t_0,j, u_j)` of every modelled ring member."""
+    heads = tuple(_pad_head(opening) for opening in _PAD_OPENINGS)
+    messages = tuple(
+        _pad_message(opening, value)
+        for opening, value in zip(_PAD_OPENINGS, _PAD_VALUES, strict=True)
+    )
+    return heads, messages
+
+
+def test_pad_rule_detector_reveals_the_index_for_rho_tilde_equal_to_rho_iota():
+    """Review D1's negative test: the prohibited pad singles the spender out; a fresh one does not.
+
+    `rho_tilde = rho_iota` is the `rho_w = 0` choice — the shortest response, which no proof
+    check forbids. It makes the true member's verifier-derived component
+    `(t_0,iota - T_0,in, u_iota - t'_in)` identically zero, which is what the detector looks
+    for, so the modelled effective set is 1 and the index is public
+    (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §2, §5). This is arithmetic over a toy field, not a
+    wallet-conformance test or a measurement.
+    """
+    heads, messages = _pad_member_statement()
+    spender = 2
+
+    # The prohibited choice: pad = the note opening, and the honest amount message, so
+    # T_0 = t_0,iota and t' = u_iota.
+    forbidden_head = heads[spender]
+    forbidden_message = messages[spender]
+    assert anon_model.pad_rule_leak_indices(
+        heads, messages, forbidden_head, forbidden_message, modulus=_PAD_Q
+    ) == (spender,), "the zero component must name exactly the spender"
+    rho_w = tuple(
+        (opening - pad) % _PAD_Q
+        for opening, pad in zip(_PAD_OPENINGS[spender], _PAD_OPENINGS[spender])
+    )
+    assert rho_w == (0, 0, 0), "rho_tilde = rho_iota is exactly the rho_w = 0 response"
+
+    # The rule's compliant choice: an independent short pad from the declared distribution.
+    fresh_pad = (5, 1, 4)
+    fresh_head = _pad_head(fresh_pad)
+    fresh_message = _pad_message(fresh_pad, _PAD_VALUES[spender])
+    assert anon_model.pad_rule_leak_indices(
+        heads, messages, fresh_head, fresh_message, modulus=_PAD_Q
+    ) == (), "a fresh pad must single out no member"
+    fresh_rho_w = tuple(
+        (opening - pad) % _PAD_Q for opening, pad in zip(_PAD_OPENINGS[spender], fresh_pad)
+    )
+    assert fresh_rho_w != (0, 0, 0), "a fresh pad is not the shortest response"
+
+
+def test_pad_rule_leak_view_models_the_canonical_effective_set_as_one():
+    """Review P2's untested clause: the canonical leak collapses the modelled set to 1 (0 bits).
+
+    `docs/CONFIDENTIAL-V2-PAD-RULE.md` §5 says the negative case's modelled effective set MUST
+    be 1 (0 bits). The detector itself is the verifier-visible part; a fresh pad must narrow
+    nothing (the whole ring, `log2(ring)` bits). This is a model over a toy field, not a
+    wallet-conformance test or a measurement.
+    """
+    heads, messages = _pad_member_statement()
+    spender = 2
+
+    canonical = anon_model.pad_rule_leak_view(
+        heads, messages, heads[spender], messages[spender], modulus=_PAD_Q
+    )
+    assert canonical.indices == (spender,)
+    assert canonical.effective_set == 1.0, "the canonical leak leaves exactly the signer"
+    assert canonical.entropy_bits == 0.0
+
+    fresh = (5, 1, 4)
+    fresh_view = anon_model.pad_rule_leak_view(
+        heads,
+        messages,
+        _pad_head(fresh),
+        _pad_message(fresh, _PAD_VALUES[spender]),
+        modulus=_PAD_Q,
+    )
+    assert fresh_view.indices == ()
+    assert fresh_view.effective_set == float(len(heads))
+    assert fresh_view.entropy_bits == pytest.approx(math.log2(len(heads)))
+
+
+def test_pad_rule_builder_model_flags_the_pads_the_verifier_detector_misses():
+    """Review P2's negative controls: zero, constant, affine and reused pads MUST be flagged.
+
+    Those pads leak (the amount, the index or amount differences) but produce a nonzero member
+    component, so the verifier-visible zero-component detector returns `()` for each -- which is
+    why the pad rule is a wallet/builder rule in defence in depth and not only a consensus
+    check (`docs/CONFIDENTIAL-V2-PAD-RULE.md` §3, §5). A fresh pad is the positive case.
+    """
+    heads, messages = _pad_member_statement()
+    spender = 2
+    opening = _PAD_OPENINGS[spender]
+    amount = _PAD_VALUES[spender]
+    zero = (0, 0, 0)
+    constant = (5, 5, 5)
+    delta = (1, 1, 1)
+    affine = tuple(
+        (open_coordinate + delta_coordinate) % _PAD_Q
+        for open_coordinate, delta_coordinate in zip(opening, delta, strict=True)
+    )
+    reused = (9, 4, 2)
+    fresh = (5, 1, 4)
+
+    def flags(pad: tuple[int, ...], **kwargs) -> tuple[str, ...]:
+        return anon_model.pad_rule_builder_flags(pad, opening, modulus=_PAD_Q, **kwargs)
+
+    assert flags(zero) == ("zero-pad",), "the zero pad publishes t' = A (the amount message)"
+    assert flags(constant) == ("constant-pad",)
+    assert flags(opening) == ("note-opening-pad",), "the canonical leak"
+    assert flags(affine, public_delta=delta) == ("affine-pad",), (
+        "an observer recovers t_0,iota = T_0 - B_c*delta"
+    )
+    assert flags(reused, previous_pads=(reused,)) == ("reused-pad",)
+    assert flags(fresh) == (), "a fresh independent pad must not be flagged"
+
+    for pad in (zero, constant, affine, reused):
+        assert anon_model.pad_rule_leak_indices(
+            heads,
+            messages,
+            _pad_head(pad),
+            _pad_message(pad, amount),
+            modulus=_PAD_Q,
+        ) == (), (
+            "the verifier-visible detector unexpectedly flagged a pad it cannot see; the "
+            "blindness of this detector is the reason the builder-side rule is required"
+        )
+
+
+def test_pad_rule_detector_finds_no_leak_when_the_pad_is_not_a_member_coin():
+    """Only a pad equal to some member's coin yields a zero component; others are empty."""
+    heads, messages = _pad_member_statement()
+    unrelated = _pad_head((17, 18, 19))
+
+    assert anon_model.pad_rule_leak_indices(
+        heads, messages, unrelated, _pad_message((17, 18, 19), _PAD_VALUES[0]), modulus=_PAD_Q
+    ) == ()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "exception"),
+    [
+        ({"modulus": 0}, ValueError),
+        ({"modulus": -5}, ValueError),
+        ({"modulus": 1.5}, TypeError),
+        ({"modulus": True}, TypeError),
+    ],
+)
+def test_pad_rule_detector_refuses_incoherent_modulus(arguments, exception):
+    """The detector is arithmetic: a zero, negative or non-integer modulus is not a field."""
+    heads, messages = _pad_member_statement()
+    with pytest.raises(exception):
+        anon_model.pad_rule_leak_indices(heads, messages, heads[0], messages[0], **arguments)
+
+
+def test_pad_rule_detector_refuses_malformed_statement_shapes():
+    """An empty head key or mismatched member lists cannot be a modelled coin statement."""
+    heads, messages = _pad_member_statement()
+
+    with pytest.raises(ValueError):
+        anon_model.pad_rule_leak_indices(heads, messages, (), 0, modulus=_PAD_Q)
+    with pytest.raises(ValueError):
+        anon_model.pad_rule_leak_indices(
+            heads, messages[:-1], heads[0], messages[0], modulus=_PAD_Q
+        )
+    with pytest.raises(ValueError):
+        anon_model.pad_rule_leak_indices(heads, messages, (1, 2, 3), 0, modulus=_PAD_Q)
 
 
 # ------------------------------------------------------------------ experimental / unwired

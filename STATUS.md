@@ -6,6 +6,33 @@ exact blockers are in [`PLAN.md`](PLAN.md) and [`docs/BLOCKED.md`](docs/BLOCKED.
 
 > Research prototype. No audit, no security claim, no value, not a currency.
 
+## 2026-12-04 (later): the Confidential V2 design review came back
+
+An independent cryptographer reviewed the V2 design (`AUDIT-BRIEF-V2.md`). **The verdict is not a claim:**
+the design is not dead, but nothing in it supports a coin-binding, value-binding, confidentiality or
+anonymity claim as written. Decisive findings, all reproducible: off-slot amounts are accepted by the real
+prover (A3); the pad can be chosen to reveal the index (D1); the `c*`-scaled extraction cannot close inside
+the CB-1 margin (A2/A11); A6 is not written and its draft kills a `2^-120` claim (C1/C2). Write-ups:
+[the review](docs/AUDITS/2026-12-04-confidential-v2-design-review.md), [A11 analysis](docs/CONFIDENTIAL-V2-A11-ANALYSIS.md),
+[A9 composition](docs/CONFIDENTIAL-V2-A9-COMPOSITION.md), [A6 draft](docs/ALPHA-SLOTS-V2.md).
+
+**What changed in response:** canonical amount relations are now implemented in the toy statement (with
+negatives); the empty-coinbase mint identity and figures are fixed; D16 is retracted in DECISIONS; CB-1 is
+restated as an M-SIS-style problem; ZK/design/assumption figures are the adopted ones; pad freshness is a
+normative wallet rule with tests; and the fork plan withdraws a mechanism it could not enforce. PLAN
+C-25..C-33 track what remains. **No V2 claim is made and the shipped protocol is unchanged.**
+
+**Round 2 (same day): the remediation was reviewed too.** A second independent review attacked the fixes and
+recommended **pausing the route-(i) claim track**: A11's exactness gap is structural, the canonical-output equation
+E7 was wrong (fixed), the A6 budget is ≈2^-119.5 under the mandatory range-all-four shape (no 2^-120), and the
+tree had not converged on one statement (C-1 is now adopted, DECISIONS D18). Record:
+[round 2](docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
+
+**D17 is decided (owner-delegated, 2026-12-04): option (b).** Route (i) continues as an **explicitly unclaimed**
+prototype. No claim track; the prerequisites are the round-2 mechanical fixes, the scaled-down CB-1 experiment,
+and the C-2 estimator pricing, followed by a new independent review before any revised claim level. Route (ii)
+is the costed fallback if the evidence says route (i) cannot claim. See `docs/DECISIONS.md` D17.
+
 ## What changed since 2026-11-09
 
 The previous status said the netowrk was "a network that has more than one node" short. That is no longer the shape

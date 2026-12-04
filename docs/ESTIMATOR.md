@@ -243,3 +243,11 @@ generic-attack pricing, not a soundness proof. A lattice price above 2^128 does 
 itself establish a 128-bit soundness claim: the proof system has its own knowledge-error floor,
 `32*p^{d/ell} ~ 2^-120.6` (see `docs/SOUNDNESS-PROOFS.md` section 7 and `docs/BLOCKED.md`
 section 5), which the estimator does not model.
+
+## The V2 instances are not priced yet (2026-12-04)
+
+The Confidential V2 construction needs new estimator runs; the shipped numbers below do not cover it. The
+exact targets, commands, output artifact and label-pinning requirements are in
+[`docs/CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md): `B0` at 1280×20096/11648, `B_c` 18×21 and
+`[B_c;b_c]` 19×21, while `A` (512×1664) and the shipped `B0` (1280×3968) keep the numbers already quoted here
+(generic-attack estimates only, ±15-bit band).

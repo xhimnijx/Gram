@@ -9,9 +9,10 @@
 
 
 > **Layout (2026-12-04).** The construction below is a **24-row per-input relation** (4 `A` + 1 `A'` + 18 `B_c` +
-> 1 `b_c`, witness 34 components) and is implemented as the toy reference in
-> `experiments/confidential_v2/statement.py` (20 tests). It supersedes the earlier 27-row sketch in
-> `docs/CONFIDENTIAL-V2-DESIGN.md` §3; the design's §6 size estimate is provisional until recomputed.
+> 1 `b_c`, witness 34 components; 48 rows / witness 68 for the 2-in/2-out composition) and is implemented as the toy
+> reference in `experiments/confidential_v2/statement.py` (20 tests). It supersedes the design's earlier first-pass
+> sketch in `docs/CONFIDENTIAL-V2-DESIGN.md` §3 (retired; see `docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`); the design's
+> §6 size estimate now carries the adopted figures and the G4 carry caveat.
 
 **Status: design specification and adversarial analysis, workstream B of `docs/CONFIDENTIAL-V2.md`. Nothing here is
 implemented, activated, reviewed or claimed.** It closes finding O3 and attack 11 of `docs/CONFIDENTIAL-V2-RISK.md`
@@ -209,13 +210,18 @@ the note's committed value.
 For one relation: matrix 24 rows, witness 34, masking width `W_0 = kappa + lambda + rows + 2m + 1 = 49`. For
 2-in/2-out, assuming each relation's masked image is committed separately (A9, not specified here): matrix rows 48,
 witness 68, `W_0 = 73`, four pad blocks add 84, so `W' = 157`; commitment components
-`10 head + 48 matrix + 5 descent/aux + 4 second-ring descent + 76 anchor + 60 range + 1 psi = 204`; relations
-2 range + 1 balance + 4 anchor zero-sum = 7, plus 60 beta checks. Proof size estimate:
-`204·512 + (68+157)·256 + 2·512 + 2·128 = 163,328` bytes (~159.5 KiB); wire at the 2.5x envelope ~408 KB.
+`10 head + 48 matrix + 5 descent/aux + 4 second-ring descent + 76 anchor + 60 range + 1 psi = 204`
+(`208` with the four carry components, review G4); relations
+2 range + 1 balance + 4 anchor zero-sum + 2 canonical input (E8/E9; 7 before them) = 9, plus 60 beta
+checks. Proof size estimate:
+`204·512 + (68+162)·256 + 2·512 + 2·128 = 165,632` bytes (~161.8 KiB) under the adopted C-1 composition
+(two descents, `W_0` 78, `z` 162; DECISIONS D18), or 167,680 B / 419,200 B wire with the four carry
+components (round-2 review G4/S1; the retired D0 163,328 B figure is not current).
 Per-input ring statement data is 12.0 MiB (`1024 · 24 · 512` bytes), so the two-input digest is ~24 MiB and
 verification is ~1.0 s at the 19.5 us per set-matrix multiplication and 370 MB/s SHAKE256 quoted by
-`docs/CONFIDENTIAL-V2-DESIGN.md` §6 (formula arithmetic; not measured). The design's 27-row, 111-component estimate
-is **not** reproduced: its `R_in`/`R_out` rows do not survive §3.3.
+`docs/CONFIDENTIAL-V2-DESIGN.md` §6 (formula arithmetic; not measured). The design's retired first-pass estimate
+(27 rows, `R_in`/`R_out` rows) is **not** reproduced: those rows do not survive §3.3, and its figures are catalogued
+in `docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md`.
 
 **Reused unchanged:** the ring/matrix objects `A`, `A'`; SMILE Fig. 7/8/9 prover and verifier; the BDLOP commitment;
 the set-matrix recursion and ring digest; the same-witness tag `T = A'·s`; the alpha/beta binary checks; the
@@ -266,11 +272,14 @@ the margin must be recomputed. This is the single place where the construction c
 ### 4.3 Commitment binding and the M-SIS instances
 
 The note coin's binding is `[B_c; b_c]` (19 x 21 over `R_q`, i.e. 2432 x 2688 integers), which is **not** an instance
-in the estimator; the design's §4 heuristic is the only number that exists. The key rows `A` change from 4 x 13 to
-4 x 34 (one relation) or 4 x 68 (transaction) over `R_q`; `B0` changes with the masking width (10 x 91 or 10 x 157
-ring). The current figures are generic-attack estimates only, in the project's ±15-bit band, not soundness proofs
-(`docs/SOUNDNESS-PROOFS.md` §2); none of `2^158.0`, `2^153.9` may be quoted for the new instances, and C-2 must be
-re-run (risk A1, D14 precedent). The opening must stay short: a uniform `r_comm` would make the response bound fail
+in the estimator; the design's §4 heuristic is the only number that exists. The key matrix `A` is **unchanged**
+(4 x 13 over `R_q`, 512 x 1664 integers); the proved relation's key block is `A` followed by zero coin columns
+(34 columns per relation, 68 per transaction), which is not a binding instance. `B0` changes with the masking width
+(10 x 91 or 10 x 157 ring, i.e. 1280 x 11648 or 1280 x 20096 integers). The current figures are generic-attack
+estimates only, in the project's ±15-bit band, not soundness proofs
+(`docs/SOUNDNESS-PROOFS.md` §2); the new `B0` and `[B_c; b_c]` are formula arithmetic, not priced, the shipped
+`2^158.0` figure applies to `A` only, `2^153.9` may not be quoted for the new `B0`, and C-2 must be re-run (risk A1,
+D14 precedent). The opening must stay short: a uniform `r_comm` would make the response bound fail
 and M-LWE hiding unavailable (`docs/CONFIDENTIAL-V2-ZK.md` §2.5).
 
 ### 4.4 More than one note per key
@@ -278,8 +287,10 @@ and M-LWE hiding unavailable (`docs/CONFIDENTIAL-V2-ZK.md` §2.5).
 The member vector carries exactly one coin per member. If a key can hold several notes, the statement is ambiguous:
 which `(t_0,u)` is "the" coin, and the tag (per key, unchanged) would spend the key rather than one note, silently
 destroying the others (risk attack 7). One-note-per-key is therefore a **consensus requirement of the coin-binding
-layer**, not a wallet convention: an output or coinbase paying a key already present at the anchor is refused
-(`docs/CONFIDENTIAL-V2-MINT.md` MINT-3). Given it, the tag identifies the key and the key identifies the coin. The
+layer**, not a wallet convention: an output or coinbase paying a key that has **ever** had a note is refused at
+apply time — including notes created earlier in the same transaction or block, with the coinbase reward note
+written last (`docs/CONFIDENTIAL-V2-MINT.md` MINT-3; round-2 review M1 corrected the earlier "already at the
+anchor" wording, which read pre-block). Given it, the tag identifies the key and the key identifies the coin. The
 C-8 hints are orthogonal: a hinted note is still one note under one key, and the hint contains no value or coin
 opening in clear.
 
@@ -373,8 +384,8 @@ surface (a reused pad would reintroduce the filter from outside the proof system
    **norm bound on the extracted commitment-opening blocks** (`rho_tilde*`) is not derived here; the short-`h` step
    (14) needs it, and without it the reduction does not go through. This is the sharpest technical gap.
 3. **The `c*`-unit distribution** for the new rows (open item 9 of `docs/SOUNDNESS-PROOFS.md` §8, now used for value).
-4. **A6 / alpha-slot accounting** for 60 beta checks and 7 relation challenges (the challenge-weighted zero-sum
-   relation in particular), and for the extended witness width.
+4. **A6 / alpha-slot accounting** for 60 beta checks and 9 relation challenges (7 before the canonical input
+   relations E8/E9; the challenge-weighted zero-sum relation in particular), and for the extended witness width.
 5. **Parameters and estimates**: note-coin `(kappa_c, lambda_c)`, pad block widths, witness norm bounds, the `A`/`B0`
    M-SIS re-prices, the hiding instance for the input-amount anchor.
 6. **A9, the two-relation composition**, and its interaction with the shared `r_comm` and the pad blocks.

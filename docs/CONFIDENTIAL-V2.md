@@ -1,10 +1,18 @@
 # Confidential V2 — programme brief
 
-> **Status update (2026-12-04):** the independent design review is in and recorded at
+> **Status update (2026-12-04, after the round-2 review of the remediation).** A second independent review
+> attacked the remediation itself and recommended **pausing the route-(i) claim track**; its record is
+> [`docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md`](AUDITS/2026-12-04-confidential-v2-design-review-round2.md).
+> The mechanical findings are being fixed (E7, C-1 convergence, A6 counts, pad/ZK claims). **D17 is decided:
+> option (b), an explicitly unclaimed prototype**, with the scaled-down CB-1 experiment and C-2 pricing as the
+> prerequisites for any future claim decision (PLAN C-34/C-35); **D18** records the design-record choices
+> (C-1 adopted, range-all-four mandatory). No claim. Original status: The independent design review is recorded at
 > [`docs/AUDITS/2026-12-04-confidential-v2-design-review.md`](AUDITS/2026-12-04-confidential-v2-design-review.md).
-> V2 remains unproven, with specific reproducible findings (off-slot amounts, pad-choice anonymity break,
-> c*-scaled extraction unable to close). Findings are opened as PLAN C-25..C-33. No claim anywhere moves; the
-> shipped protocol remains P0-1b.
+> V2 remains unproven; the decisive blocker is **A11** (the `c*`-scaled extraction cannot close at these
+> parameters — [`CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md)), and the owner route/claim-level
+> decision is **D17** in `docs/BLOCKED.md` §5. The seven remediation workstreams (composition, A6 draft, pad rule,
+> mint/fork fixes, canonical amounts, pricing plan, figure purge) are landed and unproven; **no confidentiality or
+> anonymity claim is made**, and the shipped protocol remains P0-1b.
 
 
 **Status: owner decision D15 (2026-12-04). Design and implementation are underway; nothing here is a claim.**
@@ -133,23 +141,36 @@ The first pass landed three documents and two executable sketches. They are **de
   the effective set 1); (6) the **ZK/simulation argument is unowned**.
 
 **Implementation workstream (same day, toy-only):** `docs/CONFIDENTIAL-V2-ASSUMPTIONS.md` (the assumptions/evidence
-ledger, 6 inherited + 6 new assumptions), `radix_testnet/ring_policy_v2.py` + 47 tests (experimental unfiltered-ring
-policy; not imported by any product path), and `experiments/confidential_v2/statement.py` + 20 tests (toy statement:
+ledger, 6 inherited + 6 new assumptions), `radix_testnet/ring_policy_v2.py` + 66 tests (experimental unfiltered-ring
+policy; not imported by any product path), and `experiments/confidential_v2/statement.py` + 26 tests (toy statement:
 24-row relation, seven negative codes, relaxed-extraction shape, named-input leak detector) and
 `experiments/confidential_v2/transaction_statement.py` + 18 tests (the 2-in/2-out toy transaction:
 48-row stacked relation, witness 68, four pad blocks, 60 range rows, balance including the fee, the
 §3.7 size arithmetic, and 13 distinct refusal codes; A9's single-proof composition is assumed, not
 modelled). **Layout
-reconciliation:** the 24-row per-input relation is adopted; the design's 27-row statement and its §6 size estimate
-are provisional until recomputed. The toys prove nothing about security.
+reconciliation:** the C-1 statement is adopted (DECISIONS D18): 204 components, `W_0` 78, `z` 162, 165,632 B
+proof / 414,080 B wire (`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`).
+The toys prove nothing about security.
 
 **First code slices (same day, toy/experimental only):** `radix_testnet/v2_conservation.py` + 10 tests
 (block-reward identity, conservation residual, the exact no-wrap bound and shape limits, and the corrected
-supply arithmetic after the D16 retraction); `radix_core/candidate_b/lattice/v2_statement.py` + 11 tests (the reviewed layout at real parameters: one
-relation 24 rows × 34 columns with W_0 = 49; the 2-in/2-out composition 48×68 with witness 68, four pads,
-`z` width 157, `z'` width 68, 60 range rows, 204 components, 163,328 B proof -- formula arithmetic, and the
-documented ~408 KB wire is the rounded 2.5x figure). Both modules are experimental, are not imported by any product path (an AST
+supply arithmetic after the D16 retraction); `radix_core/candidate_b/lattice/v2_statement.py` + 17 tests (C-1
+layout at real parameters: one relation 24 rows × 34 columns, 2-in/2-out 48×68 with witness 68, four pads,
+`W_0` 78, `z` 162, `z'` 68, 60 range rows, 204 components, 165,632 B proof / 414,080 B wire; formula
+arithmetic). Both modules are experimental, are not imported by any product path (an AST
 test proves it), and change no consensus rule.
+
+**Remediation workstreams (2026-12-04, all unproven):**
+`docs/CONFIDENTIAL-V2-A11-ANALYSIS.md` (the decisive A11 analysis: the `c*`-scaled extraction cannot close at these
+parameters; four repair routes, all needing a lemma, a parameter change or route (ii));
+`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md` (the composition spec: one instance, one shared `c*`, two descents, 165,632 B);
+`docs/ALPHA-SLOTS-V2.md` (the A6 draft; no 2^-120 claim survives its arithmetic);
+`docs/CONFIDENTIAL-V2-PAD-RULE.md` (normative pad freshness + the `(1−f)·min(R,P)` effective set);
+`docs/CONFIDENTIAL-V2-FORK-PLAN.md` (activation records, per-network magic, block-hash-bound reward coins);
+`docs/CONFIDENTIAL-V2-PRICING.md` (what must be priced, by which estimator run);
+`docs/CONFIDENTIAL-V2-FIGURE-LEDGER.md` (current vs retired figures). Executable: `experiments/confidential_v2/`
+`a11_extraction.py`, `composition_model.py`, `alpha_slots_v2.py`, plus canonical-amount rules E8/E9 in
+`statement.py` and pool-share/pad checks in `anonymity_simulation.py`.
 
 **Review package (2026-12-04):** `AUDIT-BRIEF-V2.md` at the repository root is the engagement brief for an
 independent cryptographer: seven scopes (coin binding first), the construction in five minutes, the seven

@@ -172,9 +172,9 @@ stated assumption is launching with the security budget unverified.
 
 **Why that cap.** C1's ninth-pass verdict made it load-bearing: the trace-paired balance argument is
 a congruence modulo `q`, so it yields integer balance only if every total stays below `q/2`. With
-`q = 4,294,966,337`, that is 2,147,483,168 atoms. The schedule reaches 570,093,820 — a factor of
-3.77 below the bound, so the cap is a property the emission schedule already had rather than one it
-had to be given.
+`q = 4,294,966,337`, that is 2,147,483,168 atoms. The minted schedule reaches **570,100,000 = the cap** — a factor
+of 3.77 below the bound, so the cap is a property the emission schedule already had rather than one it
+had to be given. (The earlier 570,093,820 in this entry was the D16 residue; corrected 2026-12-04.)
 
 The constants live in exactly one place, `radix_testnet/units.py`, and the chain enforces the cap in
 `check_supply`.
@@ -762,4 +762,68 @@ the cap would halt the chain at height 1,000,070. That was a misreading: it coun
 which genesis never mints. The **minted** path (heights 1..1,000,103) sums to exactly **570,100,000 = the
 cap**; `check_supply` refuses only `>`, so the cap is reached on the last tail block and the chain is
 immortal. No consensus change is needed. Recorded because the retraction must be discoverable from the
-decision log, not only from `docs/BLOCKED.md` and the review record.
+decision log, not only from `docs/BLOCKED.md` and the review record. The last D16 residue in this log (D4's
+`570,093,820`) was corrected to **570,100,000** on 2026-12-04; the remaining occurrences outside this log
+(e.g. `docs/C-1-VALUE-BINDING.md`) are their owners' edits and are not touched here (round-2 S4).
+
+## D17 — The V2 route and claim level (2026-12-04): DECIDED to option (b), owner-delegated
+
+**Status.** The owner delegated the route choice to the project lead ("go with whatever you think is the best
+path forward"). **Decision: option (b) — route (i) continues as an explicitly unclaimed research prototype.**
+The claim track is paused, accepting both independent reviews' recommendation. Supporting record:
+[round-2 review](AUDITS/2026-12-04-confidential-v2-design-review-round2.md). `docs/BLOCKED.md` §5 carries the
+same decision.
+
+**Prerequisites before any future claim decision (all needed):**
+
+1. the round-2 mechanical findings are fixed (E7, C-1 convergence, A6 counts, pad/ZK/one-note wording) — mostly
+   landed already;
+2. the **scaled-down CB-1 experiment** specified in
+   [`docs/CONFIDENTIAL-V2-A11-ANALYSIS.md`](CONFIDENTIAL-V2-A11-ANALYSIS.md) §5 is implemented and run (reduced
+   `d, q`, same `kappa_c/lambda_c = 18/21`, the three target norms), both outcomes recorded — PLAN C-34;
+3. the **C-2 estimator run** prices `B0` (1280x20736 / 1280x11648), `B_c` (2304x2688) and `[B_c;b_c]` (2432x2688),
+   committed as `docs/vectors/estimator-sis-v2.json` — PLAN C-35;
+4. a **new independent review** signs any revised claim level.
+
+**Why (b) and not (a) or (c).** Route (i) is cheap to keep alive and the CB-1 experiment plus pricing are the two
+artefacts that decide whether any claim is possible; they are bounded work. Route (ii) (ULP / fully-splitting
+modulus) is the fallback if that evidence says route (i) cannot claim, and it must be costed before adoption;
+pausing entirely would throw away a reproducible prototype whose main claim is already qualified. The honest
+maximum on route (i) today is ≈`2^-119.5` before CB-1/A11 (203-root mandatory shape; round-2 A6-1), so **no
+`2^-120` claim and no confidentiality, anonymity or value-binding claim is made while this work proceeds.**
+Nothing activates, nothing is claimed, and every number stays formula arithmetic until measured.
+
+## D18 — V2 adopts C-1 and makes range-all-four mandatory (2026-12-04; design-record decision, not a claim)
+
+**Status.** This is a design-record decision of the V2 remediation workstream, made on the round-2 independent review's
+recommendation ([record](AUDITS/2026-12-04-confidential-v2-design-review-round2.md)). It is **not an owner signature,
+not an activation, and not a security claim**; the owner route/claim decision is D17 above and is now decided to option (b) (unclaimed prototype). No
+claim follows from this entry, and every number below is formula arithmetic, not a measurement.
+
+**1. Range-all-four is mandatory.** Until A10 is proved, every V2 transaction range-proves **all four amounts** (two
+inputs and two outputs), not only the outputs; the output-only variant is not available. Cost: **+30,720 B** proof over
+the output-only layout (60 extra range rows × 512 B), formula arithmetic — the C-1 output-only 165,632 B becomes
+196,352 B for the mandatory shape; not measured. Consequence: the A6 α-slot set is
+`120 β + 7 ordinary η + 4 zero-sum × 19 = 203` roots, honest total ≈`2^-119.46` — below the `2^-120` line — and the
+retired 137/197 counts must not be quoted as current ([`docs/ALPHA-SLOTS-V2.md`](ALPHA-SLOTS-V2.md); round-2 A6-1).
+The mandate itself is stated in [`docs/CONFIDENTIAL-V2-MINT.md`](CONFIDENTIAL-V2-MINT.md) §3.4 and §7 item 8; the
+superseded DESIGN §3.4 optional wording is a DESIGN-owner correction.
+
+**2. C-1 is the adopted V2 statement.** One SMILE instance, two descents, one `c'`, one shared `c*` — the A9
+composition C-1 ([`docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`](CONFIDENTIAL-V2-A9-COMPOSITION.md) §2). For the
+2-in/2-out statement it supersedes the D0 layout and the D2 fallback across the V2 documents: 48 rows × 68 columns,
+witness 68, `W_0 = 78`, pads 84, `z` = 162, `z'` = 68, 204 components, **165,632 B proof / 414,080 B wire** at the
+2.5× envelope (167,680 / 419,200 B with the four carries), formula arithmetic from
+`v2_statement.transaction_layout()`; the 1-in/1-out statement keeps one descent and `z` = 91. Its `B0` is
+`10 × 162` ring =
+**1280×20736**, target `8·d·β′(162) = 1,231,552,512 = 2^30.20`; it is **not priced** until the C-32 estimator run
+([`docs/CONFIDENTIAL-V2-PRICING.md`](CONFIDENTIAL-V2-PRICING.md) §2, §6). The authoritative statement/size pins are
+`radix_core/candidate_b/lattice/v2_statement.py` and the
+[figure ledger](CONFIDENTIAL-V2-FIGURE-LEDGER.md): a document still quoting a D0/D2 size, or treating range-all-four
+as optional, is a defect to be corrected, not an alternative.
+
+**3. What C-1 adoption does not do.** It does not close A9: the joint extraction lemma, prover mirror and joint ZK
+simulator remain unwritten, and the absorbing order must be implemented byte-for-byte. It does not upgrade A6, A11,
+CB-1, A10, ZK or the F2 ceiling. It is a convergence decision so that one statement is priced, reviewed and
+implemented; D17 may still choose route (ii), which would retire this layout.
+

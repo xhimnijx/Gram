@@ -1,6 +1,6 @@
 # What is still open, and exactly what would unblock it
 
-**98 of 171 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**98 of 173 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 **99 of 162 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
@@ -90,6 +90,22 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 tests are now marked slow (nightly/slow suite) rather than blocking merges. The underlying relay tail at 100
 nodes should be measured before the marker is removed; it is not a claimed code defect. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
+| **D17 (V2 route and claim level) — DECIDED (b), 2026-12-04** | **Decision (owner-delegated): keep route (i)
+as an explicitly unclaimed prototype, not a claim track.** Prerequisites before any future claim decision:
+fix the round-2 mechanical findings; implement and run the scaled-down CB-1 experiment; run the C-2 estimator
+pricing (`B0` 1280x20736/11648, `B_c`, `[B_c;b_c]`) and commit `docs/vectors/estimator-sis-v2.json`; then a
+new independent review must sign a revised claim level. Today's honest maximum is ~2^-119.5, below `2^-120`;
+route (ii) is the costed fallback if the evidence says route (i) cannot claim. **Both reviews' recommendation
+(pause the claim track) is accepted; the unclaimed prototype work continues.** Background: |
+The round-2 review records that A11's exactness gap is structural (the pad must live in the commitment
+randomness and SMILE extracts only weak, challenge-scaled openings), the A6 budget is ≈`2^-119.46` under the
+mandatory range-all-four shape (no `2^-120`), and C-1 is specified but unproved. **Decision needed:** choose
+(a) route (ii) — the ULP/fully-splitting-modulus programme, to be costed; (b) keep route (i) as an explicitly
+**unclaimed** research prototype, fix the round-2 mechanical findings, run C-2 pricing and the specified
+scaled-down CB-1 experiment, and only then revisit a claim; or (c) pause V2 entirely. D18 records the
+design-record choices (C-1 adopted, range-all-four mandatory); see
+`docs/AUDITS/2026-12-04-confidential-v2-design-review-round2.md`. Nothing moves toward a claim until this is
+signed. |
 | **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
 | **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |
 
@@ -171,6 +187,13 @@ item is no longer "resolved negatively"; it is the programme that replaces publi
 **What is blocked.** External input is needed at three points: (1) an independent review of the V2 soundness case
 (C-19) before any claim; (2) the audit of the new construction (C-23 gate); (3) the fork/activation decision after the
 review. The design/implementation work itself is not blocked.
+
+**Review delivered (2026-12-04).** The C-19 design review is in:
+[the record](AUDITS/2026-12-04-confidential-v2-design-review.md). It does not support any V2 claim; the decisive
+blocker is A11 (extraction cannot close at these parameters), and the route choice is **D17** in §5. The
+remediation round is tracked as PLAN C-25..C-33; the toys, analyses and draft A6 argument are in
+`docs/CONFIDENTIAL-V2-A11-ANALYSIS.md`, `docs/CONFIDENTIAL-V2-A9-COMPOSITION.md`, `docs/ALPHA-SLOTS-V2.md`,
+`docs/CONFIDENTIAL-V2-PAD-RULE.md`, `docs/CONFIDENTIAL-V2-PRICING.md` and `experiments/confidential_v2/`.
 
 **The known obstacle stays honest.** C-1's negative result for the *paper's coefficient-domain encoding* is real and
 unchanged; D15 chooses to reach confidential amounts by a different route (slot-0 amounts now that size constraints are
