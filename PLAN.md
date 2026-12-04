@@ -1,6 +1,7 @@
 # Radix — Plan to Mainnet
 
-**Status:** 2026-12-04. **97 of 160 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
+**Status:** 2026-12-04. **97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
+**Status:** 2026-12-04. **97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). The open items
 and exactly what would unblock each are in [`docs/BLOCKED.md`](docs/BLOCKED.md); the closed count is checked by
 `scripts/check_docs_truth.py` against these checkboxes, so this line cannot drift silently.
 **Baseline:** ~18% of mainnet readiness, measured by reading the code and running it (see "Baseline" below).
@@ -174,7 +175,12 @@ The cryptography is the strongest part; the ledger, network, storage, wallet and
 - [ ] **C-23** (M) **V2 fork machinery.** New protocol version/envelope/genesis, vectors, activation gating, and the
   audit gate. *Done when:* the new genesis and vectors are pinned, activation is gated on the independent review, and
   no confidentiality claim exists before the review is recorded.
-
+- [ ] **C-24** (M) **Reconcile the emission schedule with the supply cap (D16).** The shipped schedule emits
+  570,102,000 atoms but `SUPPLY_CAP_ATOMS` is 570,100,000, so the cap halts the chain 34 tail blocks before
+  `TAIL_END_BLOCKS`; the test that should have caught it summed only the decay phase and now pin/xfails the
+  defect. *Done when:* the owner signs either a raised cap with a fork activation height or a changed terminal
+  emission, the strict xfail is removed, the full-schedule test passes, and `docs/CONSENSUS-SPEC.md` §13 agrees
+  with the code.
 ---
 
 ## W. Wallet and key management

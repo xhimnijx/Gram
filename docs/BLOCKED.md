@@ -1,6 +1,7 @@
 # What is still open, and exactly what would unblock it
 
-**97 of 160 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
+**97 of 161 tracked items are closed** (plus 6 milestones, 1 of which is met). This file records why each of the
 remaining ones is open, so that "not done" is a stated condition rather than a silence.
 
 Read it as a request list rather than an apology. Almost every entry has a named input that would turn it into
@@ -83,6 +84,11 @@ That substitution has a hard limit, and F-4 already measured a MISS that may be 
 | **D6, X-1** | The go/no-go checklist needs **named owners** against each subsystem. I can draft the criteria; I cannot name people. |
 | **P0-7** | Its `10⁹` conservation clause is **deliberately unsatisfiable** — an accounting identity cannot catch a balanced lie, which is exactly why value binding (P0-1) exists. It permanently blocks **M1** until the clause is amended or M1's dependency is changed to P0-1. |
 | **F-2** | The primary budget is **MET** (111,070 B against 120 KB). **D11 needs your signature** — and its written trigger has now fired: the Rust optimisation re-priced verification to 132-198 ms projected on a phone, inside the interim ≤400 ms row and at the edge of the original ≤200 ms. |
+| **D16 (supply schedule and cap)** | The shipped emission schedule sums to **570,102,000 atoms** over
+heights 0..1,000,103, but `SUPPLY_CAP_ATOMS` is **570,100,000**, so the cap rule would halt the chain at
+height 1,000,070 (34 tail blocks before `TAIL_END_BLOCKS`). The old "schedule fits" test summed only the
+decay phase. **Decision needed:** raise the cap to 570,102,000 (activate at height 1,000,070 in the next
+hard fork) or change the terminal emission; either is a consensus change and needs the owner's signature. |
 | **W-7** | Threshold/multisig for the treasury. "2-of-3 with the third key offline" is enough for me to build from. |
 | **E-4, E-6** | Allocation/vesting and governance. Allocation is a corporate decision; the governance *process* is drafted in `docs/FORK-POLICY.md` and needs one executed change through it to be proved. |
 | **X-6, X-8** | A named owner per subsystem for the first 30 days, and a scheduled post-launch retro. |

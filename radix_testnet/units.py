@@ -23,7 +23,10 @@ DECIMALS = 2
 
 #: The total supply cap, in atoms. 5,701,000 units.
 #:
-#: Derived, not chosen: the emission schedule totals 570,093,820 atoms (measured, see
+#: The cap is 570,100,000, but the *shipped* emission schedule sums to **570,102,000** atoms over
+#: heights 0..TAIL_END_BLOCKS-1 (measured 2026-12-04, `tests/test_testnet_supply_cap.py`), which is
+#: 2,000 atoms ABOVE the cap. The cap rule would therefore halt the chain at height 1,000,070, 34 tail
+#: blocks early -- see `docs/BLOCKED.md` "D16" for the open owner decision. Old note:
 #: `tests/test_testnet_supply_cap.py`), and the balance argument requires the whole supply to sit
 #: below `q / 2`. This rounds the schedule total up and leaves 3.77x of headroom.
 SUPPLY_CAP_ATOMS = 570_100_000
